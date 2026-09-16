@@ -1834,8 +1834,17 @@ def _species_candidate_rejected(species: str) -> str | None:
     # binomial components — valid open-nomenclature forms (sp. aff. C. x,
     # gen. et sp. indet.) never contain these bare tokens.
     _INTERIOR_STOPWORDS = {
-        "of", "the", "and", "from", "with", "only", "same", "at", "in",
-        "into", "was",
+        "of",
+        "the",
+        "and",
+        "from",
+        "with",
+        "only",
+        "same",
+        "at",
+        "in",
+        "into",
+        "was",
     }
     if any(t in _INTERIOR_STOPWORDS for t in lowered[1:]):
         return "interior_stopword"
@@ -1865,7 +1874,7 @@ def _species_candidate_rejected(species: str) -> str | None:
     # not specimen identifications. The normalized open-nomenclature forms
     # ("Spumellaria gen. et sp. indet.") are handled earlier and keep their
     # indet. marker, so anything reaching here without one is a fragment.
-    if len(lowered) == 1 and lowered[0].rstrip(".") in _HIGHER_RANK_NAMES:
+    if len(lowered) == 1 and lowered[0].rstrip("?").rstrip(".") in _HIGHER_RANK_NAMES:
         return "higher_rank_name"
     if (
         len(lowered) == 2
@@ -1937,6 +1946,12 @@ def complete_truncated_epithet(species: str, context_text: str | None) -> str:
     epithet = words[-1].strip(".,;:()")
     base = epithet.rstrip(".?")
     if len(base) < 4 or not base.isalpha() or not base.islower():
+        return species
+    # Attestation guard: if the SHORT epithet itself occurs standalone in
+    # the caption, the identification is presumably complete — completing
+    # it from a longer neighbour ("aura" vs "auranticum") would corrupt a
+    # valid name.
+    if re.search(rf"\b{re.escape(base)}\b", context_text):
         return species
     pat = re.compile(rf"\b{re.escape(base)}([a-z]{{2,}})\b")
     for m in pat.finditer(context_text):

@@ -277,9 +277,7 @@ def _classify_paper_scope(paper_metadata: dict | None) -> str:
     ``_apply_scope_and_taxon_flags``).
     """
     pm = paper_metadata or {}
-    text = " ".join(
-        str(pm.get(k) or "") for k in ("title", "abstract", "keywords")
-    ).lower()
+    text = " ".join(str(pm.get(k) or "") for k in ("title", "abstract", "keywords")).lower()
     if not text.strip():
         return "paleo"  # no metadata → no opinion
     if any(sig in text for sig in _PAPER_STRONG_NON_PALEO):
@@ -291,7 +289,20 @@ def _classify_paper_scope(paper_metadata: dict | None) -> str:
     return "non_paleo" if not has_paleo else "paleo"
 
 
-_ROMAN_MAP = {"i": 1, "ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6, "vii": 7, "viii": 8, "ix": 9, "x": 10, "xi": 11, "xii": 12}
+_ROMAN_MAP = {
+    "i": 1,
+    "ii": 2,
+    "iii": 3,
+    "iv": 4,
+    "v": 5,
+    "vi": 6,
+    "vii": 7,
+    "viii": 8,
+    "ix": 9,
+    "x": 10,
+    "xi": 11,
+    "xii": 12,
+}
 _PLATE_NO_RE = re.compile(r"_pl([IVXivx0-9]+)")
 _PLATE_HEAD_RE = re.compile(r"^\s*(?:explanation\s+of\s+)?plate\s+[IVX0-9]+\b", re.IGNORECASE)
 
@@ -323,7 +334,7 @@ def _dedup_plate_figures(figures):
     keep_others = []
     for f in figures:
         fid = getattr(f, "figure_id", "") or ""
-        cap = (getattr(f, "caption_text", "") or "")
+        cap = getattr(f, "caption_text", "") or ""
         m = _PLATE_NO_RE.search(fid) or re.search(
             r"^\s*(?:explanation\s+of\s+)?plate\s+([IVXivx0-9]+)", cap, re.I
         )
@@ -358,8 +369,7 @@ def _dedup_plate_figures(figures):
         winner = group[0]
         losers = group[1:]
         logger.info(
-            "dedup_plate_figures: plate %s captured %d times — keeping %s, "
-            "dropping %s",
+            "dedup_plate_figures: plate %s captured %d times — keeping %s, dropping %s",
             no,
             len(group),
             getattr(winner, "figure_id", "?"),
@@ -1626,19 +1636,19 @@ class RadiolarianPipeline:
 
             from .utils import ensure_dir as _ensure_dir
 
-            # 2026-09-17 (v4 audit): a worker crash returns stub rows
+            # 2026-09-17 (v4 audit): a worker CRASH returns stub rows
             # (figure_id="_ingestion_worker_crash"). Writing a .done marker
             # for those marked broken papers as COMPLETE, so every
             # subsequent --resume skipped them (14 falsely-complete papers
-            # in the v4 run). Only genuinely processed papers (≥1 non-stub
-            # row) earn the marker; stub-only papers stay pending.
-            _has_real_rows = any(
-                not str(r.get("figure_id", "")).startswith("_ingestion")
-                for r in rows
+            # in the v4 run). Only the CRASH-stub kind blocks the marker —
+            # a legitimate zero-rows paper (_ingestion_zero_rows) still
+            # earns one, otherwise resume would retry it forever.
+            _has_crash_stub = any(
+                str(r.get("figure_id", "")) == "_ingestion_worker_crash" for r in rows
             )
-            if not _has_real_rows:
+            if _has_crash_stub:
                 logger.warning(
-                    "Paper %s produced only ingestion stubs — no .done "
+                    "Paper %s produced only a worker-crash stub — no .done "
                     "marker written, resume will retry it",
                     paper_id,
                 )
@@ -7727,9 +7737,7 @@ class RadiolarianPipeline:
             )
         return results
 
-    def _apply_scope_and_taxon_flags(
-        self, rows: list[dict[str, Any]]
-    ) -> list[dict[str, Any]]:
+    def _apply_scope_and_taxon_flags(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Stamp paper-scope, non-plate-figure, and taxon-group review flags.
 
         Three v4-audit failure classes, all resolved by STAMPING (rows are
