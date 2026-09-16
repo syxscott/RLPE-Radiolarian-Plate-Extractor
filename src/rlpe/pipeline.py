@@ -7621,54 +7621,148 @@ class RadiolarianPipeline:
         ocr = getattr(self, "ocr", None)
         if ocr is None or not results:
             return results
+        from .preprocess import imread_unicode as _imread
+
+        # 2026-09-17: the primary OCR backend on this class of machines
+        # (PaddleOCR + onednn) silently returns [] — pass-0 already works
+        # around it with an easyocr fallback; read-back needs the same.
+        _fb = getattr(self, "_readback_ocr_fallback", None)
+        if _fb is None:
+            try:
+                from .ocr import OCRBackend as _OCRB
+
+                _fb = OCRBackend(
+                    backend="easyocr",
+                    use_gpu=self.config.use_gpu,
+                    lang=self.config.extra.get("ocr_lang", "en"),
+                )
+            except Exception:
+                _fb = False  # sentinel: unavailable
+            self._readback_ocr_fallback = _fb
+
+        def _plate_tokens(plate_img, w_img, h_img):
+            try:
+                toks = ocr.recognize_panel(plate_img, (0, 0, int(w_img), int(h_img))) or []
+            except Exception:
+                toks = []
+            if any(
+                (getattr(t, "text", "") or "").strip().strip(".,;:()[]").isdigit()
+                for t in toks
+            ):
+                return toks
+            if _fb:
+                try:
+                    return _fb.recognize_panel(
+                        plate_img, (0, 0, int(w_img), int(h_img))
+                    ) or []
+                except Exception:
+                    return []
+            return toks
+
+        def _crop_tokens(path: Path):
+            try:
+                toks = (
+                    ocr.recognize_panel_label(Path(path), (0, 0, 0, 0), label_corner="tl")
+                    or []
+                )
+            except Exception:
+                toks = []
+            if toks:
+                return toks
+            if _fb:
+                try:
+                    return _fb.recognize_panel_label(
+                        Path(path), (0, 0, 0, 0), label_corner="tl"
+                    ) or []
+                except Exception:
+                    return []
+            return toks
+
         by_fig: dict[str, list[dict[str, Any]]] = {}
         for r in results:
             if (r.get("species") or "").strip() and r.get("panel_path"):
                 by_fig.setdefault(str(r.get("figure_id")), []).append(r)
 
-        def _reads(r: dict[str, Any]) -> tuple[str, list[str], list[str]]:
-            """(label_text_joined, digit_tokens, alpha_words) for a crop."""
-            try:
-                tokens = ocr.recognize_panel_label(
-                    Path(r["panel_path"]), (0, 0, 0, 0), label_corner="tl"
-                )
-            except Exception:
-                tokens = []
-            digits: list[str] = []
-            words: list[str] = []
-            for t in tokens or []:
-                txt = (getattr(t, "text", "") or "").strip().strip(".,;:()[]")
-                if not txt:
-                    continue
-                if txt.isdigit():
-                    digits.append(txt)
-                elif len(txt) >= 3 and txt.isalpha():
-                    words.append(txt.lower())
-            return (" ".join(words), digits, words)
-
         for fig_id, rows in by_fig.items():
             if len(rows) < 2:
                 continue
-            read: dict[int, tuple[str, list[str]]] = {}
+            # 2026-09-17 (self-review fix): printed figure numbers live on
+            # the PLATE page, not inside the specimen crops (crops are the
+            # specimen region only — OCR on them returns []). OCR the plate
+            # image once and attribute digit positions to row bboxes.
+            plate_img = None
             for r in rows:
-                words_j, digits, _words = _reads(r)
-                read[id(r)] = (words_j, digits)
-            # swap pass: digit D read on row A whose panel_id != D, where
-            # row B with panel_id == D reads a different digit → swap crops
+                md0 = r.get("metadata") or {}
+                pp = md0.get("figure_image_path") or md0.get("image_path")
+                if pp and Path(pp).exists():
+                    plate_img = _imread(str(pp))
+                    if plate_img is not None:
+                        break
+            if plate_img is None:
+                continue
+            h_img, w_img = plate_img.shape[:2]
+            tokens = _plate_tokens(plate_img, w_img, h_img)
+            digit_pts: list[tuple[str, float, float]] = []
+            word_pts: list[tuple[str, float, float]] = []
+            for t in tokens:
+                txt = (getattr(t, "text", "") or "").strip().strip(".,;:()[]")
+                bb = getattr(t, "bbox", None)
+                if not txt or not bb or len(bb) != 4:
+                    continue
+                cx, cy = bb[0] + bb[2] / 2.0, bb[1] + bb[3] / 2.0
+                if txt.isdigit() and 0 < int(txt) <= 300:
+                    digit_pts.append((txt, cx, cy))
+                elif len(txt) >= 3 and txt.isalpha():
+                    word_pts.append((txt.lower(), cx, cy))
+            if not digit_pts:
+                continue  # plate carries no readable printed numbers
+
+            # per-row: digits whose centre falls inside the row's bbox
+            reads: dict[int, tuple[str, list[str]]] = {}
+            frag_rows: set[int] = set()
+            for r in rows:
+                bbox = r.get("bbox")
+                words_j, digits, crop_digits = "", [], []
+                if isinstance(bbox, (list, tuple)) and len(bbox) == 4:
+                    try:
+                        x, y, w, h = (float(v) for v in bbox)
+                    except (TypeError, ValueError):
+                        x = y = w = h = 0.0
+                    if w > 0 and h > 0:
+                        x0, y0, x1, y1 = x - 25.0, y - 25.0, x + w + 25.0, y + h + 25.0
+                        digits = [
+                            txt
+                            for txt, cx, cy in digit_pts
+                            if x0 <= cx <= x1 and y0 <= cy <= y1
+                        ]
+                        words_j = " ".join(
+                            txt
+                            for txt, cx, cy in word_pts
+                            if x0 <= cx <= x1 and y0 <= cy <= y1
+                        )
+                if r.get("panel_path") and Path(r["panel_path"]).exists():
+                    ctoks = _crop_tokens(r["panel_path"])
+                    for t in ctoks:
+                        txt = (getattr(t, "text", "") or "").strip().strip(".,;:()[]")
+                        if txt.isdigit():
+                            crop_digits.append(txt)
+                        elif len(txt) >= 3 and txt.isalpha():
+                            words_j = (words_j + " " + txt.lower()).strip()
+                reads[id(r)] = (words_j, digits, crop_digits)
+                # chart/legend fragment: annotation words, no printed digit
+                if not digits and not crop_digits and len(words_j.split()) >= 2:
+                    frag_rows.add(id(r))
+
             row_by_panel: dict[str, dict[str, Any]] = {}
             for r in rows:
                 p = str(r.get("panel_id") or "").strip()
                 if p.isdigit() and p not in row_by_panel:
                     row_by_panel[p] = r
+            claimed: set[str] = set()
             swapped: set[int] = set()
             for r in rows:
-                if id(r) in swapped:
-                    continue
-                p = str(r.get("panel_id") or "").strip()
-                words_j, digits = read[id(r)]
-                # chart/legend fragment: alpha words without any digit
-                if len(words_j.split()) >= 2 and not digits:
-                    md = r.setdefault("metadata", {})
+                md = r.setdefault("metadata", {})
+                if id(r) in frag_rows:
                     md["needs_review"] = True
                     reasons = list(md.get("review_reasons") or [])
                     if "non_micrograph_crop_readback" not in reasons:
@@ -7676,63 +7770,68 @@ class RadiolarianPipeline:
                     md["review_reasons"] = reasons
                     r["species"] = None
                     continue
-                if not digits or not p.isdigit():
+                p = str(r.get("panel_id") or "").strip()
+                words_j, digits, crop_digits = reads[id(r)]
+                if not digits and not crop_digits:
                     continue
-                d = digits[0]
+                if not p.isdigit():
+                    continue
+                d = digits[0] if digits else (crop_digits[0] if crop_digits else "")
+                if not d:
+                    continue
+                claimed.add(d)
                 if d == p:
-                    md = r.setdefault("metadata", {})
                     md["association_method"] = "printed_number_ocr_readback"
                     continue
                 other = row_by_panel.get(d)
-                other_words_j, other_digits = read[id(other)] if other else ("", [])
+                other_inside = reads[id(other)][1] if other else []
                 if (
                     other is not None
                     and other is not r
                     and id(other) not in swapped
                     and str(other.get("panel_id")) != p
-                    # classic transposition only: the other crop reads OUR
+                    # classic transposition only: the other bbox claims OUR
                     # panel number and NOT its own — swapping otherwise
                     # corrupts rows the read-back already confirmed.
-                    and other_digits
-                    and d not in other_digits
-                    and other_digits[0] == p
+                    and other_inside
+                    and d not in other_inside
+                    and other_inside[0] == p
                 ):
-                    # swap crops: the printed number claims row B's crop
                     r["panel_path"], other["panel_path"] = (
                         other.get("panel_path"),
                         r.get("panel_path"),
                     )
                     r["bbox"], other["bbox"] = other.get("bbox"), r.get("bbox")
                     swapped.update({id(r), id(other)})
+                    claimed.add(p)
                     for victim in (r, other):
                         mv = victim.setdefault("metadata", {})
                         mv["association_method"] = "readback_swap"
                 else:
-                    md = r.setdefault("metadata", {})
                     md["needs_review"] = True
                     reasons = list(md.get("review_reasons") or [])
                     if "panel_label_mismatch" not in reasons:
                         reasons.append("panel_label_mismatch")
                     md["review_reasons"] = reasons
-            # coverage: distinct printed digits read vs specimen rows
-            all_digits: set[str] = set()
-            for r in rows:
-                all_digits.update(read[id(r)][1])
-            if len(all_digits) > len(rows):
+            # coverage: printed digits on the plate that no row claims
+            unclaimed = [txt for txt, _cx, _cy in digit_pts if txt not in claimed]
+            if unclaimed:
                 for r in rows:
                     md = r.setdefault("metadata", {})
                     md["needs_review"] = True
                     reasons = list(md.get("review_reasons") or [])
-                    tag = f"panels_missing({len(rows)}/{len(all_digits)})"
+                    tag = f"panels_missing({len(rows)}/{len(digit_pts)})"
                     if tag not in reasons:
                         reasons.append(tag)
                     md["review_reasons"] = reasons
             logger.info(
-                "readback %s/%s: %d rows, %d printed digits read, %d swaps",
+                "readback %s/%s: %d rows, %d printed digits on plate, "
+                "%d unclaimed, %d swaps",
                 paper_id,
                 fig_id,
                 len(rows),
-                len(all_digits),
+                len(digit_pts),
+                len(unclaimed),
                 len(swapped) // 2,
             )
         return results
