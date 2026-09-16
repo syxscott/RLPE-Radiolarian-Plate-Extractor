@@ -16,7 +16,17 @@ AGE_PATTERN = re.compile(
     r"Pleistocene|Holocene)\b",
     re.IGNORECASE,
 )
-FORMATION_PATTERN = re.compile(r"\b([A-Z][A-Za-z\-\s]+(?:Formation|Member|Group|Fm\.|Mb\.|Gp\.))\b")
+FORMATION_PATTERN = re.compile(
+    # 2026-09-17 (external review): the old pattern `[A-Z][A-Za-z\-\s]+`
+    # between the first capital and the rank word was sentence-greedy —
+    # "The species Podobursa vannae is linked to the Rosso Ammonitic
+    # Formation" matched IN FULL and landed in the formation field.
+    # Now: a proper-noun phrase (1-4 capitalised tokens, optional
+    # connectives) immediately followed by the rank word; any lowercase
+    # word other than a connective stops the match.
+    r"\b([A-Z][A-Za-z\-]+(?:\s+(?:of|the|de|del|la)\s+[A-Z][A-Za-z\-]+|\s+[A-Z][A-Za-z\-]+){0,3}\s*"
+    r"(?:Formation|Member|Group|Fm\.|Mb\.|Gp\.))\b"
+)
 # Locality phrase: "from/at/in <Capitalised name>" — bounded so the
 # match doesn't run past the immediate locality token. The previous
 # pattern ``[A-Za-z\-\s]{2,80}`` was too permissive: ``\s`` allowed

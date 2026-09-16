@@ -158,7 +158,18 @@ class OCRBackend:
                     device_kw = "cpu" if not self.use_gpu else "gpu"
                     paddle_lang = self._paddle_lang()
                     try:
+                        # 2026-09-16 (py-spy diagnosis): PaddleOCR 3.x runs the
+                        # PaddleX doc_preprocessor pipeline by default — its
+                        # image_unwarping stage burned multi-core CPU for HOURS
+                        # per huge scanned plate page (Ito/Tekin/Afanasieva/
+                        # Hollis all hit worker timeouts inside
+                        # doc_preprocessor.pipeline.predict). Panel labels are
+                        # flat print on flat scans; page-level dewarping is
+                        # pure overhead here. Disable both page-level models;
+                        # keep textline orientation (cheap, per-line).
                         self._engine = PaddleOCR(
+                            use_doc_orientation_classify=False,
+                            use_doc_unwarping=False,
                             use_textline_orientation=True,
                             lang=paddle_lang,
                             device=device_kw,

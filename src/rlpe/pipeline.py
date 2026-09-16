@@ -216,6 +216,159 @@ _WORKER_TIMEOUT_PER_PAGE_SEC = 120
 _WORKER_TIMEOUT_MAX_SEC = 14400
 
 
+# 2026-09-17 (W2.1, v4 67-paper visual audit): ~20 of 67 audited papers
+# (modern oceanography, genomics, methods, art history) have no
+# specimen-plate structure, yet the pipeline minted rows from their charts
+# and maps. Classified from title+abstract that every row already carries.
+# Conservative: papers default to "paleo" unless a strong modern/methods
+# signal is present AND no taxonomy signal is.
+_PAPER_PALEO_SIGNALS = (
+    "radiolarian",
+    "radiolaria",
+    "polycystin",
+    "taxonom",
+    "new species",
+    "biostratigraph",
+    "stratigraph",
+    "assemblage",
+    "formation",
+    "siliceous",
+    "chert",
+)
+# Weak signals alone never win, but they put papers under suspicion when
+# no taxonomy signal is present.
+_PAPER_NON_PALEO_SIGNALS = (
+    "metabarcoding",
+    "genomic",
+    "genome",
+    "dna",
+    "satellite",
+    "machine learning",
+    "deep learning",
+    "automated identification",
+    "art design",
+    "outreach",
+    "google trend",
+    "autoencoder",
+    "phaeodaria",
+    "acantharia",
+)
+# Strong signals: these papers are about databases / software / outreach /
+# art even when the word "radiolarian" appears in the title — they have no
+# specimen-plate structure regardless.
+_PAPER_STRONG_NON_PALEO = (
+    "art design",
+    "outreach",
+    "google trend",
+    "database",
+    "laboratory education",
+    "transfer function",
+    "sea surface temperature",
+    "sea-surface temperature",
+    "phylogen",
+)
+
+
+def _classify_paper_scope(paper_metadata: dict | None) -> str:
+    """Classify a paper as ``paleo`` or ``non_paleo`` from title/abstract.
+
+    Non-paleo papers (modern ecology, genomics, methods, outreach) still
+    produce rows — every row is flagged for review instead of dropped (see
+    ``_apply_scope_and_taxon_flags``).
+    """
+    pm = paper_metadata or {}
+    text = " ".join(
+        str(pm.get(k) or "") for k in ("title", "abstract", "keywords")
+    ).lower()
+    if not text.strip():
+        return "paleo"  # no metadata → no opinion
+    if any(sig in text for sig in _PAPER_STRONG_NON_PALEO):
+        return "non_paleo"
+    has_non_paleo = any(sig in text for sig in _PAPER_NON_PALEO_SIGNALS)
+    if not has_non_paleo:
+        return "paleo"
+    has_paleo = any(sig in text for sig in _PAPER_PALEO_SIGNALS)
+    return "non_paleo" if not has_paleo else "paleo"
+
+
+_ROMAN_MAP = {"i": 1, "ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6, "vii": 7, "viii": 8, "ix": 9, "x": 10, "xi": 11, "xii": 12}
+_PLATE_NO_RE = re.compile(r"_pl([IVXivx0-9]+)")
+_PLATE_HEAD_RE = re.compile(r"^\s*(?:explanation\s+of\s+)?plate\s+[IVX0-9]+\b", re.IGNORECASE)
+
+
+def _norm_plate_no(raw: str) -> int | None:
+    v = raw.strip().lower()
+    try:
+        return int(v) if v.isdigit() else _ROMAN_MAP.get(v)
+    except Exception:
+        return None
+
+
+def _dedup_plate_figures(figures):
+    """Collapse duplicate plate captures and drop caption-less fake plates.
+
+    2026-09-17 (v4 audit, Bandini 2011): journals re-print every plate
+    caption in an end-of-paper "Explanation of Plates" section, so Plate 9
+    was captured twice (micrograph page + explanation page) with two
+    different geology results. Dedup by normalized plate number, keeping
+    the capture with images (tie-break: longer caption). Also drops
+    "plate" figures whose caption text never declares "Plate N" in its
+    head — the v4 audit caught a body page whose in-text "(Plate 4)"
+    reference minted a fake plate (Baumgartner p009_pl06, species
+    "Horizontally lined").
+    """
+    if not figures:
+        return figures
+    groups: dict[int, list] = {}
+    keep_others = []
+    for f in figures:
+        fid = getattr(f, "figure_id", "") or ""
+        cap = (getattr(f, "caption_text", "") or "")
+        m = _PLATE_NO_RE.search(fid) or re.search(
+            r"^\s*(?:explanation\s+of\s+)?plate\s+([IVXivx0-9]+)", cap, re.I
+        )
+        if not m:
+            keep_others.append(f)
+            continue
+        no = _norm_plate_no(m.group(1))
+        if no is None:
+            keep_others.append(f)
+            continue
+        # W2.5: a plate capture must DECLARE its plate in the caption head.
+        if not _PLATE_HEAD_RE.match(cap):
+            logger.debug(
+                "dedup_plate_figures: dropping %s — caption head lacks a "
+                "'Plate N' declaration (in-text reference or rescue noise)",
+                fid,
+            )
+            continue
+        groups.setdefault(no, []).append(f)
+    out = list(keep_others)
+    for no, group in sorted(groups.items()):
+        if len(group) == 1:
+            out.append(group[0])
+            continue
+        group.sort(
+            key=lambda f: (
+                bool(getattr(f, "image_paths", None)),
+                len(getattr(f, "caption_text", "") or ""),
+            ),
+            reverse=True,
+        )
+        winner = group[0]
+        losers = group[1:]
+        logger.info(
+            "dedup_plate_figures: plate %s captured %d times — keeping %s, "
+            "dropping %s",
+            no,
+            len(group),
+            getattr(winner, "figure_id", "?"),
+            [getattr(f, "figure_id", "?") for f in losers],
+        )
+        out.append(winner)
+    return out
+
+
 def _worker_timeout_for(pdf_path: Path | str, configured: int | None) -> int:
     """Resolve the per-paper worker subprocess timeout.
 
@@ -1473,6 +1626,23 @@ class RadiolarianPipeline:
 
             from .utils import ensure_dir as _ensure_dir
 
+            # 2026-09-17 (v4 audit): a worker crash returns stub rows
+            # (figure_id="_ingestion_worker_crash"). Writing a .done marker
+            # for those marked broken papers as COMPLETE, so every
+            # subsequent --resume skipped them (14 falsely-complete papers
+            # in the v4 run). Only genuinely processed papers (≥1 non-stub
+            # row) earn the marker; stub-only papers stay pending.
+            _has_real_rows = any(
+                not str(r.get("figure_id", "")).startswith("_ingestion")
+                for r in rows
+            )
+            if not _has_real_rows:
+                logger.warning(
+                    "Paper %s produced only ingestion stubs — no .done "
+                    "marker written, resume will retry it",
+                    paper_id,
+                )
+                return rows
             _ensure_dir(self.config.work_dir / "_checkpoints")
             _marker = self.config.work_dir / "_checkpoints" / f"{paper_id}.done"
             _marker.write_text(
@@ -1744,6 +1914,9 @@ class RadiolarianPipeline:
                 "confidence": chart.confidence,
                 "label_text": None,
                 "caption_snippet": caption_text[:240] if caption_text else None,
+                # 2026-09-17 (W2.7): preserve the full caption for downstream
+                # re-verification; snippet stays for UI compat.
+                "caption_text": caption_text[:2000] if caption_text else None,
                 "ocr_text": None,
                 "paper_metadata": None,
                 "figure_type": "range_chart",
@@ -2139,6 +2312,10 @@ class RadiolarianPipeline:
             ]
 
         figures = od_result.figures
+        # 2026-09-17 (W2.4/W2.5): collapse duplicate plate captures
+        # (explanation-page reprints) and drop caption-less fake plates
+        # before any downstream stage can mint rows from them.
+        figures = _dedup_plate_figures(figures)
         # OD's caption-image pairing is fragile and the Java subprocess
         # can occasionally return figures=None even when the JSON
         # contains the captions. Retry once before falling back — the
@@ -2574,6 +2751,7 @@ class RadiolarianPipeline:
                             "confidence": 0.0,
                             "label_text": None,
                             "caption_snippet": (pair.caption_text or "")[:240],
+                            "caption_text": (pair.caption_text or "")[:2000] or None,
                             "ocr_text": None,
                             "paper_metadata": None,
                             "metadata": {
@@ -2703,6 +2881,7 @@ class RadiolarianPipeline:
                         ),
                         "label_text": None,
                         "caption_snippet": (pair.caption_text or "")[:240],
+                        "caption_text": (pair.caption_text or "")[:2000] or None,
                         "ocr_text": None,
                         "paper_metadata": None,
                         "metadata": {
@@ -3010,6 +3189,17 @@ class RadiolarianPipeline:
             except Exception:
                 logger.warning(
                     "paper geology anchor failed for %s; continuing",
+                    paper_id,
+                    exc_info=True,
+                )
+        # 2026-09-17 (W2.8): read-back verification — OCR every panel crop
+        # and reconcile printed numbers vs panel ids before finalize.
+        if self.config.extra.get("verify_panel_readback", True):
+            try:
+                results = self._verify_panel_pairings(results, paper_id)
+            except Exception:
+                logger.warning(
+                    "panel read-back failed for %s; continuing",
                     paper_id,
                     exc_info=True,
                 )
@@ -3794,20 +3984,20 @@ class RadiolarianPipeline:
                             or (cp.get("modifier") if isinstance(cp, dict) else None)
                             or ""
                         )
-                        notes = (
-                            getattr(cp, "notes", None)
-                            or (cp.get("notes") if isinstance(cp, dict) else None)
-                            or ""
-                        )
                         raw_text = (
                             getattr(cp, "raw_text", None)
                             or (cp.get("raw_text") if isinstance(cp, dict) else None)
                             or ""
                         )
-                        # Concatenate non-empty parts with a single space;
-                        # if all four are empty, fall back to raw_text
-                        # (still better than an empty string).
-                        parts = [p for p in [species, modifier, notes] if p]
+                        # 2026-09-17 (v4 audit): `notes` are INTERNAL parser
+                        # diagnostics ("regex_fallback_composite", …). They
+                        # used to be concatenated into the per-panel prompt
+                        # context, the LLM parroted them back as a species
+                        # ("Archaeodictyomitra regex_fallback_composite"),
+                        # and the genus-support gate passed because the
+                        # string literally occurred in the context it was
+                        # leaked into. Never feed notes to the model.
+                        parts = [p for p in [species, modifier] if p]
                         caption_for_panel = " ".join(parts) if parts else raw_text
                         break
             # Eager truncation here matches spec pseudocode (cap at 1500
@@ -6674,6 +6864,10 @@ class RadiolarianPipeline:
             "RANGE_CHART",
             "_ingestion_od_failed",
             "_ingestion_grobid_failed",
+            # 2026-09-17 (v4 audit): worker-crash stub rows must never
+            # survive finalize into matches.jsonl — they previously leaked
+            # into the aggregate journal as paper "rows".
+            "_WORKER_CRASH",
         }
     )
 
@@ -7356,7 +7550,243 @@ class RadiolarianPipeline:
         ):
             kept = self._dedup_species_panels(kept)
 
+        # 2026-09-17 (v4 67-paper visual audit): paper-scope + non-plate +
+        # non-radiolarian flags. All three stamp needs_review instead of
+        # dropping (user decision 2026-09-16: keep rows, flag them).
+        kept = self._apply_scope_and_taxon_flags(kept)
+
         return kept
+
+    # Higher-rank / non-radiolarian genera observed shipping as species in
+    # the v4 run (67-paper visual audit, 2026-09-16). Keyed by genus →
+    # taxon_group label. Deliberately a SMALL curated list: classic,
+    # unambiguous non-radiolarian taxa; anything ambiguous stays unmarked.
+    _NON_RADIOLARIAN_GENERA: dict[str, str] = {
+        # conodonts
+        "Mockina": "Conodonta",
+        "Paragondolella": "Conodonta",
+        "Neogondolella": "Conodonta",
+        "Gondolella": "Conodonta",
+        "Drepanoistodus": "Conodonta",
+        "Histiodella": "Conodonta",
+        "Periodon": "Conodonta",
+        "Panderodus": "Conodonta",
+        # foraminifera
+        "Globotruncana": "Foraminifera",
+        "Marginotruncana": "Foraminifera",
+        "Orbitolina": "Foraminifera",
+        "Archaeoglobigerina": "Foraminifera",
+        "Belorussiella": "Foraminifera",
+        "Protopeneroplis": "Foraminifera",
+        "Heterohelix": "Foraminifera",
+        "Lenticulina": "Foraminifera",
+    }
+
+    def _verify_panel_pairings(
+        self, results: list[dict[str, Any]], paper_id: str
+    ) -> list[dict[str, Any]]:
+        """Read-back verification: OCR every panel crop and reconcile the
+        printed number against the row's panel_id (v4 audit remediation).
+
+        Per figure with ≥2 specimen rows:
+          * crop OCR shows ≥2 alpha words and NO digit → the "panel" is a
+            chart/map/legend fragment → species cleared +
+            ``needs_review(non_micrograph_crop_readback)``;
+          * crop OCR reads digit D:
+              - D == panel_id → stamp ``association_method=
+                "printed_number_ocr_readback"`` (positive confirmation);
+              - D == another row's panel_id in the same figure → the two
+                crops were swapped: exchange panel_path/bbox (crop follows
+                the printed number, species stays with the caption) and
+                stamp ``readback_swap``;
+              - otherwise → ``needs_review(panel_label_mismatch)``.
+          * distinct printed digits > rows → ``needs_review(panels_missing)``.
+
+        Gated on ``extra["verify_panel_readback"]`` (default True); silent
+        no-op when no OCR backend is available.
+        """
+        _cfg = getattr(self, "config", None)
+        if _cfg is not None and not _cfg.extra.get("verify_panel_readback", True):
+            return results
+        ocr = getattr(self, "ocr", None)
+        if ocr is None or not results:
+            return results
+        by_fig: dict[str, list[dict[str, Any]]] = {}
+        for r in results:
+            if (r.get("species") or "").strip() and r.get("panel_path"):
+                by_fig.setdefault(str(r.get("figure_id")), []).append(r)
+
+        def _reads(r: dict[str, Any]) -> tuple[str, list[str], list[str]]:
+            """(label_text_joined, digit_tokens, alpha_words) for a crop."""
+            try:
+                tokens = ocr.recognize_panel_label(
+                    Path(r["panel_path"]), (0, 0, 0, 0), label_corner="tl"
+                )
+            except Exception:
+                tokens = []
+            digits: list[str] = []
+            words: list[str] = []
+            for t in tokens or []:
+                txt = (getattr(t, "text", "") or "").strip().strip(".,;:()[]")
+                if not txt:
+                    continue
+                if txt.isdigit():
+                    digits.append(txt)
+                elif len(txt) >= 3 and txt.isalpha():
+                    words.append(txt.lower())
+            return (" ".join(words), digits, words)
+
+        for fig_id, rows in by_fig.items():
+            if len(rows) < 2:
+                continue
+            read: dict[int, tuple[str, list[str]]] = {}
+            for r in rows:
+                words_j, digits, _words = _reads(r)
+                read[id(r)] = (words_j, digits)
+            # swap pass: digit D read on row A whose panel_id != D, where
+            # row B with panel_id == D reads a different digit → swap crops
+            row_by_panel: dict[str, dict[str, Any]] = {}
+            for r in rows:
+                p = str(r.get("panel_id") or "").strip()
+                if p.isdigit() and p not in row_by_panel:
+                    row_by_panel[p] = r
+            swapped: set[int] = set()
+            for r in rows:
+                if id(r) in swapped:
+                    continue
+                p = str(r.get("panel_id") or "").strip()
+                words_j, digits = read[id(r)]
+                # chart/legend fragment: alpha words without any digit
+                if len(words_j.split()) >= 2 and not digits:
+                    md = r.setdefault("metadata", {})
+                    md["needs_review"] = True
+                    reasons = list(md.get("review_reasons") or [])
+                    if "non_micrograph_crop_readback" not in reasons:
+                        reasons.append("non_micrograph_crop_readback")
+                    md["review_reasons"] = reasons
+                    r["species"] = None
+                    continue
+                if not digits or not p.isdigit():
+                    continue
+                d = digits[0]
+                if d == p:
+                    md = r.setdefault("metadata", {})
+                    md["association_method"] = "printed_number_ocr_readback"
+                    continue
+                other = row_by_panel.get(d)
+                other_words_j, other_digits = read[id(other)] if other else ("", [])
+                if (
+                    other is not None
+                    and other is not r
+                    and id(other) not in swapped
+                    and str(other.get("panel_id")) != p
+                    # classic transposition only: the other crop reads OUR
+                    # panel number and NOT its own — swapping otherwise
+                    # corrupts rows the read-back already confirmed.
+                    and other_digits
+                    and d not in other_digits
+                    and other_digits[0] == p
+                ):
+                    # swap crops: the printed number claims row B's crop
+                    r["panel_path"], other["panel_path"] = (
+                        other.get("panel_path"),
+                        r.get("panel_path"),
+                    )
+                    r["bbox"], other["bbox"] = other.get("bbox"), r.get("bbox")
+                    swapped.update({id(r), id(other)})
+                    for victim in (r, other):
+                        mv = victim.setdefault("metadata", {})
+                        mv["association_method"] = "readback_swap"
+                else:
+                    md = r.setdefault("metadata", {})
+                    md["needs_review"] = True
+                    reasons = list(md.get("review_reasons") or [])
+                    if "panel_label_mismatch" not in reasons:
+                        reasons.append("panel_label_mismatch")
+                    md["review_reasons"] = reasons
+            # coverage: distinct printed digits read vs specimen rows
+            all_digits: set[str] = set()
+            for r in rows:
+                all_digits.update(read[id(r)][1])
+            if len(all_digits) > len(rows):
+                for r in rows:
+                    md = r.setdefault("metadata", {})
+                    md["needs_review"] = True
+                    reasons = list(md.get("review_reasons") or [])
+                    tag = f"panels_missing({len(rows)}/{len(all_digits)})"
+                    if tag not in reasons:
+                        reasons.append(tag)
+                    md["review_reasons"] = reasons
+            logger.info(
+                "readback %s/%s: %d rows, %d printed digits read, %d swaps",
+                paper_id,
+                fig_id,
+                len(rows),
+                len(all_digits),
+                len(swapped) // 2,
+            )
+        return results
+
+    def _apply_scope_and_taxon_flags(
+        self, rows: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Stamp paper-scope, non-plate-figure, and taxon-group review flags.
+
+        Three v4-audit failure classes, all resolved by STAMPING (rows are
+        kept, per user decision 2026-09-16 — non-paleo papers stay in the
+        table but every row is flagged for review):
+
+        1. paper_type: modern-oceanography / genomics / methods / art papers
+           have no specimen-plate structure, yet the pipeline minted rows
+           from their charts and maps. Classified once per paper from the
+           serialized paper_metadata (title + abstract) that every row
+           carries; non-paleo papers get every row flagged.
+        2. non-plate figures: rows whose figure_type is a map/chart/column
+           cannot hold specimen micrographs.
+        3. non-radiolarian taxa: conodont / foraminifer genera mixed into
+           radiolarian tables get a taxon_group label.
+        """
+        for r in rows:
+            md = r.setdefault("metadata", {})
+            # 1. paper scope (classify once per paper via first row seen)
+            if not md.get("paper_type"):
+                pm = r.get("paper_metadata") or {}
+                md["paper_type"] = _classify_paper_scope(pm)
+            if md.get("paper_type") == "non_paleo":
+                md["needs_review"] = True
+                reasons = list(md.get("review_reasons") or [])
+                if "non_paleontological_paper" not in reasons:
+                    reasons.append("non_paleontological_paper")
+                md["review_reasons"] = reasons
+            # 2. non-plate figure types
+            ft = (md.get("figure_type") or "").lower()
+            if ft in {
+                "map",
+                "strat_column",
+                "litholog_column",
+                "paleogeographic_map",
+                "diagram",
+                "photo",
+                "other",
+            }:
+                md["needs_review"] = True
+                reasons = list(md.get("review_reasons") or [])
+                if "non_plate_figure" not in reasons:
+                    reasons.append("non_plate_figure")
+                md["review_reasons"] = reasons
+            # 3. non-radiolarian genus
+            sp = (r.get("species") or "").strip()
+            if sp:
+                genus = sp.split()[0].rstrip(".,;:?!")
+                group = self._NON_RADIOLARIAN_GENERA.get(genus)
+                if group:
+                    md["taxon_group"] = group
+                    md["needs_review"] = True
+                    reasons = list(md.get("review_reasons") or [])
+                    if f"non_radiolarian_taxon:{group}" not in reasons:
+                        reasons.append(f"non_radiolarian_taxon:{group}")
+                    md["review_reasons"] = reasons
+        return rows
 
     @staticmethod
     def _dedup_species_panels(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
