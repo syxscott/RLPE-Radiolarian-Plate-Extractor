@@ -1641,6 +1641,28 @@ def _regex_expand_label_list(s: str) -> list[str]:
     return result
 
 
+# 2026-09-17 (v4 67-paper visual audit): subclass/order-level radiolarian
+# names. A candidate that is ONLY one of these (optionally + "gen"/"sp.")
+# is a higher-taxonomy mention, not a specimen identification. Normalized
+# open-nomenclature forms ("Spumellaria gen. et sp. indet.") carry an
+# indet. marker and are exempt.
+_HIGHER_RANK_NAMES = frozenset(
+    {
+        "nassellaria",
+        "spumellaria",
+        "entactinaria",
+        "polycystina",
+        "polycystine",
+        "radiolaria",
+        "radiolarians",
+        "acantharia",
+        "phaeodaria",
+        "collodaria",
+        "spicularia",
+    }
+)
+
+
 def _species_candidate_rejected(species: str) -> str | None:
     """Return a rejection reason when a regex-captured "species" candidate
     is not plausible binomial nomenclature, else ``None``.
@@ -1746,6 +1768,37 @@ def _species_candidate_rejected(species: str) -> str | None:
         "detail",
         "details",
         "overview",
+        # 2026-09-17 (v4 67-paper visual audit): legend / chart / map
+        # annotation words minted as species on figure-heavy pages.
+        "lined",
+        "fields",
+        "transport",
+        "oxygen",
+        "sites",
+        "composition",
+        "divisions",
+        "integrated",
+        "history",
+        "article",
+        "research",
+        "paper",
+        "extending",
+        "arrows",
+        "strata",
+        "images",
+        "matrix",
+        "layer",
+        "layers",
+        "numbers",
+        "coastal",
+        "calcare",
+        "coralline",
+        "sand",
+        "insights",
+        "there",
+        "was",
+        "gate",
+        "studied",
     }
     _HARD_PROSE_NOUNS = {
         "abundance",
@@ -1762,6 +1815,15 @@ def _species_candidate_rejected(species: str) -> str | None:
         "photographs",
         "flysch",
         "radiolarite",
+        # 2026-09-17 (v4 audit): impossible anywhere in a binomial.
+        "paper",
+        "article",
+        "research",
+        "images",
+        "matrix",
+        "oxygen",
+        "transport",
+        "history",
     }
     if lowered and all(t in _PROSE_NOUNS for t in lowered):
         return "prose_noun_candidate"
@@ -1771,7 +1833,10 @@ def _species_candidate_rejected(species: str) -> str | None:
     # candidate ("Correlation of", "When only") are caption prose, never
     # binomial components — valid open-nomenclature forms (sp. aff. C. x,
     # gen. et sp. indet.) never contain these bare tokens.
-    _INTERIOR_STOPWORDS = {"of", "the", "and", "from", "with", "only", "same", "at", "in"}
+    _INTERIOR_STOPWORDS = {
+        "of", "the", "and", "from", "with", "only", "same", "at", "in",
+        "into", "was",
+    }
     if any(t in _INTERIOR_STOPWORDS for t in lowered[1:]):
         return "interior_stopword"
     # Truncated open-nomenclature candidates ("Cyclastrum sp. aff" with no
@@ -1779,6 +1844,35 @@ def _species_candidate_rejected(species: str) -> str | None:
     # form always names the genus being compared.
     if lowered[-1] in {"aff", "cf"}:
         return "truncated_open_nomenclature"
+    # 2026-09-17 (v4 67-paper visual audit): internal parser markers leaked
+    # into species fields when the Stage-4.5 prompt context concatenated
+    # CaptionPair.notes and the model parroted them back
+    # ("Archaeodictyomitra regex_fallback_composite"). Exit gate — no
+    # internal diagnostic token may ever ship as a taxon.
+    joined = " ".join(lowered)
+    if any(
+        mark in joined
+        for mark in ("regex_fallback", "_composite", "_fallback", "llm_vision", "regex_only")
+    ):
+        return "internal_marker"
+    # 2026-09-17 (v4 audit): legend/figure fragments shaped like
+    # "-ly adverb + -ed participle" ("Horizontally lined", "Integrated
+    # printed") are layout descriptions, never binomials.
+    if len(lowered) == 2 and lowered[0].endswith("ly") and lowered[1].endswith("ed"):
+        return "legend_fragment"
+    # 2026-09-17 (v4 audit): higher-rank names (subclass/order) with no real
+    # epithet ("Nassellaria gen", "Spumellaria") are class-level mentions,
+    # not specimen identifications. The normalized open-nomenclature forms
+    # ("Spumellaria gen. et sp. indet.") are handled earlier and keep their
+    # indet. marker, so anything reaching here without one is a fragment.
+    if len(lowered) == 1 and lowered[0].rstrip(".") in _HIGHER_RANK_NAMES:
+        return "higher_rank_name"
+    if (
+        len(lowered) == 2
+        and lowered[0].rstrip("?").rstrip(".") in _HIGHER_RANK_NAMES
+        and lowered[1] in {"gen", "gen.", "sp", "sp."}
+    ):
+        return "higher_rank_name"
     try:
         from .stratigraphy import classify_age_string
 
@@ -1821,6 +1915,35 @@ def _norm_for_support(text: str) -> str:
     for lig, rep in (("ﬁ", "fi"), ("ﬂ", "fl"), ("ﬀ", "ff"), ("ﬃ", "ffi"), ("ﬄ", "ffl")):
         text = text.replace(lig, rep)
     return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+# 2026-09-17 (v4 audit): completion helper for truncated epithets.
+# "Heliocryptocapsa pera" — the epithet is a strict prefix of the intact
+# word "perapediensis" in the same caption. When the caption contains a
+# word that extends the epithet by 2+ more letters, complete it.
+def complete_truncated_epithet(species: str, context_text: str | None) -> str:
+    """Return `species` with a truncated epithet completed from the context.
+
+    No-op when the species is a single word, an open-nomenclature form, or
+    when no strictly-elongating continuation of the epithet exists in the
+    context. Conservative by design: only completions where the context
+    word = epithet + lowercase letters are applied.
+    """
+    if not species or not context_text:
+        return species
+    words = species.split()
+    if len(words) < 2:
+        return species
+    epithet = words[-1].strip(".,;:()")
+    base = epithet.rstrip(".?")
+    if len(base) < 4 or not base.isalpha() or not base.islower():
+        return species
+    pat = re.compile(rf"\b{re.escape(base)}([a-z]{{2,}})\b")
+    for m in pat.finditer(context_text):
+        full = base + m.group(1)
+        words[-1] = words[-1].replace(epithet, full, 1)
+        return " ".join(words)
+    return species
 
 
 def species_supported_by_text(species: str | None, context_text: str | None) -> bool:
@@ -3598,6 +3721,11 @@ class SemanticEngine:
             # — "Acanthodesmia setosa" is a REAL genus that was never in
             # the paper. Require the genus to occur in the caption text
             # the model actually saw.
+            # 2026-09-17 (v4 audit): complete truncated epithets BEFORE the
+            # support gate — "Afens perapedien" (page-break fragment of
+            # "perapediensis") would otherwise fail the exact-genus check
+            # or ship as a bogus short epithet.
+            species = complete_truncated_epithet(str(species), caption_text)
             if not species_supported_by_text(species, caption_text):
                 logger.debug(
                     "Stage-1 LLM species rejected (genus not in caption): %r",
