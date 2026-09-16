@@ -7629,7 +7629,6 @@ class RadiolarianPipeline:
         _fb = getattr(self, "_readback_ocr_fallback", None)
         if _fb is None:
             try:
-                from .ocr import OCRBackend as _OCRB
 
                 _fb = OCRBackend(
                     backend="easyocr",
