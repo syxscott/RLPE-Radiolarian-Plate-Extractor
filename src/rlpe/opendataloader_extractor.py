@@ -2015,7 +2015,14 @@ def _is_caption_kind_marker(low: str) -> bool:
 # We detect these and reconstruct a per-plate caption by concatenating
 # all matching "Pl. N" / "Plate N" mentions found in the body.
 _PLATE_INLINE_REF_RE = re.compile(
-    r"\b(?:[Pp]l(?:ate)?\.?)\s*(\d+)\s*[,.]?\s*[Ff]ig(?:s|ure)?\.?\s*(\d+)(?:[a-z\-–—]*\d*[a-z]?)*",
+    # 2026-09-17 (geology review): the fig-list tail used to stop at the
+    # first comma — "figs. 1, 32" harvested only fig 1 and the
+    # systematic backfill silently lost every comma-separated figure.
+    # The tail now consumes comma/space-separated items too; ranges
+    # ("figs 5–7") and letter suffixes ("14b") unchanged.
+    r"\b(?:[Pp]l(?:ate)?\.?)\s*(\d+)\s*[,.]?\s*[Ff]ig(?:s|ure)?\.?\s*"
+    r"(\d+(?:[a-z\-–—]*\d*[a-z]?)?)"
+    r"(?:\s*,\s*\d+(?:[a-z\-–—]*\d*[a-z]?)?)*",
 )
 # Match a Genus species (or Genus? sp. cf./aff. species) preceding the
 # plate reference — e.g. "Syntagentactinia biocculosa ... (Pl. 1, figs 5–7)"

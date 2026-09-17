@@ -1190,7 +1190,16 @@ def match_panels(
         if caption_pairs_used and not matcher_used:
             matched_key = _label_in_pair_lookup(panel_id, pair_lookup)
             if matched_key:
-                best_species = pair_lookup[matched_key]
+                candidate = pair_lookup[matched_key]
+                # 2026-09-17 (parse review): pair_lookup holds RAW parser
+                # values. The strict path above already gated its own
+                # candidates; re-reading the ungated lookup resurrected
+                # species the gates just rejected ("Foreman" surname,
+                # formulae, genus-unsupported expansions). Gate here too.
+                if candidate and _gate_species_candidate(
+                    str(candidate), caption.caption or "", panel_id
+                ):
+                    best_species = candidate
         ocr_text = " ".join(tok.text for tok in ocr_tokens if _token_in_panel(tok, panel))
         label_text = None
         if panel_id and panel_id in panel_label_tokens:

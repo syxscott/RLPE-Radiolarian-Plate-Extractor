@@ -335,10 +335,12 @@ _PLATE_HEAD_RE = re.compile(
     # A plate capture's caption head must declare what it is. Many
     # journals caption radiolarian PLATES as "Fig. 3." (Bo Xu 2019:
     # five "Fig. N. Fossil radiolarians from Sample … (1, 2) Species"
-    # pages) — so Fig.-heads count too. What we're rejecting is a
-    # capture whose head declares NEITHER (Baumgartner p009: a body
-    # page whose prose references "(Plate 4)" minted a fake plate).
-    r"^\s*(?:explanation\s+of\s+)?(?:plate\s+[IVX0-9]+|figs?\.\s*\d+)\b",
+    # pages) — so Fig.-heads count too. 2026-09-17 (review): also accept
+    # the "Pl. 4" abbreviation and the spelled-out "Figure 4" form.
+    # What we're rejecting is a capture whose head declares NEITHER
+    # (Baumgartner p009: a body page whose prose references "(Plate 4)"
+    # minted a fake plate).
+    r"^\s*(?:explanation\s+of\s+)?(?:plates?\s+[IVX0-9]+|fig(?:ure)?s?\.\s*\d+)\b",
     re.IGNORECASE,
 )
 
@@ -3128,9 +3130,12 @@ class RadiolarianPipeline:
         # taxon captions ("(1, 2) Archaeocenosphaera laseekensis",
         # "3) Orbiculiformella callosa") that produced NO rows? Bo Xu 2019
         # class — the plates exist in the text but OD failed to pair them.
+        # 2026-09-17 (self-review): module-level helper — the previous
+        # `self._text_has_taxon_captions` raised AttributeError on every
+        # zero-species paper, the exact case this block targets.
         _has_taxon_captions = (
             _species_rows == 0
-            and self._text_has_taxon_captions(
+            and _text_has_taxon_captions(
                 list(getattr(od_result, "fulltext_sections", None) or [])
             )
         )
@@ -3414,16 +3419,21 @@ class RadiolarianPipeline:
 
         stem = _stable_id(pdf_path)
         out_path = self.config.work_dir / "manifests" / f".worker_rows_{stem}.json"
+        # 2026-09-17 (IO review): the child runs with cwd=<repo root>, so
+        # any relative path handed to it resolves against the WRONG
+        # directory — a relative --work-dir made every worker die with
+        # FileNotFoundError on wk/manifests/.batch_worker_config.json (the
+        # Ubuntu 2019 failure). Absolutize all three paths in the parent.
         cmd = [
             sys.executable,
             "-m",
             "rlpe.worker",
             "--config",
-            str(worker_config_path),
+            str(Path(worker_config_path).resolve()),
             "--pdf",
-            str(pdf_path),
+            str(Path(pdf_path).resolve()),
             "--out",
-            str(out_path),
+            str(out_path.resolve()),
         ]
         env = os.environ.copy()
         # Make the CURRENT rlpe importable in the child (dev checkouts
@@ -7748,8 +7758,24 @@ class RadiolarianPipeline:
             return toks
 
         def _crop_tokens(path: Path):
+            # 2026-09-17 (self-review): bbox (0,0,0,0) made
+            # recognize_panel_label's `x1 <= x0` guard return [] on every
+            # call — the crop digit channel was dead. Pass the crop's real
+            # dims so the whole crop is scanned for a printed label.
             try:
-                toks = ocr.recognize_panel_label(Path(path), (0, 0, 0, 0), label_corner="tl") or []
+                _cimg = _imread(str(path))
+                _cdims = (
+                    (0, 0, int(_cimg.shape[1]), int(_cimg.shape[0]))
+                    if _cimg is not None
+                    else (0, 0, 0, 0)
+                )
+            except Exception:
+                _cdims = (0, 0, 0, 0)
+            try:
+                toks = (
+                    ocr.recognize_panel_label(Path(path), _cdims, label_corner="tl")
+                    or []
+                )
             except Exception:
                 toks = []
             if toks:
@@ -7757,7 +7783,8 @@ class RadiolarianPipeline:
             if _fb:
                 try:
                     return (
-                        _fb.recognize_panel_label(Path(path), (0, 0, 0, 0), label_corner="tl") or []
+                        _fb.recognize_panel_label(Path(path), _cdims, label_corner="tl")
+                        or []
                     )
                 except Exception:
                     return []
@@ -8727,6 +8754,7 @@ Rules:
                 # (beccaro has 35 species — LLM returned only 33).
                 # Use regex as the primary source; only fall back
                 # to LLM if regex returns nothing.
+                regex_pairs: list = []
                 try:
                     from .semantic_engine import _regex_parse_caption as _regex
 
@@ -8736,6 +8764,7 @@ Rules:
                             pair_lookup.setdefault(lbl.strip(), cp.species)
                 except Exception as exc:
                     logger.debug("Regex caption parser failed: %s", exc)
+                    regex_pairs = []
                 if not pair_lookup and self.semantic_engine is not None:
                     try:
                         caption_pairs = self._llm_call_with_fallback(

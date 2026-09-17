@@ -1866,14 +1866,19 @@ class AnthropicCompatBackend(BaseLLMBackend):
             "max_tokens": max_out,
             "system": system_prompt,
             "messages": messages,
-            "temperature": self.temperature,
-            "top_p": self.top_p,
         }
         if self.enable_thinking:
+            # 2026-09-17 (IO review): the Messages API rejects
+            # temperature/top_p alongside thinking.enabled (they must be
+            # unset or 1) — every thinking call 400'd and the
+            # retry-without-thinking path silently masked it.
             kwargs["thinking"] = {
                 "type": "enabled",
                 "budget_tokens": self.thinking_budget_tokens,
             }
+        else:
+            kwargs["temperature"] = self.temperature
+            kwargs["top_p"] = self.top_p
         return kwargs
 
     @staticmethod
@@ -2007,7 +2012,11 @@ class AnthropicCompatBackend(BaseLLMBackend):
             # F9: the extra slot beyond ``max_retries`` is reserved for
             # 5xx storms — a 429/connection error exhausts the normal
             # retries without touching it.
-            if attempt >= self.max_retries and not last_exc_5xx:
+            # 2026-09-17 (IO review): max_retries=0 must still EXECUTE one
+            # attempt ("0 retries" ≠ "0 calls") — the old guard
+            # `0 >= 0 and not 5xx` broke before attempt 0 and every call
+            # died with "failed without explicit exception".
+            if attempt > 0 and attempt >= self.max_retries and not last_exc_5xx:
                 break
             # Audit M7: bump total_calls BEFORE the API call so a
             # failed attempt (the final one in a retry-exhausted
@@ -2426,9 +2435,16 @@ class AnthropicCompatBackend(BaseLLMBackend):
                 [],  # ocr_labels dropped
             )
         # api_redacted
+        # 2026-09-17 (IO review): the 200-char user_prompt cap was tuned
+        # for VISION calls (prompt ≈ boilerplate). For TEXT calls the
+        # prompt IS the payload — Stage-1 caption parsing embeds the full
+        # plate caption, and 200 chars silently dropped most label→species
+        # pairs on the default policy. Cap at 20000 (still bounded) so
+        # captions survive; secrets were never part of prompts, and the
+        # caption field stays dropped.
         return (
             self._redact_image(panel_image),
-            self._redact_text(user_prompt, limit=200),
+            self._redact_text(user_prompt, limit=20000),
             "",  # caption dropped — paper-private caption text
             [],  # ocr_labels dropped — could be inferred from image
         )

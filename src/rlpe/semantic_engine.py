@@ -1152,7 +1152,12 @@ _CAPTION_CLAUSE_RE = re.compile(
     # mapping silently vanished. Each label token may now carry an
     # optional letter suffix ("12", "14b", "1a"), and a range end may
     # be a BARE letter that inherits the leading number ("1a-b").
-    r"((?:\d+[a-z]?(?:\s*[,\-–—]\s*(?:\d+[a-z]?|[a-z]))*(?:\s*,\s*\d+[a-z]?(?:\s*[,\-–—]\s*(?:\d+[a-z]?|[a-z]))*)*))"  # label list
+    # 2026-09-17 (parse review): the previous single group nested TWO
+    # comma-consuming loops — for a comma list not followed by a species
+    # clause the engine explored every 2^k partition (25 items = 15 s,
+    # longer lists hung the run). Collapsed into ONE unambiguous
+    # separator loop: identical matches, linear time.
+    r"((?:\d+[a-z]?)(?:\s*[,\-–—]\s*(?:\d+[a-z]?|[a-z]))*)"  # label list
     r"\s*[\.:]?\s*"
     r"([A-Z][a-zA-Z-]+"  # Genus (capitalized)
     # Optional uncertainty marker. We always consume it so the genus
@@ -1953,7 +1958,12 @@ def complete_truncated_epithet(species: str, context_text: str | None) -> str:
     # valid name.
     if re.search(rf"\b{re.escape(base)}\b", context_text):
         return species
-    pat = re.compile(rf"\b{re.escape(base)}([a-z]{{2,}})\b")
+    # 2026-09-17 (parse review): a completion candidate must belong to the
+    # SAME taxon mention — require the genus to appear within 60 chars
+    # before the longer word. Otherwise "Haliomma aura" + "the auranticum
+    # zone" rewrites a valid epithet from an unrelated chronozone name.
+    genus_word = words[0].rstrip(".,;:()?")
+    pat = re.compile(rf"{re.escape(genus_word)}[^.|;]{{0,60}}?\b{re.escape(base)}([a-z]{{2,}})\b")
     for m in pat.finditer(context_text):
         full = base + m.group(1)
         words[-1] = words[-1].replace(epithet, full, 1)

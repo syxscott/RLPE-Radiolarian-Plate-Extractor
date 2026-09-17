@@ -57,10 +57,15 @@ def save_config(config: PipelineConfig, path: Path) -> None:
         "VERTEX_AI_API_KEY",
     }
     sanitized_extra = {k: v for k, v in (config.extra or {}).items() if k not in secret_keys}
+    # 2026-09-17 (IO review): persist directories RESOLVED. The worker
+    # subprocess runs with cwd=<repo root>, so a relative --work-dir saved
+    # verbatim made every child resolve wk/ against the wrong directory
+    # (Ubuntu 2019: FileNotFoundError on .batch_worker_config.json before
+    # any extraction). resolve() at save time fixes parent and child alike.
     payload = {
-        "pdf_dir": str(config.pdf_dir),
-        "work_dir": str(config.work_dir),
-        "output_dir": str(config.output_dir) if config.output_dir else None,
+        "pdf_dir": str(Path(config.pdf_dir).resolve()),
+        "work_dir": str(Path(config.work_dir).resolve()),
+        "output_dir": str(Path(config.output_dir).resolve()) if config.output_dir else None,
         "grobid_url": config.grobid_url,
         "use_gpu": config.use_gpu,
         "ocr_backend": config.ocr_backend,
