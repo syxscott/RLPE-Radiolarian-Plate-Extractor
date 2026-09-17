@@ -2574,6 +2574,41 @@ class RadiolarianPipeline:
 
         results: list[dict[str, Any]] = []
         n_figs = len(figures)
+        # 2026-09-17 (speed fix B): parse ALL plate captions in one batched
+        # LLM call BEFORE the figure loop — a 10-plate paper used to spend
+        # 10 sequential Stage-1 round-trips. Per-figure fallback inside
+        # parse_captions_batch guarantees no quality degradation.
+        prefetched_caption_pairs: dict[str, list] = {}
+        if (
+            self.semantic_engine is not None
+            and self.semantic_engine._stage_enabled(1)
+            and not self.config.extra.get("llm_caption_regex_only", False)
+            and self.config.extra.get("llm_batch_caption_parse", True)
+            and len(figures) >= 2
+        ):
+            try:
+                _cap_map = {
+                    str(p.figure_id): (p.caption_text or "")
+                    for p in figures
+                    if (p.caption_text or "").strip()
+                }
+                if len(_cap_map) >= 2:
+                    prefetched_caption_pairs = self.semantic_engine.parse_captions_batch(
+                        _cap_map
+                    )
+                    logger.info(
+                        "batch caption parse %s: %d/%d figures prefetched",
+                        paper_id,
+                        len(prefetched_caption_pairs),
+                        len(_cap_map),
+                    )
+            except Exception:
+                logger.warning(
+                    "batch caption parse failed for %s; per-figure parsing continues",
+                    paper_id,
+                    exc_info=True,
+                )
+                prefetched_caption_pairs = {}
         # 2026-09-14 (Ark 12s-failure diagnosis): when the loop yields
         # zero results the operator had no way to tell WHY — every skip
         # site was a silent ``continue``. Count skips by reason so the
@@ -3063,6 +3098,7 @@ class RadiolarianPipeline:
                 knowledge_graph=knowledge_graph,
                 best_page_index=pair.page_number,
                 paper_metadata=od_result.paper_metadata,
+                prefetched_pairs=prefetched_caption_pairs.get(str(pair.figure_id)),
             )
             for m in figure_matches:
                 meta = m.get("metadata", {})
@@ -8754,6 +8790,7 @@ Rules:
         knowledge_graph: dict[str, Any] | None,
         best_page_index: int | None,
         paper_metadata: PaperMetadata | None = None,
+        prefetched_pairs: list | None = None,
     ) -> list[dict[str, Any]]:
         """Shared region processing: segment, OCR, match, (optional) Gemma, scale, geology.
 
@@ -8827,17 +8864,25 @@ Rules:
                     logger.debug("Regex caption parser failed: %s", exc)
                     regex_pairs = []
                 if not pair_lookup and self.semantic_engine is not None:
-                    try:
-                        caption_pairs = self._llm_call_with_fallback(
-                            self.semantic_engine.parse_caption,
-                            caption.caption or "",
-                            lang=_resolve_llm_prompt_lang(self.config.extra.get("llm_prompt_lang")),
-                        )
+                    # speed fix B: consume the pre-fetched batch parse when
+                    # available before spending a per-figure LLM call.
+                    if prefetched_pairs:
+                        caption_pairs = prefetched_pairs
                         for cp in caption_pairs:
                             for lbl in cp.labels or []:
                                 pair_lookup.setdefault(lbl.strip(), cp.species)
-                    except Exception as exc:
-                        logger.debug("LLM caption parser failed: %s", exc)
+                    else:
+                        try:
+                            caption_pairs = self._llm_call_with_fallback(
+                                self.semantic_engine.parse_caption,
+                                caption.caption or "",
+                                lang=_resolve_llm_prompt_lang(self.config.extra.get("llm_prompt_lang")),
+                            )
+                            for cp in caption_pairs:
+                                for lbl in cp.labels or []:
+                                    pair_lookup.setdefault(lbl.strip(), cp.species)
+                        except Exception as exc:
+                            logger.debug("LLM caption parser failed: %s", exc)
                 # Gate: fire hybrid when LLM truncated its output.
                 # Bound (pair_lookup <= 100) guards against runaway
                 # regex over-matching on degenerate captions (rare
@@ -9306,11 +9351,16 @@ Rules:
                         plate_pil = _im.convert("RGB")
                 # Stage 1: caption parser
                 if self.semantic_engine._stage_enabled(1):
-                    llm_caption_pairs = self._llm_call_with_fallback(
-                        self.semantic_engine.parse_caption,
-                        caption.caption or "",
-                        lang=_resolve_llm_prompt_lang(self.config.extra.get("llm_prompt_lang")),
-                    )
+                    # speed fix B: batch-prefetched pairs replace the
+                    # per-figure Stage-1 LLM call when available.
+                    if prefetched_pairs:
+                        llm_caption_pairs = prefetched_pairs
+                    else:
+                        llm_caption_pairs = self._llm_call_with_fallback(
+                            self.semantic_engine.parse_caption,
+                            caption.caption or "",
+                            lang=_resolve_llm_prompt_lang(self.config.extra.get("llm_prompt_lang")),
+                        )
                     llm_diag["stage1_pairs"] = len(llm_caption_pairs)
                 # Stage 2: plate classifier — early exit on non-radiolarian
                 if self.semantic_engine._stage_enabled(2):
