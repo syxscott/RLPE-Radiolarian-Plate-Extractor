@@ -167,14 +167,35 @@ def _short_sha256_file(path: Path) -> str:
 _sha256_file = _short_sha256_file  # noqa: F811  (legacy alias for backward compat)
 
 
+# 2026-09-17 (2019-corpus false dedup): ResearchGate / publisher cover
+# sheets ("See discussions, stats, and author profiles…", journal covers,
+# "Downloaded from" banners) are IDENTICAL across unrelated papers and made
+# the old first-400-chars-of-pages-1+2 hash collide — 7 distinct papers in
+# the 2019 corpus were "deduplicated" into one. The fingerprint now strips
+# known cover boilerplate and hashes per-page chunks from the first three
+# pages, so a shared cover no longer matches.
+_PDF_COVER_BOILERPLATE = (
+    "see discussions stats and author profiles",
+    "researchgate",
+    "join for free",
+    "downloaded from",
+    "citation on researchgate",
+    "this content has been downloaded",
+)
+
+
 def _pdf_title_fingerprint(pdf_path: Path | str) -> str | None:
     """Fingerprint a PDF's first pages' text for duplicate-article detection.
 
     Two scans of the same paper differ byte-wise (so ``stable_id`` yields
-    two paper_ids) but share their title page text. Normalise (lowercase,
-    alphanumeric only) and hash the first ~400 chars of the first two
-    pages. Returns ``None`` when the text cannot be extracted — the
-    caller must treat that as "no opinion" and process the PDF.
+    two paper_ids) but share their body text. The hash samples the first
+    300 normalised characters of EACH of the first three pages (after
+    stripping cover boilerplate) and hashes the concatenation — a shared
+    publisher/ResearchGate cover sheet can no longer collide, because the
+    papers' own pages 2-3 differ.
+
+    Returns ``None`` when the text cannot be extracted — the caller must
+    treat that as "no opinion" and process the PDF.
     """
     import hashlib as _hashlib
 
@@ -184,14 +205,20 @@ def _pdf_title_fingerprint(pdf_path: Path | str) -> str | None:
         return None
     try:
         with _fitz.open(str(pdf_path)) as doc:
-            text = " ".join((doc[i].get_text() or "") for i in range(min(2, len(doc))))
+            chunks: list[str] = []
+            for i in range(min(3, len(doc))):
+                raw = doc[i].get_text() or ""
+                low = raw.lower()
+                for mark in _PDF_COVER_BOILERPLATE:
+                    low = low.replace(mark, " ")
+                norm = "".join(c for c in low if c.isalnum())
+                if norm:
+                    chunks.append(norm[:300])
     except Exception:
         return None
-    norm = "".join(c for c in text.lower() if c.isalnum())
-    if len(norm) < 80:
-        # Scanned image-only PDF — no text layer, cannot judge.
-        return None
-    return _hashlib.sha1(norm[:400].encode("utf-8")).hexdigest()
+    if not chunks:
+        return None  # scanned image-only PDF — no text layer, cannot judge
+    return _hashlib.sha1("|".join(chunks).encode("utf-8")).hexdigest()
 
 
 def _pdf_page_count(pdf_path: Path | str) -> int | None:
@@ -7629,7 +7656,6 @@ class RadiolarianPipeline:
         _fb = getattr(self, "_readback_ocr_fallback", None)
         if _fb is None:
             try:
-
                 _fb = OCRBackend(
                     backend="easyocr",
                     use_gpu=self.config.use_gpu,
@@ -7645,34 +7671,28 @@ class RadiolarianPipeline:
             except Exception:
                 toks = []
             if any(
-                (getattr(t, "text", "") or "").strip().strip(".,;:()[]").isdigit()
-                for t in toks
+                (getattr(t, "text", "") or "").strip().strip(".,;:()[]").isdigit() for t in toks
             ):
                 return toks
             if _fb:
                 try:
-                    return _fb.recognize_panel(
-                        plate_img, (0, 0, int(w_img), int(h_img))
-                    ) or []
+                    return _fb.recognize_panel(plate_img, (0, 0, int(w_img), int(h_img))) or []
                 except Exception:
                     return []
             return toks
 
         def _crop_tokens(path: Path):
             try:
-                toks = (
-                    ocr.recognize_panel_label(Path(path), (0, 0, 0, 0), label_corner="tl")
-                    or []
-                )
+                toks = ocr.recognize_panel_label(Path(path), (0, 0, 0, 0), label_corner="tl") or []
             except Exception:
                 toks = []
             if toks:
                 return toks
             if _fb:
                 try:
-                    return _fb.recognize_panel_label(
-                        Path(path), (0, 0, 0, 0), label_corner="tl"
-                    ) or []
+                    return (
+                        _fb.recognize_panel_label(Path(path), (0, 0, 0, 0), label_corner="tl") or []
+                    )
                 except Exception:
                     return []
             return toks
@@ -7730,14 +7750,10 @@ class RadiolarianPipeline:
                     if w > 0 and h > 0:
                         x0, y0, x1, y1 = x - 25.0, y - 25.0, x + w + 25.0, y + h + 25.0
                         digits = [
-                            txt
-                            for txt, cx, cy in digit_pts
-                            if x0 <= cx <= x1 and y0 <= cy <= y1
+                            txt for txt, cx, cy in digit_pts if x0 <= cx <= x1 and y0 <= cy <= y1
                         ]
                         words_j = " ".join(
-                            txt
-                            for txt, cx, cy in word_pts
-                            if x0 <= cx <= x1 and y0 <= cy <= y1
+                            txt for txt, cx, cy in word_pts if x0 <= cx <= x1 and y0 <= cy <= y1
                         )
                 if r.get("panel_path") and Path(r["panel_path"]).exists():
                     ctoks = _crop_tokens(r["panel_path"])
@@ -7824,8 +7840,7 @@ class RadiolarianPipeline:
                         reasons.append(tag)
                     md["review_reasons"] = reasons
             logger.info(
-                "readback %s/%s: %d rows, %d printed digits on plate, "
-                "%d unclaimed, %d swaps",
+                "readback %s/%s: %d rows, %d printed digits on plate, %d unclaimed, %d swaps",
                 paper_id,
                 fig_id,
                 len(rows),
