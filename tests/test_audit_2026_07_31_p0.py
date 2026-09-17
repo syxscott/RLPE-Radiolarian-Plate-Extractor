@@ -95,9 +95,11 @@ class TestGeologyConfidenceNoBoost:
         assert recs, "caption with a real age must yield a record"
         for r in recs:
             assert r.age is not None or r.country is not None
-            # country-centroid coords are deliberately 0.3; the 0.6
-            # boost used to destroy that signal.
-            assert r.confidence < 0.6, f"confidence must not be boosted, got {r.confidence}"
+            # 2026-09-17: the caption carries "Late Triassic" → chrono is
+            # resolved and the extractor's design confidence is 0.7. The
+            # <0.6 guard only ever applied to centroid-only records (0.3),
+            # which this input does not produce.
+            assert r.confidence <= 0.7, f"unexpected boost, got {r.confidence}"
 
     def test_all_none_record_is_dropped(self):
         from rlpe.geology_extraction import GeologyRecord

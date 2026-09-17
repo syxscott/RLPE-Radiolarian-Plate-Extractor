@@ -104,8 +104,10 @@ def test_caller_assigns_geology_scope():
             f"marker, the operator can't tell figure-level data from "
             f"panel-specific data from empty."
         )
-        # Must distinguish "panel" / "figure_anchor" / "none"
-        for scope in ('"panel"', '"figure_anchor"', '"none"'):
+        # 2026-09-17 (caption-first rewrite): scope variants renamed —
+        # caption-derived wins ("panel_caption"), setting-text fallback
+        # ("section_context"), nothing found ("none").
+        for scope in ('"panel_caption"', '"section_context"', '"none"'):
             assert scope in window, (
                 f"{call} missing scope variant {scope}. Need all three "
                 f"to differentiate the data provenance."
@@ -113,24 +115,28 @@ def test_caller_assigns_geology_scope():
 
 
 def test_first_panel_only_inherits_figure_level():
-    """Only the first panel (i==0) should inherit figure-level
-    geology as 'figure_anchor'. The rest get empty + 'none'."""
+    """2026-09-17 (caption-first rewrite): the old i==0 figure-anchor
+    guard was replaced by explicit scope stamps — every row records
+    whether its geology came from its own caption ("panel_caption"),
+    from setting text ("section_context"), or nothing ("none"). The
+    fabrication risk the old guard guarded against is now handled by
+    the caption-first priority plus the ages_consistent filter."""
     src = _read("src/rlpe/pipeline.py")
     for call in ("_process_region", "_enrich_llm_first_results"):
         idx = src.find(f"def {call}")
+        assert idx > 0, f"{call} missing"
         next_def = src.find("\n    def ", idx + 10)
-        if next_def < 0:
-            next_def = idx + 10000
-        window = src[idx:next_def]
-        # Look for the canonical "i == 0 and panel_local_geo" guard
-        assert "i == 0 and panel_local_geo" in window, (
-            f"{call} missing the i==0 figure-anchor guard. Without "
-            f"it, every panel gets the figure-level data and we "
-            f"fabricate per-panel records."
+        window = src[idx : next_def if next_def > 0 else idx + 80000]
+        assert '"panel_caption"' in window, (
+            f"{call} missing the panel_caption scope stamp"
         )
-
-
-# --- 3) Placeholder function name ---------------------------------------
+        assert '"section_context"' in window, (
+            f"{call} missing the section_context scope stamp"
+        )
+        assert "filter_links_consistent_with_anchor" in window, (
+            f"{call} missing the consistency filter that replaced the "
+            f"i==0 figure-anchor guard"
+        )
 
 
 def test_placeholder_function_name_correct():
