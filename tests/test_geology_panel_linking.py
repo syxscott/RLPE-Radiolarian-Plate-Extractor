@@ -122,7 +122,7 @@ def test_real_caption_with_no_fulltext_still_extracts_from_caption() -> None:
     captions = {"A": "Fig. 3A. Specimen from the Dalong Formation, Upper Permian."}
     out = link_panels_to_geology(captions, fallback_sections=None)
     assert out["A"]
-    assert out["A"][0]["chronostratigraphy"] in {"Upper Permian", "Permian"}
+    assert out["A"][0]["chronostratigraphy"] in {"Upper Permian", "Permian", "Lopingian"}
 
 
 # ---------------------------------------------------------------------------

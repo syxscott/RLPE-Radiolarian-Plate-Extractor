@@ -213,90 +213,120 @@ def test_dedup_drops_fake_plate_without_head_declaration():
 
 
 # ============================================================
-# W2.8 — crop read-back verifier
+# W2.8 — plate-level crop read-back verifier
 # ============================================================
-def _tok(text):
-    return SimpleNamespace(text=text, confidence=0.9)
+def _make_plate(tmp_path):
+    from PIL import Image
+
+    p = tmp_path / "plate.png"
+    Image.new("RGB", (400, 600), (255, 255, 255)).save(str(p))
+    assert p.exists(), "test plate image must exist"
+    return p
 
 
-def test_readback_confirms_matching_digit():
+def _tok(text, cx, cy):
+    return SimpleNamespace(text=text, confidence=0.9, bbox=(cx - 8, cy - 6, 16, 12))
+
+
+def _plate_row(tmp_path, pid, bbox, plate):
+    return {
+        "figure_id": "f",
+        "panel_id": pid,
+        "species": f"Sp{pid}. x",
+        "panel_path": str(_make_specimen(tmp_path)),
+        "bbox": list(bbox),
+        "metadata": {"figure_image_path": str(plate)},
+    }
+
+
+def _make_specimen(tmp_path):
+    from PIL import Image
+
+    p = tmp_path / "specimen.png"
+    if not p.exists():
+        Image.new("RGB", (80, 80), (200, 200, 200)).save(str(p))
+    assert p.exists(), "test specimen image must exist"
+    return p
+
+
+def test_readback_confirms_matching_digit(tmp_path):
     pipe = _bare_pipeline()
-    from pathlib import Path as _P
-
-    crop = _P(__file__)  # any existing file; OCR is mocked
+    plate = _make_plate(tmp_path)
     pipe.ocr = SimpleNamespace(
-        recognize_panel_label=lambda image, bbox, label_corner="tl": [_tok("3")]
+        recognize_panel=lambda img, bbox: [
+            _tok("3", 100, 120),  # inside row 1 bbox
+            _tok("4", 100, 400),  # inside row 2 bbox
+        ],
+        recognize_panel_label=lambda image, bbox, label_corner="tl": [],
     )
     rows = [
-        {"figure_id": "f", "panel_id": "3", "species": "A. b", "panel_path": str(crop), "metadata": {}},
-        {"figure_id": "f", "panel_id": "4", "species": "C. d", "panel_path": str(crop), "metadata": {}},
+        _plate_row(tmp_path, "3", (50, 80, 120, 100), plate),
+        _plate_row(tmp_path, "4", (50, 360, 120, 100), plate),
     ]
     out = pipe._verify_panel_pairings(rows, "p")
     assert out[0]["metadata"]["association_method"] == "printed_number_ocr_readback"
+    assert out[1]["metadata"]["association_method"] == "printed_number_ocr_readback"
 
 
-def test_readback_swaps_mismatched_crops():
+def test_readback_swaps_transposed_crops(tmp_path):
     pipe = _bare_pipeline()
-    from pathlib import Path as _P
-
-    crop = _P(__file__)
-    reads = {"3": [_tok("4")], "4": [_tok("3")]}
+    plate = _make_plate(tmp_path)
+    # printed 4 sits in row-1's bbox and printed 3 sits in row-2's bbox —
+    # the classic transposition the read-back exists to fix
     pipe.ocr = SimpleNamespace(
-        recognize_panel_label=lambda image, bbox, label_corner="tl": []
+        recognize_panel=lambda img, bbox: [
+            _tok("4", 100, 120),
+            _tok("3", 100, 400),
+        ],
+        recognize_panel_label=lambda image, bbox, label_corner="tl": [],
     )
-
-    calls = {"n": 0}
-
-    def _fake(image, bbox, label_corner="tl"):
-        # classic transposition: first crop reads the OTHER panel's
-        # number and vice versa
-        calls["n"] += 1
-        return [_tok("4")] if calls["n"] % 2 == 1 else [_tok("3")]
-
-    pipe.ocr = SimpleNamespace(recognize_panel_label=_fake)
     rows = [
-        {"figure_id": "f", "panel_id": "3", "species": "A. b", "panel_path": str(crop), "metadata": {}},
-        {"figure_id": "f", "panel_id": "4", "species": "C. d", "panel_path": str(crop), "metadata": {}},
+        _plate_row(tmp_path, "3", (50, 80, 120, 100), plate),
+        _plate_row(tmp_path, "4", (50, 360, 120, 100), plate),
     ]
     out = pipe._verify_panel_pairings(rows, "p")
     methods = {r["panel_id"]: r["metadata"].get("association_method") for r in out}
     assert methods == {"3": "readback_swap", "4": "readback_swap"}
+    # crops were exchanged with the printed number
+    assert out[0]["bbox"] == [50, 360, 120, 100]
 
 
-def test_readback_clears_chart_fragment():
+def test_readback_clears_chart_fragment(tmp_path):
     pipe = _bare_pipeline()
-    from pathlib import Path as _P
-
-    crop = _P(__file__)
+    plate = _make_plate(tmp_path)
     pipe.ocr = SimpleNamespace(
+        recognize_panel=lambda img, bbox: [
+            _tok("Horizontally", 100, 120),
+            _tok("lined", 100, 135),
+            _tok("4", 100, 400),
+        ],
         recognize_panel_label=lambda image, bbox, label_corner="tl": [
-            _tok("Horizontally"),
-            _tok("lined"),
-            _tok("fields"),
-        ]
+            _tok("fields")
+        ],
     )
     rows = [
-        {"figure_id": "f", "panel_id": "1", "species": "River basin", "panel_path": str(crop), "metadata": {}},
-        {"figure_id": "f", "panel_id": "2", "species": "C. d", "panel_path": str(crop), "metadata": {}},
+        _plate_row(tmp_path, "1", (50, 80, 120, 100), plate),
+        _plate_row(tmp_path, "4", (50, 360, 120, 100), plate),
     ]
     out = pipe._verify_panel_pairings(rows, "p")
     assert out[0]["species"] is None
     assert "non_micrograph_crop_readback" in out[0]["metadata"]["review_reasons"]
 
 
-def test_readback_flags_missing_panels():
+def test_readback_flags_unclaimed_digits(tmp_path):
     pipe = _bare_pipeline()
-    from pathlib import Path as _P
-
-    crop = _P(__file__)
+    plate = _make_plate(tmp_path)
     pipe.ocr = SimpleNamespace(
-        recognize_panel_label=lambda image, bbox, label_corner="tl": [
-            _tok(t) for t in ("1", "2", "3", "4", "5")
-        ]
+        recognize_panel=lambda img, bbox: [
+            _tok("1", 100, 120),
+            _tok("2", 100, 400),
+            _tok("5", 300, 250),  # printed panel nobody claims
+        ],
+        recognize_panel_label=lambda image, bbox, label_corner="tl": [],
     )
     rows = [
-        {"figure_id": "f", "panel_id": str(n), "species": f"S{n}. x", "panel_path": str(crop), "metadata": {}}
-        for n in (1, 2)
+        _plate_row(tmp_path, "1", (50, 80, 120, 100), plate),
+        _plate_row(tmp_path, "2", (50, 360, 120, 100), plate),
     ]
     out = pipe._verify_panel_pairings(rows, "p")
     assert any(

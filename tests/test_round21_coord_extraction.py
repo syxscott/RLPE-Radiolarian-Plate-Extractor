@@ -32,8 +32,10 @@ def _read(rel: str) -> str:
 
 
 def test_country_only_centroid_fallback():
-    """A section mentioning only 'Tunisia' (no explicit coords)
-    must populate latitude/longitude via the centroid table."""
+    """2026-09-17 (behavior change): the country-centroid fallback was
+    REMOVED — national centre points (Russia 60,100 etc.) were unusable
+    for palaeogeography. A country-only section must now yield NO
+    coordinates (honest gap) while keeping the country name."""
     from rlpe.geology_extraction import extract_geology_from_sections
 
     sections = [
@@ -46,19 +48,13 @@ def test_country_only_centroid_fallback():
             "section_type": "geological_setting",
         }
     ]
-    records = extract_geology_from_sections(sections)
-    # Must have at least one record with non-None lat/lon
-    centroid_records = [r for r in records if r.latitude is not None and r.longitude is not None]
-    assert centroid_records, (
-        f"No centroid-derived record produced. Got: "
-        f"{[(r.latitude, r.longitude, r.country, r.coord_source) for r in records]}"
-    )
-    rec = centroid_records[0]
-    # Tunisia centroid is (33.5, 9.0)
-    assert abs(rec.latitude - 33.5) < 0.5, f"Bad lat: {rec.latitude}"
-    assert abs(rec.longitude - 9.0) < 0.5, f"Bad lon: {rec.longitude}"
-    assert rec.coord_source == "country_centroid"
-    assert rec.confidence <= 0.3, f"Centroid conf not lowered: {rec.confidence}"
+    recs = extract_geology_from_sections(sections)
+    assert recs, "country/age record must still be produced"
+    for r in recs:
+        d = r.to_dict()
+        assert d.get("coord_source") != "country_centroid"
+        assert d.get("latitude") is None and d.get("longitude") is None
+        assert d.get("country") == "Tunisia"
 
 
 def test_explicit_coords_win_over_centroid():

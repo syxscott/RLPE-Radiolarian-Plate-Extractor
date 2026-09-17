@@ -75,14 +75,16 @@ def test_pbdb_age_aggregation_uses_median():
     matches = [_match(occs)]
     _pbdb_enrich_geology(matches)
     geo = matches[0].metadata["geology_links"][0]
-    # Median is 250 for ma_top and 254 for ma_base.
-    # If the code still used mean, we'd get 221.0 / 225.0.
-    assert geo["ma_top"] == round(statistics.median([o["max_ma"] for o in occs]), 2), (
-        f"ma_top = {geo.get('ma_top')}; expected median {statistics.median([o['max_ma'] for o in occs])}. "
+    # 2026-09-17: ma mapping corrected — PBDB min_ma (younger) → ma_top,
+    # max_ma (older) → ma_base. Medians: min_ma [105,252,254,256,258] = 254;
+    # max_ma [100,248,250,252,255] = 250.
+    # If the code still used mean, we'd get 225.0 / 221.0.
+    assert geo["ma_top"] == round(statistics.median([o["min_ma"] for o in occs]), 2), (
+        f"ma_top = {geo.get('ma_top')}; expected median {statistics.median([o['min_ma'] for o in occs])}. "
         "Bug 6.21: PBDB age aggregation should use statistics.median, not sum/len."
     )
-    assert geo["ma_base"] == round(statistics.median([o["min_ma"] for o in occs]), 2), (
-        f"ma_base = {geo.get('ma_base')}; expected median {statistics.median([o['min_ma'] for o in occs])}. "
+    assert geo["ma_base"] == round(statistics.median([o["max_ma"] for o in occs]), 2), (
+        f"ma_base = {geo.get('ma_base')}; expected median {statistics.median([o['max_ma'] for o in occs])}. "
         "Bug 6.21: PBDB age aggregation should use statistics.median, not sum/len."
     )
 
@@ -93,8 +95,9 @@ def test_pbdb_median_handles_single_occurrence():
     matches = [_match(occs)]
     _pbdb_enrich_geology(matches)
     geo = matches[0].metadata["geology_links"][0]
-    assert geo["ma_top"] == 251.9
-    assert geo["ma_base"] == 254.14
+    assert geo["ma_top"] == 254.14
+    # 2026-09-17: corrected mapping — ma_base = max_ma (older bound)
+    assert geo["ma_base"] == 251.9
 
 
 if __name__ == "__main__":
