@@ -7791,6 +7791,24 @@ class RadiolarianPipeline:
                 if "missing_caption_text" not in reasons:
                     reasons.append("missing_caption_text")
                 md["review_reasons"] = reasons
+            # F19 production review: heuristic-fallback rows with a
+            # low-confidence species are frequently OCR misreads of
+            # non-Latin text (Cyrillic-latinised garbage like
+            # "HAKOmJeHMA taKTHYeCKHX" from Soviet-language papers).
+            # Keep the row but flag it for review — never silently
+            # present it as extraction-grade data.
+            md0 = r.get("metadata") or {}
+            if (
+                (md0.get("extraction_method") or "") == "heuristic"
+                and (r.get("species") or "").strip()
+                and 0.0 < conf < 0.7
+            ):
+                md = r.setdefault("metadata", {})
+                md.setdefault("needs_review", True)
+                reasons = list(md.get("review_reasons") or [])
+                if "heuristic_low_conf_species" not in reasons:
+                    reasons.append("heuristic_low_conf_species")
+                md["review_reasons"] = reasons
             if 0.0 < conf < 0.5:
                 md = r.setdefault("metadata", {})
                 md.setdefault("needs_review", True)
