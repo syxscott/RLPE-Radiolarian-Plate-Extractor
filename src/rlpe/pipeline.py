@@ -3289,6 +3289,19 @@ class RadiolarianPipeline:
         # rows are the paper's last real chance: return them unconditionally.
         _od_depth = getattr(self._od_grobid_depth, "depth", 0)
         if not results:
+            # 2026-09-17 (Ubuntu v4 trace, restored): the depth-3 OD retry
+            # returning empty must NOT re-enter GROBID (depth-4 → cycle
+            # stub). This acceptance was lost in 572d54e when its commit
+            # script aborted partway — the friend's batch trace hit exactly
+            # that path on 34+ papers. Empty retry = honest zero-rows.
+            if _od_depth >= 3:
+                logger.info(
+                    "OD retry at depth=%d produced no results for %s — "
+                    "accepting zero-rows outcome instead of re-entering GROBID",
+                    _od_depth,
+                    paper_id,
+                )
+                return results
             _llm_available = self.gemma_runtime is not None
             logger.info(
                 "OpenDataLoader produced no matches for %s "
@@ -6758,7 +6771,16 @@ class RadiolarianPipeline:
         # method; without a bound here, GROBID-down + OD-empty
         # recursed GROBID→OD→GROBID→… forever.
         if not self._enter_od_grobid_guard(paper_id, "GROBID"):
-            return [self._make_od_grobid_cycle_stub(paper_id, pdf_path, "grobid")]
+            # 2026-09-17 (Ubuntu v4 trace): consistent with the OD side —
+            # return EMPTY so the upstream zero-rows stub records the
+            # honest outcome; the old cycle stub also earned a .done
+            # marker, hiding the paper from --resume forever.
+            logger.warning(
+                "GROBID↔OD fallback abandoned for %s at depth guard — "
+                "returning empty (zero-rows stub will be recorded upstream)",
+                paper_id,
+            )
+            return []
         try:
             return self._process_one_pdf_grobid_impl(paper_id, pdf_path)
         finally:
