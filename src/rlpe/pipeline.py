@@ -1732,12 +1732,16 @@ class RadiolarianPipeline:
             # in the v4 run). Only the CRASH-stub kind blocks the marker —
             # a legitimate zero-rows paper (_ingestion_zero_rows) still
             # earns one, otherwise resume would retry it forever.
-            _has_crash_stub = any(
-                str(r.get("figure_id", "")) == "_ingestion_worker_crash" for r in rows
+            _has_ingestion_stub = any(
+                str(r.get("figure_id", ""))
+                in {"_ingestion_worker_crash", "_ingestion_od_cycle", "_ingestion_grobid_cycle"}
+                for r in rows
             )
-            if _has_crash_stub:
+            if _has_ingestion_stub:
+                # 2026-09-17 (Nakae probe): cycle stubs used to earn a .done
+                # marker too — the paper stayed hidden from --resume forever.
                 logger.warning(
-                    "Paper %s produced only a worker-crash stub — no .done "
+                    "Paper %s produced only an ingestion stub — no .done "
                     "marker written, resume will retry it",
                     paper_id,
                 )
@@ -2340,7 +2344,18 @@ class RadiolarianPipeline:
 
     def _process_one_pdf_od(self, paper_id: str, pdf_path: Path) -> list[dict[str, Any]]:
         if not self._enter_od_grobid_guard(paper_id, "OD"):
-            return [self._make_od_grobid_cycle_stub(paper_id, pdf_path, "od")]
+            # 2026-09-17 (Nakae probe): return EMPTY, not a stub — the
+            # depth-4 guard firing here means the depth-3 OD retry (the
+            # paper's last real chance) came back empty; an honest empty
+            # return lets the upstream zero-rows stub path record it. The
+            # old cycle stub also earned a .done marker, permanently
+            # hiding the paper from --resume.
+            logger.warning(
+                "OD↔GROBID fallback abandoned for %s — returning empty "
+                "(zero-rows stub will be recorded upstream)",
+                paper_id,
+            )
+            return []
         try:
             return self._process_one_pdf_od_inner(paper_id, pdf_path)
         finally:
