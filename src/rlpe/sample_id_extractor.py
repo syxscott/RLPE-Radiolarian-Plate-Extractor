@@ -95,7 +95,10 @@ _SAMPLE_RE = re.compile(
     #     included here because ``sample 14/2`` is a separate legacy
     #     pattern (Round 21 ``N_`` prefix).
     r"(?<![A-Za-z])Samples?\s+(?:ID[-:]\s*)?"
-    r"([A-Za-z]+[-]?[A-Za-z]*\d[A-Za-z0-9\-]*|[A-Za-z]{1,6}|\d{2,}[A-Za-z0-9\-]*)",
+    # 2026-09-17 (parse review): trailing (?![A-Za-z]) — the letter branch
+    # used to match a PREFIX of an ordinary word ("Sample description" →
+    # "descri", "Samples were" → "were").
+    r"([A-Za-z]+[-]?[A-Za-z]*\d[A-Za-z0-9\-]*|[A-Za-z]{1,6}|\d{2,}[A-Za-z0-9\-]*)(?![A-Za-z])",
     re.IGNORECASE,
 )
 

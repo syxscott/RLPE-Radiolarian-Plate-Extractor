@@ -1332,9 +1332,15 @@ _ICS_ALIASES: dict[str, str] = {
     "late permian": "Lopingian",
     "middle permian": "Guadalupian",
     "early permian": "Cisuralian",
+    # 2026-09-17: Upper/Lower Permian (ICS series are Cisuralian etc., so
+    # the generic "Upper {period}" epoch lookup has no row for Permian)
+    "upper permian": "Lopingian",
+    "lower permian": "Cisuralian",
     # Carboniferous
     "late carboniferous": "Pennsylvanian",
     "early carboniferous": "Mississippian",
+    "upper carboniferous": "Pennsylvanian",
+    "lower carboniferous": "Mississippian",
     # Cretaceous: Late/Early are the common English usage for the
     # Lower/Upper series
     "late cretaceous": "Upper Cretaceous",
@@ -1449,6 +1455,27 @@ def classify_age_string(text: str) -> AgeClassification:
     range_cls = _classify_age_range(raw)
     if range_cls is not None:
         return range_cls
+    # 3.5) "Modifier + period" — resolve to the EPOCH, not the whole
+    # period. 2026-09-17 (geology review): "Upper Jurassic" fell through
+    # to the bare period row (145–201.4 Ma, rank="period") because only
+    # "late permian"/"late cretaceous" had aliases. "Upper/Lower +
+    # period" is the dominant phrasing in radiolarian papers, and the
+    # over-wide range blinded ages_consistent ("Upper Triassic" vs
+    # "Middle Triassic" compared equal).
+    m_mp = re.match(r"^\s*(upper|lower|late|early|middle)\s+([a-z]+)\s*$", raw, re.IGNORECASE)
+    if m_mp:
+        mod, period = m_mp.group(1).lower(), m_mp.group(2).capitalize()
+        epoch_names = {
+            "upper": (f"Upper {period}", f"Late {period}"),
+            "late": (f"Late {period}", f"Upper {period}"),
+            "lower": (f"Lower {period}", f"Early {period}"),
+            "early": (f"Early {period}", f"Lower {period}"),
+            "middle": (f"Middle {period}",),
+        }.get(mod, ())
+        for cand in epoch_names:
+            hit = ICS_INDEX.get(cand) or ICS_INDEX.get(cand.lower())
+            if hit:
+                return _build_classification(raw, hit, cand)
     # 4) Strip the leading modifier and look up the bare name.
     body = _MODIFIER_PATTERN.sub("", raw).strip()
     hit = ICS_INDEX.get(body) or ICS_INDEX.get(body.lower()) or ICS_INDEX.get(body.capitalize())

@@ -1950,8 +1950,12 @@ def _pbdb_enrich_geology(
                 v = o.get(f)
                 if v:
                     agg[f][v] = agg[f].get(v, 0) + 1
-            mt = o.get("max_ma")
-            mb = o.get("min_ma")
+            # 2026-09-17 (IO review): PBDB's max_ma is the OLDER bound and
+            # min_ma the younger; the codebase convention is ma_top =
+            # YOUNGER boundary (ma_top < ma_base). The old mapping stuffed
+            # max_ma into ma_top, inverting every PBDB-enriched range.
+            mt = o.get("min_ma")  # younger bound → ma_top
+            mb = o.get("max_ma")  # older bound → ma_base
             if isinstance(mt, (int, float)):
                 agg["ma_top"].append(float(mt))
             if isinstance(mb, (int, float)):
