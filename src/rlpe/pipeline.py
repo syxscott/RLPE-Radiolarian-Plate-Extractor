@@ -534,6 +534,10 @@ def _effective_spawn_stagger(stagger_sec: float, isolation: str, pool_workers: i
 
 
 class RadiolarianPipeline:
+    # 2026-09-17 (speed fix D): guards the lazy-created plate-OCR token
+    # cache; class-level so bare instances (tests) still serialize.
+    _PLATE_OCR_CACHE_LOCK = threading.Lock()
+
     def __init__(
         self,
         config: PipelineConfig,
@@ -566,6 +570,12 @@ class RadiolarianPipeline:
         # instead of raising KeyboardInterrupt. This lets the GUI
         # show a clean "cancelled" state and free the worker thread.
         self._cancel_event = cancel_event
+        # 2026-09-17 (speed fix D): shared plate-OCR token cache so the
+        # read-back verifier reuses pass-0's whole-plate tokens instead
+        # of re-OCR'ing the same image. Keyed (paper_id, figure_id);
+        # inprocess mode shares self across paper threads → lock needed.
+        self._plate_ocr_tokens_cache: dict[tuple[str, str], list] = {}
+        self._plate_ocr_cache_lock = threading.Lock()
         # 2026-09-12 (Arrow Lake): clamp torch's intra-op thread pool
         # BEFORE any OCR backend initialises. The hybrid-core CPU
         # (Intel Ultra 225H) segfaults inside torch's conv kernels when
@@ -4419,11 +4429,41 @@ class RadiolarianPipeline:
             r["caption_pairs"] = serialised_pairs
             r["page_context_snippet"] = page_context
 
+    # ----- speed fix D: shared plate-OCR token cache -----------------------
+    # Pass-0 (printed-number pairing) and the read-back verifier OCR the
+    # SAME plate image with the same recognize_panel(whole_plate) call.
+    # Cache the final token set per (paper_id, figure_id) so the second
+    # consumer skips the imread + full-plate OCR entirely.
+
+    def _plate_ocr_tokens_cache_get(self, key: tuple[str, str] | None):
+        if not key:
+            return None
+        # class-level lock: bare instances (object.__new__ in tests) skip
+        # __init__, so instance attributes may not exist
+        with RadiolarianPipeline._PLATE_OCR_CACHE_LOCK:
+            cache = getattr(self, "_plate_ocr_tokens_cache", None)
+            if not isinstance(cache, dict):
+                return None
+            return cache.get(key)
+
+    def _plate_ocr_tokens_cache_put(
+        self, key: tuple[str, str] | None, tokens: list[Any]
+    ) -> None:
+        if not key or tokens is None:
+            return
+        with RadiolarianPipeline._PLATE_OCR_CACHE_LOCK:
+            cache = getattr(self, "_plate_ocr_tokens_cache", None)
+            if not isinstance(cache, dict):
+                cache = {}
+                self._plate_ocr_tokens_cache = cache
+            cache[key] = tokens
+
     def _ocr_printed_panel_assignments(
         self,
         region_img: np.ndarray,
         segmented: list[Any],
         wanted_labels: set[int],
+        cache_key: tuple[str, str] | None = None,
     ) -> dict[int, tuple[int, float, str]]:
         """Read the PRINTED panel numbers on a plate and map them to
         detected segments.
@@ -4467,16 +4507,26 @@ class RadiolarianPipeline:
             return any((t.text or "").strip().strip(".,;:()[]").isdigit() for t in (toks or []))
 
         digit_tokens_seen = False
-        try:
-            tokens = ocr.recognize_panel(region_img, (0, 0, int(w_img), int(h_img)))
+        # 2026-09-17 (speed fix D): the read-back verifier re-OCRs the same
+        # plate image later in the same process. On a cache hit, skip both
+        # the primary read and the fallback read entirely.
+        _cached = self._plate_ocr_tokens_cache_get(cache_key)
+        if _cached is not None:
+            tokens = _cached
             digit_tokens_seen = _has_digit_tokens(tokens)
-        except Exception:
-            self._pass0_diag["read_failed"] = True
-            logger.debug(
-                "printed-number OCR failed; falling back to rank pairing",
-                exc_info=True,
-            )
-            return assignments
+        else:
+            tokens = None
+        if tokens is None:
+            try:
+                tokens = ocr.recognize_panel(region_img, (0, 0, int(w_img), int(h_img)))
+                digit_tokens_seen = _has_digit_tokens(tokens)
+            except Exception:
+                self._pass0_diag["read_failed"] = True
+                logger.debug(
+                    "printed-number OCR failed; falling back to rank pairing",
+                    exc_info=True,
+                )
+                return assignments
 
         # 2026-09-14 (overfitting audit follow-up): the EasyOCR retry is
         # only meaningful when the PRIMARY backend is the known-broken
@@ -4523,6 +4573,9 @@ class RadiolarianPipeline:
                     self._pass0_diag["read_failed"] = True
                     logger.debug("printed-number EasyOCR fallback failed", exc_info=True)
                     return assignments
+        # 2026-09-17 (speed fix D): store the FINAL token set (primary or
+        # fallback) so the read-back verifier reuses it without re-OCR.
+        self._plate_ocr_tokens_cache_put(cache_key, tokens)
 
         def _seg_contains(j: int, cx: float, cy: float) -> bool:
             sx, sy, sw, sh = segmented[j].bbox
@@ -4836,7 +4889,7 @@ class RadiolarianPipeline:
         if _wanted_labels:
             try:
                 _ocr_map = self._ocr_printed_panel_assignments(
-                    region_img, segmented, _wanted_labels
+                    region_img, segmented, _wanted_labels, cache_key=(paper_id, figure_id)
                 )
             except Exception:  # pragma: no cover - defensive
                 logger.debug(
@@ -7802,18 +7855,26 @@ class RadiolarianPipeline:
             # the PLATE page, not inside the specimen crops (crops are the
             # specimen region only — OCR on them returns []). OCR the plate
             # image once and attribute digit positions to row bboxes.
+            # 2026-09-17 (speed fix D): if pass-0 already OCR'd this plate,
+            # reuse its tokens and skip the imread + full-plate OCR.
             plate_img = None
-            for r in rows:
-                md0 = r.get("metadata") or {}
-                pp = md0.get("figure_image_path") or md0.get("image_path")
-                if pp and Path(pp).exists():
-                    plate_img = _imread(str(pp))
-                    if plate_img is not None:
-                        break
-            if plate_img is None:
+            cached_tokens = self._plate_ocr_tokens_cache_get((paper_id, fig_id))
+            if cached_tokens is None:
+                for r in rows:
+                    md0 = r.get("metadata") or {}
+                    pp = md0.get("figure_image_path") or md0.get("image_path")
+                    if pp and Path(pp).exists():
+                        plate_img = _imread(str(pp))
+                        if plate_img is not None:
+                            break
+            if plate_img is None and cached_tokens is None:
                 continue
-            h_img, w_img = plate_img.shape[:2]
-            tokens = _plate_tokens(plate_img, w_img, h_img)
+            if plate_img is not None:
+                h_img, w_img = plate_img.shape[:2]
+                tokens = _plate_tokens(plate_img, w_img, h_img)
+                self._plate_ocr_tokens_cache_put((paper_id, fig_id), tokens)
+            else:
+                tokens = cached_tokens
             digit_pts: list[tuple[str, float, float]] = []
             word_pts: list[tuple[str, float, float]] = []
             for t in tokens:
