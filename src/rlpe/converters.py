@@ -305,7 +305,10 @@ def paper_metadata_from_internal(pm: InternalPaperMetadata | None) -> PaperMetad
 
 
 def _stable_id(prefix: str, *parts: Any) -> str:
-    raw = "|".join(str(p or "") for p in parts)
+    # 2026-09-17 (IO review): `p or ""` collapsed 0.0/0/False into "" —
+    # a locality at lat=0.0/lon=0.0 hashed identically to one with no
+    # coordinates, breaking locality_id joins. Distinguish only None.
+    raw = "|".join("" if p is None else str(p) for p in parts)
     digest = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
     return f"{prefix}_{digest}"
 

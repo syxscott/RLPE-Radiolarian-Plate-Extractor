@@ -6916,10 +6916,16 @@ class RadiolarianPipeline:
                     "OpenDataLoader fallback also failed for %s; falling back to visual-only stub.",
                     paper_id,
                 )
-            return self._fallback_process_without_captions(
-                paper_id,
-                pages,
-                paper_metadata=paper_meta,
+            # 2026-09-17 (audit P2): raw _process_region output bypassed
+            # dedup/filtering/review stamps and was checkpointed as
+            # complete. Funnel through _finalize_rows like every path.
+            return self._finalize_rows(
+                self._fallback_process_without_captions(
+                    paper_id,
+                    pages,
+                    paper_metadata=paper_meta,
+                ),
+                pdf_path=pdf_path,
             )
 
         # Audit 2026-07-26 M2: cache detect_figure_regions results per

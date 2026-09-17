@@ -1034,7 +1034,10 @@ def extract_geology_from_sections(sections: list[dict[str, str]]) -> list[Geolog
         if country is None:
             text_l = text.lower()
             for region, fallback_country in _REGION_TO_COUNTRY:
-                if f" {region} " in f" {text_l} ":
+                # 2026-09-17 (geology review):  regex — the padded-
+                # substring check missed sentence-final mentions
+                # ("…western Sicily." has no trailing space).
+                if re.search(rf"{re.escape(region)}", text_l):
                     country = fallback_country
                     break
 

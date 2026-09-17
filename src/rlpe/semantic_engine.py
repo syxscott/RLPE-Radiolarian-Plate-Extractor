@@ -2384,7 +2384,10 @@ def _regex_parse_caption(caption_text: str) -> list[CaptionPair]:
         if not species:
             continue
         # Drop "Genus & species indet." type names (not a binomial).
-        if "indet" in species.lower() or "& species" in species.lower():
+        # 2026-09-17 (parse review): keep morphotype forms ("Spumellaria
+        # indet. A" — the gold convention); drop only bare indet mentions.
+        _is_morphotype = re.search(r"indet\.?\s*[A-Z]\s*$", species or "")
+        if ("indet" in species.lower() and not _is_morphotype) or "& species" in species.lower():
             continue
         labels = _regex_expand_label_list(labels_raw)
         if not labels:
@@ -2455,7 +2458,10 @@ def _regex_parse_caption(caption_text: str) -> list[CaptionPair]:
         # reconstructed-from marker) and obvious non-species rows.
         if "Reconstructed" in species or "Reconstructed" in modifier:
             continue
-        if "indet" in species.lower() or "& species" in species.lower():
+        # 2026-09-17 (parse review): keep morphotype forms ("Spumellaria
+        # indet. A" — the gold convention); drop only bare indet mentions.
+        _is_morphotype = re.search(r"indet\.?\s*[A-Z]\s*$", species or "")
+        if ("indet" in species.lower() and not _is_morphotype) or "& species" in species.lower():
             continue
         labels = _regex_expand_label_list(labels_raw)
         if not labels:
@@ -2630,7 +2636,10 @@ def _regex_parse_caption(caption_text: str) -> list[CaptionPair]:
         if not species:
             continue
         # Filter obvious non-species: location words, lithology, etc.
-        if "indet" in species.lower() or "& species" in species.lower():
+        # 2026-09-17 (parse review): keep morphotype forms ("Spumellaria
+        # indet. A" — the gold convention); drop only bare indet mentions.
+        _is_morphotype = re.search(r"indet\.?\s*[A-Z]\s*$", species or "")
+        if ("indet" in species.lower() and not _is_morphotype) or "& species" in species.lower():
             continue
         if species.lower() in {"sample", "plate", "scale"}:
             continue
@@ -3829,9 +3838,7 @@ class SemanticEngine:
         return fallback
 
     # ------------------------------------------------------------------ stage 1b
-    def parse_captions_batch(
-        self, captions: dict[str, str]
-    ) -> dict[str, list[CaptionPair]]:
+    def parse_captions_batch(self, captions: dict[str, str]) -> dict[str, list[CaptionPair]]:
         """Parse MANY figure captions with ONE LLM call per batch (speed fix B).
 
         A 10-plate paper used to spend 10 sequential Stage-1 round-trips on
