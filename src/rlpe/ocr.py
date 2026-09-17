@@ -224,6 +224,14 @@ class OCRBackend:
 
         return self._ocr_array(image)
 
+    # 2026-09-17 (speed fix A follow-up): PaddleX/PaddleOCR native
+    # inference is NOT thread-safe on every host — concurrent whole-plate
+    # calls from the parallel figure loop crashed the process with
+    # 0xC0000005 (Windows onednn). Native OCR is fast relative to LLM
+    # round-trips, so serializing ALL OCR inference process-wide costs
+    # almost nothing while making it thread-safe.
+    _OCR_INFERENCE_LOCK = threading.Lock()
+
     def _ocr_array(self, image: np.ndarray) -> list[OCRToken]:
         engine = self._engine  # guaranteed non-None by caller
         tokens: list[OCRToken] = []
@@ -232,6 +240,16 @@ class OCRBackend:
         # back in downscaled coordinates and are multiplied by
         # ``inv_scale`` so callers still see source-image coordinates.
         inv_scale = 1.0
+        # 2026-09-17 (speed fix A follow-up): serialize NATIVE inference —
+        # concurrent whole-plate calls crashed the process (0xC0000005 on
+        # Windows onednn). Pure-numpy downscale stays outside the lock.
+        with OCRBackend._OCR_INFERENCE_LOCK:
+            return self._ocr_array_locked(image, tokens, inv_scale)
+
+    def _ocr_array_locked(
+        self, image: np.ndarray, tokens: list[OCRToken], inv_scale: float
+    ) -> list[OCRToken]:
+        engine = self._engine  # guaranteed non-None by caller
         try:
             if image.ndim >= 2 and self.ocr_max_side_px > 0:
                 h, w = image.shape[:2]

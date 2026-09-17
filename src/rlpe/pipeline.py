@@ -783,6 +783,21 @@ class RadiolarianPipeline:
                 "Deterministic mode enabled: RNGs seeded with %d, llm_temperature forced to 0.0",
                 seed,
             )
+        # 2026-09-17 (speed fix E): in inprocess mode ALL paper threads share
+        # ONE backend instance, so the de-facto global LLM concurrency equals
+        # that backend's semaphore. Honour --llm-global-max-concurrent there
+        # too (previously it was subprocess-only, leaving inprocess runs
+        # unbounded). Must run BEFORE _try_init_gemma builds the backend.
+        if str(self.config.extra.get("batch_isolation", "inprocess")) == "inprocess":
+            _gcap = int(self.config.extra.get("llm_global_max_concurrent", 0) or 0)
+            if _gcap > 0:
+                _cur = int(self.config.extra.get("llm_max_concurrent", 8) or 8)
+                self.config.extra["llm_max_concurrent"] = min(_cur, _gcap)
+                logger.info(
+                    "run: inprocess isolation — llm_global_max_concurrent=%d "
+                    "applied as the shared backend's llm_max_concurrent",
+                    min(_cur, _gcap),
+                )
         self._try_init_gemma()
 
     @property
@@ -2583,7 +2598,7 @@ class RadiolarianPipeline:
             self.semantic_engine is not None
             and self.semantic_engine._stage_enabled(1)
             and not self.config.extra.get("llm_caption_regex_only", False)
-            and self.config.extra.get("llm_batch_caption_parse", True)
+            and self.config.extra.get("llm_batch_caption_parse", False)
             and len(figures) >= 2
         ):
             try:
@@ -2614,6 +2629,9 @@ class RadiolarianPipeline:
         # site was a silent ``continue``. Count skips by reason so the
         # zero-results branch (and the operator) can see the breakdown.
         skip_reasons: dict[str, int] = {}
+        # 2026-09-17 (speed fix A): plate-path work items collected here,
+        # dispatched concurrently after the loop.
+        plate_work_items: list[dict[str, Any]] = []
         for fig_idx, pair in enumerate(figures, start=1):
             # NOTE: do NOT skip ``if not pair.image_paths`` here — the
             # range-chart pre-detection below needs to see those figures
@@ -3086,58 +3104,120 @@ class RadiolarianPipeline:
                 source_xml=None,
             )
 
-            figure_matches = self._process_region(
-                paper_id=paper_id,
-                figure_id=pair.figure_id,
-                caption=caption,
-                region_img=region_img,
-                region=region,
-                figure_index=fig_idx,
-                section_links=section_links,
-                grobid_sections=od_result.fulltext_sections,
-                knowledge_graph=knowledge_graph,
-                best_page_index=pair.page_number,
-                paper_metadata=od_result.paper_metadata,
-                prefetched_pairs=prefetched_caption_pairs.get(str(pair.figure_id)),
+            # 2026-09-17 (speed fix A): instead of calling _process_region
+            # inline (one sequential LLM chain per figure), collect the
+            # plate work item; the parallel dispatch after the loop runs
+            # all figures' LLM chains concurrently.
+            plate_work_items.append(
+                {
+                    "fig_idx": fig_idx,
+                    "pair": pair,
+                    "region_img": region_img,
+                    "region": region,
+                    "caption": caption,
+                    "fig_type": fig_type,
+                    "primary_path": primary_path,
+                }
             )
-            for m in figure_matches:
-                meta = m.get("metadata", {})
-                meta["extraction_source"] = "opendataloader"
-                # audit 2026-08-05 (Fill Gaps): forward the
-                # ``classify_figure_type`` result onto every
-                # MatchResult produced by this figure so that the
-                # FigureRecord exporter
-                # (``src/rlpe/converters.py:figure_records_from_matches``)
-                # can populate ``figure_type``. Previously the
-                # variable ``fig_type`` was in scope but only the
-                # range_chart / geo_vision / schematic_vision
-                # branches stamped it; the regular plate path
-                # dropped it on the floor.
-                meta["figure_type"] = fig_type
-                # Plate-level image path: ``primary_path`` is the
-                # highest-resolution image OpenDataLoader surfaced
-                # for this figure. Forward both keys (the FigureRecord
-                # reader looks for ``image_path`` /
-                # ``figure_image_path`` and PanelRecord reads
-                # ``figure_image_path``).
-                if primary_path is not None:
-                    meta["image_path"] = primary_path
-                    meta["figure_image_path"] = primary_path
-                # Panel IDs known to this figure (used to populate
-                # FigureRecord.panel_ids). Computed once outside
-                # the loop below.
-                meta["panel_ids"] = [
-                    other.get("panel_id") for other in figure_matches if other.get("panel_id")
-                ]
-                # ``extraction_method`` defaults to the classical
-                # heuristic path's "heuristic" string. LLM-first
-                # MatchResults already stamp "llm_first" via their
-                # own construction sites, so we use ``or`` to keep
-                # the upstream value when present.
-                if not meta.get("extraction_method"):
-                    meta["extraction_method"] = "heuristic"
-                m["metadata"] = meta
-                results.append(m)
+
+        # ---- speed fix A: parallel dispatch of plate work items ----------
+        # Each figure's LLM chain (batch-parsed caption consumption,
+        # LLM-first extraction, classical matching) is independent of the
+        # other figures'. Concurrency is bounded by llm_max_concurrent —
+        # the shared backend semaphore absorbs the fan-out.
+        def _stamp_plate_match(
+            m: dict[str, Any], item: dict[str, Any], fm: list[dict[str, Any]]
+        ) -> None:
+            meta = m.get("metadata", {})
+            meta["extraction_source"] = "opendataloader"
+            meta["figure_type"] = item["fig_type"]
+            if item["primary_path"] is not None:
+                meta["image_path"] = item["primary_path"]
+                meta["figure_image_path"] = item["primary_path"]
+            meta["panel_ids"] = [
+                other.get("panel_id") for other in fm if other.get("panel_id")
+            ]
+            if not meta.get("extraction_method"):
+                meta["extraction_method"] = "heuristic"
+            m["metadata"] = meta
+
+        if plate_work_items and not (
+            self._cancel_event is not None and self._cancel_event.is_set()
+        ) and self.config.extra.get("parallel_figures", True) and len(plate_work_items) > 1:
+            max_conc = 8
+            _raw_conc = self.config.extra.get("llm_max_concurrent", 8)
+            if isinstance(_raw_conc, int) and _raw_conc > 0:
+                max_conc = _raw_conc
+            _executor = ThreadPoolExecutor(max_workers=min(max_conc, len(plate_work_items)))
+
+            def _run_plate(item: dict[str, Any]) -> tuple[int, list[dict[str, Any]]]:
+                if self._cancel_event is not None and self._cancel_event.is_set():
+                    return item["fig_idx"], []
+                try:
+                    fm = self._process_region(
+                        paper_id=paper_id,
+                        figure_id=item["pair"].figure_id,
+                        caption=item["caption"],
+                        region_img=item["region_img"],
+                        region=item["region"],
+                        figure_index=item["fig_idx"],
+                        section_links=section_links,
+                        grobid_sections=od_result.fulltext_sections,
+                        knowledge_graph=knowledge_graph,
+                        best_page_index=item["pair"].page_number,
+                        paper_metadata=od_result.paper_metadata,
+                        prefetched_pairs=prefetched_caption_pairs.get(
+                            str(item["pair"].figure_id)
+                        ),
+                    )
+                except Exception:
+                    logger.warning(
+                        "parallel figure %s failed; skipping",
+                        item["pair"].figure_id,
+                        exc_info=True,
+                    )
+                    return item["fig_idx"], []
+                for m in fm:
+                    _stamp_plate_match(m, item, fm)
+                return item["fig_idx"], fm
+
+            try:
+                _futures = {
+                    _executor.submit(_run_plate, item): item["fig_idx"]
+                    for item in plate_work_items
+                }
+                for _fut in as_completed(_futures):
+                    _idx, _matches = _fut.result()
+                    results.extend(_matches)
+                logger.info(
+                    "parallel figure dispatch %s: %d figures on %d workers",
+                    paper_id,
+                    len(plate_work_items),
+                    min(max_conc, len(plate_work_items)),
+                )
+            finally:
+                _executor.shutdown(wait=True)
+        else:
+            for item in plate_work_items:
+                fm = self._process_region(
+                    paper_id=paper_id,
+                    figure_id=item["pair"].figure_id,
+                    caption=item["caption"],
+                    region_img=item["region_img"],
+                    region=item["region"],
+                    figure_index=item["fig_idx"],
+                    section_links=section_links,
+                    grobid_sections=od_result.fulltext_sections,
+                    knowledge_graph=knowledge_graph,
+                    best_page_index=item["pair"].page_number,
+                    paper_metadata=od_result.paper_metadata,
+                    prefetched_pairs=prefetched_caption_pairs.get(
+                        str(item["pair"].figure_id)
+                    ),
+                )
+                for m in fm:
+                    _stamp_plate_match(m, item, fm)
+                results.extend(fm)
 
         # Fallback: if OD returned no results even with figures, try GROBID.
         # 2026-09-14 (Ark 12s-failure fix): with ``disable_grobid=true``
@@ -9809,8 +9889,12 @@ Rules:
                         region_img=region_img,
                     )
         elif self.gemma_runtime is not None:
-            # Backward-compatible single-stage LLM fallback
-            with self._gemma_lock:
+            # Backward-compatible single-stage LLM fallback.
+            # 2026-09-17 (speed fix A): use the conditional helper — the
+            # blanket _gemma_lock serialized every parallel figure worker
+            # on one lock even for stateless API backends, nullifying the
+            # parallel dispatch (py-spy: all workers queued on this line).
+            with self._gemma_lock_if_needed():
                 matches = self._apply_gemma_with_fallback(
                     matches=matches,
                     caption_text=caption.caption or "",
