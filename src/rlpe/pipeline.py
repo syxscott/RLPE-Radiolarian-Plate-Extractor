@@ -331,7 +331,16 @@ _ROMAN_MAP = {
     "xii": 12,
 }
 _PLATE_NO_RE = re.compile(r"_pl([IVXivx0-9]+)")
-_PLATE_HEAD_RE = re.compile(r"^\s*(?:explanation\s+of\s+)?plate\s+[IVX0-9]+\b", re.IGNORECASE)
+_PLATE_HEAD_RE = re.compile(
+    # A plate capture's caption head must declare what it is. Many
+    # journals caption radiolarian PLATES as "Fig. 3." (Bo Xu 2019:
+    # five "Fig. N. Fossil radiolarians from Sample … (1, 2) Species"
+    # pages) — so Fig.-heads count too. What we're rejecting is a
+    # capture whose head declares NEITHER (Baumgartner p009: a body
+    # page whose prose references "(Plate 4)" minted a fake plate).
+    r"^\s*(?:explanation\s+of\s+)?(?:plate\s+[IVX0-9]+|figs?\.\s*\d+)\b",
+    re.IGNORECASE,
+)
 
 
 def _norm_plate_no(raw: str) -> int | None:
@@ -404,6 +413,27 @@ def _dedup_plate_figures(figures):
         )
         out.append(winner)
     return out
+
+
+_TAXON_CAPTION_SHAPE_RE = re.compile(
+    r"(?:\(\s*\d{1,3}(?:\s*[,–—-]\s*\d{1,3})*\s*\)|\b\d{1,3}\s*[).–-])\s+"
+    r"[A-Z][a-z]{3,}\s+[a-z]{4,}"
+)
+
+
+def _text_has_taxon_captions(sections: list[dict[str, str]] | None) -> bool:
+    """True when the paper text carries numbered taxon captions.
+
+    Detects the "(1, 2) Genus species" / "3) Genus species" caption shapes
+    across the fulltext sections. Used by the GROBID fallback trigger: a
+    paper whose text is full of these but whose OD results hold no species
+    rows is a caption-pairing failure worth re-processing via GROBID.
+    Requires ≥3 distinct matches so a stray binomial in prose never fires.
+    """
+    if not sections:
+        return False
+    blob = "\n".join(str(s.get("text") or "") for s in sections)
+    return len(set(_TAXON_CAPTION_SHAPE_RE.findall(blob))) >= 3
 
 
 def _worker_timeout_for(pdf_path: Path | str, configured: int | None) -> int:
@@ -3070,13 +3100,49 @@ class RadiolarianPipeline:
         # on a stub that pointed the operator at GROBID/endpoint issues
         # that don't exist. Skip the re-entry entirely and surface the
         # per-reason skip breakdown instead.
-        if not results:
+        # 2026-09-17 (2019 probe): the GROBID fallback used to fire only on
+        # LITERAL zero results. Bo Xu 2019 shows the failure mode where OD
+        # returns a couple of cover-page "figures" whose heuristic rows are
+        # junk ("Full length", "Citridu olarian") — results were non-empty,
+        # so the paper never got the GROBID+layout pass that would find its
+        # five real plate figures. Fall back whenever OD produced NO
+        # species-bearing row at all: a genuine no-taxon paper merely costs
+        # one GROBID call; a caption-starved paper gets its plates.
+        # usable = species text on a REAL plate figure (figure_id carries
+        # "_pl") or a plate-typed row with a crop. Cover-page heuristic rows
+        # (od_fig_…_p001) carry bare species strings on non-plate figures —
+        # they don't count.
+        _species_rows = sum(
+            1
+            for r in results
+            if (r.get("species") or "").strip()
+            and (
+                "_pl" in str(r.get("figure_id") or "")
+                or (
+                    (r.get("metadata") or {}).get("figure_type") == "plate"
+                    and r.get("panel_path")
+                )
+            )
+        )
+        # Caption-shape probe: does the paper's own text carry numbered
+        # taxon captions ("(1, 2) Archaeocenosphaera laseekensis",
+        # "3) Orbiculiformella callosa") that produced NO rows? Bo Xu 2019
+        # class — the plates exist in the text but OD failed to pair them.
+        _has_taxon_captions = (
+            _species_rows == 0
+            and self._text_has_taxon_captions(
+                list(getattr(od_result, "fulltext_sections", None) or [])
+            )
+        )
+        if not results or _species_rows == 0 and _has_taxon_captions:
             _llm_available = self.gemma_runtime is not None
             logger.info(
-                "OpenDataLoader produced no matches for %s "
-                "(figures=%d, skip_reasons=%s, llm_available=%s); "
-                "falling back to GROBID+layout.",
+                "OpenDataLoader produced no usable species rows for %s "
+                "(results=%d, species_rows=%d, figures=%d, skip_reasons=%s, "
+                "llm_available=%s); falling back to GROBID+layout.",
                 paper_id,
+                len(results),
+                _species_rows,
                 n_figs,
                 skip_reasons or "{}",
                 _llm_available,
