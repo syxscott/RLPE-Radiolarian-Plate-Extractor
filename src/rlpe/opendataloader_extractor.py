@@ -2769,6 +2769,13 @@ def _harvest_inline_plate_refs(kids: list[dict[str, Any]]) -> dict[int, list[tup
                 # earlier candidate must not inherit another paper's
                 # fig numbers either.
                 _pre = prefix[max(0, sp_match.start() - 30) : sp_match.start()]
+                # NOTE (2026-09-17): a year-AFTER guard ("Nazarov, 1981, pl. 4")
+                # was tried and REVERTED — first-description citations in the
+                # paper's OWN systematic section use the same layout
+                # ("Tetracapsa sp. A sensu Suzuki and Gawlick, 2003b (Plate 3,
+                # figs. 1, 32)"), so the guard broke the legitimate backfill.
+                # Year-BEFORE synonymy entries ("1976 D. maxwellensis …
+                # Pessagno, pl. 4") remain guarded below.
                 if re.search(r"(?:1[6-9]|20)\d{2}[a-z]?\s*[-–—.:;]?\s*$", _pre):
                     continue
             # Reject false positives: parenthetical authorship that

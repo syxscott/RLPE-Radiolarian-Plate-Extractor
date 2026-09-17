@@ -52,7 +52,14 @@ def main(argv: list[str] | None = None) -> int:
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    # 2026-09-17 (IO review): rows can carry numpy scalars/Paths — a bare
+    # json.dumps raised TypeError and discarded a fully extracted paper.
+    from .utils import _json_default
+
+    out_path.write_text(
+        json.dumps(rows, ensure_ascii=False, default=_json_default),
+        encoding="utf-8",
+    )
 
     # 2026-09-11 usage-reporting fix: with batch_isolation="subprocess"
     # every LLM call happens inside THIS worker process, and the

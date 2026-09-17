@@ -1042,9 +1042,13 @@ def enrich_geology_record(record: dict[str, Any]) -> None:
         elif not classifications and record.get("ma_top") is not None:
             age_ma = float(record["ma_top"])
         elif classifications:
-            best = max(
+            # 2026-09-17 (geology review): the oldest match (max ma_mid)
+            # let the coarser parent row win on compound ages ("early
+            # Albian, Lower Cretaceous" → 120 Ma, outside the stage). Pick
+            # the NARROWEST interval instead.
+            best = min(
                 classifications,
-                key=lambda c: getattr(c, "ma_mid", None) or 0,
+                key=lambda c: abs((getattr(c, "ma_top", 0) or 0) - (getattr(c, "ma_base", 0) or 0)),
             )
             age_ma = best.ma_mid or best.ma_top
         else:

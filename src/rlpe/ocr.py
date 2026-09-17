@@ -174,13 +174,31 @@ class OCRBackend:
                             lang=paddle_lang,
                             device=device_kw,
                         )
-                    except TypeError:
-                        # 2.x legacy form
-                        self._engine = PaddleOCR(
-                            use_angle_cls=True,
-                            lang=paddle_lang,
-                            use_gpu=self.use_gpu,
-                        )
+                    except TypeError as _te:
+                        # 2026-09-17 (IO review): paddle 2.x funnels unknown
+                        # kwargs through argparse, which raises SystemExit
+                        # (BaseException — an `except Exception` around this
+                        # block never sees it). Route it to the legacy form
+                        # like a TypeError; if the legacy form ALSO exits,
+                        # the outer handler disables OCR to easyocr.
+                        if not isinstance(_te, TypeError) and self._engine is None:
+                            try:
+                                self._engine = PaddleOCR(
+                                    use_angle_cls=True,
+                                    lang=paddle_lang,
+                                    use_gpu=self.use_gpu,
+                                )
+                            except Exception:
+                                self._engine = None
+                            if self._engine is None:
+                                raise
+                        else:
+                            # 2.x legacy form (real TypeError)
+                            self._engine = PaddleOCR(
+                                use_angle_cls=True,
+                                lang=paddle_lang,
+                                use_gpu=self.use_gpu,
+                            )
                     return self._engine
                 except Exception as exc:
                     logger.warning(
