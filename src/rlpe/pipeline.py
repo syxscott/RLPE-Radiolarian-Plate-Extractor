@@ -3265,21 +3265,40 @@ class RadiolarianPipeline:
         _has_taxon_captions = _species_rows == 0 and _text_has_taxon_captions(
             list(getattr(od_result, "fulltext_sections", None) or [])
         )
-        if not results or _species_rows == 0 and _has_taxon_captions:
+        # 2026-09-17 (Ubuntu v3 regression): the species-aware fallback must
+        # fire ONLY on the FIRST OD pass (depth<=1). On the depth-3 OD RETRY
+        # (the legal OD→GROBID→OD chain when GROBID is down), re-entering
+        # GROBID because the retry still lacks species rows hit the depth-4
+        # guard and converted the retry's rows into _ingestion_od_cycle
+        # stubs — 34 of 40 papers lost on the Ubuntu rerun. The retry's
+        # rows are the paper's last real chance: return them unconditionally.
+        _od_depth = getattr(self._od_grobid_depth, "depth", 0)
+        if not results:
             _llm_available = self.gemma_runtime is not None
             logger.info(
-                "OpenDataLoader produced no usable species rows for %s "
-                "(results=%d, species_rows=%d, figures=%d, skip_reasons=%s, "
-                "llm_available=%s); falling back to GROBID+layout.",
+                "OpenDataLoader produced no matches for %s "
+                "(figures=%d, skip_reasons=%s, llm_available=%s); "
+                "falling back to GROBID+layout.",
                 paper_id,
-                len(results),
-                _species_rows,
                 n_figs,
                 skip_reasons or "{}",
                 _llm_available,
             )
             if bool(self.config.extra.get("disable_grobid", False)):
                 self._record_od_zero_results_warning(paper_id, n_figs, skip_reasons, _llm_available)
+                return results
+            return self._process_one_pdf_grobid(paper_id, pdf_path)
+        if _species_rows == 0 and _has_taxon_captions and _od_depth <= 1:
+            logger.info(
+                "OpenDataLoader produced no usable species rows for %s "
+                "(results=%d, figures=%d); falling back to GROBID+layout "
+                "(first OD pass only — the depth-3 retry returns its rows "
+                "as-is even when species-free)",
+                paper_id,
+                len(results),
+                n_figs,
+            )
+            if bool(self.config.extra.get("disable_grobid", False)):
                 return results
             return self._process_one_pdf_grobid(paper_id, pdf_path)
         # Cross-figure panel reassignment: orphan figures (no species, no real
