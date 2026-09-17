@@ -576,6 +576,7 @@ class RadiolarianPipeline:
         # inprocess mode shares self across paper threads → lock needed.
         self._plate_ocr_tokens_cache: dict[tuple[str, str], list] = {}
         self._plate_ocr_cache_lock = threading.Lock()
+        self._pass0_diag_by_fig: dict[str, dict] = {}
         # 2026-09-12 (Arrow Lake): clamp torch's intra-op thread pool
         # BEFORE any OCR backend initialises. The hybrid-core CPU
         # (Intel Ultra 225H) segfaults inside torch's conv kernels when
@@ -791,12 +792,16 @@ class RadiolarianPipeline:
         if str(self.config.extra.get("batch_isolation", "inprocess")) == "inprocess":
             _gcap = int(self.config.extra.get("llm_global_max_concurrent", 0) or 0)
             if _gcap > 0:
-                _cur = int(self.config.extra.get("llm_max_concurrent", 8) or 8)
-                self.config.extra["llm_max_concurrent"] = min(_cur, _gcap)
+                # 2026-09-17 (self-review): SET, not min(). The global cap IS
+                # the total desired in-flight calls, and in inprocess mode the
+                # shared backend semaphore IS that total — min() silently
+                # refused to raise a low per-worker default (8) to the
+                # operator's requested 64.
+                self.config.extra["llm_max_concurrent"] = _gcap
                 logger.info(
                     "run: inprocess isolation — llm_global_max_concurrent=%d "
                     "applied as the shared backend's llm_max_concurrent",
-                    min(_cur, _gcap),
+                    _gcap,
                 )
         self._try_init_gemma()
 
@@ -2608,9 +2613,7 @@ class RadiolarianPipeline:
                     if (p.caption_text or "").strip()
                 }
                 if len(_cap_map) >= 2:
-                    prefetched_caption_pairs = self.semantic_engine.parse_captions_batch(
-                        _cap_map
-                    )
+                    prefetched_caption_pairs = self.semantic_engine.parse_captions_batch(_cap_map)
                     logger.info(
                         "batch caption parse %s: %d/%d figures prefetched",
                         paper_id,
@@ -3134,16 +3137,17 @@ class RadiolarianPipeline:
             if item["primary_path"] is not None:
                 meta["image_path"] = item["primary_path"]
                 meta["figure_image_path"] = item["primary_path"]
-            meta["panel_ids"] = [
-                other.get("panel_id") for other in fm if other.get("panel_id")
-            ]
+            meta["panel_ids"] = [other.get("panel_id") for other in fm if other.get("panel_id")]
             if not meta.get("extraction_method"):
                 meta["extraction_method"] = "heuristic"
             m["metadata"] = meta
 
-        if plate_work_items and not (
-            self._cancel_event is not None and self._cancel_event.is_set()
-        ) and self.config.extra.get("parallel_figures", True) and len(plate_work_items) > 1:
+        if (
+            plate_work_items
+            and not (self._cancel_event is not None and self._cancel_event.is_set())
+            and self.config.extra.get("parallel_figures", True)
+            and len(plate_work_items) > 1
+        ):
             max_conc = 8
             _raw_conc = self.config.extra.get("llm_max_concurrent", 8)
             if isinstance(_raw_conc, int) and _raw_conc > 0:
@@ -3166,9 +3170,7 @@ class RadiolarianPipeline:
                         knowledge_graph=knowledge_graph,
                         best_page_index=item["pair"].page_number,
                         paper_metadata=od_result.paper_metadata,
-                        prefetched_pairs=prefetched_caption_pairs.get(
-                            str(item["pair"].figure_id)
-                        ),
+                        prefetched_pairs=prefetched_caption_pairs.get(str(item["pair"].figure_id)),
                     )
                 except Exception:
                     logger.warning(
@@ -3183,12 +3185,18 @@ class RadiolarianPipeline:
 
             try:
                 _futures = {
-                    _executor.submit(_run_plate, item): item["fig_idx"]
-                    for item in plate_work_items
+                    _executor.submit(_run_plate, item): item["fig_idx"] for item in plate_work_items
                 }
+                # 2026-09-17 (self-review): collect then extend in FIGURE
+                # order — as_completed order is nondeterministic, and
+                # downstream passes (_cross_figure_reassign) are
+                # order-sensitive.
+                _by_idx: dict[int, list[dict[str, Any]]] = {}
                 for _fut in as_completed(_futures):
                     _idx, _matches = _fut.result()
-                    results.extend(_matches)
+                    _by_idx[_idx] = _matches
+                for _idx in sorted(_by_idx):
+                    results.extend(_by_idx[_idx])
                 logger.info(
                     "parallel figure dispatch %s: %d figures on %d workers",
                     paper_id,
@@ -3211,9 +3219,7 @@ class RadiolarianPipeline:
                     knowledge_graph=knowledge_graph,
                     best_page_index=item["pair"].page_number,
                     paper_metadata=od_result.paper_metadata,
-                    prefetched_pairs=prefetched_caption_pairs.get(
-                        str(item["pair"].figure_id)
-                    ),
+                    prefetched_pairs=prefetched_caption_pairs.get(str(item["pair"].figure_id)),
                 )
                 for m in fm:
                     _stamp_plate_match(m, item, fm)
@@ -3246,10 +3252,7 @@ class RadiolarianPipeline:
             if (r.get("species") or "").strip()
             and (
                 "_pl" in str(r.get("figure_id") or "")
-                or (
-                    (r.get("metadata") or {}).get("figure_type") == "plate"
-                    and r.get("panel_path")
-                )
+                or ((r.get("metadata") or {}).get("figure_type") == "plate" and r.get("panel_path"))
             )
         )
         # Caption-shape probe: does the paper's own text carry numbered
@@ -3259,11 +3262,8 @@ class RadiolarianPipeline:
         # 2026-09-17 (self-review): module-level helper — the previous
         # `self._text_has_taxon_captions` raised AttributeError on every
         # zero-species paper, the exact case this block targets.
-        _has_taxon_captions = (
-            _species_rows == 0
-            and _text_has_taxon_captions(
-                list(getattr(od_result, "fulltext_sections", None) or [])
-            )
+        _has_taxon_captions = _species_rows == 0 and _text_has_taxon_captions(
+            list(getattr(od_result, "fulltext_sections", None) or [])
         )
         if not results or _species_rows == 0 and _has_taxon_captions:
             _llm_available = self.gemma_runtime is not None
@@ -4562,9 +4562,7 @@ class RadiolarianPipeline:
                 return None
             return cache.get(key)
 
-    def _plate_ocr_tokens_cache_put(
-        self, key: tuple[str, str] | None, tokens: list[Any]
-    ) -> None:
+    def _plate_ocr_tokens_cache_put(self, key: tuple[str, str] | None, tokens: list[Any]) -> None:
         if not key or tokens is None:
             return
         with RadiolarianPipeline._PLATE_OCR_CACHE_LOCK:
@@ -4611,7 +4609,12 @@ class RadiolarianPipeline:
         # expected outcome) from "digits exist but pairing failed"
         # (genuinely unverifiable → review) from "OCR read crashed"
         # (unknown → review).
-        self._pass0_diag = {"digit_tokens": False, "read_failed": False}
+        # 2026-09-17 (self-review): keyed by figure_id — parallel figure
+        # workers overwrote the single shared slot, stamping the wrong
+        # association_method on other figures' rows.
+        _diag_key = (cache_key or ("_", "_"))[1]
+        self._pass0_diag_by_fig[_diag_key] = {"digit_tokens": False, "read_failed": False}
+        pass0_diag = self._pass0_diag_by_fig[_diag_key]
         if region_img is None or not segmented or not wanted_labels:
             return assignments
         ocr = getattr(self, "ocr", None)
@@ -4637,7 +4640,7 @@ class RadiolarianPipeline:
                 tokens = ocr.recognize_panel(region_img, (0, 0, int(w_img), int(h_img)))
                 digit_tokens_seen = _has_digit_tokens(tokens)
             except Exception:
-                self._pass0_diag["read_failed"] = True
+                pass0_diag["read_failed"] = True
                 logger.debug(
                     "printed-number OCR failed; falling back to rank pairing",
                     exc_info=True,
@@ -4674,19 +4677,24 @@ class RadiolarianPipeline:
         ):
             fb = getattr(self, "_ocr_digit_fallback_backend", None)
             if fb is None:
-                try:
-                    from .ocr import OCRBackend
+                # 2026-09-17 (self-review): heavyweight EasyOCR init — two
+                # parallel workers must not both build it.
+                with RadiolarianPipeline._PLATE_OCR_CACHE_LOCK:
+                    fb = getattr(self, "_ocr_digit_fallback_backend", None)
+                    if fb is None:
+                        try:
+                            from .ocr import OCRBackend
 
-                    fb = OCRBackend(backend=fb_backend_name)
-                except Exception:
-                    fb = False  # sentinel: unavailable, don't retry
-                self._ocr_digit_fallback_backend = fb
+                            fb = OCRBackend(backend=fb_backend_name)
+                        except Exception:
+                            fb = False  # sentinel: unavailable, don't retry
+                        self._ocr_digit_fallback_backend = fb
             if fb:
                 try:
                     tokens = fb.recognize_panel(region_img, (0, 0, int(w_img), int(h_img)))
                     digit_tokens_seen = _has_digit_tokens(tokens)
                 except Exception:
-                    self._pass0_diag["read_failed"] = True
+                    pass0_diag["read_failed"] = True
                     logger.debug("printed-number EasyOCR fallback failed", exc_info=True)
                     return assignments
         # 2026-09-17 (speed fix D): store the FINAL token set (primary or
@@ -4815,11 +4823,11 @@ class RadiolarianPipeline:
                 len(wanted_labels),
                 _min_trusted,
             )
-            self._pass0_diag["digit_tokens"] = digit_tokens_seen or bool(assignments)
-            self._pass0_diag["assignments"] = len(assignments)
+            pass0_diag["digit_tokens"] = digit_tokens_seen or bool(assignments)
+            pass0_diag["assignments"] = len(assignments)
             return {}
-        self._pass0_diag["digit_tokens"] = digit_tokens_seen or bool(assignments)
-        self._pass0_diag["assignments"] = len(assignments)
+        pass0_diag["digit_tokens"] = digit_tokens_seen or bool(assignments)
+        pass0_diag["assignments"] = len(assignments)
         return assignments
 
     def _recover_bboxes_via_segmentation(
@@ -5150,7 +5158,7 @@ class RadiolarianPipeline:
                 # possible (and correct) assignment. Flag only real
                 # multi-panel grids where the order was unverifiable.
                 if n_panels > 1 or n_segs > 1:
-                    _diag = getattr(self, "_pass0_diag", None) or {}
+                    _diag = (getattr(self, "_pass0_diag_by_fig", None) or {}).get(figure_id) or {}
                     if not _diag.get("digit_tokens") and not _diag.get("read_failed"):
                         # 2026-09-14 (P2a): the full-plate read (primary +
                         # fallback backends) found NO printed digits
@@ -7900,15 +7908,19 @@ class RadiolarianPipeline:
         # around it with an easyocr fallback; read-back needs the same.
         _fb = getattr(self, "_readback_ocr_fallback", None)
         if _fb is None:
-            try:
-                _fb = OCRBackend(
-                    backend="easyocr",
-                    use_gpu=self.config.use_gpu,
-                    lang=self.config.extra.get("ocr_lang", "en"),
-                )
-            except Exception:
-                _fb = False  # sentinel: unavailable
-            self._readback_ocr_fallback = _fb
+            # 2026-09-17 (self-review): same double-init guard.
+            with RadiolarianPipeline._PLATE_OCR_CACHE_LOCK:
+                _fb = getattr(self, "_readback_ocr_fallback", None)
+                if _fb is None:
+                    try:
+                        _fb = OCRBackend(
+                            backend="easyocr",
+                            use_gpu=self.config.use_gpu,
+                            lang=self.config.extra.get("ocr_lang", "en"),
+                        )
+                    except Exception:
+                        _fb = False  # sentinel: unavailable
+                    self._readback_ocr_fallback = _fb
 
         def _plate_tokens(plate_img, w_img, h_img):
             try:
@@ -7941,20 +7953,14 @@ class RadiolarianPipeline:
             except Exception:
                 _cdims = (0, 0, 0, 0)
             try:
-                toks = (
-                    ocr.recognize_panel_label(Path(path), _cdims, label_corner="tl")
-                    or []
-                )
+                toks = ocr.recognize_panel_label(Path(path), _cdims, label_corner="tl") or []
             except Exception:
                 toks = []
             if toks:
                 return toks
             if _fb:
                 try:
-                    return (
-                        _fb.recognize_panel_label(Path(path), _cdims, label_corner="tl")
-                        or []
-                    )
+                    return _fb.recognize_panel_label(Path(path), _cdims, label_corner="tl") or []
                 except Exception:
                     return []
             return toks
@@ -8956,7 +8962,9 @@ Rules:
                             caption_pairs = self._llm_call_with_fallback(
                                 self.semantic_engine.parse_caption,
                                 caption.caption or "",
-                                lang=_resolve_llm_prompt_lang(self.config.extra.get("llm_prompt_lang")),
+                                lang=_resolve_llm_prompt_lang(
+                                    self.config.extra.get("llm_prompt_lang")
+                                ),
                             )
                             for cp in caption_pairs:
                                 for lbl in cp.labels or []:
