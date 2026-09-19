@@ -1125,6 +1125,10 @@ class RadiolarianPipeline:
                         done_markers[stem],
                     )
                     continue
+                # F19 perf: papers already checkpointed were skipped
+                # ABOVE, so this fingerprint read only runs for pending
+                # PDFs (a restart used to re-hash every completed PDF
+                # — thousands of parses — before any new work).
                 _fp = _pdf_title_fingerprint(p)
                 if _fp:
                     _prior = _title_fps.get(_fp)
