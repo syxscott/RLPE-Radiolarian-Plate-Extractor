@@ -96,3 +96,10 @@ replay_pid*.log
 
 # ZCode local session state
 .zcode/
+
+# 密钥备份严禁入库
+.env.*.bak
+# 大体量语料与数据集:留在本地,不入 git(PDF 语料 583MB、YOLO 数据集 41MB、校准页图 82MB)
+/2019/
+/data/yolo_panel_v2/
+/data/gold_calibration/
