@@ -1,10 +1,17 @@
 #!/usr/bin/env python3
 """放射虫提取数据全量导出:xlsx(每类地质数据单独列)+ image/ 文件夹(硬链接)。
 
-- 数据源:work/manifests/matches.jsonl(运行时快照,流式读取,低内存)
+- 数据源:work/manifests/matches.jsonl(运行时快照)
 - image/: 对 output/panels 的图版做硬链接(零额外磁盘,不碰生产文件)
 - 另存 matches_snapshot.jsonl.gz 保留全字段原始数据(xlsx 单元格 32K 上限之外的数据也不丢)
+
+2026-09-26 (production audit P0/P1):与 export_csv.py 同步——
+- 论文块 keep-last 去重(共享 export_common.load_journal_rows)
+- bbox 按 [x, y, w, h] 换算角点
+- _ingestion_* 存根行不进数据表
+- 图版序号/物种来源/LLM模型版本 列修复取值位置
 """
+import gzip
 import json
 import os
 import sys
@@ -12,9 +19,16 @@ import time
 from pathlib import Path
 
 import xlsxwriter
+from export_common import (
+    bbox_xyxy,
+    is_stub_row,
+    load_journal_rows,
+)
 
-SRC = Path("/home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches.jsonl")
-OUT = Path("/home/user/shenyaxuan/Radiolaria_Export_20260926")
+SRC = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(
+    "/home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches.jsonl"
+)
+OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else Path("/home/user/shenyaxuan/Radiolaria_Export_20260926")
 IMG = OUT / "image"
 IMG.mkdir(parents=True, exist_ok=True)
 
@@ -62,6 +76,27 @@ def geo_links_col(r, field):
     return ""
 
 
+def _panel_index(r):
+    v = r.get("panel_index")
+    if v is None:
+        v = g(r, "metadata", "panel_index")
+    return v
+
+
+def _species_source(r):
+    v = g(r, "metadata", "species_source")
+    if v:
+        return v
+    return g(r, "metadata", "extraction_method")
+
+
+def _llm_model_version(r):
+    v = g(r, "metadata", "llm_model_version")
+    if v:
+        return v
+    return r.get("llm_model_version")
+
+
 COLUMNS = [
     ("论文编号", lambda r: r.get("paper_id", "")),
     ("论文标题", lambda r: g(r, "paper_metadata", "title")),
@@ -79,11 +114,11 @@ COLUMNS = [
     ("图版ID", lambda r: r.get("figure_id", "")),
     ("图号", lambda r: g(r, "metadata", "figure_number")),
     ("图版编号(panel)", lambda r: r.get("panel_id", "")),
-    ("图版序号", lambda r: g(r, "metadata", "panel_index")),
+    ("图版序号", _panel_index),
     ("总图版数", lambda r: g(r, "metadata", "panel_count")),
     ("期刊页码", lambda r: g(r, "metadata", "page_index")),
     ("物种名", lambda r: r.get("species", "")),
-    ("物种来源", lambda r: g(r, "metadata", "species_source")),
+    ("物种来源", _species_source),
     ("分类群", lambda r: g(r, "metadata", "taxon_group")),
     ("标本标签", lambda r: r.get("label_text", "")),
     ("标签区OCR", lambda r: g(r, "metadata", "label_region_ocr")),
@@ -108,14 +143,14 @@ COLUMNS = [
     ("提取方式", lambda r: g(r, "metadata", "extraction_method")),
     ("提取源", lambda r: g(r, "metadata", "extraction_source")),
     ("LLM后端", lambda r: g(r, "metadata", "llm_backend")),
-    ("LLM模型版本", lambda r: g(r, "metadata", "llm_model_version")),
+    ("LLM模型版本", _llm_model_version),
     ("地质视觉模型(geo_vision)", lambda r: cell(g(r, "metadata", "geo_vision_used"))),
     ("图像类型判定", lambda r: g(r, "metadata", "figure_type")),
     ("图像文件(image文件夹)", lambda r: ""),  # 占位,后面填充
-    ("bbox_x1", lambda r: (r.get("bbox") or [None])[0] if isinstance(r.get("bbox"), list) else ""),
-    ("bbox_y1", lambda r: (r.get("bbox") or [None, None])[1] if isinstance(r.get("bbox"), list) and len(r.get("bbox")) > 1 else ""),
-    ("bbox_x2", lambda r: (r.get("bbox") or [None, None, None])[2] if isinstance(r.get("bbox"), list) and len(r.get("bbox")) > 2 else ""),
-    ("bbox_y2", lambda r: (r.get("bbox") or [None, None, None, None])[3] if isinstance(r.get("bbox"), list) and len(r.get("bbox")) > 3 else ""),
+    ("bbox_x1", lambda r: bbox_xyxy(r)[0]),
+    ("bbox_y1", lambda r: bbox_xyxy(r)[1]),
+    ("bbox_x2", lambda r: bbox_xyxy(r)[2]),
+    ("bbox_y2", lambda r: bbox_xyxy(r)[3]),
     ("原始图版路径", lambda r: r.get("panel_path", "")),
 ]
 
@@ -133,63 +168,65 @@ def image_name(r):
 
 def main():
     t0 = time.time()
+    print(f"读取日志: {SRC}", flush=True)
+    rows, _stub_rows, stats = load_journal_rows(SRC)
+    print(
+        f"日志 {stats['journal_lines']} 行 / {stats['papers']} 篇论文"
+        f"(数据 {stats['data_papers']} + 失败 {stats['stub_papers']};"
+        f" 坏行 {stats['bad_lines']}, 重复追加剔除 {stats['replay_rows_dropped']} 行)"
+        f" → 导出 {len(rows)} 行",
+        flush=True,
+    )
+
     workbook = xlsxwriter.Workbook(XLSX, {"constant_memory": True})
     ws = workbook.add_worksheet("图版数据")
     hdr = workbook.add_format({"bold": True, "bg_color": "#4472C4", "font_color": "white", "border": 1})
     for ci, (h, _) in enumerate(COLUMNS):
         ws.write(0, ci, h, hdr)
 
-    import gzip
     snap = gzip.open(SNAPSHOT, "wt", encoding="utf-8", compresslevel=6)
 
     n_rows = 0
     n_imgs = 0
     n_img_missing = 0
     linked = set()
-    t_last = t0
 
-    with open(SRC, encoding="utf-8") as fh:
-        for line in fh:
-            line = line.strip()
-            if not line:
-                continue
+    for r in rows:
+        if is_stub_row(r):
+            continue
+        snap.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+        # 硬链接图像(每唯一路径一次)
+        iname = image_name(r)
+        pp = r.get("panel_path") or ""
+        if iname and pp and iname not in linked:
+            linked.add(iname)
+            dst = IMG / iname
             try:
-                r = json.loads(line)
-            except ValueError:
-                continue
-            snap.write(json.dumps(r, ensure_ascii=False) + "\n")
-
-            # 硬链接图像(每唯一路径一次)
-            iname = image_name(r)
-            pp = r.get("panel_path") or ""
-            if iname and pp and iname not in linked:
-                linked.add(iname)
-                dst = IMG / iname
+                if not dst.exists():
+                    os.link(pp, dst)
+            except OSError:
                 try:
-                    if not dst.exists():
-                        os.link(pp, dst)
+                    import shutil
+                    shutil.copy2(pp, dst)
                 except OSError:
-                    try:
-                        import shutil
-                        shutil.copy2(pp, dst)
-                    except OSError:
-                        n_img_missing += 1
-                        iname = ""
+                    n_img_missing += 1
+                    iname = ""
 
-            ri = n_rows + 1
-            for ci, (_, fn) in enumerate(COLUMNS):
-                val = iname if ci == IMG_COL else fn(r)
-                if isinstance(val, (dict, list, tuple, set)):
-                    val = json.dumps(val, ensure_ascii=False)
-                elif val is not None and not isinstance(val, (int, float, str)):
-                    val = str(val)
-                if val != "":
-                    ws.write(ri, ci, val)
-            n_rows += 1
-            n_imgs = len(linked)
-            if n_rows % 20000 == 0:
-                el = time.time() - t0
-                print(f"  ... {n_rows} 行, {n_imgs} 图, {el:.0f}s", flush=True)
+        ri = n_rows + 1
+        for ci, (_, fn) in enumerate(COLUMNS):
+            val = iname if ci == IMG_COL else fn(r)
+            if isinstance(val, (dict, list, tuple, set)):
+                val = json.dumps(val, ensure_ascii=False)
+            elif val is not None and not isinstance(val, (int, float, str)):
+                val = str(val)
+            if val != "":
+                ws.write(ri, ci, val)
+        n_rows += 1
+        n_imgs = len(linked)
+        if n_rows % 20000 == 0:
+            el = time.time() - t0
+            print(f"  ... {n_rows} 行, {n_imgs} 图, {el:.0f}s", flush=True)
 
     snap.close()
     workbook.close()

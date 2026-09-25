@@ -2,20 +2,39 @@
 """放射虫提取数据 CSV 导出:geology_summary 拆成独立地质列 + image/ 硬链接复用/补齐。
 
 - 数据源:work/manifests/matches.jsonl(运行时快照)
-- 输出:放射虫图版数据导出_20260926.csv(UTF-8-BOM,Excel 直接打开不乱码)
+- 输出:主 CSV(全量真实行) + *_clean.csv(排除需人工复核行) + failures.csv(仅存根论文)
 - image/: 复用已有硬链接,新增图版补链
+
+2026-09-26 (production audit P0/P1):
+- 日志按论文块 keep-last 去重(crash-retry/resume 会把同一论文整块重复追加)
+- bbox 列按 [x, y, w, h] 原义换算成 x2=x+w / y2=y+h(此前直接把 w/h 当 x2/y2 输出)
+- _ingestion_* 存根行不再进主表,改写 failures.csv
+- 图版序号/物种来源/LLM模型版本 列修复取值位置
+- 新增 *_clean.csv 分流(needs_review 行不进 clean 版)
 """
 import csv
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
-SRC = Path("/home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches.jsonl")
-OUT = Path("/home/user/shenyaxuan/Radiolaria_Export_20260926")
+from export_common import (
+    bbox_xyxy,
+    is_stub_row,
+    load_journal_rows,
+    needs_review_flag,
+)
+
+SRC = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(
+    "/home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches.jsonl"
+)
+OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else Path("/home/user/shenyaxuan/Radiolaria_Export_20260926")
 IMG = OUT / "image"
 IMG.mkdir(parents=True, exist_ok=True)
 CSVP = OUT / "放射虫图版数据导出_20260926.csv"
+CLEANP = OUT / "放射虫图版数据导出_20260926_clean.csv"
+FAILP = OUT / "failures.csv"
 
 
 def g(r, *path, default=""):
@@ -88,6 +107,30 @@ def _cap(v):
     return txt
 
 
+def _panel_index(r):
+    """panel_index 在行顶层(MatchResult 字段);metadata 里从来没有过。"""
+    v = r.get("panel_index")
+    if v is None:
+        v = g(r, "metadata", "panel_index")
+    return s(v)
+
+
+def _species_source(r):
+    """hybrid 行有显式 species_source;其余行用提取方式兜底。"""
+    v = g(r, "metadata", "species_source")
+    if v:
+        return s(v)
+    return s(g(r, "metadata", "extraction_method"))
+
+
+def _llm_model_version(r):
+    """gemma 行写在顶层,经典路径在 metadata;两处都看。"""
+    v = g(r, "metadata", "llm_model_version")
+    if v:
+        return s(v)
+    return s(r.get("llm_model_version"))
+
+
 COLUMNS = [
     ("论文编号", lambda r: r.get("paper_id", "")),
     ("论文标题", lambda r: s(g(r, "paper_metadata", "title"))),
@@ -105,11 +148,11 @@ COLUMNS = [
     ("图版ID", lambda r: r.get("figure_id", "")),
     ("图号", lambda r: s(g(r, "metadata", "figure_number"))),
     ("图版编号(panel)", lambda r: r.get("panel_id", "")),
-    ("图版序号", lambda r: s(g(r, "metadata", "panel_index"))),
+    ("图版序号", _panel_index),
     ("总图版数", lambda r: s(g(r, "metadata", "panel_count"))),
     ("期刊页码", lambda r: s(g(r, "metadata", "page_index"))),
     ("物种名", lambda r: r.get("species", "")),
-    ("物种来源", lambda r: s(g(r, "metadata", "species_source"))),
+    ("物种来源", _species_source),
     ("分类群", lambda r: s(g(r, "metadata", "taxon_group"))),
     ("标本标签", lambda r: r.get("label_text", "")),
     ("标签区OCR", lambda r: s(g(r, "metadata", "label_region_ocr"))),
@@ -156,47 +199,76 @@ COLUMNS = [
     ("提取方式", lambda r: s(g(r, "metadata", "extraction_method"))),
     ("提取源", lambda r: s(g(r, "metadata", "extraction_source"))),
     ("LLM后端", lambda r: s(g(r, "metadata", "llm_backend"))),
-    ("LLM模型版本", lambda r: s(g(r, "metadata", "llm_model_version"))),
+    ("LLM模型版本", _llm_model_version),
     ("地质视觉模型(geo_vision)", lambda r: s(g(r, "metadata", "geo_vision_used"))),
     ("图像类型判定", lambda r: s(g(r, "metadata", "figure_type"))),
     # —— 图像 ——
     ("图像文件(image文件夹)", lambda r: ""),  # 占位,写入时填充
-    ("bbox_x1", lambda r: s((r.get("bbox") or [None])[0] if isinstance(r.get("bbox"), list) else "")),
-    ("bbox_y1", lambda r: s((r.get("bbox") or [None, None])[1] if isinstance(r.get("bbox"), list) and len(r.get("bbox")) > 1 else "")),
-    ("bbox_x2", lambda r: s((r.get("bbox") or [None, None, None])[2] if isinstance(r.get("bbox"), list) and len(r.get("bbox")) > 2 else "")),
-    ("bbox_y2", lambda r: s((r.get("bbox") or [None, None, None, None])[3] if isinstance(r.get("bbox"), list) and len(r.get("bbox")) > 3 else "")),
+    ("bbox_x1", lambda r: bbox_xyxy(r)[0]),
+    ("bbox_y1", lambda r: bbox_xyxy(r)[1]),
+    ("bbox_x2", lambda r: bbox_xyxy(r)[2]),
+    ("bbox_y2", lambda r: bbox_xyxy(r)[3]),
     ("原始图版路径", lambda r: r.get("panel_path", "")),
 ]
 
 IMG_COL = next(i for i, (h, _) in enumerate(COLUMNS) if h == "图像文件(image文件夹)")
 
+FAILURE_COLUMNS = ["论文编号", "图版ID", "提取源", "警告", "论文标题"]
+
 
 def main():
     t0 = time.time()
-    n_rows = 0
-    n_linked = 0
-    n_missing = 0
+    print(f"读取日志: {SRC}", flush=True)
+    rows, stub_rows, stats = load_journal_rows(SRC)
+    print(
+        f"日志 {stats['journal_lines']} 行 / {stats['papers']} 篇论文"
+        f"(数据 {stats['data_papers']} + 失败 {stats['stub_papers']};"
+        f" 坏行 {stats['bad_lines']}, 重复追加剔除 {stats['replay_rows_dropped']} 行)"
+        f" → 导出 {len(rows)} 行, 用时 {time.time()-t0:.0f}s",
+        flush=True,
+    )
 
-    with open(CSVP, "w", encoding="utf-8-sig", newline="") as fh:
+    n_main = n_clean = 0
+    n_linked = n_missing = 0
+    linked = set()
+    fail_seen = set()
+    n_fail = 0
+
+    with open(CSVP, "w", encoding="utf-8-sig", newline="") as fh, \
+            open(CLEANP, "w", encoding="utf-8-sig", newline="") as fh_clean, \
+            open(FAILP, "w", encoding="utf-8-sig", newline="") as fh_fail:
         w = csv.writer(fh)
         w.writerow([h for h, _ in COLUMNS])
-        with open(SRC, encoding="utf-8") as src:
-            for line in src:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    r = json.loads(line)
-                except ValueError:
-                    continue
+        wc = csv.writer(fh_clean)
+        wc.writerow([h for h, _ in COLUMNS])
+        wf = csv.writer(fh_fail)
+        wf.writerow(FAILURE_COLUMNS)
 
-                iname = image_name(r)
-                pp = r.get("panel_path") or ""
-                if iname and pp:
+        # 存根-only 论文 → failures.csv(每论文一条),不进主表
+        for r in stub_rows:
+            pid = r.get("paper_id") or ""
+            if pid in fail_seen:
+                continue
+            fail_seen.add(pid)
+            wf.writerow([
+                pid,
+                r.get("figure_id", ""),
+                s(g(r, "metadata", "extraction_source")),
+                s(g(r, "metadata", "ingestion_error")),
+                s(g(r, "paper_metadata", "title")),
+            ])
+            n_fail += 1
+
+        for r in rows:
+            iname = image_name(r)
+            pp = r.get("panel_path") or ""
+            if iname and pp:
+                if iname in linked:
+                    pass  # 硬链接已存在
+                else:
+                    linked.add(iname)
                     dst = IMG / iname
-                    if dst.exists():
-                        pass  # 硬链接已存在
-                    else:
+                    if not dst.exists():
                         try:
                             os.link(pp, dst)
                             n_linked += 1
@@ -208,16 +280,25 @@ def main():
                             except OSError:
                                 n_missing += 1
                                 iname = ""
-                else:
-                    iname = ""
+            else:
+                iname = ""
 
-                w.writerow([iname if ci == IMG_COL else s(fn(r)) for ci, (_, fn) in enumerate(COLUMNS)])
-                n_rows += 1
-                if n_rows % 20000 == 0:
-                    print(f"  ... {n_rows} 行, 新链 {n_linked} 图, 缺失 {n_missing}, {time.time()-t0:.0f}s", flush=True)
+            values = [iname if ci == IMG_COL else s(fn(r)) for ci, (_, fn) in enumerate(COLUMNS)]
+            w.writerow(values)
+            n_main += 1
+            if not needs_review_flag(r):
+                wc.writerow(values)
+                n_clean += 1
+            if n_main % 20000 == 0:
+                print(f"  ... {n_main} 行, 新链 {n_linked} 图, 缺失 {n_missing}, {time.time()-t0:.0f}s", flush=True)
 
-    print(f"完成: {n_rows} 行, 新补链 {n_linked} 图, 缺失 {n_missing}, 用时 {time.time()-t0:.1f}s")
+    print(
+        f"完成: 主表 {n_main} 行, clean {n_clean} 行, 失败论文 {n_fail} 篇, "
+        f"新补链 {n_linked} 图, 缺失 {n_missing}, 用时 {time.time()-t0:.1f}s"
+    )
     print(f"输出: {CSVP}")
+    print(f"输出: {CLEANP}")
+    print(f"输出: {FAILP}")
 
 
 if __name__ == "__main__":
