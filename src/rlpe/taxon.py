@@ -468,6 +468,9 @@ _HIGHER_RANK_SUFFIX_RE = re.compile(r"^[A-Z][a-z]{2,}(idae|inae|oidea)$")
 
 # Species names are Latin (transliterable to basic Latin script).
 # Greek (α from OCR), Cyrillic, kana, han and hangul are not.
+# NOTE (2026-09-26 validation): OCR substitutes homoglyphs INSIDE real
+# names ("Trαcerinα horrida", "sp. γ" form labels), so this class only
+# FLAGS for review/repair instead of dropping.
 _NON_LATIN_SCRIPT_RE = re.compile(
     "[\u0370-\u03FF\u0400-\u04FF\u0300-\u036F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]"
 )
@@ -514,13 +517,25 @@ _URLISH_RE = re.compile(
 
 # Romance/Germanic articles as the FIRST token, and trailing
 # prepositions, mark truncated caption prose ("Les grands traits...",
-# "Berge von") — sentence fragments, never names.
+# "Berge von") — sentence fragments, never names.  (Single-letter
+# first tokens are EXEMPT: "L. pylomaticus" is an abbreviated genus,
+# not the French article.)
 _ARTICLE_INITIALS: frozenset[str] = frozenset(
     {"le", "la", "les", "l", "der", "die", "das", "il", "un", "une", "el", "los", "las", "ein", "eine"}
 )
 _TRAILING_PREPOSITIONS: frozenset[str] = frozenset(
     {"von", "de", "du", "del", "der", "die", "das", "la", "le", "les", "of", "et", "in", "im", "auf", "zur", "zum", "y"}
 )
+
+# Open-nomenclature leading tokens: "cf. Canoptum", "sp. aff. ...",
+# "gen. et sp. indet." carry no genus in first position but are
+# legitimate expressions — flagged, never dropped.
+_OPEN_NOM_INITIALS: frozenset[str] = frozenset(
+    {"cf", "aff", "sp", "spp", "gen", "nov", "indet", "var", "ssp", "uncert", "g"}
+)
+# "Cannartus sp. Y" — a single-letter form label after an open-nom
+# marker is NOT a trailing Spanish conjunction.
+_FORM_LABEL_PRECEDERS: frozenset[str] = frozenset({"sp", "spp", "cf", "aff", "subsp"})
 
 
 class SpeciesSanitizeResult(NamedTuple):
@@ -551,14 +566,15 @@ def sanitize_species_value(
     lowered = s.lower()
     if _VERDICT_ECHO_RE.search(s) or lowered in ("no indication", "none", "null"):
         return SpeciesSanitizeResult(None, "drop", "verdict_echo")
+    if _NON_LATIN_SCRIPT_RE.search(s):
+        # homoglyph OCR inside real names is repairable — flag, don't drop
+        return SpeciesSanitizeResult(s, "flag", "non_latin_script")
     tokens = s.split()
     if (
         any(t.lower().strip(".,;:()") in _WATERMARK_TOKENS for t in tokens)
         or _URLISH_RE.search(s)
     ):
         return SpeciesSanitizeResult(None, "drop", "watermark_token")
-    if _NON_LATIN_SCRIPT_RE.search(s):
-        return SpeciesSanitizeResult(None, "drop", "non_latin_script")
     if not any(ch.isalpha() for ch in s) or _PURE_NUMBER_RE.match(s):
         return SpeciesSanitizeResult(None, "drop", "not_a_name")
 
@@ -589,15 +605,47 @@ def sanitize_species_value(
             return SpeciesSanitizeResult(s, "flag", "all_caps_token")
 
     # Prose fragments: article-initial or trailing-preposition.
-    if first_l in _ARTICLE_INITIALS:
+    # A single-letter first token is an abbreviated genus ("L.
+    # pylomaticus"), not the French article.
+    if first_l in _ARTICLE_INITIALS and len(first_l.rstrip(".")) >= 2:
         return SpeciesSanitizeResult(None, "drop", "prose_article_initial")
+    # "Cannartus sp. Y": a single-letter form label after an open-nom
+    # marker is not a trailing conjunction.
+    _prev_l = tokens[-2].lower().rstrip(".,;:()") if len(tokens) >= 2 else ""
+    _last_bare = last_l.rstrip(".")
+    if len(tokens) >= 2 and last_l in _TRAILING_PREPOSITIONS and len(_last_bare) >= 2:
+        return SpeciesSanitizeResult(None, "drop", "truncated_prose")
+    if (
+        len(tokens) >= 2
+        and len(_last_bare) == 1
+        and _prev_l in _FORM_LABEL_PRECEDERS
+    ):
+        return SpeciesSanitizeResult(s, "keep", None)
     if len(tokens) >= 2 and last_l in _TRAILING_PREPOSITIONS:
         return SpeciesSanitizeResult(None, "drop", "truncated_prose")
 
-    # Bare epithet (lowercase first token): reattach a genus only on
-    # verbatim caption evidence ("<Genus> <epithet>" present in the
-    # caption text); otherwise drop — an unanchored epithet cannot be
-    # identified reliably.
+    # Open-nomenclature-leading values carry no genus but are legitimate
+    # citation fragments — flag for review, never silently drop.
+    # Exception: an abbreviated genus followed by an epithet-shaped word
+    # ("L. pylomaticus") is a valid citation form — keep as-is.
+    if (
+        len(first_l.rstrip(".")) == 1
+        and len(tokens) >= 2
+        and re.fullmatch(r"[a-z][a-z\-]{3,}", tokens[1].rstrip(".,;:?").lower())
+    ):
+        return SpeciesSanitizeResult(s, "keep", None)
+    if first_l.rstrip(".") in _OPEN_NOM_INITIALS:
+        return SpeciesSanitizeResult(s, "flag", "open_nomenclature_no_genus")
+    # "L. sp" — abbreviated genus followed by an open-nom token: no
+    # recoverable binomial, flag.  (Dot test uses the RAW token —
+    # first_l was already stripped.)
+    if len(first_l) == 1 and "." in tokens[0]:
+        return SpeciesSanitizeResult(s, "flag", "open_nomenclature_no_genus")
+
+    # Bare epithet (lowercase first token): a lone Latin-looking word is
+    # recoverable from the caption (flag); a multi-word lowercase phrase
+    # is descriptive prose and carries no recoverable taxon (drop).
+    # Reattachment happens on verbatim caption evidence only.
     if tokens[0][:1].islower() and not tokens[0][:1].isdigit():
         first_tok = tokens[0].rstrip(".,;:?")
         reattached = None
@@ -609,6 +657,8 @@ def sanitize_species_value(
                 reattached = f"{m.group(1)} {s}" if len(tokens) > 1 else f"{m.group(1)} {first_tok}"
         if reattached:
             return SpeciesSanitizeResult(reattached, "keep", None)
+        if len(tokens) == 1 and re.fullmatch(r"[a-z][a-z\-]{3,}", first_tok):
+            return SpeciesSanitizeResult(s, "flag", "bare_latin_epithet")
         return SpeciesSanitizeResult(None, "drop", "bare_epithet")
 
     return SpeciesSanitizeResult(s, "keep", None)

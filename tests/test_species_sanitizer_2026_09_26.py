@@ -93,9 +93,12 @@ def test_order_shape_aria_flagged_not_dropped():
     "bad",
     ["Pαmh躍鉱ηz", "Dぎ6砂oηz", "Z白川町", "Псевдоакулическая форма"],  # Greek+CJK / kana+CJK / CJK / Cyrillic
 )
-def test_non_latin_script_dropped(bad):
+def test_non_latin_script_flagged(bad):
+    # OCR homoglyphs occur INSIDE real names ("Trαcerinα horrida",
+    # "sp. γ" form labels) — the class flags for review/repair, never
+    # drops.
     res = sanitize_species_value(bad)
-    assert res.action == "drop"
+    assert res.action == "flag"
     assert res.reason == "non_latin_script"
 
 
@@ -145,6 +148,17 @@ def test_prose_fragments_dropped(bad):
     assert res.reason in ("prose_article_initial", "truncated_prose")
 
 
+# --- R5b: abbreviated-genus citation forms (validation round 1 fix) ---
+def test_abbreviated_genus_forms_survive():
+    # "L. pylomaticus" — a single-letter genus initial + epithet is a
+    # real citation form; the French article "l'" must not eat it.
+    res = sanitize_species_value("L. pylomaticus")
+    assert res.action == "keep", res
+    # ...and a form label after an open-nom marker is not a Spanish "y"
+    res = sanitize_species_value("Cannartus sp. Y")
+    assert res.action == "keep", res
+
+
 # --- R6: bare epithets ------------------------------------------------
 def test_bare_epithet_reattached_on_verbatim_caption_evidence():
     cap = "... Haliomma medusa and related forms; aculeata group is not used here"
@@ -153,12 +167,25 @@ def test_bare_epithet_reattached_on_verbatim_caption_evidence():
     assert res.species == "Haliomma medusa"
 
 
-def test_bare_epithet_without_evidence_dropped():
+def test_bare_latin_epithet_flagged_not_dropped():
+    # a lone Latin-looking epithet is recoverable from the caption —
+    # flag (kept out of the clean export) rather than drop
     res = sanitize_species_value("aculeata")
+    assert res.action == "flag"
+    assert res.reason == "bare_latin_epithet"
+
+
+def test_open_nomenclature_leading_forms_flagged():
+    for v in ("sp. indet.", "cf. Canoptum", "g. sp. indet.", "L. sp"):
+        res = sanitize_species_value(v)
+        assert res.action == "flag", f"{v!r} -> {res}"
+        assert res.reason == "open_nomenclature_no_genus"
+
+
+def test_descriptive_lowercase_phrase_dropped():
+    res = sanitize_species_value("pillow lava")
     assert res.action == "drop"
     assert res.reason == "bare_epithet"
-    res = sanitize_species_value("sp. indet.")
-    assert res.action == "drop"
 
 
 # --- tiered handling: borderline classes flag, never silently drop ----
