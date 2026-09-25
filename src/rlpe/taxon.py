@@ -595,7 +595,7 @@ def sanitize_species_value(value: str | None, caption: str | None = None) -> Spe
         return SpeciesSanitizeResult(None, "keep", None)
 
     lowered = s.lower()
-    if _VERDICT_ECHO_RE.search(s) or lowered in ("no indication", "none", "null"):
+    if _VERDICT_ECHO_RE.search(s) or lowered in ("no indication", "none", "null", "n/a", "na"):
         return SpeciesSanitizeResult(None, "drop", "verdict_echo")
     if _NON_LATIN_SCRIPT_RE.search(s):
         # homoglyph OCR inside real names is repairable — flag, don't drop

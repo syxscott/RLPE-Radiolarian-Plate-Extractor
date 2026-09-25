@@ -79,6 +79,11 @@ def load_journal_rows(src_path: Path):
                 n_bad += 1
                 continue
             pid = r.get("paper_id")
+            if not (pid is None or isinstance(pid, str)):
+                # Malformed paper_id (dict/list/number): cannot be
+                # block-grouped or hashed — treat like a bad line.
+                n_bad += 1
+                continue
             if pid != cur_pid:
                 _flush(cur_pid, cur_block)
                 cur_pid, cur_block = pid, []
@@ -104,11 +109,11 @@ def load_journal_rows(src_path: Path):
                 continue  # residual row-level stub inside a real block
             key = (
                 r.get("figure_id"),
-                r.get("panel_id"),
-                r.get("species"),
-                r.get("label_text"),
-                tuple(r["bbox"]) if isinstance(r.get("bbox"), list) else r.get("bbox"),
-                r.get("panel_path"),
+                _hashable(r.get("panel_id")),
+                _hashable(r.get("species")),
+                _hashable(r.get("label_text")),
+                _hashable(r.get("bbox"), seq=True),
+                _hashable(r.get("panel_path")),
             )
             if key in seen:
                 n_indup += 1
@@ -140,6 +145,22 @@ def is_stub_row(r: dict) -> bool:
         return True
     md = r.get("metadata")
     return bool(isinstance(md, dict) and md.get("ingestion_warning"))
+
+
+def _hashable(v, seq: bool = False):
+    """Coerce a dedup-key component to something hashable.
+
+    Malformed journals can carry dict/list values in any field; the key
+    must never raise.  Lists become tuples (so [1,2,3] == [1,2,3]);
+    other unhashables fall back to their repr.
+    """
+    if seq and isinstance(v, list):
+        return tuple(_hashable(x) for x in v)
+    try:
+        hash(v)
+        return v
+    except TypeError:
+        return repr(v)
 
 
 def _is_stub_block(block) -> bool:
