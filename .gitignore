@@ -103,3 +103,7 @@ replay_pid*.log
 /2019/
 /data/yolo_panel_v2/
 /data/gold_calibration/
+
+# 大体量数据导出与本地报告(344MB pptx 模板/渲染产物):留在本地,不入 git
+/放射虫图版数据导出_*.csv
+/reports/
