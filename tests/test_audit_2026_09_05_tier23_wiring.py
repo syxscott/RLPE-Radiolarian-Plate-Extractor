@@ -174,7 +174,11 @@ class TestLinkerWiringGuards:
     def test_od_path_links_before_finalize(self):
         src = _read("pipeline.py")
         inner = src[src.find("def _process_one_pdf_od_inner") :]
-        inner = inner[: inner.find("def ", 10)]
+        # Cut at the next METHOD-level def (4-space indent).  A bare
+        # "def " would stop at nested closures — the two-phase figure
+        # dispatch defines `_stamp_plate_match` inside od_inner, before
+        # the linker/finalize calls.
+        inner = inner[: inner.find("\n    def ", 10)]
         finalize_idx = inner.find("return self._finalize_rows(results")
         linker_idx = inner.find("self._apply_cross_figure_linker(results, paper_id)")
         assert finalize_idx > 0, "OD inner must still call _finalize_rows"

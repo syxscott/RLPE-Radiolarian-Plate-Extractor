@@ -68,6 +68,9 @@ def _pipeline_with(primary: _StubOCR, fallback=None, fb_name: str = "easyocr"):
     p = object.__new__(Pipeline)
     p.config = _Cfg(fb_name)
     p.ocr = primary
+    # 2026-09-17 read-back API: pass-0 diagnostics are keyed by figure
+    # id on the pipeline instance — the fakes here must provide it.
+    p._pass0_diag_by_fig = {}
     if fallback is not None:
         p._ocr_digit_fallback_backend = fallback
     return p
@@ -130,8 +133,8 @@ def test_p2a_diag_no_digits_on_plate():
     p = _pipeline_with(primary, fb)
     out = p._ocr_printed_panel_assignments(_region(), _segs(), {1})
     assert out == {}
-    assert p._pass0_diag["digit_tokens"] is False
-    assert p._pass0_diag["read_failed"] is False
+    assert p._pass0_diag_by_fig["_"]["digit_tokens"] is False
+    assert p._pass0_diag_by_fig["_"]["read_failed"] is False
 
 
 def test_p2a_diag_digits_seen_via_fallback():
@@ -140,7 +143,7 @@ def test_p2a_diag_digits_seen_via_fallback():
     p = _pipeline_with(primary, fb)
     out = p._ocr_printed_panel_assignments(_region(), _segs(), {3})
     assert 3 in out
-    assert p._pass0_diag["digit_tokens"] is True
+    assert p._pass0_diag_by_fig["_"]["digit_tokens"] is True
 
 
 def test_p2a_diag_read_failed():
@@ -153,7 +156,7 @@ def test_p2a_diag_read_failed():
     p = _pipeline_with(primary, None)
     out = p._ocr_printed_panel_assignments(_region(), _segs(), {1})
     assert out == {}
-    assert p._pass0_diag["read_failed"] is True
+    assert p._pass0_diag_by_fig["_"]["read_failed"] is True
 
 
 def test_converter_exempts_caption_order_positional():
