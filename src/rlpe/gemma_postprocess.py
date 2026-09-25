@@ -498,14 +498,30 @@ def apply_gemma_to_matches(
                 match.metadata["gemma_error_type"] = str(out.get("error_type"))
 
         if gemma_conf >= conf_threshold and not out.get("fallback_used"):
-            match.panel_id = out.get("label") or match.panel_id
-            # Prefer the resolved species (confidence-aware fallback);
-            # only fall back to ``label`` if the new code path somehow
-            # produced nothing.
-            match.species = species_raw or out.get("species") or match.species
-            match.label_text = out.get("label") or match.label_text
-            match.confidence = max(match.confidence, gemma_conf)
-            match.metadata["gemma_used"] = True
+            # 2026-09-26 (production audit P1): the is_radiolarian
+            # contract ("若 false 则 species 设为 null",
+            # semantic_engine prompt) was only honored in the failure
+            # branch — a high-confidence refusal still wrote the
+            # model's verdict text ("not a radiolarian", ...) verbatim
+            # into the species field.  Honor the verdict here too, but
+            # keep the panel geometry updates.
+            if out.get("is_radiolarian") is False:
+                match.metadata["llm_rejected_non_radiolarian"] = True
+                match.metadata["gemma_reasoning"] = (
+                    out.get("reasoning") or "LLM: not a radiolarian specimen"
+                )
+                match.species = None
+                match.confidence = max(match.confidence, gemma_conf)
+                match.metadata["gemma_used"] = True
+            else:
+                match.panel_id = out.get("label") or match.panel_id
+                # Prefer the resolved species (confidence-aware fallback);
+                # only fall back to ``label`` if the new code path somehow
+                # produced nothing.
+                match.species = species_raw or out.get("species") or match.species
+                match.label_text = out.get("label") or match.label_text
+                match.confidence = max(match.confidence, gemma_conf)
+                match.metadata["gemma_used"] = True
         else:
             match.metadata["gemma_used"] = False
             # Distinguish "LLM said this is not a radiolarian specimen" from a
@@ -609,10 +625,17 @@ def batch_gemma_postprocess_rows(
             new_row["llm_usage"] = dict(result["usage"])
         if new_row["gemma_confidence"] >= conf_threshold:
             new_row["panel_id"] = result.get("label") or new_row.get("panel_id")
-            # Audit 2026-08-19 Phase 4C (Bug M-11): prefer the
-            # fallback-aware species resolution (verbatim_name /
-            # raw_name / name / taxon) before the bare ``species`` key.
-            new_row["species"] = species_raw or result.get("species") or new_row.get("species")
+            # 2026-09-26 (production audit P1): same is_radiolarian
+            # contract as the per-match writer — a high-confidence
+            # refusal must not write the verdict text into the species.
+            if result.get("is_radiolarian") is False:
+                new_row["species"] = None
+                new_row["llm_rejected_non_radiolarian"] = True
+            else:
+                # Audit 2026-08-19 Phase 4C (Bug M-11): prefer the
+                # fallback-aware species resolution (verbatim_name /
+                # raw_name / name / taxon) before the bare ``species`` key.
+                new_row["species"] = species_raw or result.get("species") or new_row.get("species")
             new_row["label_text"] = result.get("label") or new_row.get("label_text")
             new_row["gemma_used"] = True
         else:

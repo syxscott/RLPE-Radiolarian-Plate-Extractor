@@ -49,6 +49,7 @@ from .llm_backends import (  # noqa: E402
     _apply_geo_whitelist,
 )
 from .ocr_corrections import _normalize_ocr_chars  # noqa: E402
+from .taxon import HIGHER_RANK_NAMES  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -1651,21 +1652,9 @@ def _regex_expand_label_list(s: str) -> list[str]:
 # is a higher-taxonomy mention, not a specimen identification. Normalized
 # open-nomenclature forms ("Spumellaria gen. et sp. indet.") carry an
 # indet. marker and are exempt.
-_HIGHER_RANK_NAMES = frozenset(
-    {
-        "nassellaria",
-        "spumellaria",
-        "entactinaria",
-        "polycystina",
-        "polycystine",
-        "radiolaria",
-        "radiolarians",
-        "acantharia",
-        "phaeodaria",
-        "collodaria",
-        "spicularia",
-    }
-)
+# 2026-09-26 (production audit P1): canonical set moved to taxon.py so
+# the finalize-stage sanitizer and this caption-stage gate cannot drift.
+_HIGHER_RANK_NAMES = HIGHER_RANK_NAMES
 
 
 def _species_candidate_rejected(species: str) -> str | None:
