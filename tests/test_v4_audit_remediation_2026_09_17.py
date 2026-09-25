@@ -300,9 +300,7 @@ def test_readback_clears_chart_fragment(tmp_path):
             _tok("lined", 100, 135),
             _tok("4", 100, 400),
         ],
-        recognize_panel_label=lambda image, bbox, label_corner="tl": [
-            _tok("fields")
-        ],
+        recognize_panel_label=lambda image, bbox, label_corner="tl": [_tok("fields")],
     )
     rows = [
         _plate_row(tmp_path, "1", (50, 80, 120, 100), plate),

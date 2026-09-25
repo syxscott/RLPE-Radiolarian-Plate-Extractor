@@ -12,6 +12,7 @@ Anti-overfit: rules are generic classes (identifier prefixes, file
 extensions, punctuation-only, repository markers); positive fixtures
 include CJK titles and short-but-real titles.
 """
+
 import importlib.util
 import sys
 from pathlib import Path
@@ -26,9 +27,7 @@ from rlpe.paper_metadata_cleanup import (  # noqa: E402
 
 
 def _load_export_common():
-    spec = importlib.util.spec_from_file_location(
-        "export_common_p2", PROD_DIR / "export_common.py"
-    )
+    spec = importlib.util.spec_from_file_location("export_common_p2", PROD_DIR / "export_common.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod

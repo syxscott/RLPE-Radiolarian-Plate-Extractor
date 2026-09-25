@@ -12,6 +12,7 @@
 - 图版序号/物种来源/LLM模型版本 列修复取值位置
 - 新增 *_clean.csv 分流(needs_review 行不进 clean 版)
 """
+
 import csv
 import json
 import os
@@ -27,10 +28,16 @@ from export_common import (
     needs_review_flag,
 )
 
-SRC = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(
-    "/home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches.jsonl"
+SRC = (
+    Path(sys.argv[1])
+    if len(sys.argv) > 1
+    else Path("/home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches.jsonl")
 )
-OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else Path("/home/user/shenyaxuan/Radiolaria_Export_20260926")
+OUT = (
+    Path(sys.argv[2])
+    if len(sys.argv) > 2
+    else Path("/home/user/shenyaxuan/Radiolaria_Export_20260926")
+)
 IMG = OUT / "image"
 IMG.mkdir(parents=True, exist_ok=True)
 CSVP = OUT / "放射虫图版数据导出_20260926.csv"
@@ -92,14 +99,16 @@ def image_name(r):
     name = f"{pid}__{base}"
     if len(name.encode("utf-8")) > 200:
         import hashlib
+
         h = hashlib.md5(pp.encode("utf-8")).hexdigest()[:12]
         keep = max(0, 200 - len(pid.encode("utf-8")) - 16)
         name = f"{pid}__{stem[:keep]}_{h}{ext}"
     return name
 
 
-
 CAP_MAX = 32000
+
+
 def _cap(v):
     """caption_pairs 在 CSV 版截断到 32K(Excel 兼容);全文在 *_full 版与 jsonl 快照。"""
     txt = s(v)
@@ -225,7 +234,7 @@ def main():
         f"日志 {stats['journal_lines']} 行 / {stats['papers']} 篇论文"
         f"(数据 {stats['data_papers']} + 失败 {stats['stub_papers']};"
         f" 坏行 {stats['bad_lines']}, 重复追加剔除 {stats['replay_rows_dropped']} 行)"
-        f" → 导出 {len(rows)} 行, 用时 {time.time()-t0:.0f}s",
+        f" → 导出 {len(rows)} 行, 用时 {time.time() - t0:.0f}s",
         flush=True,
     )
 
@@ -235,9 +244,11 @@ def main():
     fail_seen = set()
     n_fail = 0
 
-    with open(CSVP, "w", encoding="utf-8-sig", newline="") as fh, \
-            open(CLEANP, "w", encoding="utf-8-sig", newline="") as fh_clean, \
-            open(FAILP, "w", encoding="utf-8-sig", newline="") as fh_fail:
+    with (
+        open(CSVP, "w", encoding="utf-8-sig", newline="") as fh,
+        open(CLEANP, "w", encoding="utf-8-sig", newline="") as fh_clean,
+        open(FAILP, "w", encoding="utf-8-sig", newline="") as fh_fail,
+    ):
         w = csv.writer(fh)
         w.writerow([h for h, _ in COLUMNS])
         wc = csv.writer(fh_clean)
@@ -251,13 +262,15 @@ def main():
             if pid in fail_seen:
                 continue
             fail_seen.add(pid)
-            wf.writerow([
-                pid,
-                r.get("figure_id", ""),
-                s(g(r, "metadata", "extraction_source")),
-                s(g(r, "metadata", "ingestion_error")),
-                s(g(r, "paper_metadata", "title")),
-            ])
+            wf.writerow(
+                [
+                    pid,
+                    r.get("figure_id", ""),
+                    s(g(r, "metadata", "extraction_source")),
+                    s(g(r, "metadata", "ingestion_error")),
+                    s(g(r, "paper_metadata", "title")),
+                ]
+            )
             n_fail += 1
 
         for r in rows:
@@ -276,6 +289,7 @@ def main():
                         except OSError:
                             try:
                                 import shutil
+
                                 shutil.copy2(pp, dst)
                                 n_linked += 1
                             except OSError:
@@ -291,11 +305,14 @@ def main():
                 wc.writerow(values)
                 n_clean += 1
             if n_main % 20000 == 0:
-                print(f"  ... {n_main} 行, 新链 {n_linked} 图, 缺失 {n_missing}, {time.time()-t0:.0f}s", flush=True)
+                print(
+                    f"  ... {n_main} 行, 新链 {n_linked} 图, 缺失 {n_missing}, {time.time() - t0:.0f}s",
+                    flush=True,
+                )
 
     print(
         f"完成: 主表 {n_main} 行, clean {n_clean} 行, 失败论文 {n_fail} 篇, "
-        f"新补链 {n_linked} 图, 缺失 {n_missing}, 用时 {time.time()-t0:.1f}s"
+        f"新补链 {n_linked} 图, 缺失 {n_missing}, 用时 {time.time() - t0:.1f}s"
     )
     print(f"输出: {CSVP}")
     print(f"输出: {CLEANP}")

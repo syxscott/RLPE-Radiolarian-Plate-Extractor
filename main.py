@@ -34,6 +34,7 @@ because Qt's plugin loader calls ``dlopen`` on the cursor lib on
 demand, by which time the symbol is already in the global
 namespace.
 """
+
 from __future__ import annotations
 
 import ctypes

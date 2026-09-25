@@ -18,6 +18,7 @@ exporters therefore must NOT emit journal lines verbatim:
 The journal file itself is never modified — all filtering happens here,
 at export time, so the raw run stays auditable and re-exportable.
 """
+
 import json
 from collections import OrderedDict
 from pathlib import Path

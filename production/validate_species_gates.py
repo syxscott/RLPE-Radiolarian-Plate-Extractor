@@ -19,6 +19,7 @@ Usage:
 CSV must have a 物种名 column; xlsx must have a species column.
 Exit code 0 iff every corpus parsed and all fixtures survived.
 """
+
 import sys
 from collections import Counter
 
@@ -86,12 +87,16 @@ def main(paths: list[str]) -> int:
         print(f"\n=== {path} ({n} rows) ===")
         print("actions:", dict(actions))
         print("reasons:", dict(reasons))
-        print(f"\n-- distinct dropped values: {len(dropped_rows)} "
-              f"(rows {sum(dropped_rows.values())}) --")
+        print(
+            f"\n-- distinct dropped values: {len(dropped_rows)} "
+            f"(rows {sum(dropped_rows.values())}) --"
+        )
         for v, c in sorted(dropped_rows.items(), key=lambda kv: -kv[1]):
             print(f"   [{c:5d}] {v[:110]!r}")
-        print(f"\n-- NEW catches (dropped but previously UNflagged): "
-              f"{len(dropped_unflagged)} distinct / {sum(dropped_unflagged.values())} rows --")
+        print(
+            f"\n-- NEW catches (dropped but previously UNflagged): "
+            f"{len(dropped_unflagged)} distinct / {sum(dropped_unflagged.values())} rows --"
+        )
         for v, c in sorted(dropped_unflagged.items(), key=lambda kv: -kv[1]):
             print(f"   [{c:5d}] {v[:110]!r}")
 

@@ -11,6 +11,7 @@
 - _ingestion_* 存根行不进数据表
 - 图版序号/物种来源/LLM模型版本 列修复取值位置
 """
+
 import gzip
 import json
 import os
@@ -27,10 +28,16 @@ from export_common import (
     load_journal_rows,
 )
 
-SRC = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(
-    "/home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches.jsonl"
+SRC = (
+    Path(sys.argv[1])
+    if len(sys.argv) > 1
+    else Path("/home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches.jsonl")
 )
-OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else Path("/home/user/shenyaxuan/Radiolaria_Export_20260926")
+OUT = (
+    Path(sys.argv[2])
+    if len(sys.argv) > 2
+    else Path("/home/user/shenyaxuan/Radiolaria_Export_20260926")
+)
 IMG = OUT / "image"
 IMG.mkdir(parents=True, exist_ok=True)
 
@@ -182,7 +189,9 @@ def main():
 
     workbook = xlsxwriter.Workbook(XLSX, {"constant_memory": True})
     ws = workbook.add_worksheet("图版数据")
-    hdr = workbook.add_format({"bold": True, "bg_color": "#4472C4", "font_color": "white", "border": 1})
+    hdr = workbook.add_format(
+        {"bold": True, "bg_color": "#4472C4", "font_color": "white", "border": 1}
+    )
     for ci, (h, _) in enumerate(COLUMNS):
         ws.write(0, ci, h, hdr)
 
@@ -210,6 +219,7 @@ def main():
             except OSError:
                 try:
                     import shutil
+
                     shutil.copy2(pp, dst)
                 except OSError:
                     n_img_missing += 1
@@ -233,7 +243,9 @@ def main():
     snap.close()
     workbook.close()
     el = time.time() - t0
-    print(f"完成: {n_rows} 行, {n_imgs} 张图像硬链接, 缺失 {n_img_missing}, 用时 {el/60:.1f} 分钟")
+    print(
+        f"完成: {n_rows} 行, {n_imgs} 张图像硬链接, 缺失 {n_img_missing}, 用时 {el / 60:.1f} 分钟"
+    )
     print(f"输出: {XLSX}")
     print(f"快照: {SNAPSHOT}")
     print(f"图像: {IMG}")
