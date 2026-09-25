@@ -10,6 +10,7 @@
   their full last block (the old per-LINE keep-last collapsed them to
   one row).
 """
+
 import importlib.util
 import json
 import sys
@@ -28,9 +29,7 @@ def _load_export_common():
     test file collected after this one and crashed pytest's capture in
     some file combinations on Windows.)
     """
-    spec = importlib.util.spec_from_file_location(
-        "export_common", PROD_DIR / "export_common.py"
-    )
+    spec = importlib.util.spec_from_file_location("export_common", PROD_DIR / "export_common.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -43,8 +42,15 @@ load_journal_rows = export_common.load_journal_rows
 needs_review_flag = export_common.needs_review_flag
 
 
-def _row(pid, fig="od_plate_x_pl01", panel="1a", species="Archaeodictyomitra sp.",
-         label="1a", bbox=None, panel_path="/tmp/p.png"):
+def _row(
+    pid,
+    fig="od_plate_x_pl01",
+    panel="1a",
+    species="Archaeodictyomitra sp.",
+    label="1a",
+    bbox=None,
+    panel_path="/tmp/p.png",
+):
     return {
         "paper_id": pid,
         "figure_id": fig,
@@ -72,8 +78,11 @@ def _stub_row(pid, fig="_ingestion_zero_rows", source="zero_rows"):
         "label_text": "",
         "bbox": None,
         "panel_path": "",
-        "metadata": {"ingestion_warning": True, "ingestion_error": "boom",
-                     "extraction_source": source},
+        "metadata": {
+            "ingestion_warning": True,
+            "ingestion_error": "boom",
+            "extraction_source": source,
+        },
         "paper_metadata": None,
     }
 
@@ -183,6 +192,7 @@ class TestMergeResumeRows:
         # function-level import: a module-level rlpe.pipeline import here
         # perturbed the import order of files collected after this one
         from rlpe.pipeline import RadiolarianPipeline
+
         canonical = tmp_path / "canonical.jsonl"
         _write_journal(canonical, prior_rows)
         journal = tmp_path / "manifests" / "matches.jsonl"
@@ -216,6 +226,7 @@ class TestMergeResumeRows:
 
     def test_noop_without_resume(self, tmp_path):
         from rlpe.pipeline import RadiolarianPipeline
+
         canonical = tmp_path / "canonical.jsonl"
         _write_journal(canonical, [_row("OLD")])
         fake = types.SimpleNamespace(

@@ -9,6 +9,7 @@ Contract (anti-overfit):
 - borderline classes (≤3-char tokens, ALL-CAPS tokens, -aria-shaped
   tokens) FLAG for review instead of dropping.
 """
+
 import pytest
 
 from rlpe.taxon import sanitize_species_value
@@ -91,7 +92,12 @@ def test_order_shape_aria_flagged_not_dropped():
 # --- R3: script validity ---------------------------------------------
 @pytest.mark.parametrize(
     "bad",
-    ["Pαmh躍鉱ηz", "Dぎ6砂oηz", "Z白川町", "Псевдоакулическая форма"],  # Greek+CJK / kana+CJK / CJK / Cyrillic
+    [
+        "Pαmh躍鉱ηz",
+        "Dぎ6砂oηz",
+        "Z白川町",
+        "Псевдоакулическая форма",
+    ],  # Greek+CJK / kana+CJK / CJK / Cyrillic
 )
 def test_non_latin_script_flagged(bad):
     # OCR homoglyphs occur INSIDE real names ("Trαcerinα horrida",

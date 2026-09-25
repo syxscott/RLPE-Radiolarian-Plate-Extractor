@@ -143,7 +143,7 @@ def main() -> int:
             "        posture — a LAN-reachable bind without an API key would let\n"
             "        any peer trigger paid MiniMax calls).\n"
             "        Either:\n"
-            "          export RLPE_API_KEY=\"$(openssl rand -hex 32)\"   # remote access\n"
+            '          export RLPE_API_KEY="$(openssl rand -hex 32)"   # remote access\n'
             "        Or:\n"
             "          unset RLPE_HOST     # fall back to the loopback default",
             file=sys.stderr,
@@ -157,6 +157,7 @@ def main() -> int:
     # available for operators who want to enable auth without restarting.
     if is_loopback and not api_key:
         import secrets as _secrets
+
         ephemeral_key = _secrets.token_hex(32)
         print(
             "\n[ephemeral-key] No RLPE_API_KEY set; auth is disabled on loopback.\n"

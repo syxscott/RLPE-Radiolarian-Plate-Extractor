@@ -472,7 +472,7 @@ _HIGHER_RANK_SUFFIX_RE = re.compile(r"^[A-Z][a-z]{2,}(idae|inae|oidea)$")
 # names ("Trαcerinα horrida", "sp. γ" form labels), so this class only
 # FLAGS for review/repair instead of dropping.
 _NON_LATIN_SCRIPT_RE = re.compile(
-    "[\u0370-\u03FF\u0400-\u04FF\u0300-\u036F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]"
+    "[\u0370-\u03ff\u0400-\u04ff\u0300-\u036f\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]"
 )
 
 # Measure-unit shapes: "Scm", "mm", "5cm" — range-chart column
@@ -511,9 +511,7 @@ _TABLE_HEADER_VOCAB: frozenset[str] = frozenset(
 _WATERMARK_TOKENS: frozenset[str] = frozenset(
     {"www", "http", "https", "cnki", "wanfang", "jstor", "pdf", "jpg", "png"}
 )
-_URLISH_RE = re.compile(
-    r"(?i)https?://|www\.|@(?:gmail|hotmail)|\.(?:com|net|org|cn|info)\b"
-)
+_URLISH_RE = re.compile(r"(?i)https?://|www\.|@(?:gmail|hotmail)|\.(?:com|net|org|cn|info)\b")
 
 # Romance/Germanic articles as the FIRST token, and trailing
 # prepositions, mark truncated caption prose ("Les grands traits...",
@@ -521,10 +519,45 @@ _URLISH_RE = re.compile(
 # first tokens are EXEMPT: "L. pylomaticus" is an abbreviated genus,
 # not the French article.)
 _ARTICLE_INITIALS: frozenset[str] = frozenset(
-    {"le", "la", "les", "l", "der", "die", "das", "il", "un", "une", "el", "los", "las", "ein", "eine"}
+    {
+        "le",
+        "la",
+        "les",
+        "l",
+        "der",
+        "die",
+        "das",
+        "il",
+        "un",
+        "une",
+        "el",
+        "los",
+        "las",
+        "ein",
+        "eine",
+    }
 )
 _TRAILING_PREPOSITIONS: frozenset[str] = frozenset(
-    {"von", "de", "du", "del", "der", "die", "das", "la", "le", "les", "of", "et", "in", "im", "auf", "zur", "zum", "y"}
+    {
+        "von",
+        "de",
+        "du",
+        "del",
+        "der",
+        "die",
+        "das",
+        "la",
+        "le",
+        "les",
+        "of",
+        "et",
+        "in",
+        "im",
+        "auf",
+        "zur",
+        "zum",
+        "y",
+    }
 )
 
 # Open-nomenclature leading tokens: "cf. Canoptum", "sp. aff. ...",
@@ -544,9 +577,7 @@ class SpeciesSanitizeResult(NamedTuple):
     reason: str | None
 
 
-def sanitize_species_value(
-    value: str | None, caption: str | None = None
-) -> SpeciesSanitizeResult:
+def sanitize_species_value(value: str | None, caption: str | None = None) -> SpeciesSanitizeResult:
     """Last-line species gate: returns (species, action, reason).
 
     action "drop"  -> value is not a taxon; caller should null the
@@ -570,10 +601,7 @@ def sanitize_species_value(
         # homoglyph OCR inside real names is repairable — flag, don't drop
         return SpeciesSanitizeResult(s, "flag", "non_latin_script")
     tokens = s.split()
-    if (
-        any(t.lower().strip(".,;:()") in _WATERMARK_TOKENS for t in tokens)
-        or _URLISH_RE.search(s)
-    ):
+    if any(t.lower().strip(".,;:()") in _WATERMARK_TOKENS for t in tokens) or _URLISH_RE.search(s):
         return SpeciesSanitizeResult(None, "drop", "watermark_token")
     if not any(ch.isalpha() for ch in s) or _PURE_NUMBER_RE.match(s):
         return SpeciesSanitizeResult(None, "drop", "not_a_name")
@@ -615,11 +643,7 @@ def sanitize_species_value(
     _last_bare = last_l.rstrip(".")
     if len(tokens) >= 2 and last_l in _TRAILING_PREPOSITIONS and len(_last_bare) >= 2:
         return SpeciesSanitizeResult(None, "drop", "truncated_prose")
-    if (
-        len(tokens) >= 2
-        and len(_last_bare) == 1
-        and _prev_l in _FORM_LABEL_PRECEDERS
-    ):
+    if len(tokens) >= 2 and len(_last_bare) == 1 and _prev_l in _FORM_LABEL_PRECEDERS:
         return SpeciesSanitizeResult(s, "keep", None)
     if len(tokens) >= 2 and last_l in _TRAILING_PREPOSITIONS:
         return SpeciesSanitizeResult(None, "drop", "truncated_prose")
@@ -650,9 +674,7 @@ def sanitize_species_value(
         first_tok = tokens[0].rstrip(".,;:?")
         reattached = None
         if caption and first_tok.isalpha():
-            m = re.search(
-                r"\b([A-Z][a-z]{2,})\s+" + re.escape(first_tok) + r"\b", caption
-            )
+            m = re.search(r"\b([A-Z][a-z]{2,})\s+" + re.escape(first_tok) + r"\b", caption)
             if m:
                 reattached = f"{m.group(1)} {s}" if len(tokens) > 1 else f"{m.group(1)} {first_tok}"
         if reattached:

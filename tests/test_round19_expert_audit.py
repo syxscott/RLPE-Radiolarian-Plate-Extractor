@@ -127,15 +127,10 @@ def test_first_panel_only_inherits_figure_level():
         assert idx > 0, f"{call} missing"
         next_def = src.find("\n    def ", idx + 10)
         window = src[idx : next_def if next_def > 0 else idx + 80000]
-        assert '"panel_caption"' in window, (
-            f"{call} missing the panel_caption scope stamp"
-        )
-        assert '"section_context"' in window, (
-            f"{call} missing the section_context scope stamp"
-        )
+        assert '"panel_caption"' in window, f"{call} missing the panel_caption scope stamp"
+        assert '"section_context"' in window, f"{call} missing the section_context scope stamp"
         assert "filter_links_consistent_with_anchor" in window, (
-            f"{call} missing the consistency filter that replaced the "
-            f"i==0 figure-anchor guard"
+            f"{call} missing the consistency filter that replaced the i==0 figure-anchor guard"
         )
 
 

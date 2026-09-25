@@ -226,7 +226,9 @@ def main() -> int:
     # buffering=1 行缓冲:否则 8KB 块缓冲会让 production.log 攒批滞后,
     # 看门狗虽然直读管道不受影响,但外部日志核对/事后取证会缺最后一段
     log_fh = LOG.open("a", encoding="utf-8", buffering=1)
-    log_fh.write(f"\n===== production driver start {datetime.now().isoformat()} total={total} =====\n")
+    log_fh.write(
+        f"\n===== production driver start {datetime.now().isoformat()} total={total} =====\n"
+    )
     log_fh.flush()
 
     no_progress_rounds = 0
@@ -237,14 +239,20 @@ def main() -> int:
         "-u",
         "-m",
         "rlpe.cli",
-        "--pdf-dir", str(PDF_DIR),
-        "--work-dir", str(WORK),
-        "--output-dir", str(OUT),
+        "--pdf-dir",
+        str(PDF_DIR),
+        "--work-dir",
+        str(WORK),
+        "--output-dir",
+        str(OUT),
         "--use-gemma4",
         "--use-opendataloader",
-        "--llm-backend", "anthropic",
-        "--num-workers", "12",
-        "--batch-isolation", "subprocess",
+        "--llm-backend",
+        "anthropic",
+        "--num-workers",
+        "12",
+        "--batch-isolation",
+        "subprocess",
         # 2026-09-25 补跑阶段:去掉显式 1800s,启用自适应超时
         # (3600s+120s/页,上限 14400s)——主扫描队列已只剩 1800s 内
         # 跑不完的巨著,靠 30 分钟 stub 循环永远无法收官;
@@ -296,9 +304,15 @@ def main() -> int:
             text=True,
             errors="replace",
             cwd=str(REPO),
-            env={**__import__("os").environ, "PYTHONPATH": str(REPO / "src"), "PYTHONUNBUFFERED": "1"},
+            env={
+                **__import__("os").environ,
+                "PYTHONPATH": str(REPO / "src"),
+                "PYTHONUNBUFFERED": "1",
+            },
         )
-        log_fh.write(f"\n--- spawn pid={proc.pid} done={done}/{total} {datetime.now().isoformat()} ---\n")
+        log_fh.write(
+            f"\n--- spawn pid={proc.pid} done={done}/{total} {datetime.now().isoformat()} ---\n"
+        )
         log_fh.flush()
 
         # 读取子进程输出;看门狗检测配额风暴
@@ -330,9 +344,7 @@ def main() -> int:
         log_fh.flush()
 
         if storm_handled:
-            write_status(
-                "running", "MiniMax quota exhausted → switched to 火山方舟, respawning"
-            )
+            write_status("running", "MiniMax quota exhausted → switched to 火山方舟, respawning")
             time.sleep(5)
             continue
 
@@ -356,7 +368,7 @@ def main() -> int:
                 resume_at,
             )
             log_fh.write(
-                f"QUOTA STORM rc={rc}; sleeping {wait_s/60:.1f} min until {resume_at.isoformat()}\n"
+                f"QUOTA STORM rc={rc}; sleeping {wait_s / 60:.1f} min until {resume_at.isoformat()}\n"
             )
             log_fh.flush()
             time.sleep(max(60.0, wait_s))

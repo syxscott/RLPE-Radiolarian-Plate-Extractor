@@ -7537,9 +7537,7 @@ class RadiolarianPipeline:
                     pm["title"] = None
             sp_raw = r.get("species")
             if sp_raw:
-                _san = sanitize_species_value(
-                    str(sp_raw), caption=r.get("caption_snippet") or ""
-                )
+                _san = sanitize_species_value(str(sp_raw), caption=r.get("caption_snippet") or "")
                 if _san.action == "drop":
                     n_species_dropped += 1
                     md = r.setdefault("metadata", {})
