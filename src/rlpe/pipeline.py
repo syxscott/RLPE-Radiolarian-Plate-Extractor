@@ -3815,11 +3815,31 @@ class RadiolarianPipeline:
             Path(self.config.work_dir) / "manifests" / "matches.jsonl"
         )
         if incremental:
-            latest: dict[str, dict[str, Any]] = {}
+            # 2026-09-26 (P0 audit): the journal appends one contiguous
+            # block of rows per paper execution.  Carry the LAST block
+            # per paper — the previous per-LINE keep-last collapsed a
+            # journal-only paper (parent crashed before the canonical
+            # file was ever written) down to its single last row.
+            _sentinel = object()
+            blocks: dict[Any, list[dict[str, Any]]] = {}
+            order: list[Any] = []
+            cur_pid: Any = _sentinel
+            cur_block: list[dict[str, Any]] = []
             for r in incremental:
-                latest[r.get("paper_id")] = r
+                pid = r.get("paper_id")
+                if pid != cur_pid:
+                    if cur_pid is not _sentinel and cur_block:
+                        blocks[cur_pid] = cur_block
+                    if pid not in blocks:
+                        order.append(pid)
+                    cur_pid, cur_block = pid, []
+                cur_block.append(r)
+            if cur_pid is not _sentinel and cur_block:
+                blocks[cur_pid] = cur_block
             seen_pids = {r.get("paper_id") for r in prior}
-            prior = prior + [r for r in latest.values() if r.get("paper_id") not in seen_pids]
+            prior = prior + [
+                r for pid in order if pid not in seen_pids for r in blocks.get(pid, [])
+            ]
         if not prior:
             return rows
         current_pids = {r.get("paper_id") for r in rows}

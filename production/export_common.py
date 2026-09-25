@@ -1,0 +1,183 @@
+"""Shared helpers for the production exporters (export_csv / export_xlsx).
+
+2026-09-26 (production audit P0): the per-paper journal
+``work/manifests/matches.jsonl`` is append-only — every execution of a
+paper (worker crash retry, ``--resume`` round, driver cleanup pass)
+appends that paper's full row block again (pipeline.py appends in
+``_process_one_pdf`` before the ``.done`` marker is written).  The
+exporters therefore must NOT emit journal lines verbatim:
+
+- paper-block keep-last: the last contiguous block of rows per paper is
+  the authoritative one (mirrors the keep-last intent of
+  ``RadiolarianPipeline._merge_resume_rows``);
+- within-block exact duplicates are dropped (double-append of an
+  identical block back to back);
+- ingestion stub rows (``figure_id`` starting ``_ingestion_``) are
+  routed to the caller's failure list instead of the data sheet.
+
+The journal file itself is never modified — all filtering happens here,
+at export time, so the raw run stays auditable and re-exportable.
+"""
+import json
+from collections import OrderedDict
+from pathlib import Path
+
+_INGESTION_STUB_PREFIX = "_ingestion_"
+
+
+def load_journal_rows(src_path: Path):
+    """Parse a matches.jsonl journal with paper-block keep-last semantics.
+
+    Returns ``(rows, stub_rows, stats)``.  ``rows`` keeps
+    first-appearance paper order; each paper contributes only its LAST
+    REAL (non-stub) block.  A later stub-only re-run (worker crash /
+    zero-rows placeholder) must NOT erase the paper's earlier real
+    extraction, so stub blocks never win over a stored real block.
+    ``stub_rows`` carries the last stub block of papers whose surviving
+    state is stub-only — the exporter's failure list is built from it.
+    Rows without a ``paper_id`` and unparseable lines are counted and
+    skipped.
+
+    A "block" is a maximal run of consecutive lines with the same
+    ``paper_id`` (each ``_append_jsonl`` call is lock-protected, so a
+    paper's rows land contiguously).  Because two re-appends can land
+    back-to-back with no interleaving paper, the surviving block is also
+    deduped on the exact row key ``(figure_id, panel_id, species,
+    label_text, bbox, panel_path)`` keeping the first occurrence — the
+    in-run finalize already guarantees uniqueness of that key within one
+    extraction, so exact repeats can only be re-append artifacts.
+    """
+    blocks: OrderedDict[str, list] = OrderedDict()
+    stub_blocks: OrderedDict[str, list] = OrderedDict()
+    cur_pid = _SENTINEL = object()
+    cur_block: list = []
+    n_lines = n_bad = 0
+
+    def _flush(pid, block):
+        if pid is _SENTINEL or not block:
+            return
+        if _is_stub_block(block):
+            # A failed re-run must not erase the paper's real extraction.
+            if pid not in blocks:
+                stub_blocks[pid] = block
+            return
+        blocks[pid] = block
+
+    with open(src_path, encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if not line:
+                continue
+            n_lines += 1
+            try:
+                r = json.loads(line)
+            except ValueError:
+                n_bad += 1
+                continue
+            if not isinstance(r, dict):
+                n_bad += 1
+                continue
+            pid = r.get("paper_id")
+            if pid != cur_pid:
+                _flush(cur_pid, cur_block)
+                cur_pid, cur_block = pid, []
+            cur_block.append(r)
+    _flush(cur_pid, cur_block)
+    # A paper that stub-failed once and later succeeded exists in both
+    # dicts — the real block is what counts.
+    for pid in list(stub_blocks):
+        if pid in blocks:
+            del stub_blocks[pid]
+
+    rows: list = []
+    stub_rows: list = []
+    n_indup = 0
+    for pid, block in blocks.items():
+        if not isinstance(pid, str) or pid.startswith(_INGESTION_STUB_PREFIX):
+            # Rows without a usable paper_id cannot be block-deduped or
+            # joined back to a paper — skip them like stubs.
+            continue
+        seen: set = set()
+        for r in block:
+            if is_stub_row(r):
+                continue  # residual row-level stub inside a real block
+            key = (
+                r.get("figure_id"),
+                r.get("panel_id"),
+                r.get("species"),
+                r.get("label_text"),
+                tuple(r["bbox"]) if isinstance(r.get("bbox"), list) else r.get("bbox"),
+                r.get("panel_path"),
+            )
+            if key in seen:
+                n_indup += 1
+                continue
+            seen.add(key)
+            rows.append(r)
+    for pid, block in stub_blocks.items():
+        if isinstance(pid, str) and pid.startswith(_INGESTION_STUB_PREFIX):
+            continue
+        stub_rows.append(block[-1])
+
+    n_replay = n_lines - n_bad - len(rows) - sum(len(b) for b in stub_blocks.values())
+    stats = {
+        "journal_lines": n_lines,
+        "bad_lines": n_bad,
+        "papers": len(blocks) + len(stub_blocks),
+        "data_papers": len(blocks),
+        "stub_papers": len(stub_blocks),
+        "rows": len(rows),
+        "replay_rows_dropped": n_replay,
+    }
+    return rows, stub_rows, stats
+
+
+def is_stub_row(r: dict) -> bool:
+    """Ingestion-failure placeholder rows (zero_rows / od_failed / crash...)."""
+    fid = r.get("figure_id")
+    if isinstance(fid, str) and fid.startswith(_INGESTION_STUB_PREFIX):
+        return True
+    md = r.get("metadata")
+    return bool(isinstance(md, dict) and md.get("ingestion_warning"))
+
+
+def _is_stub_block(block) -> bool:
+    """A whole-block failure return (worker crash / zero rows / od failed)."""
+    return bool(block) and all(is_stub_row(r) for r in block)
+
+
+def needs_review_flag(r: dict) -> bool:
+    """Truthiness of metadata.needs_review across its possible shapes."""
+    md = r.get("metadata")
+    if not isinstance(md, dict):
+        return False
+    v = md.get("needs_review")
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, (list, tuple, set)):
+        return len(v) > 0
+    if isinstance(v, str):
+        return v.strip() not in ("", "False", "false", "0", "None", "null")
+    return bool(v)
+
+
+def bbox_xyxy(r: dict):
+    """Decode row['bbox'] = [x, y, w, h] into (x1, y1, x2, y2) cell strings.
+
+    The pipeline stores top-left + size (segmentation.py PanelCandidate,
+    layout.py FigureRegion); the CSV exposes corner coordinates so
+    downstream x2 >= x1 always holds.
+    """
+    b = r.get("bbox")
+    if not isinstance(b, list) or len(b) < 4:
+        return "", "", "", ""
+
+    def _num(v):
+        return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+    x, y, w, h = (_num(b[0]), _num(b[1]), _num(b[2]), _num(b[3]))
+    x1 = x if x is not None else (b[0] if b[0] is not None else "")
+    y1 = y if y is not None else (b[1] if b[1] is not None else "")
+    x2 = x + w if (x is not None and w is not None) else ""
+    y2 = y + h if (y is not None and h is not None) else ""
+    return x1, y1, x2, y2
