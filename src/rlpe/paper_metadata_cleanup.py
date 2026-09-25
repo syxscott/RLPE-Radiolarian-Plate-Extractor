@@ -66,6 +66,18 @@ _TITLE_GARBAGE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"^.*\.(fm|tex|pdf|dvi)$", re.IGNORECASE),
     # Pure page numbers like "542" or "15" (1-4 digits, no letters).
     re.compile(r"^\d{1,4}$"),
+    # 2026-09-26 (production audit P2): publisher-cover and filename
+    # classes seen when the first page is a cover sheet, not the
+    # article. Generic classes, not corpus strings:
+    re.compile(r"^\s*(?:PII|DOI|doi)\s*[:\s]", re.IGNORECASE),  # "PII: S0031-..."
+    re.compile(r"^https?://|^www\.", re.IGNORECASE),  # bare URL
+    re.compile(
+        r"^.*\.(fm|tex|pdf|dvi|tif|tiff|cdr|pmd|doc|docx|indd|qxd|eps|png|jpg)$",
+        re.IGNORECASE,
+    ),  # extended filename endings
+    re.compile(r"^[\s•·\-—=,_|.:;()~^*#]+$"),  # bullet / dash / punctuation-only
+    re.compile(r"^\s*test\s*[\"'“”]*title", re.IGNORECASE),  # template placeholder
+    re.compile(r"^<[0-9A-Fa-f]{8,}>$"),  # hex-encoding mojibake ("<96BC8FCC...>")
 )
 
 # A real title is usually longer than 8 characters and contains at
@@ -138,6 +150,55 @@ def cleanup_title(
         )
         return (None, "title_extraction_failed")
     return (title, None)
+
+
+# --- 1b) Cover-page boilerplate detection ----------------------------------
+
+# 2026-09-26 (production audit P2): repository/CD-ROM cover sheets carry
+# a terms-of-use or copyright paragraph that the "first big paragraph"
+# abstract heuristic happily adopts (27 production papers had the JSTOR
+# Terms-of-Use text as their abstract).  These marker classes identify
+# repository-cover boilerplate generically — the same classes fire on
+# any corpus downloaded from these repositories.
+_COVER_BOILERPLATE_MARKERS: tuple[str, ...] = (
+    "your use of the jstor archive",
+    "jstor's terms and conditions",
+    "terms and conditions of use",
+    "this content downloaded from",
+    "publisher contact",
+    "please contact the publisher",
+    "all use subject to",
+    "中国知网",
+    "知网空间",
+    "万方数据",
+)
+
+
+def is_cover_boilerplate(text: str | None) -> bool:
+    """Return True if ``text`` is repository-cover terms/copyright text.
+
+    Only the first 300 characters are examined — the markers are
+    leading phrases of the cover sheet, and checking a window keeps the
+    cost negligible for the per-paragraph call sites.
+    """
+    if not text:
+        return False
+    head = text.strip().lower()[:300]
+    if not head:
+        return False
+    return any(mk in head for mk in _COVER_BOILERPLATE_MARKERS)
+
+
+def clean_abstract(abstract: str | None) -> tuple[str | None, str | None]:
+    """Return ``(cleaned_abstract, review_reason_or_None)``.
+
+    An abstract that is actually a repository cover sheet's terms text
+    is replaced by ``None`` (honest missing beats misleading value) and
+    flagged with ``"abstract_is_cover_boilerplate"``.
+    """
+    if abstract and is_cover_boilerplate(abstract):
+        return (None, "abstract_is_cover_boilerplate")
+    return (abstract, None)
 
 
 # --- 2) Author marker strip ------------------------------------------------

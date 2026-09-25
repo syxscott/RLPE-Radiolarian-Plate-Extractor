@@ -21,7 +21,8 @@ from pathlib import Path
 
 from export_common import (
     bbox_xyxy,
-    is_stub_row,
+    clean_abstract_cell,
+    clean_title_cell,
     load_journal_rows,
     needs_review_flag,
 )
@@ -133,7 +134,7 @@ def _llm_model_version(r):
 
 COLUMNS = [
     ("论文编号", lambda r: r.get("paper_id", "")),
-    ("论文标题", lambda r: s(g(r, "paper_metadata", "title"))),
+    ("论文标题", lambda r: clean_title_cell(s(g(r, "paper_metadata", "title")))),
     ("作者", lambda r: s(joinlist(g(r, "paper_metadata", "authors")))),
     ("年份", lambda r: s(g(r, "paper_metadata", "year"))),
     ("期刊", lambda r: s(g(r, "paper_metadata", "journal"))),
@@ -143,7 +144,7 @@ COLUMNS = [
     ("DOI", lambda r: s(g(r, "paper_metadata", "doi"))),
     ("出版商", lambda r: s(g(r, "paper_metadata", "publisher"))),
     ("关键词", lambda r: s(joinlist(g(r, "paper_metadata", "keywords")))),
-    ("摘要", lambda r: s(g(r, "paper_metadata", "abstract"))),
+    ("摘要", lambda r: clean_abstract_cell(s(g(r, "paper_metadata", "abstract")))),
     ("总页数", lambda r: s(g(r, "paper_metadata", "page_count"))),
     ("图版ID", lambda r: r.get("figure_id", "")),
     ("图号", lambda r: s(g(r, "metadata", "figure_number"))),

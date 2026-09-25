@@ -74,6 +74,7 @@ from .layout import (
     render_pdf_pages,
 )
 from .ocr import OCRBackend, normalize_ocr_tokens
+from .paper_metadata_cleanup import looks_like_garbage_title
 from .provenance.stamp import build_provenance
 from .range_chart_extractor import (
     build_geology_links_for_panels,
@@ -7519,7 +7520,21 @@ class RadiolarianPipeline:
         # Class-based rules only — see taxon.sanitize_species_value.
         kept: list[dict[str, Any]] = []
         n_species_dropped = n_species_flagged = 0
+        _title_bad: dict[str, bool] = {}
         for r in deduped:
+            # 2026-09-26 (production audit P2): the journal row path
+            # never passed through converters' cleanup_paper_metadata,
+            # so cover-sheet garbage (PII lines, filenames, bullets)
+            # landed verbatim in ~1.5k production titles. Null it here
+            # (honest missing) — memoized per paper, rows of one paper
+            # share the same paper_metadata object.
+            pm = r.get("paper_metadata")
+            if isinstance(pm, dict) and pm.get("title"):
+                pidx = str(r.get("paper_id") or "")
+                if pidx not in _title_bad:
+                    _title_bad[pidx] = looks_like_garbage_title(str(pm["title"]))
+                if _title_bad[pidx]:
+                    pm["title"] = None
             sp_raw = r.get("species")
             if sp_raw:
                 _san = sanitize_species_value(
