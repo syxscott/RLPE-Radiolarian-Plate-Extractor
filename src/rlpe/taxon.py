@@ -5,6 +5,7 @@ import re
 import threading
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 logger = logging.getLogger(__name__)
 
@@ -408,6 +409,209 @@ def _is_valid_species(species: str | None) -> bool:
     # above; anything longer without an epithet or open-nom shape
     # stays rejected.
     return len(s.split()) == 1
+
+
+# ===================================================================
+# 2026-09-26 (production audit P1): central species-field sanitizer.
+#
+# The Ubuntu 8144-paper production run leaked non-taxon strings into
+# the species field through writers that bypass
+# ``_species_candidate_rejected`` (stage-4 merge, stage-4.5 vision,
+# gemma fallback, no-panel association fallback, neural-matcher
+# overwrite).  ``sanitize_species_value`` is the single last-line gate
+# applied to EVERY row at finalize.
+#
+# Anti-overfit contract: every rule below belongs to a GENERAL class
+# (nomenclature-code rank suffixes, script validity, LLM verdict
+# echoes, table-header/measure vocabulary, article/preposition prose
+# fragments, verbatim-evidence reattachment).  No rule may reference a
+# specific paper id, figure id, or string unique to one corpus — see
+# tests/test_species_sanitizer_2026_09_26.py for the positive/negative
+# fixture contract.
+# ===================================================================
+
+# Curated higher-rank names (order/subclass level).  Canonical home is
+# HERE; semantic_engine aliases this set for its caption-stage gate.
+HIGHER_RANK_NAMES: frozenset[str] = frozenset(
+    {
+        "nassellaria",
+        "spumellaria",
+        "entactinaria",
+        "polycystina",
+        "polycystine",
+        "radiolaria",
+        "radiolarians",
+        "acantharia",
+        "phaeodaria",
+        "collodaria",
+        "spicularia",
+    }
+)
+
+# LLM verdict/refusal echo leaking into the data field — a prompt
+# contract violation class, corpus-independent.  (Lookaround bounds,
+# not \b: "non_radiolarian_text_page" has no word boundary before "_".)
+_VERDICT_ECHO_RE = re.compile(
+    r"(?i)(?<![A-Za-z])(?:"
+    r"not a radiolarian|non[-_ ]?radiolarian|nonradiolarian|not radiolarian"
+    r"|is[_ ]?radiolarian|no indication|table[_ ]?artifact|text[_ ]?page"
+    r"|not a (?:fossil|specimen)"
+    r")(?![A-Za-z])"
+)
+
+# ICZN/ICN rank suffixes: -idae (family), -inae (subfamily),
+# -oidea (superfamily).  A bare single token with one of these endings
+# is a higher taxon, never a species.  (-aria is NOT listed: order
+# names end in -aria, but so can legitimate genus shapes — those get a
+# soft flag instead of a drop.)
+_HIGHER_RANK_SUFFIX_RE = re.compile(r"^[A-Z][a-z]{2,}(idae|inae|oidea)$")
+
+# Species names are Latin (transliterable to basic Latin script).
+# Greek (α from OCR), Cyrillic, kana, han and hangul are not.
+_NON_LATIN_SCRIPT_RE = re.compile(
+    "[\u0370-\u03FF\u0400-\u04FF\u0300-\u036F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]"
+)
+
+# Measure-unit shapes: "Scm", "mm", "5cm" — range-chart column
+# artifacts, not names.
+_UNIT_SHAPE_RE = re.compile(r"^[0-9]*[A-Za-z]{0,2}(?:cm|mm|dm|km|um|μm)$", re.IGNORECASE)
+_PURE_NUMBER_RE = re.compile(r"^[0-9]+(?:[.,][0-9]+)?%?$")
+
+# Range-chart / table header vocabulary.  Any corpus's stratigraphic
+# range table uses the same column words, so this closed vocabulary is
+# domain knowledge, not overfitting to one batch.  Single-token
+# candidates only — "Range" alone is a header, "Rangia" is a genus and
+# does not match.
+_TABLE_HEADER_VOCAB: frozenset[str] = frozenset(
+    {
+        "type",
+        "width",
+        "length",
+        "height",
+        "range",
+        "scale",
+        "total",
+        "count",
+        "size",
+        "diameter",
+        "thickness",
+        "item",
+        "legend",
+        "rights",
+        "reserved",
+        "all",
+    }
+)
+
+# Repository / watermark tokens (CNKI, JSTOR, web): any token here
+# disqualifies the candidate.
+_WATERMARK_TOKENS: frozenset[str] = frozenset(
+    {"www", "http", "https", "cnki", "wanfang", "jstor", "pdf", "jpg", "png"}
+)
+_URLISH_RE = re.compile(
+    r"(?i)https?://|www\.|@(?:gmail|hotmail)|\.(?:com|net|org|cn|info)\b"
+)
+
+# Romance/Germanic articles as the FIRST token, and trailing
+# prepositions, mark truncated caption prose ("Les grands traits...",
+# "Berge von") — sentence fragments, never names.
+_ARTICLE_INITIALS: frozenset[str] = frozenset(
+    {"le", "la", "les", "l", "der", "die", "das", "il", "un", "une", "el", "los", "las", "ein", "eine"}
+)
+_TRAILING_PREPOSITIONS: frozenset[str] = frozenset(
+    {"von", "de", "du", "del", "der", "die", "das", "la", "le", "les", "of", "et", "in", "im", "auf", "zur", "zum", "y"}
+)
+
+
+class SpeciesSanitizeResult(NamedTuple):
+    species: str | None
+    action: str  # "keep" | "flag" | "drop"
+    reason: str | None
+
+
+def sanitize_species_value(
+    value: str | None, caption: str | None = None
+) -> SpeciesSanitizeResult:
+    """Last-line species gate: returns (species, action, reason).
+
+    action "drop"  -> value is not a taxon; caller should null the
+                      species (and let normal empty-row handling apply).
+    action "flag"  -> value is suspect but possibly legitimate; caller
+                      should keep it and mark needs_review with reason.
+    action "keep"  -> value survives (possibly whitespace-normalised,
+                      or genus-reattached from verbatim caption
+                      evidence).
+    """
+    if value is None:
+        return SpeciesSanitizeResult(None, "keep", None)
+    s = re.sub(r"\s+", " ", str(value).strip())
+    if not s:
+        return SpeciesSanitizeResult(None, "keep", None)
+
+    lowered = s.lower()
+    if _VERDICT_ECHO_RE.search(s) or lowered in ("no indication", "none", "null"):
+        return SpeciesSanitizeResult(None, "drop", "verdict_echo")
+    tokens = s.split()
+    if (
+        any(t.lower().strip(".,;:()") in _WATERMARK_TOKENS for t in tokens)
+        or _URLISH_RE.search(s)
+    ):
+        return SpeciesSanitizeResult(None, "drop", "watermark_token")
+    if _NON_LATIN_SCRIPT_RE.search(s):
+        return SpeciesSanitizeResult(None, "drop", "non_latin_script")
+    if not any(ch.isalpha() for ch in s) or _PURE_NUMBER_RE.match(s):
+        return SpeciesSanitizeResult(None, "drop", "not_a_name")
+
+    # "All rights (reserved)" and friends.
+    if lowered.rstrip(".") in ("all rights", "all rights reserved", "rights reserved"):
+        return SpeciesSanitizeResult(None, "drop", "watermark_token")
+
+    first_l = tokens[0].lower().rstrip(".,;:?!")
+    last_l = tokens[-1].lower().rstrip(".,;:()")
+
+    if len(tokens) == 1:
+        tok = tokens[0]
+        if tok in HIGHER_RANK_NAMES or first_l.rstrip("?") in HIGHER_RANK_NAMES:
+            return SpeciesSanitizeResult(None, "drop", "higher_rank_name")
+        if _HIGHER_RANK_SUFFIX_RE.match(tok):
+            return SpeciesSanitizeResult(None, "drop", "higher_rank_suffix")
+        if re.match(r"^[A-Z][a-z]{2,}aria$", tok):
+            # order-name shape; a genuine -aria genus is conceivable — flag
+            return SpeciesSanitizeResult(s, "flag", "suspect_higher_rank_name")
+        if _UNIT_SHAPE_RE.match(tok):
+            return SpeciesSanitizeResult(None, "drop", "measure_unit")
+        if first_l in _TABLE_HEADER_VOCAB:
+            return SpeciesSanitizeResult(None, "drop", "table_header_token")
+        bare = tok.lower().strip(".,;:()?")
+        if len(bare) <= 3:
+            return SpeciesSanitizeResult(s, "flag", "short_species_token")
+        if tok.isupper():
+            return SpeciesSanitizeResult(s, "flag", "all_caps_token")
+
+    # Prose fragments: article-initial or trailing-preposition.
+    if first_l in _ARTICLE_INITIALS:
+        return SpeciesSanitizeResult(None, "drop", "prose_article_initial")
+    if len(tokens) >= 2 and last_l in _TRAILING_PREPOSITIONS:
+        return SpeciesSanitizeResult(None, "drop", "truncated_prose")
+
+    # Bare epithet (lowercase first token): reattach a genus only on
+    # verbatim caption evidence ("<Genus> <epithet>" present in the
+    # caption text); otherwise drop — an unanchored epithet cannot be
+    # identified reliably.
+    if tokens[0][:1].islower() and not tokens[0][:1].isdigit():
+        first_tok = tokens[0].rstrip(".,;:?")
+        reattached = None
+        if caption and first_tok.isalpha():
+            m = re.search(
+                r"\b([A-Z][a-z]{2,})\s+" + re.escape(first_tok) + r"\b", caption
+            )
+            if m:
+                reattached = f"{m.group(1)} {s}" if len(tokens) > 1 else f"{m.group(1)} {first_tok}"
+        if reattached:
+            return SpeciesSanitizeResult(reattached, "keep", None)
+        return SpeciesSanitizeResult(None, "drop", "bare_epithet")
+
+    return SpeciesSanitizeResult(s, "keep", None)
 
 
 @dataclass(slots=True)

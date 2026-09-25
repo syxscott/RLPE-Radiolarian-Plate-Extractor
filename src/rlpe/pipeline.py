@@ -95,7 +95,7 @@ from .semantic_engine import (
     SemanticEngine,
     species_supported_by_text,
 )
-from .taxon import TaxonRecognizer
+from .taxon import TaxonRecognizer, sanitize_species_value
 from .text_filters import (
     looks_like_placeholder_caption as _looks_like_placeholder_caption,
 )
@@ -7508,8 +7508,38 @@ class RadiolarianPipeline:
         # (e.g. caption-parser rows, layout-only fallbacks, OD-unpaired
         # figure stubs). Drop only rows where panel_id is a string
         # but fails the SHAPE check.
+        #
+        # 2026-09-26 (production audit P1): before those checks, run
+        # every species value through the central sanitizer.  Several
+        # writers (stage-4 merge, stage-4.5 vision, gemma fallback,
+        # no-panel association fallback, neural-matcher overwrite)
+        # bypass _species_candidate_rejected, so the Ubuntu production
+        # export carried table-header words, watermark text, LLM
+        # verdict echoes and family names in the species field.
+        # Class-based rules only — see taxon.sanitize_species_value.
         kept: list[dict[str, Any]] = []
+        n_species_dropped = n_species_flagged = 0
         for r in deduped:
+            sp_raw = r.get("species")
+            if sp_raw:
+                _san = sanitize_species_value(
+                    str(sp_raw), caption=r.get("caption_snippet") or ""
+                )
+                if _san.action == "drop":
+                    n_species_dropped += 1
+                    md = r.setdefault("metadata", {})
+                    md["species_dropped_reason"] = _san.reason
+                    r["species"] = None
+                elif _san.action == "flag":
+                    n_species_flagged += 1
+                    md = r.setdefault("metadata", {})
+                    md.setdefault("needs_review", True)
+                    reasons = list(md.get("review_reasons") or [])
+                    if _san.reason not in reasons:
+                        reasons.append(_san.reason)
+                    md["review_reasons"] = reasons
+                else:
+                    r["species"] = _san.species
             pid = r.get("panel_id")
             # Phase 59: only drop rows whose panel_id is a malformed
             # STRING (not a None — None is now allowed through).
@@ -7543,6 +7573,12 @@ class RadiolarianPipeline:
                 "Finalize rows: dropped %d invalid/empty/duplicate rows; kept %d",
                 dropped_real,
                 len(kept),
+            )
+        if n_species_dropped or n_species_flagged:
+            logger.info(
+                "Finalize rows: species sanitizer dropped %d value(s), flagged %d row(s) for review",
+                n_species_dropped,
+                n_species_flagged,
             )
 
         # Phase 3: stubs. Cross-link / range-chart linking pass has
