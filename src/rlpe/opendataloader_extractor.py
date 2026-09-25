@@ -35,6 +35,7 @@ try:
 except Exception:  # pragma: no cover
     fitz = None  # type: ignore[assignment]
 
+from .paper_metadata_cleanup import is_cover_boilerplate
 from .types import PaperMetadata
 from .utils import ensure_dir, stable_id
 
@@ -3591,6 +3592,12 @@ def _extract_paper_metadata_from_json(
     )
     for p in paras:
         low = p.lower().strip()
+        # 2026-09-26 (production audit P2): repository cover sheets
+        # (JSTOR terms, CNKI covers) precede the real abstract and were
+        # adopted wholesale by the big-paragraph fallback. Such a
+        # paragraph can never be abstract text.
+        if is_cover_boilerplate(p):
+            continue
         if not in_abstract:
             # Look for a big paragraph that is not a metadata block
             if any(low.startswith(mk) for mk in stop_markers):

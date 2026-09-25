@@ -181,3 +181,47 @@ def bbox_xyxy(r: dict):
     x2 = x + w if (x is not None and w is not None) else ""
     y2 = y + h if (y is not None and h is not None) else ""
     return x1, y1, x2, y2
+
+
+# --- P2 metadata guards -----------------------------------------------------
+# Journals written before the 2026-09-26 P2 fix carry cover-sheet garbage
+# in paper_metadata.title / abstract.  Re-exporting with these helpers
+# cleans the existing journal without reprocessing.  rlpe is imported
+# lazily so the exporters stay usable as standalone data tools.
+
+_rlpe_cleanup_fns: tuple = None
+
+
+def _get_rlpe_cleanup():
+    global _rlpe_cleanup_fns
+    if _rlpe_cleanup_fns is None:
+        try:
+            from rlpe.paper_metadata_cleanup import (
+                is_cover_boilerplate,
+                looks_like_garbage_title,
+            )
+
+            _rlpe_cleanup_fns = (looks_like_garbage_title, is_cover_boilerplate)
+        except Exception:
+            _rlpe_cleanup_fns = (None, None)
+    return _rlpe_cleanup_fns
+
+
+def clean_title_cell(raw):
+    """Empty the cell when the title is a parse artifact (P2 rules)."""
+    if raw in (None, ""):
+        return raw
+    bad, _ = _get_rlpe_cleanup()
+    if bad is not None and bad(str(raw)):
+        return ""
+    return raw
+
+
+def clean_abstract_cell(raw):
+    """Empty the cell when the 'abstract' is repository cover text (P2)."""
+    if raw in (None, ""):
+        return raw
+    _, boiler = _get_rlpe_cleanup()
+    if boiler is not None and boiler(str(raw)):
+        return ""
+    return raw
