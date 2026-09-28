@@ -686,6 +686,76 @@ def sanitize_species_value(value: str | None, caption: str | None = None) -> Spe
     return SpeciesSanitizeResult(s, "keep", None)
 
 
+# 2026-09-28 (F3 / P0 traceability): 旁路 species writer 统一兜底接口。
+#
+# Stage 4.5 vision / multi-plate enrich / no-panel fallback / neural-matcher /
+# _apply_review_corrections 这 5 条历史旁路 writer 各自写 species 时只过
+# ``_is_valid_species`` + ``_gate_species_candidate``,不调 sanitize。
+# ``_finalize_rows`` 兜底发生在它们之后,但 sanitize 看到的是被覆写过的值,
+# 看不到原始 token 的 caption 证据,且 vision 路径不标来源导致下游
+# 无法区分视觉/文本误识。
+#
+# 统一接入契约:
+#   1. 在 writer 写完 species 立即调本函数
+#   2. drop/flag 后果与 _finalize_rows 一致: drop -> species=None,
+#      flag -> needs_review=True + 追加 review_reason, keep -> 原值不变
+#   3. 当 caller 传 source="vision" 且 sanitize 返回 keep 时,追加
+#      review_reason "vision_read_from_image" —— 这是来源标签,
+#      不是字符串黑名单(类==来源,不是类=="某个 genus")。
+#   4. caption 取 caption_text 优先,缺则 caption_snippet,与 LLM-first 路径同。
+#
+# 反过拟合保证: 本函数不引入新规则;所有判定仍走 sanitize_species_value。
+# 任何 patch 须保持 tests/test_species_sanitizer_2026_09_26.py 16-positive 全 keep。
+def sanitize_species_for_writer(
+    row: dict,
+    *,
+    caption: str | None = None,
+    source: str | None = None,
+) -> dict:
+    """在旁路 writer 写完 species 后调用,返回 row 本身以便链式写法。
+
+    Parameters
+    ----------
+    row : dict
+        已写完 species 的 row dict(in-place 修改 + 返回)
+    caption : str | None
+        备选 caption;若 None 则从 row.get("caption_text") 或 caption_snippet 取
+    source : str | None
+        "vision" 时 keep 仍追加 "vision_read_from_image" review_reason
+    """
+    sp_raw = row.get("species")
+    if not sp_raw:
+        return row
+    cap = caption or row.get("caption_text") or row.get("caption_snippet") or ""
+    _san = sanitize_species_value(str(sp_raw), caption=cap)
+    md = row.setdefault("metadata", {})
+    if _san.action == "drop":
+        md["species_dropped_reason"] = _san.reason
+        row["species"] = None
+        return row
+    # flag 或 keep 任一情形都走这条: reasons 列表复用同一 list 引用,
+    # append 后 list 已更新(无需再赋回 md["review_reasons"],BugH3)。
+    reasons = list(md.get("review_reasons") or [])
+    if _san.action == "flag":
+        md.setdefault("needs_review", True)
+        if _san.reason not in reasons:
+            reasons.append(_san.reason)
+    elif _san.action == "keep":
+        # BugH2 fix (2026-09-28): keep + vision 不应改 needs_review,
+        # 否则反过拟合契约破坏 (16 positive 走 vision 路径会被误标 True)。
+        # 仅追加来源标签,下游按 reason 列表判来源即可。
+        row["species"] = _san.species
+    # BugH4 fix (2026-09-28): 仅当我们实际修改 reasons 时才写回,
+    # 否则会把 keep() 路径的 review_reasons 清空 (原 metadata 可能已有 reasons)。
+    if source == "vision":
+        if "vision_read_from_image" not in reasons:
+            reasons.append("vision_read_from_image")
+        md["review_reasons"] = reasons
+    elif _san.action == "flag" and _san.reason in reasons:
+        md["review_reasons"] = reasons
+    return row
+
+
 @dataclass(slots=True)
 class TaxonEntity:
     text: str

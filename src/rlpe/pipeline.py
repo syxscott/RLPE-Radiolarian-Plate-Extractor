@@ -96,7 +96,7 @@ from .semantic_engine import (
     SemanticEngine,
     species_supported_by_text,
 )
-from .taxon import TaxonRecognizer, sanitize_species_value
+from .taxon import TaxonRecognizer, sanitize_species_value, sanitize_species_for_writer
 from .text_filters import (
     looks_like_placeholder_caption as _looks_like_placeholder_caption,
 )
@@ -4487,6 +4487,10 @@ class RadiolarianPipeline:
                     if _pp_species:
                         r["species"] = _pp_species
                     r["label"] = parsed.get("label") or r.get("label")
+                    # 2026-09-28 (F3): Stage 4.5 是 vision 路径,模型直接从图版
+                    # 读取物种;接入中央 sanitize 兜底 + 追加来源标签
+                    # vision_read_from_image (类==来源,非黑名单)
+                    sanitize_species_for_writer(r, source="vision")
             except Exception as exc:
                 logger.warning(
                     "Stage 4.5 LLM per-panel failed for %s/%s: %s",
@@ -5967,6 +5971,10 @@ class RadiolarianPipeline:
                         },
                     }
                 )
+                # 2026-09-28 (F3): multi-plate enrich 路径的 species 直接来自
+                # second-pass LLM,仅过 _is_valid_species 兜底;现在调
+                # sanitize_species_for_writer 走中央 sanitize 走完整 6 类规则
+                sanitize_species_for_writer(results[-1], source="vision")
                 appended += 1
 
         if appended:
@@ -8619,6 +8627,9 @@ class RadiolarianPipeline:
                 changed = False
                 if c.get("corrected_species"):
                     row["species"] = c["corrected_species"]
+                    # 2026-09-28 (F3): 用户手工 corrected_species 走中央 sanitize
+                    # 二次校验,避免人工值带 watermark/verdict echo 渗入导出
+                    sanitize_species_for_writer(row)
                     changed = True
                 if c.get("corrected_label"):
                     row["panel_id"] = c["corrected_label"]

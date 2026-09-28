@@ -16,7 +16,7 @@ except Exception:  # pragma: no cover
     nn = None
 
 from .ocr import OCRToken
-from .taxon import TaxonEntity
+from .taxon import TaxonEntity, sanitize_species_for_writer
 from .text_filters import looks_like_placeholder_caption as _looks_like_placeholder_caption
 from .types import CaptionRecord, MatchResult, PanelCandidate, PaperMetadata
 
@@ -1000,6 +1000,10 @@ def match_panels(
                     bbox=list(panel.bbox),
                     confidence=float(panel.score),
                     caption_snippet=caption.caption[:240] if caption.caption else None,
+                    # 2026-09-28 (F5 / P0 traceability): classical path 同步写 caption_text,
+                    # 与 LLM-first pipeline.py:2027/2909/3039 同 shape; 留 [:2000] 与已有
+                    # _truncate_caption_for_llm 的 4000-token 上限同量级,留余量给 LLM 重读。
+                    caption_text=caption.caption[:2000] if caption.caption else None,
                     ocr_text=None,
                     paper_metadata=paper_metadata,
                     # Phase 55 audit fix: propagate panel.panel_index so the
@@ -1176,6 +1180,14 @@ def match_panels(
         raw_id = assigned_labels[idx] if idx < len(assigned_labels) else panel.panel_id
         panel_id = _normalize_panel_label(raw_id)
         best_species = assigned_species[idx] if idx < len(assigned_species) else None
+        # 2026-09-28 (F3): neural-matcher best_species 走中央 sanitize 兜底
+        # 关键: MatchResult 是 NamedTuple 不可 mutate,必须在构造前 sanitize,
+        # 通过临时 dict 走 helper,再把 keep/drop/flag 三态落到构造参数。
+        _san_post_meta = {}
+        if best_species:
+            _tmp = {"species": best_species, "caption_text": caption.caption[:2000] if caption and caption.caption else None, "metadata": _san_post_meta}
+            sanitize_species_for_writer(_tmp)
+            best_species = _tmp.get("species")
         # Caption-pair override: if LLM gave us a structured (label, species) map
         # and the panel's label (or its leading-zero-stripped form) is in
         # it, prefer that species over the order-based fallback.
@@ -1233,12 +1245,14 @@ def match_panels(
                 bbox=list(panel.bbox),
                 confidence=confidence,
                 caption_snippet=caption.caption[:240] if caption.caption else None,
+                # 2026-09-28 (F5): 同上 classical path 写 caption_text,见 1002 处注释
+                caption_text=caption.caption[:2000] if caption.caption else None,
                 ocr_text=ocr_text or None,
                 paper_metadata=paper_metadata,
                 # Phase 55 audit fix: propagate panel.panel_index so
                 # pipeline_panel_index is no longer permanently None.
                 panel_index=getattr(panel, "panel_index", None),
-                metadata=_panel_metadata(
+                metadata={**_panel_metadata(
                     panel,
                     panel_score=panel.score,
                     ocr_count=len(ocr_tokens),
@@ -1249,7 +1263,7 @@ def match_panels(
                     matcher_type="neural-graph" if matcher_used else "heuristic",
                     matcher_conf=neural_conf[idx] if idx < len(neural_conf) else 0.0,
                     caption_pairs_used=caption_pairs_used,
-                ),
+                ), **_san_post_meta},
             )
         )
 
@@ -1282,6 +1296,13 @@ def match_panels(
                     fallback_species = None
             except Exception:
                 pass
+        # 2026-09-28 (F3): no-panel fallback species 走中央 sanitize 兜底
+        # MatchResult 不可 mutate species kwarg,构造前 sanitize 通过临时 dict
+        _fb_post_meta = {}
+        if fallback_species:
+            _tmp = {"species": fallback_species, "caption_text": caption.caption[:2000] if caption and caption.caption else None, "metadata": _fb_post_meta}
+            sanitize_species_for_writer(_tmp)
+            fallback_species = _tmp.get("species")
         matches.append(
             MatchResult(
                 paper_id=paper_id,
@@ -1293,6 +1314,10 @@ def match_panels(
                 bbox=None,
                 confidence=0.35,
                 caption_snippet=caption.caption[:240] if caption.caption else None,
+                # 2026-09-28 (F5): 同上 classical path 写 caption_text,见 1002 处注释
+                caption_text=caption.caption[:2000] if caption.caption else None,
+                # 2026-09-28 (F3): 把 sanitize 的 flag/drop 状态写到 metadata
+                metadata=dict(_fb_post_meta),
                 # Phase 55 audit fix: no PanelCandidate exists in this path
                 # (it is a pure fallback when match_panels produced no
                 # results), so panel_index stays None — but the field must
