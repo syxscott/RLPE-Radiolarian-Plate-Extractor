@@ -49,6 +49,11 @@ class MatchResult:
     confidence: float
     label_text: str | None = None
     caption_snippet: str | None = None
+    # 2026-09-26 (P0 traceability fix): the full caption text (up to
+    # 4000 chars, same as what the LLM saw) stored alongside the 240-char
+    # snippet. Without this, 48.4% of species names cannot be verified
+    # against the stored evidence.
+    caption_text: str | None = None
     ocr_text: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
     paper_metadata: PaperMetadata | None = None

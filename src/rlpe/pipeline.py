@@ -7998,6 +7998,31 @@ class RadiolarianPipeline:
         # dropping (user decision 2026-09-16: keep rows, flag them).
         kept = self._apply_scope_and_taxon_flags(kept)
 
+        # 2026-09-26 (review_tier): classify each row into a quality tier
+        # so downstream consumers can filter without reading individual
+        # review_reasons. Purely additive (new metadata key), does not
+        # change needs_review or any other field.
+        _hard_review = {"low_confidence", "heuristic_low_conf_species",
+                        "missing_caption_text", "caption_parse_incomplete",
+                        "unresolved_unit_age", "non_paleontological_paper",
+                        "non_radiolarian_taxon"}
+        for r in kept:
+            md = r.get("metadata") or {}
+            if not md.get("needs_review"):
+                md["review_tier"] = "trusted"
+                continue
+            reasons = set(md.get("review_reasons") or [])
+            has_species = bool((r.get("species") or "").strip())
+            has_image = bool(r.get("panel_path"))
+            if not has_species:
+                md["review_tier"] = "excluded"
+            elif reasons & _hard_review:
+                md["review_tier"] = "species_review"
+            elif has_image:
+                md["review_tier"] = "association_pending"
+            else:
+                md["review_tier"] = "species_review"
+
         return kept
 
     # Higher-rank / non-radiolarian genera observed shipping as species in
@@ -8907,6 +8932,12 @@ Rules:
                     if hasattr(caption, "caption")
                     else None
                 ),
+                # 2026-09-26 (P0 traceability): store the full caption the
+                # LLM saw (up to 4000 chars) so species names can be
+                # verified against the evidence downstream.
+                caption_text=(
+                    (caption.caption or "").strip()[:4000] or None
+                ) if hasattr(caption, "caption") else None,
                 ocr_text=None,
                 paper_metadata=paper_metadata,
                 # Audit 2026-08-05 (Fill Gaps): stamp the 1-based
@@ -9326,6 +9357,7 @@ Rules:
                                     # distinguish "no caption" from
                                     # "empty placeholder".
                                     caption_snippet=(caption.caption or "").strip()[:240] or None,
+                                    caption_text=(caption.caption or "").strip()[:4000] or None,
                                     ocr_text=None,
                                     paper_metadata=paper_metadata,
                                     # audit 2026-08-05 (Fill Gaps):
