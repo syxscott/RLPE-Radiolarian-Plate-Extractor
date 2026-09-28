@@ -184,11 +184,20 @@ def needs_review_flag(r: dict) -> bool:
 
 
 def bbox_xyxy(r: dict):
-    """Decode row['bbox'] = [x, y, w, h] into (x1, y1, x2, y2) cell strings.
+    """Pass row['bbox'] = [x1, y1, x2, y2] corner coordinates through.
 
-    The pipeline stores top-left + size (segmentation.py PanelCandidate,
-    layout.py FigureRegion); the CSV exposes corner coordinates so
-    downstream x2 >= x1 always holds.
+    2026-09-28 (R1 fix): the frozen production dataset stores CORNER
+    coordinates — pipeline.normalize_bbox (stage 3 / F4, commit f4b0993)
+    canonicalized every bbox to x2 >= x1 / y2 >= y1 corner form
+    (44,584/44,584 monotonic in matches_final.jsonl; verified on 12
+    image-size samples: 5/12 match corner semantics, 0/12 match the
+    legacy top-left+size add).  The previous ``x2 = x + w`` decoding
+    double-counted x1 into x2 for corner data (e.g. [135, 82, 410, 145]
+    exported as x2=545) — every bbox in the 09-26 export is corrupted.
+
+    Defensive swap: if a legacy [x, y, w, h] row ever slips in
+    (x2 < x1), swap instead of re-adding — keeps x2 >= x1 guaranteed
+    without guessing the format.
     """
     b = r.get("bbox")
     if not isinstance(b, list) or len(b) < 4:
@@ -197,11 +206,18 @@ def bbox_xyxy(r: dict):
     def _num(v):
         return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
-    x, y, w, h = (_num(b[0]), _num(b[1]), _num(b[2]), _num(b[3]))
-    x1 = x if x is not None else (b[0] if b[0] is not None else "")
-    y1 = y if y is not None else (b[1] if b[1] is not None else "")
-    x2 = x + w if (x is not None and w is not None) else ""
-    y2 = y + h if (y is not None and h is not None) else ""
+    x1, y1, x2, y2 = (_num(b[0]), _num(b[1]), _num(b[2]), _num(b[3]))
+    if None in (x1, y1, x2, y2):
+        return (
+            x1 if x1 is not None else "",
+            y1 if y1 is not None else "",
+            x2 if x2 is not None else "",
+            y2 if y2 is not None else "",
+        )
+    if x2 < x1:
+        x1, x2 = x2, x1
+    if y2 < y1:
+        y1, y2 = y2, y1
     return x1, y1, x2, y2
 
 

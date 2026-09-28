@@ -162,6 +162,9 @@ COLUMNS = [
     ("总图版数", lambda r: s(g(r, "metadata", "panel_count"))),
     ("期刊页码", lambda r: s(g(r, "metadata", "page_index"))),
     ("物种名", lambda r: r.get("species", "")),
+    # 2026-09-28 (R1/R3): 清洗前原始物种串(按行键回 join 原始日志找回),
+    # 保证 sanitize drop/rewrite 可复现、可回溯
+    ("物种名_原始(species_raw)", lambda r: r.get("species_raw", "") or ""),
     ("物种来源", _species_source),
     ("分类群", lambda r: s(g(r, "metadata", "taxon_group"))),
     ("标本标签", lambda r: r.get("label_text", "")),
@@ -205,6 +208,13 @@ COLUMNS = [
     # —— 质检 ——
     ("置信度", lambda r: r.get("confidence", "")),
     ("需人工复核", lambda r: s(g(r, "metadata", "needs_review"))),
+    # 2026-09-28 (R1): 三态化质检新增列 —— trusted_strong_signal 为强信号
+    # 放行独立字段(不入 review_reasons,Bug2.3 契约);species_dropped_reason
+    # 记录 sanitize drop 的规则类;dedup_merged_versions 记录面板合并版本链
+    ("强信号放行(trusted_strong_signal)", lambda r: s(g(r, "metadata", "trusted_strong_signal"))),
+    ("物种清洗原因(species_dropped_reason)", lambda r: s(g(r, "metadata", "species_dropped_reason"))),
+    ("合并版本数(dedup_merged_versions)", lambda r: s(g(r, "metadata", "dedup_merged_versions"))),
+    ("附属图版路径(additional_panel_paths)", lambda r: joinlist(g(r, "metadata", "additional_panel_paths"), " | ")),
     ("复核原因", lambda r: s(g(r, "metadata", "review_reasons"))),
     ("提取方式", lambda r: s(g(r, "metadata", "extraction_method"))),
     ("提取源", lambda r: s(g(r, "metadata", "extraction_source"))),
