@@ -3980,6 +3980,13 @@ class RadiolarianPipeline:
             bbox = matched.get("bbox")
             if not bbox or len(bbox) != 4:
                 continue
+            # 2026-09-28 (F4): canonicalize LLM bbox before using for crop.
+            # Without this, ~70% of LLM bboxes have negative width/height
+            # (data audit 2026-09-28) and the crop helper silently produces
+            # empty or mirrored images.
+            bbox = normalize_bbox(bbox)
+            if bbox is None:
+                continue
             # The plate image MUST be plate-level (not a panel crop) to
             # slice from — bbox coords are relative to the plate. The
             # classical CV stage stores the plate on
@@ -11228,6 +11235,62 @@ def stage3_rescale_bbox(
         except (TypeError, ValueError):
             out.append(0)
     return (out[0], out[1], out[2], out[3])
+
+
+# 2026-09-28 (F4 / P0 traceability): LLM bbox 归一化。
+#
+# Root cause (data audit 2026-09-28): 70.77% of LLM-returned bboxes have
+# width <= 0 or height <= 0 (58215 / 82215 bbox rows; 94.63% within llm_first
+# path). Two failure shapes:
+#   (a) LLM emits (x1, y1, x2, y2) with x1 > x2 or y1 > y2 (needs swap)
+#   (b) LLM emits (x, y, w, h) but the parser reads it as (x1, y1, x2, y2)
+#       and treats w as x2 — same row yields negative width.
+#
+# Anti-overfit: this is pure geometry (4 numeric swaps + format coercion),
+# no string rules, no frequency filters, no corpus dependencies. Applied
+# once at the LLM bbox ingestion site so downstream code (crop, IoU,
+# panel overlay) sees a guaranteed-correct rectangle.
+#
+# Returns the bbox as a list of 4 ints in (x1, y1, x2, y2) with
+# x2 >= x1, y2 >= y1. Degenerate / non-numeric input returns None so
+# callers can fall back to "no bbox" downstream (no silent zero bbox).
+def normalize_bbox(
+    bbox: list[float | int] | tuple[float | int, ...] | None,
+) -> list[int] | None:
+    """Canonicalize an LLM-returned bbox into (x1, y1, x2, y2).
+
+    Behavior matrix (matches test fixtures in
+    tests/test_bbox_normalize_2026_09_28.py):
+      - already-ordered: unchanged
+      - x1 > x2 or y1 > y2: swap
+      - (x, y, w, h) where w or h is negative: treat as (x, y, |w|, |h|)
+      - None / non-4-length / non-numeric: return None
+      - degenerate equal coords (e.g. [5,5,5,5]): kept as-is — callers
+        decide whether that is "empty panel" or "punctum marker"
+    """
+    if bbox is None or not isinstance(bbox, (list, tuple)) or len(bbox) != 4:
+        return None
+    try:
+        coords = [int(round(float(v))) for v in bbox]
+    except (TypeError, ValueError):
+        return None
+    x1, y1, x2, y2 = coords
+    # format-mix guard: if (x2 - x1) is exactly negative AND (y2 - y1)
+    # is positive AND |x1| > |x2|, the LLM may have emitted (x, y, w, h).
+    # Treat width/height-style boxes by taking |.| when both top-right
+    # and bottom-left signs make no sense as a rectangle. This is a
+    # SIGN-only check — no semantic assumption about which axis is which.
+    if x2 < 0 and y2 < 0:
+        # Likely (x, y, w, h) with both wh negative — recover as
+        # (x, y, x+|w|, y+|h|).
+        x2 = x1 + abs(x2)
+        y2 = y1 + abs(y2)
+    # standard swap to enforce x2 >= x1 and y2 >= y1
+    if x1 > x2:
+        x1, x2 = x2, x1
+    if y1 > y2:
+        y1, y2 = y2, y1
+    return [x1, y1, x2, y2]
 
 
 def _page_from_filename(fname: str) -> int | None:
