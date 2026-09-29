@@ -212,6 +212,8 @@ COLUMNS = [
     # 放行独立字段(不入 review_reasons,Bug2.3 契约);species_dropped_reason
     # 记录 sanitize drop 的规则类;dedup_merged_versions 记录面板合并版本链
     ("强信号放行(trusted_strong_signal)", lambda r: s(g(r, "metadata", "trusted_strong_signal"))),
+    ("LLM溯源判定(llm_evidence_verdict)", lambda r: s(g(r, "metadata", "llm_evidence_verdict"))),
+    ("图像可信(image_trusted)", lambda r: s(g(r, "metadata", "image_trusted"))),
     ("物种清洗原因(species_dropped_reason)", lambda r: s(g(r, "metadata", "species_dropped_reason"))),
     ("合并版本数(dedup_merged_versions)", lambda r: s(g(r, "metadata", "dedup_merged_versions"))),
     ("附属图版路径(additional_panel_paths)", lambda r: joinlist(g(r, "metadata", "additional_panel_paths"), " | ")),
