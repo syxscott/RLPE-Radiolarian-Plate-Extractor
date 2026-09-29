@@ -17,6 +17,22 @@ except Exception:  # pragma: no cover
 
 from .ocr import OCRToken
 from .taxon import TaxonEntity, sanitize_species_for_writer
+
+
+def _panel_bbox_corners(bbox):
+    """2026-09-29 (bbox format unification): PanelCandidate.bbox is
+    (x, y, w, h) per segmentation.py; the dataset standard is corner
+    coordinates [x1, y1, x2, y2]. Convert once at the MatchResult
+    boundary so every persisted row is corner-form."""
+    try:
+        x, y, w, h = bbox
+        x, y, w, h = int(x), int(y), int(w), int(h)
+        if w > 0 and h > 0:
+            return [x, y, x + w, y + h]
+    except (TypeError, ValueError):
+        pass
+    return list(bbox)
+
 from .text_filters import looks_like_placeholder_caption as _looks_like_placeholder_caption
 from .types import CaptionRecord, MatchResult, PanelCandidate, PaperMetadata
 
@@ -997,7 +1013,7 @@ def match_panels(
                     species=None,
                     label_text=panel_id,
                     panel_path=panel.image_path,
-                    bbox=list(panel.bbox),
+                    bbox=_panel_bbox_corners(panel.bbox),
                     confidence=float(panel.score),
                     caption_snippet=caption.caption[:240] if caption.caption else None,
                     # 2026-09-28 (F5 / P0 traceability): classical path 同步写 caption_text,
@@ -1242,7 +1258,7 @@ def match_panels(
                 species=best_species,
                 label_text=label_text or panel_id,
                 panel_path=panel.image_path,
-                bbox=list(panel.bbox),
+                bbox=_panel_bbox_corners(panel.bbox),
                 confidence=confidence,
                 caption_snippet=caption.caption[:240] if caption.caption else None,
                 # 2026-09-28 (F5): 同上 classical path 写 caption_text,见 1002 处注释

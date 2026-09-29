@@ -73,8 +73,16 @@ def _dedup_sort_key(r):
     )
 
 
-def normalize_bbox_inplace(bbox):
-    """F4 同语义:swap 到 x2>=x1, y2>=y1;非法输入原样返回(None/非4长)。"""
+def normalize_bbox_inplace(bbox, panel_size=None):
+    """统一 bbox 到角点格式 (x1,y1,x2,y2)。
+
+    2026-09-29 (bbox format unification): 数据集混存两种格式——
+      * 角点 [x1,y1,x2,y2](F4 normalize 过的路径)
+      * 老格式 [x,y,w,h](segmentation recovery / PanelCandidate 直写)
+    判别:角点不合法(x2<x1 或 y2<y1)时,若 panel_size 给出切图尺寸且
+    (w,h)≈切图尺寸(±25% 容差)→ 判为 (x,y,w,h) 转角点;否则 swap。
+    判据是文件系统证据(切图尺寸),零字符串规则。
+    """
     if not bbox or not isinstance(bbox, list) or len(bbox) != 4:
         return bbox
     try:
@@ -82,10 +90,17 @@ def normalize_bbox_inplace(bbox):
     except (TypeError, ValueError):
         return bbox
     x1, y1, x2, y2 = coords
-    if x1 > x2:
-        x1, x2 = x2, x1
-    if y1 > y2:
-        y1, y2 = y2, y1
+    if x1 > x2 or y1 > y2:
+        # 角点不合法:先试 (x,y,w,h) 解释(需切图尺寸证据)
+        if panel_size:
+            W, H = panel_size
+            w, h = x2, y2
+            if (0 < w <= W + 5 and 0 < h <= H + 5
+                    and abs(w - W) <= max(10, W * 0.25)
+                    and abs(h - H) <= max(10, H * 0.25)):
+                return [x1, y1, x1 + w, y1 + h]
+        # 倒置角点:整体取 min/max 对角(分别 swap 会再产生倒置)
+        return [min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)]
     return [x1, y1, x2, y2]
 
 
@@ -161,7 +176,16 @@ def main() -> None:
             # Step2 bbox 归一化(在 tristate 判定之前 —— Bug N2 修复点)
             bb = winner.get("bbox")
             if bb and isinstance(bb, list) and len(bb) == 4:
-                nb = normalize_bbox_inplace(bb)
+                panel_size = None
+                pp = winner.get("panel_path")
+                if pp and os.path.exists(pp):
+                    try:
+                        from PIL import Image
+                        with Image.open(pp) as _im:
+                            panel_size = _im.size
+                    except Exception:
+                        panel_size = None
+                nb = normalize_bbox_inplace(bb, panel_size=panel_size)
                 if nb != bb:
                     stats["n_bbox_normalized"] += 1
                 winner["bbox"] = nb

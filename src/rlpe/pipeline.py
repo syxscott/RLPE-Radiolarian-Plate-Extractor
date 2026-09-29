@@ -5219,7 +5219,12 @@ class RadiolarianPipeline:
             y = max(0, min(int(y), h_img - 1))
             w = max(1, min(int(w), w_img - x))
             h = max(1, min(int(h), h_img - y))
-            new_bbox = [x, y, w, h]
+            # 2026-09-29 (bbox format unification): emit CORNER coordinates.
+            # seg.bbox is (x, y, w, h) from segmentation.py; the dataset
+            # standard is corners [x1, y1, x2, y2] (F4 canonical form).
+            # The old [x, y, w, h] emission made 57% of new rows read as
+            # inverted rectangles downstream.
+            new_bbox = [x, y, x + w, y + h]
             orig_r["bbox"] = new_bbox
             md = orig_r.get("metadata") or {}
             md["panel_id_source"] = "phase67_segmentation_recovery"
