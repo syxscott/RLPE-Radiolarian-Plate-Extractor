@@ -27,6 +27,7 @@ tests/test_bbox_normalize_2026_09_28.py 的 25 夹具同语义;species 判定
 回滚:删 matches_final.jsonl + final_dataset_report.json。
 """
 import json
+import os
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
