@@ -25,8 +25,8 @@ sys.path.insert(0, "/home/user/shenyaxuan/RLPE-Radiolarian-Plate-Extractor/src")
 from PIL import Image
 
 ROOT = Path("/home/user/shenyaxuan/Radiolaria_Production")
-SRC = ROOT / "work" / "manifests" / "matches_final_enriched_v3.jsonl"
-OUT = ROOT / "work" / "manifests" / "matches_final_enriched_v4.jsonl"
+SRC = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "work" / "manifests" / "matches_final_enriched_v3.jsonl"
+OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / "work" / "manifests" / "matches_final_enriched_v4.jsonl"
 REPORT = ROOT / "work" / "manifests" / "quality_gate_report.json"
 CANON = json.load(open(ROOT / "production/radiolarian_genus_canon.json"))
 LLM_V = json.load(open(ROOT / "production/genus_llm_verdicts.json"))
