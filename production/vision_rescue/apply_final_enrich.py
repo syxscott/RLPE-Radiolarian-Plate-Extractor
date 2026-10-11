@@ -21,8 +21,8 @@ sys.path.insert(0, "/home/user/shenyaxuan/RLPE-Radiolarian-Plate-Extractor/src")
 from rlpe.paleo_reconstruction import reconstruct_paleo_position
 
 ROOT = Path("/home/user/shenyaxuan/Radiolaria_Production")
-SRC = ROOT / "work" / "manifests" / "matches_final_enriched_v4.jsonl"
-OUT = ROOT / "work" / "manifests" / "matches_v1_final.jsonl"
+SRC = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "work" / "manifests" / "matches_final_enriched_v4.jsonl"
+OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / "work" / "manifests" / "matches_v1_final.jsonl"
 PG = json.load(open(ROOT / "work/manifests/paper_geocode.json", encoding="utf-8"))
 LG = json.load(open(ROOT / "work/manifests/locality_geocode.json", encoding="utf-8"))
 RESCUE_DIR = ROOT / "work" / "vision_rescue"
