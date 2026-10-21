@@ -408,6 +408,15 @@ def _normalize_dwc_name(species: str | None) -> str | None:
     base = base.replace("?", "").strip()
     if not base:
         return None
+    # 2026-10-21 (B12): removing the ICZN "?" marker can leave an
+    # EMPTY parenthesis pair behind — "Acaeniotyle (?) sp." became
+    # "Acaeniotyle () sp." and the residue was carried into
+    # ``normalized_name`` (34 of the 486 gold rows were affected).
+    # Drop the empty bracket pairs (ASCII and full-width) and
+    # collapse the whitespace they leave behind. A bracket pair that
+    # still has content ("Acaeniotyle (sp.)") is kept verbatim.
+    base = re.sub(r"\(\s*\)|（\s*）", " ", base)
+    base = " ".join(base.split())
     # Fix common OCR case errors on the leading genus token: only
     # adjust when the token has uppercase letters in the trailing
     # positions (e.g. ``pHractus`` or ``ACTINOMMA``).  Leave

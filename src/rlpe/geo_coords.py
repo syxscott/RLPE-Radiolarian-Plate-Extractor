@@ -113,6 +113,19 @@ _DMS_RE = re.compile(
 )
 
 
+def _dms_parts_in_range(*parts: float) -> bool:
+    """Return True when every DMS minute / second part is in ``[0, 60)``.
+
+    2026-10-21 (B11): the DMS regex accepts any 1-2 digit minute /
+    second value, so an illegal ``35°72'00"N`` silently became
+    36.2°N — a ~180 km coordinate error that was reported as a
+    perfectly valid coordinate. Out-of-range parts are rejected here
+    so the caller treats the match as unparseable instead of
+    publishing a wrong position.
+    """
+    return all(0.0 <= p < 60.0 for p in parts)
+
+
 def parse_coordinate(text: str) -> Coordinate | None:
     """Return the first parseable coordinate in ``text`` or ``None``.
 
@@ -135,6 +148,15 @@ def parse_coordinate(text: str) -> Coordinate | None:
             # and treat seconds as zero.
             lat_s_raw = m.group("lat_s")
             lat_s = float(lat_s_raw) if lat_s_raw is not None else 0.0
+            # 2026-10-21 (B11): minutes / seconds must be < 60. The
+            # regex allows any 1-2 digit value, so "35°72'00"N" used
+            # to become 36.2°N with no diagnostic. Raise so the
+            # existing ``except (TypeError, ValueError)`` handler
+            # below logs it at debug level and the parser moves on to
+            # the decimal form — the same contract this module
+            # already uses for an unparseable DMS match.
+            if not _dms_parts_in_range(lat_m, lat_s):
+                raise ValueError(f"DMS minutes/seconds out of range: {m.group(0)!r}")
             lat = lat_d + lat_m / 60.0 + lat_s / 3600.0
             # Audit 2026-08-01 (Bug C6): only flip S when the parsed
             # numeric value is positive — guards against double-
@@ -149,6 +171,11 @@ def parse_coordinate(text: str) -> Coordinate | None:
             lon_m = int(m.group("lon_m"))
             lon_s_raw = m.group("lon_s")
             lon_s = float(lon_s_raw) if lon_s_raw is not None else 0.0
+            # 2026-10-21 (B11): same minute / second range check as
+            # the latitude side — an illegal "110°72'00"E" would
+            # otherwise become 111.2°E.
+            if not _dms_parts_in_range(lon_m, lon_s):
+                raise ValueError(f"DMS minutes/seconds out of range: {m.group(0)!r}")
             lon = lon_d + lon_m / 60.0 + lon_s / 3600.0
             # Longitude hemisphere: W → negate, E → keep positive (correct),
             # N/S → don't negate (those are latitude markers).
@@ -247,6 +274,11 @@ def parse_all_coordinates(text: str) -> list[Coordinate]:
             lon_s_raw = m.group("lon_s")
             lat_s = float(lat_s_raw) if lat_s_raw is not None else 0.0
             lon_s = float(lon_s_raw) if lon_s_raw is not None else 0.0
+            # 2026-10-21 (B11): reject illegal minutes / seconds here
+            # too — otherwise the multi-coordinate scan published the
+            # same ~180 km off position as ``parse_coordinate``.
+            if not _dms_parts_in_range(int(m.group("lat_m")), lat_s, int(m.group("lon_m")), lon_s):
+                raise ValueError(f"DMS minutes/seconds out of range: {m.group(0)!r}")
             lat = int(m.group("lat_d")) + int(m.group("lat_m")) / 60.0 + lat_s / 3600.0
             lon = int(m.group("lon_d")) + int(m.group("lon_m")) / 60.0 + lon_s / 3600.0
             # Audit 2026-08-01 (Bug C6): same double-negation guard.

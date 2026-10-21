@@ -3438,7 +3438,7 @@ def _geology_content_signals(text: str) -> int:
         from .stratigraphy import classify_age_string
 
         ages = set()
-        for m in re.finditer(r"[A-Z][a-z]+(?:an|ian)", text):
+        for m in re.finditer(r"\b[A-Z][a-z]+(?:an|ian)\b", text):
             cls = classify_age_string(m.group(0))
             if cls is not None and cls.confidence > 0:
                 ages.add(m.group(0))

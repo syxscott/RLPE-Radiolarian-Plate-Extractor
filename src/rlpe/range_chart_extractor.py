@@ -903,6 +903,38 @@ def extract_range_chart(
     )
 
 
+def _coerce_formation_list(value: Any) -> list[str]:
+    """Coerce the LLM's ``formations`` field into a list of unit names.
+
+    2026-10-21 (B9): the field is documented as an array of strings
+    (``["Talung Formation", "Yinkeng Formation"]``), but the flash
+    models sometimes emit a single string instead
+    (``"Talung Formation, Yinkeng Formation"``). The old
+    ``list(sec.get("formations") or [])`` then exploded that string
+    into one-character entries (``["T", "a", "l", ...]``), which the
+    geology exporter later joined into nonsense.
+
+    Type dispatch: a string goes through the string path (split on the
+    usual list separators), a list is taken item by item.
+    """
+    if value is None:
+        return []
+    if isinstance(value, str):
+        parts = [p.strip() for p in re.split(r"[,;\n]", value)]
+        return [p for p in parts if p]
+    if isinstance(value, (list, tuple)):
+        out: list[str] = []
+        for item in value:
+            if item is None:
+                continue
+            text = str(item).strip()
+            if text:
+                out.append(text)
+        return out
+    text = str(value).strip()
+    return [text] if text else []
+
+
 def _parse_extraction_response(
     *,
     parsed: dict[str, Any],
@@ -941,7 +973,7 @@ def _parse_extraction_response(
             RangeChartSection(
                 name=str(sec.get("name", "")),
                 age_range=str(sec.get("age_range", "")),
-                formations=list(sec.get("formations") or []),
+                formations=_coerce_formation_list(sec.get("formations")),
                 formation_thickness_m=str(sec.get("formation_thickness_m", "")),
                 coordinates=str(sec.get("coordinates", "")),
             )

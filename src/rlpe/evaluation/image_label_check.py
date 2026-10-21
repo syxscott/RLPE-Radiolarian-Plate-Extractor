@@ -43,6 +43,29 @@ from typing import Any
 _NUM_RE = re.compile(r"^\d{1,3}[A-Za-z]?$")
 
 
+def _parse_int_token(tok: str) -> int | None:
+    """Parse an OCR token into the integer panel label it represents.
+
+    Audit 2026-10-21 (B2): the previous code called ``int(tok)``
+    directly on every ``_NUM_RE``-matching token. ``_NUM_RE`` accepts
+    an optional trailing letter ("7a", "12b"), so ``int("7a")`` raised
+    ``ValueError`` and aborted the whole check with a traceback.
+    Returns ``None`` for a token that is not a pure number so the
+    caller can skip it instead of crashing.
+
+    Audit 2026-10-21 (B1): the parsed value is compared against the
+    predicted ``panel_id`` (a string), so the comparison normalises
+    both sides to a string.
+    """
+    cleaned = str(tok).strip().rstrip(".,:;")
+    if not cleaned.isdigit():
+        return None
+    try:
+        return int(cleaned)
+    except ValueError:  # pragma: no cover — isdigit() already guards
+        return None
+
+
 @dataclass(slots=True)
 class ImageLabelStats:
     paper_id: str
@@ -258,8 +281,14 @@ def run_image_label_check(
             )
             # Find the first pure-numeric token to the LEFT of the
             # scale-bar position.
+            # 2026-10-21 (B2): tokens that are not pure numbers ("7a")
+            # are skipped instead of crashing the whole check.
             candidate_nums = [
-                int(tok.rstrip(".,:;")) for tok in tokens[:last_unit_idx] if _NUM_RE.match(tok)
+                n
+                for n in (
+                    _parse_int_token(tok) for tok in tokens[:last_unit_idx] if _NUM_RE.match(tok)
+                )
+                if n is not None
             ]
             if candidate_nums:
                 first = candidate_nums[-1]
@@ -267,13 +296,23 @@ def run_image_label_check(
                 # Scale-bar only, no panel label found — skip rather
                 # than count a false positive.
                 continue
-        elif len(nums) >= 2:
-            # No scale-bar glyphs but ≥2 numbers: pick the LAST one.
-            first = int(nums[-1].rstrip(".,:;"))
         else:
-            first = int(nums[0].rstrip(".,:;"))
-        pred_label = (p.get("panel_id") or "").strip()
-        if first == pred_label:
+            # No scale-bar glyphs: pick the LAST parseable number.
+            # 2026-10-21 (B2): the old ``int(nums[-1])`` /
+            # ``int(nums[0])`` pair raised ValueError on tokens like
+            # "7a"; those are now skipped and the remaining numeric
+            # tokens are used.
+            parsed_nums = [n for n in (_parse_int_token(t) for t in nums) if n is not None]
+            if not parsed_nums:
+                continue
+            first = parsed_nums[-1]
+        # 2026-10-21 (B1): the OCR label is an int and the predicted
+        # panel_id is a string — comparing them directly was always
+        # False, so ``n_image_label_match`` was structurally 0 and
+        # ``image_label_match_rate`` was always 0.0. Normalise both
+        # sides to a string before comparing.
+        pred_label = str(p.get("panel_id") or "").strip()
+        if str(first) == pred_label:
             st.n_image_label_match += 1
         elif len(st.mismatches) < max_mismatches_per_paper:
             st.mismatches.append(
@@ -283,7 +322,7 @@ def run_image_label_check(
                     if resolved.is_relative_to(root)
                     else str(resolved),
                     "pred_panel_id": pred_label,
-                    "ocr_label": first,
+                    "ocr_label": str(first),
                     "all_ocr_numbers": nums,
                 }
             )
