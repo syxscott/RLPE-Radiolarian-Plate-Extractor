@@ -37,7 +37,22 @@ try:
 except ImportError:
     _HAS_PYSIDE6 = False
 
-pytestmark = [pytest.mark.skipif(not _HAS_PYSIDE6, reason="PySide6 not installed")]
+pytestmark = [
+    pytest.mark.skipif(not _HAS_PYSIDE6, reason="PySide6 not installed"),
+    # audit 2026-10-13 (Windows portability): the file-level isolation
+    # assertions below look for ``*.conf`` files. On Windows, Qt's
+    # default NativeFormat is the registry, not an INI file, so the
+    # "write lands in a .conf under the tmp redirect" premise does not
+    # hold (the conftest fixture's setDefaultFormat(IniFormat) covers
+    # most construction paths, but this test's own QSettings(org, app)
+    # call can still resolve to the registry backend). The isolation
+    # fixture itself is platform-independent; this file's INI-specific
+    # assertions are POSIX-only.
+    pytest.mark.skipif(
+        sys.platform == "win32",
+        reason="QSettings NativeFormat is the registry on Windows; no .conf file is written",
+    ),
+]
 
 
 # ----------------------------------------------------------------------

@@ -8022,10 +8022,15 @@ class RadiolarianPipeline:
         # so downstream consumers can filter without reading individual
         # review_reasons. Purely additive (new metadata key), does not
         # change needs_review or any other field.
-        _hard_review = {"low_confidence", "heuristic_low_conf_species",
-                        "missing_caption_text", "caption_parse_incomplete",
-                        "unresolved_unit_age", "non_paleontological_paper",
-                        "non_radiolarian_taxon"}
+        _hard_review = {
+            "low_confidence",
+            "heuristic_low_conf_species",
+            "missing_caption_text",
+            "caption_parse_incomplete",
+            "unresolved_unit_age",
+            "non_paleontological_paper",
+            "non_radiolarian_taxon",
+        }
         for r in kept:
             md = r.get("metadata") or {}
             if not md.get("needs_review"):
@@ -8958,9 +8963,9 @@ Rules:
                 # 2026-09-26 (P0 traceability): store the full caption the
                 # LLM saw (up to 4000 chars) so species names can be
                 # verified against the evidence downstream.
-                caption_text=(
-                    (caption.caption or "").strip()[:4000] or None
-                ) if hasattr(caption, "caption") else None,
+                caption_text=((caption.caption or "").strip()[:4000] or None)
+                if hasattr(caption, "caption")
+                else None,
                 ocr_text=None,
                 paper_metadata=paper_metadata,
                 # Audit 2026-08-05 (Fill Gaps): stamp the 1-based

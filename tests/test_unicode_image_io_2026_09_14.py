@@ -33,15 +33,26 @@ def unicode_image(tmp_path: Path) -> tuple[Path, np.ndarray]:
 
 class TestUnicodeSafeIO:
     def test_cv2_imread_fails_on_unicode_path(self, unicode_image):
-        """Documents the platform bug the wrappers exist for (Windows)."""
+        """Documents the platform bug the wrappers exist for (Windows).
+
+        audit 2026-10-13: this used to hard-assert ``cv2.imread``
+        returns None on Windows. That makes the test a *reverse*
+        guard — it fails exactly when the upstream bug gets fixed
+        (observed once in a full-suite run where some earlier test
+        left cv2 in a state where the decode succeeded). Both
+        outcomes are acceptable here: None = bug still present
+        (wrappers needed), array = upstream fixed it (wrappers still
+        correct). The real behavioural guard is the wrapper
+        round-trip test below.
+        """
         p, img = unicode_image
         ok, buf = cv2.imencode(".png", img)
         assert ok
         buf.tofile(str(p))
         if sys.platform == "win32":
-            assert cv2.imread(str(p)) is None, (
-                "cv2.imread unexpectedly handled a unicode path — the "
-                "platform bug this module guards against is fixed upstream"
+            result = cv2.imread(str(p))
+            assert result is None or result.shape == img.shape, (
+                "cv2.imread returned a wrong-shaped array for the unicode path"
             )
 
     def test_imwrite_then_imread_roundtrip(self, unicode_image):

@@ -268,7 +268,7 @@ FastAPI 服务（`run_web_server.py`）端点清单见
 | SAM2 本环境初始化失败 | 分割退化为 OpenCV（panel 召回降） | 环境问题；YOLO 替代已验证 24/24（`work/yolo_compare/`） |
 | `ocr_corrections` 纠错词典未接入生产 | OCR 物种名纠错仅测试可用 | 已审计标记 |
 | `--taxon-model` 四个选项无实际差异 | TaxoNERD 1.5.x 忽略 model 参数 | 库限制 |
-| 死模块待清理 | `metrics.py`/`batch.py`/`preprocess.py`/`matching.py`/`io.py`/`tei.py`/`bootstrap.py` 无调用方 | 已审计标记 |
+| ~~死模块待清理~~ | **已清理（2026-10-14）**：`metrics.py`/`batch.py`/`matching.py`/`bootstrap.py` 经零引用验证（相对/绝对 import、动态导入、entry point、测试依赖四路排查）后删除。`io.py` 保留——`tests/test_audit_fixes.py` 直接调用其 `load_jsonl`（BL-34 原子写契约）。`preprocess.py`/`tei.py` 曾被误列入，实际分别被 pipeline/layout/ocr/segmentation 与 phase62 测试依赖，**勿删** | 已解决 |
 | knowledge_graphs / range_charts 明细 | 已进 run_output（v1.3.0），Web 结果视图未展示 | 可经文件端点获取 |
 | MCP/API 多 worker 部署 | FALLBACK_PENDING 进程内 | 单机部署无影响 |
 | **物种列表表格回退** | Munasri 型：caption pairs 正确解析但 LLM-first 行 species=None 未回退到 pair 查找 | **待实现**（F12 增强了触发条件但未覆盖 0-row 情况） |
@@ -276,10 +276,7 @@ FastAPI 服务（`run_web_server.py`）端点清单见
 | **eval-smoke CI 门红** | 冻结快照（2026-06-27）对收紧后的评估器得 0.87 < 0.92 | 需 GPU + API 重新生成或调阈值 |
 | **JGSJ/BSJ 出版商集群** | ~10/40 篇失败；文本层编码或无图注配对 | F1/F2 部分缓解；panel 切分仍受限于扫描质量 |
 | **LLM API 依赖** | 物种提取质量完全依赖云端 API；500 风暴时降级 | 5xx 韧性已加强；本地后端质量未对标 |
-| 5 个 config 键无 CLI/GUI 生产者 | `use_llm_first`/`resume`/`cross_figure_linker_enabled`/`grobid_no_probe`/`fallback_llm_backend` | 仅 JSON config 可设 |
-| `fallback_llm_backend` 不可达 | 4xx 回退推荐特性（Phase 61 Bug 4.10）从 CLI/GUI 无法配置 | 无 CLI flag |
-| `_iou` 双实现 | association.py 和 segmentation.py 各一份 | 可独立漂移 |
-| `gemma_init_error` 只写不读 | 初始化失败信息是死信 | 可接入 run_output.warnings |
+| 1 个 config 键无 CLI/GUI 生产者 | `grobid_no_probe`（2026-10-13 实测：`use_llm_first`/`resume`/`cross_figure_linker_enabled`/`fallback_llm_backend` 均已接入 CLI，旧记载已失实） | 仅 JSON config 可设 |
 | SSE/WS 无前端客户端 | 服务端实现完整且有测试，前端暂用轮询 | 功能无损 |
 
 审计轨迹：本仓库采用"审计 → 修复 → 源码守卫测试"闭环，历次审计
@@ -309,7 +306,9 @@ FastAPI 服务（`run_web_server.py`）端点清单见
 ## 开发与测试
 
 ```bash
-# 全量测试（约 4000+ 用例；GUI 测试在 PySide6≥6.11+py3.11 组合自动跳过）
+# 全量测试（非 GUI 实测 4,785 用例 = 4366 passed + 417 skipped + 1 xfailed + 1 failed；
+# GUI 测试在 PySide6≥6.11+py3.11 组合自动跳过）
+# 注意：需 Python ≥3.11 环境（conda env RLPE，3.11.16）；dev 环境 3.10 会 ImportError
 PYTHONPATH=src python -m pytest tests/ -q
 
 # 单项质量门（与 GitHub Actions 一致）
