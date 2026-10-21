@@ -109,10 +109,13 @@ class TestPrintedNumberPairing:
         rows = _rows([6, 1])  # row order irrelevant — pass 0 keys on label
         out = pipe._recover_bboxes_via_segmentation(rows, region, "p", "f")
         by_label = {r["panel_id"]: r for r in out}
-        assert by_label["1"]["bbox"] == [20, 12, 100, 80], (
+        # 2026-10-21: the emitted bbox is a CORNER box [x1, y1, x2, y2]
+        # (dataset standard since the 2026-09-29 unification), so a
+        # 100x80 segment at (20, 12) is [20, 12, 120, 92].
+        assert by_label["1"]["bbox"] == [20, 12, 120, 92], (
             "label 1's crop must sit at the segment whose printed read is 1"
         )
-        assert by_label["6"]["bbox"] == [700, 10, 100, 80]
+        assert by_label["6"]["bbox"] == [700, 10, 800, 90]
         md1 = by_label["1"]["metadata"]
         assert md1["association_method"] == "printed_number_ocr"
         assert md1["printed_label_read"] == "1"
@@ -212,7 +215,9 @@ class TestPrintedNumberPairing:
         rows = _rows([1, 33, 34, 35])
         out = pipe._recover_bboxes_via_segmentation(rows, region, "p", "f")
         by_label = {r["panel_id"]: r for r in out}
-        assert by_label["1"]["bbox"] == [10, 10, 50, 50]
+        # 2026-10-21: CORNER bbox — a 50x50 segment at (10, 10) is
+        # [10, 10, 60, 60].
+        assert by_label["1"]["bbox"] == [10, 10, 60, 60]
         for lb in ("33", "34", "35"):
             assert by_label[lb]["species"] == f"s{lb}", "row must survive"
             assert by_label[lb]["bbox"] is None

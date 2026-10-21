@@ -327,7 +327,13 @@ def test_method_keeps_regex_when_llm_returns_empty_species(tmp_path):
     results = [
         {
             "panel_id": "1",
-            "species": "regex_species_name",
+            # 2026-10-21: the fixture used the single-word placeholder
+            # "regex_species_name", which the central taxon sanitizer
+            # (wired into this writer in commit 6f19e45) correctly drops
+            # as a ``bare_epithet`` — a real species name is a binomial.
+            # The test's intent is "the regex species survives when the
+            # LLM returns an empty species", so use a real binomial.
+            "species": "Triactoma kamoensis",
             "label": "1",
             "panel_path": str(crop),
             "caption_pairs": [{"panel_id": "1", "text": "Fig. 1, 1."}],
@@ -338,7 +344,7 @@ def test_method_keeps_regex_when_llm_returns_empty_species(tmp_path):
     out = pipe._apply_llm_per_panel_species_id(results, paper_id="paper1")
 
     # The ``or`` fallback preserved the regex species + the original label.
-    assert out[0]["species"] == "regex_species_name"
+    assert out[0]["species"] == "Triactoma kamoensis"
     assert out[0]["label"] == "1"
     # The backend WAS called (the gate fired and the body executed), so
     # the audit stamp must be present. This distinguishes the fallback

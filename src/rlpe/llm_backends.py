@@ -393,12 +393,54 @@ def _validate_llm_host(host: str) -> str:
     return host
 
 
+# ---------------------------------------------------------------------------
+# Lenient JSON loading (audit 2026-10-21, bug H5)
+# ---------------------------------------------------------------------------
+# A single trailing comma in an otherwise-valid JSON object
+# (``{"label": "1", "species": "Genus sp.",}``) is one of the most
+# common LLM output defects.  Before this repair pass the whole answer
+# was discarded: ``parse_json_from_text`` raised ValueError and the
+# panel fell back to the rule-based matcher, silently losing an
+# otherwise perfectly good identification.  Note the sibling parser in
+# ``semantic_engine._safe_json_loads`` already recovered trailing commas
+# inside ARRAYS — the object case was the inconsistent one.
+_TRAILING_COMMA_RE = re.compile(r",(\s*[}\]])")
+
+
+def _json_loads_lenient(raw: str) -> Any:
+    """``json.loads`` with a trailing-comma repair pass.
+
+    Tries the input verbatim first; on ``JSONDecodeError`` strips trailing
+    commas before ``}`` / ``]`` and retries once.  Any other error
+    propagates unchanged.
+    """
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        repaired = _TRAILING_COMMA_RE.sub(r"\1", raw)
+        if repaired == raw:
+            raise
+        return json.loads(repaired)
+
+
 def parse_json_from_text(text: str) -> dict[str, Any]:
-    """Parse the first balanced JSON object from ``text``.
+    """Parse the JSON answer out of an LLM response.
 
     Tries, in order: the whole text (after stripping code fences), then the
-    first ``[...]`` array element, then the first ``{...}`` object.  This
-    is robust to LLMs that emit a JSON array when asked for one.
+    first ``[...]`` array element, then the LAST balanced ``{...}`` object,
+    then the FIRST ``{...}`` object.  This is robust to LLMs that emit a
+    JSON array when asked for one, and to responses that carry a prose
+    preamble containing a schema EXAMPLE before the real answer.
+
+    2026-10-21 (audit H4): the "last balanced object" scan used to be the
+    LAST path, so the "first ``{...}`` match" path short-circuited it
+    whenever the first match happened to carry a ``species`` / ``label``
+    key — which is exactly what a prompt EXAMPLE looks like.  The result
+    was that the example shadowed the real answer
+    (``<think>The schema is {"species": "species name"}.</think>`` +
+    the real answer → the example was returned).  The last-balanced scan
+    now runs FIRST, matching the documented intent ("the model puts prose
+    first and JSON last").
 
     Returns a normalized dict with at minimum: ``label``, ``species``,
     ``confidence``, ``reasoning``.  Raises ``ValueError`` if no parseable
@@ -413,7 +455,7 @@ def parse_json_from_text(text: str) -> dict[str, Any]:
 
     # 1) Try the whole cleaned text first
     try:
-        obj = json.loads(cleaned)
+        obj = _json_loads_lenient(cleaned)
         if isinstance(obj, list):
             # Audit 2026-09-01 (live end-to-end test on Bandini_2011
             # via the cloud LLM): LLM returns the FULL multi-panel output
@@ -451,7 +493,7 @@ def parse_json_from_text(text: str) -> dict[str, Any]:
     arr_match = _JSON_ARR_RE.search(cleaned)
     if arr_match:
         try:
-            arr = json.loads(arr_match.group(0))
+            arr = _json_loads_lenient(arr_match.group(0))
             if isinstance(arr, list) and arr:
                 # Audit 2026-09-01 (live Bandini test): the previous
                 # implementation normalised only the FIRST element of
@@ -468,18 +510,50 @@ def parse_json_from_text(text: str) -> dict[str, Any]:
         except Exception:
             pass
 
-    # 3) Fall back to first {...} match (non-greedy to avoid swallowing).
+    # 3) Audit 2026-08-17: brace-balanced scan. Real LLM / Qwen3
+    #    responses sometimes emit a prose preamble that itself
+    #    contains ``{...}`` placeholders (e.g. "The relevant context is
+    #    {locality: Tunisia, age: Late Cretaceous}") followed by a
+    #    JSON object inside a ```json``` fence but the fence is
+    #    unclosed (truncated output, max_tokens hit). The non-greedy
+    #    ``_JSON_RE`` matches the FIRST prose block — which is
+    #    NOT valid JSON — and json.loads raises. ``_last_balanced_json_object``
+    #    scans for balanced braces and returns the LAST one, which is
+    #    almost always the real JSON answer (the model puts prose
+    #    first and JSON last).
+    #
+    #    2026-10-21 (audit H4): this path used to run AFTER the
+    #    first-match path, which made it effectively unreachable: the
+    #    first-match path accepts any object carrying a ``species`` /
+    #    ``label`` key, and a prompt EXAMPLE carries exactly those
+    #    keys.  Measured before the fix:
+    #      '<think>The schema is {"species": "species name"}.</think>'
+    #      + the real answer  ->  species = 'species name'   (EXAMPLE)
+    #      'Example: {...}\nAnswer: {...}'  ->  the EXAMPLE
+    #    The last-balanced scan now runs FIRST, which is what the
+    #    docstring of ``_last_balanced_json_object`` always promised.
+    last_obj = _last_balanced_json_object(cleaned)
+    if last_obj is not None:
+        try:
+            obj = _json_loads_lenient(last_obj)
+            if isinstance(obj, dict):
+                unwrapped = _unwrap_panels_object(obj)
+                if unwrapped is not None:
+                    return unwrapped
+                return _normalize_panel_dict(obj)
+        except Exception:
+            pass
+    # 4) Fall back to first {...} match (non-greedy to avoid swallowing).
     #    Audit 2026-08-17 BUG-C: when prose preamble contains inline
     #    JSON-like placeholders (e.g. ``{foo: bar}`` quoting a dictionary
     #    shape), the non-greedy ``_JSON_RE`` matches the FIRST object
     #    — which is not the real answer. We accept the match only if
     #    it carries at least one of the schema's expected keys
-    #    (``species`` / ``label``); otherwise fall through to path 4
-    #    which uses the LAST balanced object (the real answer).
+    #    (``species`` / ``label``); otherwise give up.
     obj_match = _JSON_RE.search(cleaned)
     if obj_match:
         try:
-            obj = json.loads(obj_match.group(0))
+            obj = _json_loads_lenient(obj_match.group(0))
             if isinstance(obj, dict):
                 unwrapped = _unwrap_panels_object(obj)
                 if unwrapped is not None:
@@ -487,28 +561,6 @@ def parse_json_from_text(text: str) -> dict[str, Any]:
                 if any(k in obj for k in ("species", "label")):
                     return _normalize_panel_dict(obj)
                 # else: not a panel-shape JSON, keep looking
-        except Exception:
-            pass
-    # 4) Audit 2026-08-17: brace-balanced scan. Real LLM / Qwen3
-    #    responses sometimes emit a prose preamble that itself
-    #    contains ``{...}`` placeholders (e.g. "The relevant context is
-    #    {locality: Tunisia, age: Late Cretaceous}") followed by a
-    #    JSON object inside a ```json``` fence but the fence is
-    #    unclosed (truncated output, max_tokens hit). The non-greedy
-    #    ``_JSON_RE`` above matches the FIRST prose block — which is
-    #    NOT valid JSON — and json.loads raises. ``_last_balanced_json_object``
-    #    scans for balanced braces and returns the LAST one, which is
-    #    almost always the real JSON answer (the model puts prose
-    #    first and JSON last).
-    last_obj = _last_balanced_json_object(cleaned)
-    if last_obj is not None:
-        try:
-            obj = json.loads(last_obj)
-            if isinstance(obj, dict):
-                unwrapped = _unwrap_panels_object(obj)
-                if unwrapped is not None:
-                    return unwrapped
-                return _normalize_panel_dict(obj)
         except Exception:
             pass
     raise ValueError("No parseable JSON object found in LLM output.")
@@ -2006,18 +2058,26 @@ class AnthropicCompatBackend(BaseLLMBackend):
         # backoff 2s → 8s → 30s → 60s. 429 keeps the Retry-After-driven
         # short cycle.
         extra_5xx_attempt = False
+        # 2026-10-21 (audit H12): ``max_retries`` now means what its name
+        # says — the number of RETRIES.  The loop therefore performs
+        # ``max_retries + 1`` attempts in total, for EVERY error class.
+        #
+        # Before the fix the loop had an extra break condition
+        # (``attempt > 0 and attempt >= self.max_retries and not
+        # last_exc_5xx``) that capped 429 / connection errors at
+        # ``max_retries`` attempts — one FEWER than 5xx errors got.  The
+        # acute case was ``max_retries=1``: a single transient 429 got
+        # ZERO retries and killed the call outright, while a 500 with the
+        # same setting got one retry.  ``max_retries=0`` still executes
+        # exactly one attempt ("0 retries" != "0 calls"), because
+        # ``max_attempts`` is 1 in that case.
+        #
+        # The 5xx path keeps the F9 ladder (2s -> 8s -> 30s -> 60s for
+        # ``max_retries=3``) because it now gets the same
+        # ``max_retries + 1`` attempts it always got.
         max_attempts = self.max_retries + 1
         last_exc_5xx = False
         for attempt in range(max_attempts):
-            # F9: the extra slot beyond ``max_retries`` is reserved for
-            # 5xx storms — a 429/connection error exhausts the normal
-            # retries without touching it.
-            # 2026-09-17 (IO review): max_retries=0 must still EXECUTE one
-            # attempt ("0 retries" ≠ "0 calls") — the old guard
-            # `0 >= 0 and not 5xx` broke before attempt 0 and every call
-            # died with "failed without explicit exception".
-            if attempt > 0 and attempt >= self.max_retries and not last_exc_5xx:
-                break
             # Audit M7: bump total_calls BEFORE the API call so a
             # failed attempt (the final one in a retry-exhausted
             # sequence) is still counted. If the call succeeds we
@@ -2038,6 +2098,18 @@ class AnthropicCompatBackend(BaseLLMBackend):
                 return resp
             except anthropic_mod.RateLimitError as exc:
                 last_exc = exc
+                # 2026-10-21 (audit M6): a 429 is NOT a 5xx.  This flag
+                # used to be updated only in the ``APIStatusError``
+                # clause below, but ``RateLimitError`` is a SUBCLASS of
+                # ``APIStatusError`` and its clause comes FIRST — so a
+                # 429 left a stale ``True`` from an earlier 500 in the
+                # same sequence.  Consequences measured before the fix:
+                #   * the "5xx storm" counter incremented although the
+                #     final error was a 429 (3 such sequences made
+                #     ``in_5xx_storm()`` True and the pipeline started
+                #     skipping non-core vision calls for 5 minutes);
+                #   * the sequence got one extra attempt.
+                last_exc_5xx = False
                 # Audit M9: add jitter (random.uniform(0, 1)) to
                 # exponential backoff so concurrent workers don't all
                 # retry at the same instant after a 429 (thundering
@@ -2066,9 +2138,13 @@ class AnthropicCompatBackend(BaseLLMBackend):
                         # M11: redact API keys that may appear in exception text.
                         _redact_api_keys(str(exc)),
                     )
-                time.sleep(wait)
+                if attempt + 1 < max_attempts:
+                    time.sleep(wait)
             except anthropic_mod.APIConnectionError as exc:
                 last_exc = exc
+                # 2026-10-21 (audit M6): a connection error is not a 5xx
+                # either — keep the "last error was a 5xx" flag honest.
+                last_exc_5xx = False
                 wait = min(2**attempt, 30) + random.uniform(0, 1)
                 logger.warning(
                     "LLM connection error (attempt %d), sleeping %ds: %s",
@@ -2077,7 +2153,8 @@ class AnthropicCompatBackend(BaseLLMBackend):
                     # M11: redact API keys that may appear in exception text.
                     _redact_api_keys(str(exc)),
                 )
-                time.sleep(wait)
+                if attempt + 1 < max_attempts:
+                    time.sleep(wait)
             except anthropic_mod.APIStatusError as exc:
                 last_exc = exc
                 status = getattr(exc, "status_code", 500)
@@ -2135,7 +2212,13 @@ class AnthropicCompatBackend(BaseLLMBackend):
                             # M11: redact API keys that may appear in exception text.
                             _redact_api_keys(str(exc)),
                         )
-                    time.sleep(wait)
+                    # 2026-10-21 (audit M5): do NOT sleep after the final
+                    # attempt — the sleep would elapse and then the loop
+                    # would raise immediately, wasting a full backoff
+                    # interval (measured: 60.9 s per exhausted 5xx
+                    # sequence, 4.5 s per exhausted 429 sequence).
+                    if attempt + 1 < max_attempts:
+                        time.sleep(wait)
                 elif status in (401, 403):
                     # M10: auth errors (401/403) are not transient — retrying
                     # wastes quota and won't fix a bad/missing/expired key.
@@ -2159,10 +2242,30 @@ class AnthropicCompatBackend(BaseLLMBackend):
                     # recommendation so a higher-level orchestrator can
                     # retry once with a different backend (configured via
                     # PipelineConfig.extra["fallback_llm_backend"]).
+                    #
+                    # 2026-10-21 (audit H3): this branch raised on the
+                    # VERY FIRST 4xx, so ``select_backend_after_4xx``
+                    # (which only recommends the fallback once
+                    # ``attempts_made >= 2``) never got the chance to
+                    # recommend anything — the whole
+                    # ``fallback_llm_backend`` feature was dead for the
+                    # case it was built for (the primary backend answers
+                    # 400 / 404 / 422).  Measured before the fix:
+                    #   * first attempt 400 -> raises the raw
+                    #     BadRequestError, 1 API call, no fallback;
+                    #   * 500-then-400     -> FallbackRecommendedError.
+                    #
+                    # The helper's own contract (tests/test_phase61_
+                    # retry_fallback.py) says "on the first 4xx we still
+                    # retry the current backend once" — so that retry
+                    # is now actually performed.  Without a configured
+                    # fallback there is nothing to switch to, so the
+                    # M10 fail-fast policy is kept.
                     try:
+                        configured_fallback = getattr(self, "_configured_fallback", None)
                         recommended = select_backend_after_4xx(
                             current_backend=self.backend_name,
-                            configured_fallback=getattr(self, "_configured_fallback", None),
+                            configured_fallback=configured_fallback,
                             attempts_made=attempt + 1,
                         )
                         if recommended != self.backend_name:
@@ -2184,6 +2287,28 @@ class AnthropicCompatBackend(BaseLLMBackend):
                                 f"LLM 4xx error, fallback {recommended} recommended",
                                 recommended_backend=recommended,
                             ) from exc
+                        # Still on the primary backend.  If a fallback is
+                        # configured (and we are not already running on
+                        # it) we owe the primary ONE more try before
+                        # switching; that second 4xx will make
+                        # ``select_backend_after_4xx`` recommend the
+                        # fallback (attempts_made >= 2).
+                        if (
+                            configured_fallback
+                            and configured_fallback != self.backend_name
+                            and attempt + 1 < max_attempts
+                        ):
+                            wait = min(2**attempt, 30) + random.uniform(0, 1)
+                            logger.warning(
+                                "LLM %d (attempt %d); retrying primary backend "
+                                "once before switching to fallback %r: %s",
+                                status,
+                                attempt + 1,
+                                configured_fallback,
+                                _redact_api_keys(str(exc)),
+                            )
+                            time.sleep(wait)
+                            continue
                         # Audit LLM: no real fallback configured (the
                         # helper returns the same backend when nothing
                         # better is wired up). Fail fast — don't loop

@@ -182,15 +182,23 @@ class TestRecoverBboxes:
             results, plate, paper_id="p1", figure_id="od_p1_p1_pl01"
         )
 
-        # Build a map from panel_id -> assigned bbox
+        # Build a map from panel_id -> assigned bbox.
+        #
+        # 2026-10-21: the bboxes are CORNER coordinates
+        # ``[x1, y1, x2, y2]`` — the dataset standard since the
+        # 2026-09-29 unification commit (pipeline.py writes
+        # ``new_bbox = [x, y, x + w, y + h]``).  This test still
+        # asserted the pre-unification ``[x, y, w, h]`` form, so it
+        # failed against correct code.  A 60x80 segment at (10, 10)
+        # is the corner box [10, 10, 70, 90].
         bbox_by_pid = {r["panel_id"]: r["bbox"] for r in out}
-        assert bbox_by_pid["1"] == [10, 10, 60, 80], (
+        assert bbox_by_pid["1"] == [10, 10, 70, 90], (
             f"panel 1 should get the top-left bbox, got {bbox_by_pid['1']}"
         )
-        assert bbox_by_pid["2"] == [200, 10, 60, 80], (
+        assert bbox_by_pid["2"] == [200, 10, 260, 90], (
             f"panel 2 should get the top-right bbox, got {bbox_by_pid['2']}"
         )
-        assert bbox_by_pid["3"] == [10, 200, 60, 80], (
+        assert bbox_by_pid["3"] == [10, 200, 70, 280], (
             f"panel 3 should get the bottom bbox, got {bbox_by_pid['3']}"
         )
 
@@ -251,13 +259,19 @@ class TestRecoverBboxes:
             path = r["panel_path"]
             assert path is not None, f"panel {r['panel_id']} has no panel_path"
             assert Path(path).is_file(), f"crop not written: {path}"
-            # Dimensions match the assigned bbox (w, h).
+            # Dimensions match the assigned bbox.
+            #
+            # 2026-10-21: the bbox is a CORNER box [x1, y1, x2, y2],
+            # so the crop size is (x2 - x1) x (y2 - y1).  The old
+            # assertion compared the crop size against (bbox[2],
+            # bbox[3]), i.e. it assumed the pre-unification
+            # [x, y, w, h] form.
             from PIL import Image
 
             with Image.open(path) as img:
                 w, h = img.size
             bbox = r["bbox"]
-            assert (w, h) == (bbox[2], bbox[3]), (
+            assert (w, h) == (bbox[2] - bbox[0], bbox[3] - bbox[1]), (
                 f"panel {r['panel_id']}: crop is {w}x{h} but bbox is {bbox}"
             )
 
@@ -426,11 +440,13 @@ class TestRecoverBboxesIoUPairing:
         out = pipe._recover_bboxes_via_segmentation(
             results, plate, paper_id="p1", figure_id="od_p1_p1_pl01"
         )
-        # panel_id="2" should get the bbox of seg_br = (200, 200, 60, 80)
+        # panel_id="2" should get the bbox of seg_br = (200, 200, 60, 80).
+        # 2026-10-21: the emitted bbox is a CORNER box, so a 60x80
+        # segment at (200, 200) is [200, 200, 260, 280].
         out2 = next(r for r in out if r["panel_id"] == "2")
-        assert out2["bbox"] == [200, 200, 60, 80], (
+        assert out2["bbox"] == [200, 200, 260, 280], (
             f"2D position hint not honoured: panel 2 got bbox {out2['bbox']}, "
-            f"expected [200, 200, 60, 80] (seg_br centroid 230,240)."
+            f"expected [200, 200, 260, 280] (seg_br centroid 230,240)."
         )
 
     def test_more_segs_than_panels_keeps_placeholder(
@@ -540,10 +556,12 @@ class TestRecoverBboxesIoUPairing:
             results, plate, paper_id="p1", figure_id="od_p1_p1_pl01"
         )
         # Identity pairing preserved.
+        # 2026-10-21: CORNER bboxes (x1, y1, x2, y2) — 60x80 segments
+        # at (10, 10) and (200, 10).
         out1 = next(r for r in out if r["panel_id"] == "1")
         out2 = next(r for r in out if r["panel_id"] == "2")
-        assert out1["bbox"] == [10, 10, 60, 80]
-        assert out2["bbox"] == [200, 10, 60, 80]
+        assert out1["bbox"] == [10, 10, 70, 90]
+        assert out2["bbox"] == [200, 10, 260, 90]
 
 
 if __name__ == "__main__":
