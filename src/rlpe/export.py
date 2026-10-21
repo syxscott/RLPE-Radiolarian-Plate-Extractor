@@ -248,10 +248,18 @@ def export_csv(rows: list[dict[str, Any]], path: Path) -> None:
     fieldnames = sorted({k for row in flat for k in row.keys()})
     # Build the CSV in memory so we can hand the whole string to the
     # atomic helper. utf-8-sig adds a single BOM at file start.
+    # audit 2026-10-13 (Windows CSV blank-line bug): csv.DictWriter
+    # defaults to lineterminator="\r\n". StringIO(newline="") passes
+    # it through verbatim, then the atomic helper's text-mode write
+    # translates the "\n" to os.linesep ("\r\n" on Windows) again —
+    # producing "\r\r\n" in the file, which readers show as a blank
+    # line after every row (Linux was unaffected because its
+    # os.linesep is already "\n"). Pin lineterminator="\n" so the
+    # final bytes are identical on every platform.
     import io
 
     buf = io.StringIO(newline="")
-    writer = csv.DictWriter(buf, fieldnames=fieldnames)
+    writer = csv.DictWriter(buf, fieldnames=fieldnames, lineterminator="\n")
     writer.writeheader()
     for row in flat:
         writer.writerow({k: _csv_cell(v) for k, v in row.items()})
@@ -435,7 +443,12 @@ def export_summary_csv(rows: list[dict[str, Any]], path: Path) -> None:
     import io
 
     buf = io.StringIO(newline="")
-    writer = csv.DictWriter(buf, fieldnames=list(_SUMMARY_COLUMNS), extrasaction="ignore")
+    # audit 2026-10-13: same Windows blank-line bug as export_csv —
+    # pin lineterminator="\n" (csv default "\r\n" + text-mode atomic
+    # write re-translates "\n" on Windows -> "\r\r\n" in the file).
+    writer = csv.DictWriter(
+        buf, fieldnames=list(_SUMMARY_COLUMNS), extrasaction="ignore", lineterminator="\n"
+    )
     writer.writeheader()
     for row in flat:
         writer.writerow({k: _csv_cell(row.get(k)) for k in _SUMMARY_COLUMNS})

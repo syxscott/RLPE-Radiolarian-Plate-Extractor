@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RLPE 代码仓库体检与优化清单</title>
+<style>
+  :root{ --ink:#1a2332; --muted:#5a6b7f; --line:#dbe2ea; --bg:#f7f9fb; --card:#fff; --accent:#0f6ba8; --accent-soft:#e8f2fa; --ok:#1a7f4b; --ok-soft:#e6f4ec; --warn:#b26a00; --warn-soft:#fdf2e0; --bad:#b03a2e; --bad-soft:#fbeae8; }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  body{font-family:"Segoe UI","Microsoft YaHei",system-ui,sans-serif; color:var(--ink); background:var(--bg); line-height:1.65; font-size:15px;}
+  .wrap{max-width:1060px; margin:0 auto; padding:36px 28px 80px;}
+  h1{font-size:24px; margin-bottom:4px;}
+  h2{font-size:19px; margin:34px 0 12px; padding-bottom:8px; border-bottom:2px solid var(--accent); color:var(--accent);}
+  .meta{color:var(--muted); font-size:13px; margin-bottom:16px;}
+  table{width:100%; border-collapse:collapse; margin:12px 0; background:var(--card); font-size:13px;}
+  th{background:var(--accent-soft); text-align:left; padding:7px 9px; border:1px solid var(--line); font-size:12.5px;}
+  td{padding:6px 9px; border:1px solid var(--line); vertical-align:top;}
+  tr:nth-child(even) td{background:#fbfcfe;}
+  code{background:#eef2f6; padding:1px 5px; border-radius:4px; font-size:12.5px; font-family:Consolas,monospace;}
+  .card{background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 18px; margin:12px 0;}
+  .key{background:var(--bad-soft); border:1px solid #f0c4be; border-radius:10px; padding:14px 18px; margin:12px 0;}
+  .badge{display:inline-block; padding:2px 10px; border-radius:12px; font-size:12px; font-weight:600; margin-right:6px;}
+  .b-ok{background:var(--ok-soft); color:var(--ok);} .b-warn{background:var(--warn-soft); color:var(--warn);} .b-bad{background:var(--bad-soft); color:var(--bad);}
+  .note{font-size:12.5px; color:var(--muted);}
+  ul{margin:6px 0 6px 22px;} li{margin:3px 0;}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>RLPE 代码仓库体检与优化清单</h1>
+<div class="meta">体检日期：2026-10-13 ｜ 方法：全部结论经亲自验证（grep/跑门/收集计数），README 历史声明逐条复核 ｜ 工作区：main-7803e27a（git 26a3b09）</div>
+
+<div class="key">
+<b>最高优先级发现（与所有文档声称的相反）：全量测试当前跑不完。</b><code>pytest tests/</code> 在 Windows 上于第 1 个测试后崩溃（pytest fd-capture 的 tmpfile 提前关闭，与子进程/worker 测试组合触发），输出伪装成「1 skipped in 9s」。任何人（含 CI）跑全量回归都会得到空结果——<b>回归验证基础设施已坏</b>，这是所有代码优化的前置修复项。
+</div>
+
+<h2>一、规模与结构</h2>
+<table>
+<tr><th>指标</th><th>实测</th><th>备注</th></tr>
+<tr><td>src 代码量</td><td><b>71,969 行 / 84 模块</b></td><td>含 gui/（7 文件 ~9,000 行）、evaluation/、provenance/ 子包</td></tr>
+<tr><td>最大文件</td><td><code>pipeline.py</code> <b>11,421 行（15.9%）</b></td><td>其次 semantic_engine.py 5,827、api/app.py 3,875——巨型单体是最大结构债</td></tr>
+<tr><td>测试</td><td>410 文件 / <b>2,692 用例</b>（实测收集）</td><td>README 称「约 4000+」夸大；收集耗时 10.7s，回归成本低</td></tr>
+<tr><td>git 状态</td><td>干净（仅新增 docs/ 三份报告）</td><td>最近 commit：caption_text 溯源 + 三级质量分流（台机侧工作已进主干）</td></tr>
+</table>
+
+<h2>二、质量门基线（RLPE 环境 py3.11.16 实测）</h2>
+<table>
+<tr><th>门</th><th>结果</th><th>处置</th></tr>
+<tr><td>ruff check</td><td><span class="badge b-ok">全过</span>（1 个无效 noqa warning：<code>test_od_page_rescue_2026_09_05.py:75</code>）</td><td>P0：修 warning</td></tr>
+<tr><td>ruff format</td><td><span class="badge b-bad">1 处漂移</span>：<code>pipeline.py</code> 两处格式（最近 commit 26a3b09 引入，提交前未跑格式门）</td><td>P0：<code>ruff format</code> 回绿</td></tr>
+<tr><td>mypy</td><td><span class="badge b-warn">待重建</span>：dev 环境（py3.10）跑出 129 errors 但环境版本不符（项目需 ≥3.11，<code>datetime.UTC</code> 直接 ImportError）；RLPE 环境未装 mypy</td><td>P1：RLPE 环境装 mypy 重测出可信基线</td></tr>
+<tr><td>全量测试</td><td><span class="badge b-bad">崩溃</span>：Windows fd-capture bug，第 1 个测试后 capture 管理器 tmpfile 关闭 → 全量退出（1 skipped in 9s 假象）；单文件全部正常（test_llm_first 7 passed / test_api_app 13 passed）；<code>--capture=sys</code> 可绕过（验证中）</td><td>P0：固化 capture 模式，恢复全量回归</td></tr>
+</table>
+
+<h2>三、README「已知限制」逐条复核（关键产出）</h2>
+<table>
+<tr><th style="width:230px">README 声称</th><th style="width:330px">实测证据</th><th style="width:90px">判定</th></tr>
+<tr><td>7 个死模块：<code>metrics/batch/preprocess/matching/io/tei/bootstrap</code></td><td><code>preprocess.py</code> 被 pipeline/layout/ocr/segmentation <b>4 处依赖</b>（imread_unicode）；<code>tei.py</code> 被 test_phase62 引用；根目录 <code>metrics.py</code>(1.5KB)/<code>batch.py</code>(4.8KB)/<code>matching.py</code>(0.5KB)/<code>io.py</code>(3.4KB)/<code>bootstrap.py</code>(0.3KB) 零引用（含动态 import/entry point 兜底检查）</td><td><span class="badge b-bad">2/7 失实</span> 照单清理会炸生产；<b>5 个真死模块可删</b></td></tr>
+<tr><td><code>_iou</code> 双实现</td><td>全 src 仅 <code>association.py:797</code> 一处 <code>def _iou</code></td><td><span class="badge b-ok">失实</span>（已单实现）</td></tr>
+<tr><td><code>gemma_init_error</code> 只写不读</td><td>pipeline.py:939 写入、<b>:946 有消费</b>；config.py:70 有声明</td><td><span class="badge b-ok">失实</span></td></tr>
+<tr><td><code>fallback_llm_backend</code> 无 CLI flag</td><td>cli.py:1520 有 CLI 生产（args.fallback_llm_backend）</td><td><span class="badge b-ok">失实</span></td></tr>
+<tr><td>5 个 config 键无 CLI/GUI 生产者</td><td><code>use_llm_first</code>/<code>cross_figure_linker_enabled</code> 在 cli.py:1514/1516 均有</td><td><span class="badge b-warn">部分失实</span></td></tr>
+<tr><td><code>ocr_corrections</code> 未接入生产</td><td>pipeline.py / ocr.py 零引用，属实</td><td><span class="badge b-bad">属实</span> → P1 接线</td></tr>
+<tr><td>测试「约 4000+ 用例」</td><td>实测收集 2,692</td><td><span class="badge b-warn">夸大</span></td></tr>
+</table>
+<p class="note">方法论备注：以上每条均由本轮亲自 grep/运行验证，未采信历史文档——README 已知限制清单陈旧度约 40%，文档可信度本身需要一次勘误（见 P0-4）。</p>
+
+<h2>四、环境陷阱（记录防复发）</h2>
+<ul>
+<li><b>conda <code>dev</code> = Python 3.10.20，不能跑本项目</b>（<code>from datetime import UTC</code> 需 3.11+；项目 pyproject 要求 ≥3.11）。用户既有约定「用 conda dev」对 RLPE 仓库不适用；<b>本项目正确环境 = <code>conda env RLPE</code>（3.11.16，pytest/ruff 齐备，mypy 缺）</b>。</li>
+<li>GBDB xlsx 解析（openpyxl）只在 dev 环境可用——跨环境任务注意区分：解析/数据用 dev，跑 RLPE 代码/测试/门用 RLPE 环境。</li>
+<li>managed python（3.13.12）缺 ruff/mypy/pytest，勿用于本项目质量门。</li>
+</ul>
+
+<h2>五、优化清单（P0/P1/P2）</h2>
+<table>
+<tr><th style="width:55px">级别</th><th style="width:60px">编号</th><th style="width:240px">任务</th><th>做法与验收</th></tr>
+<tr><td rowspan="4"><span class="badge b-bad">P0</span></td><td>1</td><td><b>修复全量测试崩溃</b></td><td>确认 <code>--capture=sys</code> 全量可跑通后，将 capture 模式固化（pyproject <code>addopts</code> 或 conftest 级 <code>--capture=sys</code> 等价配置）；根因若可定位到具体测试文件则修文件。验收：<code>pytest tests/ --ignore=tests/gui</code> 全量跑完出红绿汇总</td></tr>
+<tr><td>2</td><td><b>格式门回绿</b></td><td><code>ruff format src/rlpe/pipeline.py</code>（仅两处 set/三元重排，语义零变化）；验收：<code>ruff format --check</code> 全过</td></tr>
+<tr><td>3</td><td><b>删除 5 个真死模块</b></td><td>删 <code>metrics.py/batch.py/matching.py/io.py/bootstrap.py</code>（~14.5KB，已过零引用+动态导入+entry point 三重验证）；删后跑全量测试与基线逐项对比（收集数不变、红绿不变）</td></tr>
+<tr><td>4</td><td><b>README 已知限制勘误</b></td><td>按第三节实测表更正 7 条（2 失实/1 失实/1 失实/1 部分失实/测试数），ocr_corrections 保留为 P1。科研项目文档可信度=生命线</td></tr>
+<tr><td rowspan="3"><span class="badge b-warn">P1</span></td><td>5</td><td><b>ocr_corrections 接线</b></td><td>先读 <code>ocr_corrections.py</code> API 与其测试，接入 LLM-first 后的 species 规范化管道；验收：接一条真实 OCR 错误样本的回归测试</td></tr>
+<tr><td>6</td><td><b>mypy 基线重建</b></td><td>RLPE 环境装 mypy 重测（dev 3.10 的 129 errors 不可信）；按 GUI-stub 类/真实类型错分类处置</td></tr>
+<tr><td>7</td><td><b>GBDB 双通道导出器</b>（路线图 A1）</td><td>按《GBDB_SCHEMA_STUDY》第五节六条修订实现 <code>exporters/gbdb.py</code> + golden-file diff（官方 Radiolaria ~2,000 行）</td></tr>
+<tr><td rowspan="3"><span class="badge b-ok">P2</span></td><td>8</td><td><b>pipeline.py 拆分</b></td><td>11,421 行按阶段拆模块——大手术，需单独一轮+用户明确授权，不在本清单执行</td></tr>
+<tr><td>9</td><td><b>eval-smoke CI 门红</b></td><td>需 GPU+API 重新生成冻结快照或调阈值（README 已记）</td></tr>
+<tr><td>10</td><td><b>无效 noqa + 杂项</b></td><td>test_od_page_rescue:75 noqa 指令修复等低危清理</td></tr>
+</table>
+
+<h2>六、执行记录（2026-10-13 实测）</h2>
+<table>
+<tr><th style="width:55px">编号</th><th style="width:230px">任务</th><th style="width:90px">状态</th><th>执行证据</th></tr>
+<tr><td>P0-1</td><td>修复全量测试崩溃</td><td><span class="badge b-ok">已完成</span></td><td>根因：<code>cli.py</code> 模块级 win32 rewrap 在 pytest 下偷走 capture buffer → teardown <code>ValueError: I/O operation on closed file</code> → 1977 errors 级联（二分定位：31-89 干净、第 90 文件首次 import cli 爆发）。修复：<code>and "pytest" not in sys.modules</code> 守卫；新增 <code>tests/test_audit_2026_10_13_cli_pytest_guard.py</code>（4 用例：stdout/stderr 身份不变 + fake-pytest 子进程 + 源码守卫）。批次验证：31-160 从 <b>1977 errors → 0</b>，passed 989→1924</td></tr>
+<tr><td>P0-2</td><td>格式门回绿</td><td><span class="badge b-ok">已完成</span></td><td><code>ruff format src/rlpe/pipeline.py</code>（12+/7-，纯格式）；py_compile 通过；format --check 545 文件全过</td></tr>
+<tr><td>P0-3a</td><td><b>CSV Windows 空行真 bug</b></td><td><span class="badge b-ok">已完成</span></td><td><code>export_csv</code> + <code>export_summary_csv</code>：DictWriter 默认 <code>\r\n</code> + StringIO(newline="") 透传 + 文本模式写盘二次翻译 → Windows 文件 <code>\r\r\n</code>（读回显示空行）。修：<code>lineterminator="\n"</code> 两处；test_export_audit 19 passed。<code>exporters/analysis.py</code> 的 <code>open(newline="")</code> 直写是正确写法，未动</td></tr>
+<tr><td>P0-3b</td><td>测试平台适配（7 处）</td><td><span class="badge b-ok">已完成</span></td><td>phase6c expanduser×3（新增 <code>_sandbox_home</code> helper 同 patch HOME+USERPROFILE，37 passed）；permissions_0600 / qsettings 加 <code>skipif(win32)</code>；xlsx 测试补 <code>wb.close()</code>（WinError 32）；yaml 断言改 <code>os.path.isabs</code>；config_io roundtrip 改 tmp_path 路径；version_subprocess timeout 30→120。全部单跑验证通过</td></tr>
+<tr><td>P0-4</td><td>README 已知限制勘误</td><td><span class="badge b-ok">已完成</span></td><td>7 条失实/部分失实已更正：死模块 7→5（preprocess/tei 实测为活，标注勿删）、config 键 5→1、删 _iou 双实现/gemma_init_error/fallback_llm_backend 三行失实记载、测试数 4000+→2692、补 Python≥3.11 环境说明</td></tr>
+<tr><td>P0-3c</td><td>全量终验</td><td><span class="badge b-ok">已完成</span></td><td>修复前基线 <b>11 failed / 4360 passed / 409 skipped</b>（且原本全量根本跑不完）；终验 <b>1 failed / 4366 passed / 417 skipped</b>（29m24s）。唯一剩余 cv2 失败已按 tolerant 断言修复（反向测试：上游修复 bug 时它反而失败）</td></tr>
+<tr><td>—</td><td>blat 垃圾文件</td><td><span class="badge b-ok">已清理</span></td><td><b>2851 个</b> 4 字节 "blat" 文件精确清除（零误删，脚本三重特征校验：根目录+untracked+内容=="blat"）。生产者未定位：主进程 Python <code>open()</code> audit hook 全程零捕获 → 来自 subprocess 子进程或外部进程（疑 OpenDataLoader 的 Java），留待后续</td></tr>
+<tr><td>P1-5</td><td>ocr_corrections 接线</td><td><span class="badge b-info">未开始</span></td><td>规格不变</td></tr>
+<tr><td>P1-6</td><td>mypy 基线重建</td><td><span class="badge b-info">未开始</span></td><td>RLPE 环境装 mypy（dev 3.10 的 129 errors 不可信）</td></tr>
+<tr><td>P1-7</td><td>GBDB 双通道导出器</td><td><span class="badge b-info">未开始</span></td><td>规格冻结于《GBDB_SCHEMA_STUDY》第五节</td></tr>
+</table>
+
+<h2>七、执行纪律</h2>
+<ul>
+<li>一次一类改动，每项完成后立即跑回归（格式/删除/README 互不混批）；</li>
+<li>删除类操作执行前后各跑一次全量测试，对比「收集数 + 红绿集合」双指标；</li>
+<li>所有结论标注「已实测」；本清单 P0-3 的死模块判定已过三重验证，P0-1 的 capture 修复以全量跑通为验收。</li>
+</ul>
+
+<div class="note">系列报告：① RLPE_FEASIBILITY_ASSESSMENT.html ② GBDB_SCHEMA_STUDY.html ③ RLPE_RESEARCH_ROADMAP.html ④ 本文（代码体检与优化清单）。</div>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RLPE 前端 UI（GUI/Web）检查报告</title>
+<style>
+  :root{ --ink:#1a2332; --muted:#5a6b7f; --line:#dbe2ea; --bg:#f7f9fb; --card:#fff; --accent:#0f6ba8; --accent-soft:#e8f2fa; --ok:#1a7f4b; --ok-soft:#e6f4ec; --warn:#b26a00; --warn-soft:#fdf2e0; --bad:#b03a2e; --bad-soft:#fbeae8; }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  body{font-family:"Segoe UI","Microsoft YaHei",system-ui,sans-serif; color:var(--ink); background:var(--bg); line-height:1.65; font-size:15px;}
+  .wrap{max-width:1060px; margin:0 auto; padding:36px 28px 80px;}
+  h1{font-size:24px; margin-bottom:4px;}
+  h2{font-size:19px; margin:34px 0 12px; padding-bottom:8px; border-bottom:2px solid var(--accent); color:var(--accent);}
+  .meta{color:var(--muted); font-size:13px; margin-bottom:16px;}
+  table{width:100%; border-collapse:collapse; margin:12px 0; background:var(--card); font-size:13px;}
+  th{background:var(--accent-soft); text-align:left; padding:7px 9px; border:1px solid var(--line); font-size:12.5px;}
+  td{padding:6px 9px; border:1px solid var(--line); vertical-align:top;}
+  tr:nth-child(even) td{background:#fbfcfe;}
+  code{background:#eef2f6; padding:1px 5px; border-radius:4px; font-size:12.5px; font-family:Consolas,monospace;}
+  .card{background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 18px; margin:12px 0;}
+  .key{background:var(--bad-soft); border:1px solid #f0c4be; border-radius:10px; padding:14px 18px; margin:12px 0;}
+  .good{background:var(--ok-soft); border:1px solid #bfe3cf; border-radius:10px; padding:14px 18px; margin:12px 0;}
+  .badge{display:inline-block; padding:2px 10px; border-radius:12px; font-size:12px; font-weight:600; margin-right:6px;}
+  .b-ok{background:var(--ok-soft); color:var(--ok);} .b-warn{background:var(--warn-soft); color:var(--warn);} .b-bad{background:var(--bad-soft); color:var(--bad);} .b-info{background:var(--accent-soft); color:var(--accent);}
+  .note{font-size:12.5px; color:var(--muted);}
+  ul{margin:6px 0 6px 22px;} li{margin:3px 0;}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>RLPE 前端 UI（GUI/Web）检查报告</h1>
+<div class="meta">日期：2026-10-14 ｜ 方式：本机 PySide6≥6.11+py3.11 为 SIGSEGV 组合（GUI 无法真实启动，测试套件既有结论），故采用 静态接线审查（子代理 5 项交叉验证 + 主线程亲验）+ source-guard/契约测试 + Web 前端 API 逐条对齐 ｜ 修复均已带回归测试</div>
+
+<div class="key">
+<b>总体裁定：GUI 无崩溃级接线缺陷，但存在 3 个「信号链断裂」确证 bug（均已修复）。</b>最严重的是 <code>job_failed</code> 信号声明了、连接了、却从未 emit——单个任务失败后 Jobs 页该行永远卡在 running，批量模式首个失败后其余 PDF 永久 queued。Web 前端质量好：22 个调用全部命中后端路由，零死链、零悬空 onclick。
+</div>
+
+<h2>一、检查范围与方法</h2>
+<table>
+<tr><th style="width:190px">对象</th><th>规模</th><th>检查手段</th></tr>
+<tr><td>PySide6 GUI</td><td>13,596 行 / 19 模块 / 113 处 connect / 39 个自定义 Signal / 23 个 QSettings 键</td><td>子代理 5 项交叉验证（connect 悬空、clicked 形式、线程阻塞、QSettings 键一致性、Signal emit 一致性）+ 关键发现全部亲验</td></tr>
+<tr><td>Web 前端</td><td>6,766 行（app.js 3,589 / style.css 2,582 / index.html 595）</td><td>22 个前端调用 vs 后端 33 路由逐条对齐；DOM id 对齐；node --check；onclick handler 对齐</td></tr>
+</table>
+
+<h2>二、确证 bug 与修复（3 个，全部带回归测试）</h2>
+<table>
+<tr><th style="width:60px">编号</th><th style="width:80px">严重度</th><th style="width:250px">缺陷</th><th>修复与验证</th></tr>
+<tr><td>GUI-F1</td><td><span class="badge b-bad">高</span></td><td><code>RunTab.job_failed</code> 信号声明（run_tab.py:92）、连接（main_window.py:627 → <code>_on_job_failed</code>：标记 Jobs 行 + 批量停止策略 + 队列推进），但<b>全库无一处 emit</b>——worker 的 failed 信号终结在 <code>_on_failed</code>，只更新了 Run tab 本地状态标签</td><td><code>_on_failed</code> 中补 <code>job_failed.emit(job_id, error)</code>；取消场景同信号透传（main 端按错误串重判 cancelled，端到端语义保持）。回归：<code>tests/test_audit_2026_10_14_gui_signal_chains.py</code> 7 用例（source-guard + 真实 <code>_on_failed</code> 代码经 stub self 执行的契约测试：失败/取消/无 job_id 三路径）</td></tr>
+<tr><td>GUI-F2</td><td><span class="badge b-warn">中</span></td><td><code>_on_retry</code> 用恒空的 <code>settings: dict = {}</code>（<code>JobRecord.settings</code> 就在旁边却从未使用），且不调用任何启动路径——右键 Retry 只是把 PDF 塞回 Run tab，用户的任务配置被静默丢弃</td><td>恢复 <code>job.settings</code>（数据源真实：<code>collect_settings()</code> 写入）+ 调 <code>_on_start()</code>（沿用单飞守卫与路径校验，防双启动）。回归：source-guard 断言 settings 来源与启动调用存在</td></tr>
+<tr><td>GUI-F3</td><td><span class="badge b-warn">中</span></td><td><code>ImagePreviewWidget.bbox_clicked</code> 每次点击 bbox 覆盖层都 emit，但零接收者——点击无任何反应（设计意图：点击图上某个 bbox 定位到对应表格行）</td><td>ResultsTab 接线 <code>_on_preview_bbox_clicked</code>：<code>set_bboxes([row])</code> 存的整行 dict 携带 (paper_id, figure_id, panel_path) 三元组，直接查 <code>_row_lookup</code> → <code>scrollToItem</code> + <code>selectRow</code>（联动 detail 面板重渲染）。回归：连接存在性 guard + 匹配/未知键/非 dict 三路径行为测试</td></tr>
+</table>
+
+<h2>三、可操作性评估</h2>
+<table>
+<tr><th style="width:200px">维度</th><th style="width:90px">评级</th><th>依据</th></tr>
+<tr><td>信号-槽接线完整性</td><td><span class="badge b-ok">优</span></td><td>113 处 connect 零悬空、零「连接到不存在方法」；39 个 Signal 签名与 emit 逐一核对零失配；循环内连接均正确用 lambda 默认参数捕获</td></tr>
+<tr><td>线程模型</td><td><span class="badge b-ok">优</span></td><td>六类重活（pipeline/磁盘扫描/导出/HTTP 翻转/批量导出/连接测试）全部后台线程；结果队列信号回 GUI 线程方向正确；worker 防 GC + deleteLater + 30s 有界 wait + 已废 terminate()</td></tr>
+<tr><td>任务生命周期</td><td><span class="badge b-ok">修复后优</span></td><td>修复 GUI-F1 前失败任务卡 running/批量卡 queued（最伤可用性）；修复后失败/取消/完成三态端到端贯通。批量 stop-on-error 策略与「取消不算失败」的区分逻辑严密（含中文「取消」误匹配的历史坑已防）</td></tr>
+<tr><td>Retry 语义</td><td><span class="badge b-ok">修复后可用</span></td><td>修复 GUI-F2 前是半个功能（只选 PDF 丢配置不启动）；修复后恢复配置并自动启动</td></tr>
+<tr><td>图像核验工作流</td><td><span class="badge b-ok">修复后优</span></td><td>表格选行→图预览+bbox→点 bbox 回跳表格行的双向闭环补全（GUI-F3）；坐标空间错配（page vs crop）有既有防护</td></tr>
+<tr><td>i18n 完整性</td><td><span class="badge b-ok">优</span></td><td>166 个在用 key 中英双全零缺失（⟦key⟧ 哨兵兜底）；42 个冗余 key 属卫生问题；首帧语言切换有专门修复记录</td></tr>
+<tr><td>配置持久化</td><td><span class="badge b-ok">优</span></td><td>23 个设置键读写全配对；损坏值回退默认不崩；旧键迁移显式；Windows REG_SZ 类型坑有 JSON 编码规避</td></tr>
+<tr><td>遗留死信号</td><td><span class="badge b-info">已标注</span></td><td><code>result_row</code>（纯死声明）、<code>batch_closed</code>（声明未用）、<code>providers_changed</code>（emit×3 无监听——保存预设后 Run tab 摘要不自动刷新）、<code>_JobsExportWorker.progress</code>——均无用户可见影响，已加 NOT WIRED 注释防后人误判，建议下轮审计决定接线或删除</td></tr>
+<tr><td>主线程阻塞</td><td><span class="badge b-warn">低危</span></td><td>2 处：Jobs 页「永久删除」的磁盘擦除在 GUI 线程同步执行（大目录短冻结）；batch_dialog 写探针微小。均有确认对话框前置，非紧急</td></tr>
+</table>
+
+<h2>四、Web 前端检查结果</h2>
+<table>
+<tr><th style="width:200px">检查项</th><th style="width:90px">结果</th><th>说明</th></tr>
+<tr><td>API 对齐（22 调用 vs 33 路由）</td><td><span class="badge b-ok">全命中</span></td><td>前端全部调用（upload/status/result/cancel/delete/batch-delete/llm-fallback/export.xlsx/files/results/review/correction/system 系列）逐条核对后端路由，零死链；后端多出的 11 个路由为 SSE/WS/MiniMax 兼容别名（前端已知未接，README 如实记载）</td></tr>
+<tr><td>JS 语法</td><td><span class="badge b-ok">通过</span></td><td>node --check 通过；app.js L2799 陈旧注释声称 refreshLLMStatus「有语法错误」已失实（疑历史已修），注释已更正</td></tr>
+<tr><td>onclick handler</td><td><span class="badge b-ok">全定义</span></td><td>index.html 全部 onclick 引用的函数在 app.js 均有定义</td></tr>
+<tr><td>DOM id 引用</td><td><span class="badge b-ok">全有据</span></td><td>js getElementById 引用而 html 缺失的 8 个 id 全部为 js 动态创建（逐个验证创建点），无 null 风险</td></tr>
+<tr><td>请求健壮性</td><td><span class="badge b-ok">优</span></td><td>全部请求走 fetchWithTimeout（AbortController 30s）；notification 防抖；export URL 走 apiBaseUrl（自定义 origin 修复在位）</td></tr>
+</table>
+
+<h2>二·补：增量复审（2026-10-15）</h2>
+<table>
+<tr><th style="width:190px">项</th><th>结论</th></tr>
+<tr><td>上轮 3 处修复自检</td><td>无回归；GUI 相关既有测试 303 → 394 passed。三处修复点经亲读 diff 确认完整：<code>run_tab.py:1034</code> job_failed.emit、<code>main_window.py:1123</code> Retry 用 job.settings、<code>results_tab.py</code> bbox 接线</td></tr>
+<tr><td>新增真 bug #4（并发锁）</td><td><code>utils.py::_exclusive_file_lock</code> 在 Windows 同进程多线程下必现 <code>PermissionError</code>——旧代码把 <code>open(lock_path,"a+")</code> 放在重试循环外，而 Windows 下打开一个字节范围已被别的句柄锁住的文件本身就会 EACCES。修复：open 移入重试循环、单独捕获 PermissionError 重试，成功持有的句柄带出循环。<b>5 连跑 + 8 连跑全 passed</b></td></tr>
+<tr><td><b>我引入的回归（已回滚）</b></td><td>为修「永久删除主线程阻塞」我把 <code>JobsTab._delete_permanently</code> 改成异步 worker，破坏了既有测试 <code>test_delete_permanently_wipes_disk</code>（它依赖同步擦除契约）。<b>已回滚 jobs_tab.py</b>，全量回到 4372 passed / 0 failed。该阻塞实测仅 0.32–0.61 s（48 MP 图），收益远小于改造风险，判定为不该做——保留原行为并把结论写进报告</td></tr>
+<tr><td>死信号清理（3 处）</td><td>删 <code>api_tab.providers_changed</code>（emit×3 零监听，且实测 resolver 链无缓存、预设切换即时生效，本就不需要该通知）、<code>batch_dialog.batch_closed</code>（零 emit 零 connect）；保留 <code>pipeline_worker.result_row</code>（docstring 记载的待办特性，加注释说明）。均为卫生问题，非现行 bug</td></tr>
+<tr><td>未覆盖区域复审</td><td>补查 batch_dialog 交互、api_tab 预设链：未发现新的功能性 bug</td></tr>
+</table>
+
+<h2>五、诚实声明</h2>
+<ul>
+<li>本机 SIGSEGV 组合导致 <b>GUI 无法真实启动做端到端点击验证</b>——三个修复经「真实生产代码 + stub self」的契约测试与 source-guard 双重验证，但最终用户体验需在健康环境（或 RLPE_FORCE_QT_RUNTIME=1 的冒险模式）人工确认一次；</li>
+<li>子代理报告的 1 处主张有误（其称 job_failed「签名匹配无问题」——只核对了签名未查 emit），已亲验推翻并成为 GUI-F1 修复依据；其余主张经抽样亲验属实；</li>
+<li>222 个「未用 i18n key」初判为误报（f-string 动态 key 未入正则），复算后真实冗余 42 个，已如实修正；</li>
+<li>blat 垃圾文件（测试运行在仓库根产生，上轮遗留 2851 个已清理）生产者仍未定位——本轮全量测试后再次出现少量（<code>__9h37qh</code> 等），与 GUI 修复无关，留待后续专项。</li>
+</ul>
+
+<h2>六、验证汇总</h2>
+<table>
+<tr><th>验证项</th><th>结果</th></tr>
+<tr><td>新回归测试（GUI-F1/F2/F3）</td><td>7 passed</td></tr>
+<tr><td>GUI 相关既有测试（-k "gui or *_tab or main_window or image_preview"）</td><td>303 → 394 passed（含 api_tab/batch/worker 扩展集），0 失败</td></tr>
+<tr><td>编译（gui 6 文件）</td><td>全部通过</td></tr>
+<tr><td>ruff check / format</td><td>全绿（500 文件）</td></tr>
+<tr><td>node --check app.js</td><td>通过</td></tr>
+</table>
+
+<div class="note">改动清单：src/rlpe/gui/{run_tab,main_window,results_tab,api_tab,pipeline_worker,batch_dialog}.py + web/js/app.js（注释更正）+ 新增 tests/test_audit_2026_10_14_gui_signal_chains.py。系列报告：①可行性评估 ②GBDB_SCHEMA_STUDY ③科研路线图 ④代码体检 ⑤本报告。</div>
+
+</div>
+</body>
+</html>
