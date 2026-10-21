@@ -38,8 +38,17 @@ from .utils import get_gui_logger
 class ApiTab(QWidget):
     """Provider preset management — the GUI half of the F18 feature."""
 
-    # Emitted after the presets file changed (other tabs may refresh).
-    providers_changed = Signal()
+    # audit 2026-10-15: ``providers_changed`` was REMOVED. It was
+    # declared with the intent "other tabs may refresh", but no tab
+    # ever connected to it, and — verified in the same audit — no
+    # consumer *needs* it: the resolver chain
+    # (llm_backends.resolve_llm_api_key -> llm_settings.
+    # load_llm_settings -> _load_v2 -> _read_raw) re-reads
+    # ~/.rlpe/llm_api.json on every call with no caching layer, so a
+    # preset switch/delete is picked up by the next pipeline run
+    # automatically. If a future UI element needs a change hook, add
+    # it together with the receiver (never a receiver-less signal).
+    #
     # Emitted by the connection-test worker thread; queued into the GUI
     # thread so the QMessageBox calls stay on the main thread.
     _test_finished = Signal(dict, str)
@@ -296,7 +305,6 @@ class ApiTab(QWidget):
         )
         self._reset_form()
         self._reload()
-        self.providers_changed.emit()
 
     @staticmethod
     def _is_first_preset() -> bool:
@@ -322,7 +330,6 @@ class ApiTab(QWidget):
         if self._editing_id == pid:
             self._reset_form()
         self._reload()
-        self.providers_changed.emit()
 
     def _on_activate(self) -> None:
         from ..llm_settings import set_current_provider
@@ -332,7 +339,6 @@ class ApiTab(QWidget):
             return
         set_current_provider(pid)
         self._reload()
-        self.providers_changed.emit()
 
     def _on_test_connection(self) -> None:
         """Ping the ACTIVE preset on a worker thread.

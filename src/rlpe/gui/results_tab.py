@@ -615,6 +615,15 @@ class ResultsTab(QWidget):
         # Added directly to the outer vertical splitter (not wrapped in
         # another layout) so it receives the full width.
         self._preview = ImagePreviewWidget()
+        # audit 2026-10-14 (GUI-F3): wire up the bbox click signal. The
+        # signal was emitted by ImagePreviewWidget on every bbox click
+        # but had zero receivers — clicking an overlay did nothing.
+        # ``set_bboxes([row])`` stores the whole row dict as the item's
+        # data(0), so the clicked dict carries the same
+        # (paper_id, figure_id, panel_path) triple ``_row_lookup`` is
+        # keyed on; the receiver scrolls to and selects the matching
+        # row (which re-renders the detail pane via _on_row_selected).
+        self._preview.bbox_clicked.connect(self._on_preview_bbox_clicked)
         right_panel = QWidget()
         right_panel.setMinimumWidth(500)
         right_layout = QVBoxLayout(right_panel)
@@ -1181,6 +1190,35 @@ class ResultsTab(QWidget):
                 r.get("panel_path") or "",
             )
             self._row_lookup[key] = idx
+
+    def _on_preview_bbox_clicked(self, bbox_data: dict) -> None:
+        """Select the table row that a clicked bbox overlay belongs to.
+
+        audit 2026-10-14 (GUI-F3): ``ImagePreviewWidget.bbox_clicked``
+        was emitted on every overlay click but had no receiver, so
+        clicking a bbox was a silent no-op. The overlay items store the
+        whole row dict as ``data(0)`` (``set_bboxes([row])``), so the
+        clicked dict carries the same (paper_id, figure_id, panel_path)
+        triple ``_row_lookup`` is keyed on — look the row up, scroll to
+        it and select it. ``_on_row_selected`` (wired to
+        ``itemSelectionChanged``) then re-renders the detail pane.
+        """
+        if not isinstance(bbox_data, dict):
+            return
+        key = (
+            str(bbox_data.get("paper_id") or ""),
+            str(bbox_data.get("figure_id") or ""),
+            str(bbox_data.get("panel_path") or ""),
+        )
+        idx = self._row_lookup.get(key)
+        if idx is None:
+            self._log.debug("bbox click: no row matches key %r", key)
+            return
+        item = self._table.item(idx, 0)
+        if item is None:
+            return
+        self._table.scrollToItem(item, QAbstractItemView.EnsureVisible)
+        self._table.selectRow(idx)
 
     def _on_row_selected(self) -> None:
         items = self._table.selectedItems()

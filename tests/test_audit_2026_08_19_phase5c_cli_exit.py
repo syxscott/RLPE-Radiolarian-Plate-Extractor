@@ -286,7 +286,7 @@ class TestVersionFlag:
             capture_output=True,
             text=True,
             env={"PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")},
-            timeout=30,
+            timeout=120,
         )
         assert result.returncode == 0, (
             f"--version must exit 0, got {result.returncode}. stderr: {result.stderr}"

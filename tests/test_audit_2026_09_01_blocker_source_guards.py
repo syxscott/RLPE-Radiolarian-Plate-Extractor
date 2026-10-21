@@ -595,39 +595,13 @@ class TestAtomicWritesUseTempfileRename(unittest.TestCase):
         )
 
 
-class TestBatchRunSingleUsesDataclassesReplace(unittest.TestCase):
-    """BL-35 / CR-4: ``batch._run_single`` manually listed every
-    PipelineConfig field — new fields (llm_per_panel, llm_stage_6, ...)
-    silently fell back to defaults when invoked through the batch
-    path. ``dataclasses.replace`` keeps the manual list in sync."""
-
-    def test_batch_uses_replace(self) -> None:
-        src = _read("batch.py")
-        self.assertIn(
-            "dataclasses.replace",
-            src,
-            "batch._run_single must use dataclasses.replace (BL-35)",
-        )
-
-
-class TestBatchTracksFailedPdfs(unittest.TestCase):
-    """CR-5: ``run_batch_parallel`` logged worker exceptions and moved
-    on with no record — the eval script then reported F1 on an empty
-    row set as if it were a real result. The fix threads
-    ``failed_pdfs`` + ``n_failed`` through the run_output dict."""
-
-    def test_run_output_has_failed_pdfs(self) -> None:
-        src = _read("batch.py")
-        self.assertIn(
-            "failed_pdfs",
-            src,
-            "batch.run_batch_parallel must track failed_pdfs (CR-5)",
-        )
-        self.assertIn(
-            "n_failed",
-            src,
-            "batch.run_batch_parallel must expose n_failed in run_output (CR-5)",
-        )
+# audit 2026-10-14: TestBatchRunSingleUsesDataclassesReplace (BL-35) and
+# TestBatchTracksFailedPdfs (CR-5) were removed together with
+# ``src/rlpe/batch.py`` — those guards read that file's source, and the
+# module itself had zero callers (superseded by
+# ``batch_isolation="subprocess"`` on RadiolarianPipeline, whose
+# failure/merge paths are covered by tests/test_batch_isolation_*).
+# Restore the guards alongside the module if batch.py is ever revived.
 
 
 class TestEnvLoaderHandlesExportAndBom(unittest.TestCase):

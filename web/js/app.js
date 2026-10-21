@@ -2796,8 +2796,9 @@ document.addEventListener('DOMContentLoaded', () => {
     // from /system/llm-status and render a banner if outbound policy
     // was opted-in OR the server is bound to a non-loopback address
     // without an API key. Runs independently of refreshLLMStatus
-    // because that function has a pre-existing syntax error around
-    // its else-branch which the test suite does not exercise.
+    // because that function only refreshes the status card in the API
+    // tab (and may not be wired on pages without it) — the consent
+    // banner needs its own always-on poller.
     (function _pollOutboundConsent() {
         const tick = async () => {
             try {

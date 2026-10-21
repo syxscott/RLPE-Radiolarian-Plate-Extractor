@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import os
 import stat
+import sys
 from pathlib import Path
+
+import pytest
 
 from rlpe.llm_settings import (
     LLMApiSettings,
@@ -37,6 +40,10 @@ class TestSettingsRoundTrip:
         assert loaded.updated_at  # stamped by save
         assert not loaded.is_empty
 
+    @pytest.mark.skipif(
+        sys.platform == "win32",
+        reason="Windows has no POSIX permission bits; os.chmod(0o600) is a no-op there",
+    )
     def test_permissions_0600(self, tmp_path: Path):
         p = save_llm_settings(LLMApiSettings(api_key="sk-secret"), path=tmp_path / "llm_api.json")
         mode = stat.S_IMODE(os.stat(p).st_mode)

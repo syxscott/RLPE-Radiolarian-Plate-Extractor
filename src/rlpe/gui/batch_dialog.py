@@ -47,7 +47,10 @@ class BatchDialog(QDialog):
     """Modal dialog for queuing multiple PDFs."""
 
     batch_started = Signal(list, dict)  # list[Path], settings
-    batch_closed = Signal()
+    # audit 2026-10-15: ``batch_closed`` was REMOVED — never emitted,
+    # never connected. Close notifications already flow through
+    # ``batch_started`` / the job signals that MainWindow watches.
+    # Re-add it only together with a real receiver.
 
     def __init__(self, settings: dict[str, Any], parent: QWidget | None = None) -> None:
         super().__init__(parent)
