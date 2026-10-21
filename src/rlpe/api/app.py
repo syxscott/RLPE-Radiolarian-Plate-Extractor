@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import json
 import logging
 import os
 import re
 import shutil
+import socket
 import sys
 import threading
 import traceback
@@ -15,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote as _url_quote
+from urllib.parse import urlsplit
 
 logger = logging.getLogger("rlpe.api")
 
@@ -82,6 +85,240 @@ def _env_int(name: str, default: int) -> int:
         return v if v > 0 else default
     except (TypeError, ValueError):
         return default
+
+
+# ------------------------------------------------------------------
+# Audit 2026-10-21 (B1): job-id whitelist + path-containment guard
+# ------------------------------------------------------------------
+# ``job_id`` is fully caller-controlled and is joined to a directory
+# name to build on-disk paths (``WORK_DIR / job_id``). Without a
+# whitelist, ``%2e%2e`` (i.e. "..") escaped the work directory and
+# ``GET /jobs/{job_id}/files/{file_path}`` served arbitrary host
+# files — the repository's ``.env`` (API keys included) and the
+# server's own source code. The whitelist below is the FIRST line of
+# defence and runs BEFORE the id ever reaches the filesystem; the
+# containment check in ``_resolve_job_root_for_read`` is the second
+# one (it also covers a symlinked / relocated work directory).
+_JOB_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def _validate_job_id(job_id: str) -> str:
+    """Return ``job_id`` when it matches the safe whitelist, else 400.
+
+    Only ``[A-Za-z0-9_-]`` (1..64 chars) is accepted. That covers the
+    UUID4 job ids minted by ``upload_pdf`` (``8-4-4-4-12`` hex +
+    dashes) and the ``cli_<md5[:12]>`` ids minted by
+    ``_load_existing_jobs_from_disk``, while rejecting ``..``, ``.``,
+    path separators, NUL bytes and every other traversal payload.
+    """
+    if not isinstance(job_id, str) or not _JOB_ID_RE.match(job_id):
+        raise HTTPException(status_code=400, detail="Invalid job id.")
+    return job_id
+
+
+def _job_base_dirs() -> list[Path]:
+    """Directories a job's on-disk root is allowed to live in.
+
+    ``WORK_DIR`` holds the web-uploaded jobs; ``<project>/work`` holds
+    the CLI runs discovered at server start-up. Nothing else is a
+    legitimate job root, so a resolved root outside these bases is
+    refused.
+    """
+    bases = [WORK_DIR.resolve()]
+    cli_work = (APP_ROOT / "work").resolve()
+    if cli_work.exists():
+        bases.append(cli_work)
+    return bases
+
+
+def _resolve_job_root_for_read(job_id: str) -> Path:
+    """Resolve a job's on-disk root, refusing anything out of bounds.
+
+    The caller MUST have run ``_validate_job_id(job_id)`` first (the
+    whitelist is checked before the id is joined to a path). This
+    helper adds the containment backstop: after ``resolve()`` the root
+    must still sit under one of the known work directories, which also
+    defeats a job directory that is a symlink pointing elsewhere.
+    """
+    job = RESULT_CACHE.get(job_id)
+    if job and job.get("_root"):
+        job_root = Path(job["_root"]).resolve()
+    else:
+        job_root = (WORK_DIR / job_id).resolve()
+    if not any(job_root.is_relative_to(base) for base in _job_base_dirs()):
+        raise HTTPException(status_code=400, detail="Invalid job id.")
+    return job_root
+
+
+# ------------------------------------------------------------------
+# Audit 2026-10-21 (B3): SSRF guard for caller-supplied URLs
+# ------------------------------------------------------------------
+# ``JobOptions.grobid_url`` is supplied by the API caller and the
+# server then makes outbound HTTP requests to it. Without a guard the
+# endpoint doubles as an internal-network prober (cloud metadata at
+# 169.254.169.254, RFC1918 hosts, localhost services, ...). The guard
+# below runs on EVERY request that carries such a URL — never once at
+# start-up — because the URL travels with the request.
+#
+# Operators who legitimately run GROBID on their own machine (the
+# usual deployment: http://localhost:8070) are ALLOWED by default —
+# loopback and RFC1918 addresses are not blocked, mirroring the
+# ``rlpe.llm_backends._validate_llm_host`` policy for local LLM servers.
+# ``RLPE_STRICT_GROBID_SSRF=1`` enables the hardened policy (blocks
+# loopback / private as well); ``RLPE_ALLOW_ANY_GROBID_URL=1`` skips the
+# address check entirely. The scheme / credential checks always apply.
+# The blocked ranges are the ones that make an SSRF genuinely dangerous:
+# the cloud metadata endpoint (link-local), the "this network" address,
+# multicast and reserved space.
+#
+# 2026-10-21 (policy correction): the first version of this guard also
+# blocked loopback and the whole RFC1918 space.  That is the WRONG
+# default for this product: GROBID is a LOCAL service — the web form
+# (``web/index.html``) pre-fills ``http://localhost:8070`` and sends it
+# with every upload — so a strict default silently disabled the whole
+# GROBID path for every default deployment.
+#
+# The policy now mirrors the repo's own SSRF guard for LLM hosts
+# (``rlpe.llm_backends._validate_llm_host``): permissive for loopback
+# and RFC1918 (local services), strict for link-local (the actual SSRF
+# prize — 169.254.169.254 / fd00:ec2::254 are cloud metadata) and for
+# non-HTTP schemes.  Operators who want the hardened policy can set
+# ``RLPE_STRICT_GROBID_SSRF=1``; ``RLPE_ALLOW_ANY_GROBID_URL=1``
+# disables the address check entirely (mirroring
+# ``RLPE_LLM_ALLOW_ANY_HOST``).
+_BLOCKED_V4_NETWORKS = tuple(
+    ipaddress.ip_network(net)
+    for net in (
+        "169.254.0.0/16",  # link-local — cloud metadata endpoint
+        "0.0.0.0/8",  # "this network"
+        "224.0.0.0/4",  # multicast
+        "240.0.0.0/4",  # reserved
+    )
+)
+_BLOCKED_V6_NETWORKS = tuple(
+    ipaddress.ip_network(net)
+    for net in (
+        "fe80::/10",  # link-local
+        "::/128",  # unspecified
+        "ff00::/8",  # multicast
+    )
+)
+# Blocked only when the operator opts into the hardened policy.
+_STRICT_V4_NETWORKS = tuple(
+    ipaddress.ip_network(net)
+    for net in (
+        "10.0.0.0/8",  # RFC1918
+        "172.16.0.0/12",  # RFC1918
+        "192.168.0.0/16",  # RFC1918
+        "127.0.0.0/8",  # loopback
+    )
+)
+_STRICT_V6_NETWORKS = tuple(
+    ipaddress.ip_network(net)
+    for net in (
+        "::1/128",  # loopback
+        "fc00::/7",  # unique local
+    )
+)
+
+
+def _is_blocked_ip(ip_text: str, *, strict: bool = False) -> bool:
+    """True when ``ip_text`` must not be contacted.
+
+    Loopback and RFC1918 addresses are ALLOWED by default (local
+    services are the intended target); they are blocked only under
+    ``strict=True``.  Link-local / unspecified / multicast / reserved
+    are always blocked.
+    """
+    try:
+        addr = ipaddress.ip_address(ip_text)
+    except ValueError:
+        # Not an IP literal at all — treat as blocked (fail closed).
+        return True
+    # An IPv4-mapped IPv6 address (::ffff:127.0.0.1) must be judged by
+    # its IPv4 payload, otherwise the wrapper slips through.
+    mapped = getattr(addr, "ipv4_mapped", None)
+    if mapped is not None:
+        addr = mapped
+    # Loopback is decided FIRST: Python reports ::1 as ``is_reserved``
+    # (the whole ::/8 block is reserved) AND as ``is_loopback``.  A
+    # local GROBID on 127.0.0.1 / ::1 is the intended target, so the
+    # loopback verdict must not be shadowed by the reserved-space
+    # check further down.
+    if addr.is_loopback:
+        return strict
+    if addr.version == 4:
+        if any(addr in net for net in _BLOCKED_V4_NETWORKS):
+            return True
+        if strict and any(addr in net for net in _STRICT_V4_NETWORKS):
+            return True
+    else:
+        if any(addr in net for net in _BLOCKED_V6_NETWORKS):
+            return True
+        if strict and any(addr in net for net in _STRICT_V6_NETWORKS):
+            return True
+    return bool(addr.is_link_local or addr.is_unspecified or addr.is_multicast or addr.is_reserved)
+
+
+def _validate_outbound_url(url: str, *, what: str = "URL") -> str:
+    """Return ``url`` when it is safe to fetch, else raise ``ValueError``.
+
+    Checks, in order:
+
+    1. the scheme must be ``http`` / ``https`` (rejects ``file://``,
+       ``gopher://``, ``ftp://``, ``data:`` ...);
+    2. the URL must not carry credentials (``user:pass@host``);
+    3. the host must resolve — via ``socket.getaddrinfo`` — and NONE
+       of the returned addresses may be a link-local / unspecified /
+       multicast / reserved address. A hostname that resolves to
+       ``169.254.169.254`` is the classic SSRF bypass, so the DNS
+       answer is what gets judged, not the name.
+
+    Loopback and RFC1918 addresses are permitted by default (GROBID is
+    a local service and the web form pre-fills ``http://localhost:8070``);
+    set ``RLPE_STRICT_GROBID_SSRF=1`` to block those too, or
+    ``RLPE_ALLOW_ANY_GROBID_URL=1`` to skip the address check entirely.
+    Checks 1 and 2 always apply.
+    """
+    parsed = urlsplit(url)
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("http", "https"):
+        raise ValueError(f"{what} must use the http or https scheme, got {scheme!r}.")
+    if parsed.username or parsed.password:
+        raise ValueError(f"{what} must not embed credentials.")
+    hostname = parsed.hostname or ""
+    if not hostname:
+        raise ValueError(f"{what} has no hostname.")
+    if "%" in hostname:
+        # IPv6 zone-id (``fe80::1%eth0``): some resolvers strip the
+        # zone and the address then routes to the local link-local
+        # segment. Block it at the boundary.
+        raise ValueError(f"{what} must not carry an IPv6 zone-id ('%'-suffix).")
+    try:
+        port = parsed.port or (443 if scheme == "https" else 80)
+    except ValueError as exc:
+        raise ValueError(f"{what} has an invalid port.") from exc
+    if os.environ.get("RLPE_ALLOW_ANY_GROBID_URL") == "1":
+        # Operator opt-in: contact any host (scheme + credential checks
+        # above still apply).
+        return url
+    strict = os.environ.get("RLPE_STRICT_GROBID_SSRF") == "1"
+    try:
+        infos = socket.getaddrinfo(hostname, port, proto=socket.IPPROTO_TCP)
+    except OSError as exc:
+        raise ValueError(f"{what} host {hostname!r} could not be resolved.") from exc
+    if not infos:
+        raise ValueError(f"{what} host {hostname!r} could not be resolved.")
+    for info in infos:
+        ip_text = info[4][0]
+        if _is_blocked_ip(ip_text, strict=strict):
+            raise ValueError(
+                f"{what} resolves to a blocked address ({ip_text}); refusing to "
+                "contact it (SSRF guard). Set RLPE_STRICT_GROBID_SSRF=1 to also "
+                "block loopback / private addresses, or RLPE_ALLOW_ANY_GROBID_URL=1 "
+                "to disable the address check."
+            )
+    return url
 
 
 # audit 2026-08-19 phase 5b (M-2): default upload cap lowered from 256
@@ -557,6 +794,23 @@ class JobOptions(BaseModel):
             return v
         if v < 10 or v > 3600:
             raise ValueError(f"grobid_timeout must be 10..3600, got {v!r}")
+        return v
+
+    # Audit 2026-10-21 (B3): the GROBID URL is supplied by the API
+    # caller and the server then makes outbound HTTP requests to it.
+    # It is therefore validated on EVERY request (never once at
+    # start-up): non-http(s) schemes, credential-bearing URLs and any
+    # host that resolves to a loopback / private / link-local / reserved
+    # address are refused (the classic SSRF payloads: cloud metadata
+    # at 169.254.169.254, RFC1918 hosts, localhost services).
+    # Operators whose GROBID server runs on a private address can set
+    # RLPE_ALLOW_PRIVATE_GROBID=1 to waive the address check.
+    @field_validator("grobid_url")
+    @classmethod
+    def _validate_grobid_url(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        _validate_outbound_url(v, what="grobid_url")
         return v
 
     @model_validator(mode="before")
@@ -1271,30 +1525,48 @@ async def upload_pdf(
                 status_code=413,
                 detail=f"File exceeds {MAX_UPLOAD_SIZE_MB} MB limit.",
             )
-    # Stream the upload in 1 MB chunks with a hard size cap. The
-    # chunked read+accumulate pattern keeps peak RAM at ~1 MB per
-    # upload instead of buffering the whole body (256 MB) into a
-    # single bytes object. 4 concurrent uploads therefore cap at
-    # ~4 MB of working memory, not 1 GB.
-    chunks: list[bytes] = []
-    total = 0
-    chunk_size = 1024 * 1024  # 1 MB
-    while True:
-        chunk = await file.read(chunk_size)
-        if not chunk:
-            break
-        total += len(chunk)
-        if total > max_size:
-            raise HTTPException(
-                status_code=413,
-                detail=f"File exceeds {MAX_UPLOAD_SIZE_MB} MB limit.",
-            )
-        chunks.append(chunk)
-    content = b"".join(chunks)
+    # Stream the upload in 1 MB chunks straight to disk with a hard
+    # size cap.
+    #
+    # Audit 2026-10-21 (B2): the previous implementation read the whole
+    # body into a ``chunks`` list and then joined it into ONE bytes
+    # object (``content = b"".join(chunks)``) before writing the file
+    # — so a 150 MB upload was held in RAM twice (chunk list + joined
+    # buffer) before a single byte reached the disk. The size cap was
+    # therefore only enforced *after* the memory had been spent. The
+    # body is now written chunk-by-chunk into a temporary file and
+    # atomically renamed into place, so the peak RAM per upload is
+    # ~1 MB regardless of the file size and the cap aborts the write
+    # as soon as it is exceeded.
     job_id = str(uuid.uuid4())
     save_path = UPLOAD_DIR / f"{job_id}_{safe_filename}"
-    with save_path.open("wb") as f:
-        f.write(content)
+    part_path = save_path.with_name(save_path.name + ".part")
+    total = 0
+    chunk_size = 1024 * 1024  # 1 MB
+    try:
+        with part_path.open("wb") as f:
+            while True:
+                chunk = await file.read(chunk_size)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_size:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"File exceeds {MAX_UPLOAD_SIZE_MB} MB limit.",
+                    )
+                f.write(chunk)
+        # Atomic publish: the pipeline never sees a half-written PDF.
+        part_path.replace(save_path)
+    except BaseException:
+        # Never leave a partial upload behind: when the size cap fires
+        # the first N chunks have already been flushed to the .part
+        # file, so it has to be removed explicitly.
+        try:
+            part_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
     now = datetime.now().isoformat()
     with RESULT_LOCK:
@@ -1587,7 +1859,21 @@ def list_jobs() -> list[JobStatus]:
 
 
 @app.get("/jobs/{job_id}/files/{file_path:path}")
-def job_file(job_id: str, file_path: str):
+def job_file(
+    job_id: str,
+    file_path: str,
+    # Audit 2026-10-21 (B1): this endpoint serves files from the
+    # server's own work directory — including, via a crafted
+    # ``job_id``, files OUTSIDE it (the repo's ``.env`` with its API
+    # keys, the server's source code). It now requires the same API
+    # key as the other job-scoped endpoints.
+    _auth: None = Depends(require_api_key),
+):
+    # Audit 2026-10-21 (B1): the job id is caller-controlled and is
+    # joined to a directory name, so it MUST be whitelisted BEFORE it
+    # reaches the filesystem. ``%2e%2e`` ("..") used to escape the
+    # work dir and serve arbitrary host files.
+    _validate_job_id(job_id)
     # Path-traversal defense (audit): reject literal traversal payloads
     # BEFORE filesystem resolution so the safe-input contract is
     # obvious from a quick read of the function.
@@ -1599,11 +1885,11 @@ def job_file(job_id: str, file_path: str):
         raise HTTPException(status_code=400, detail="Invalid file path")
     # Resolve the actual job root: standard jobs live in WORK_DIR, but
     # CLI/imported jobs (e.g. loaded from work/) may live elsewhere.
-    job = RESULT_CACHE.get(job_id)
-    if job and job.get("_root"):
-        job_root = Path(job["_root"]).resolve()
-    else:
-        job_root = (WORK_DIR / job_id).resolve()
+    # Audit 2026-10-21 (B1): the resolution now goes through
+    # ``_resolve_job_root_for_read``, which re-checks that the resolved
+    # root is still inside a known work directory (backstop behind the
+    # job-id whitelist above).
+    job_root = _resolve_job_root_for_read(job_id)
     if not job_root.exists():
         raise HTTPException(status_code=404, detail="Job not found")
     target = (job_root / file_path).resolve()
@@ -3488,6 +3774,16 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
             "extra": extra,
         }
         if options.get("grobid_url"):
+            # Audit 2026-10-21 (B3): re-run the SSRF guard here, i.e.
+            # immediately BEFORE the pipeline starts and therefore
+            # before the first outbound GROBID request (the /api/isalive
+            # probe and every processPdf retry). The JobOptions
+            # validator already checked the URL when the request
+            # arrived; re-checking at the point of use keeps the
+            # guarantee even if the option reaches the pipeline through
+            # a path that bypassed the model validation. A rejected URL
+            # fails the job — no request is ever sent to it.
+            _validate_outbound_url(str(options["grobid_url"]), what="grobid_url")
             pipeline_kwargs["grobid_url"] = options["grobid_url"]
         if options.get("ocr_backend"):
             pipeline_kwargs["ocr_backend"] = options["ocr_backend"]
