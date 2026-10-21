@@ -111,3 +111,16 @@ replay_pid*.log
 # gbdb_prep regenerable artifacts
 production/gbdb_prep/authority_cache.db
 production/gbdb_prep/*.log
+
+# BLAST marker files. NCBI BLAST writes a 4-byte marker file whose
+# content is the literal string "blat" into the CWD of the query run.
+# An authority-lookup sweep leaves one per query, so a full run drops
+# ~1000 of them in the repo root (8-char random names, no extension).
+# They carry no information and are regenerated on every run — keep
+# them out of git. The pattern is anchored to the repo root and
+# restricted to exactly 8 chars from [0-9a-z_]; "Makefile" and other
+# mixed-case root files do not match.
+/[0-9a-z_][0-9a-z_][0-9a-z_][0-9a-z_][0-9a-z_][0-9a-z_][0-9a-z_][0-9a-z_]
+
+# WorkBuddy agent session state (local scratch notes)
+/.workbuddy/
