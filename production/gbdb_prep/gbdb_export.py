@@ -31,7 +31,6 @@ SRC = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(
 OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(
     "/home/user/shenyaxuan/Radiolaria_Export_20260928/GBDB_上传包"
 )
-OUT.mkdir(parents=True, exist_ok=True)
 
 QUAL_RE = re.compile(r"\b(cf|aff)\b\.?|\?+", re.I)
 
@@ -71,6 +70,7 @@ def fmt_ma(vals):
 
 
 def main():
+    OUT.mkdir(parents=True, exist_ok=True)
     mapping = json.loads((PREP / "mapping_final.json").read_text(encoding="utf-8"))["mapping"]
     UPLOADABLE = {"exact", "authority", "resolved_radiolarian"}
     EXCLUDED = {"non_radiolarian", "non_radiolarian_llm", "other_taxon", "unknown"}
@@ -220,6 +220,15 @@ def main():
             cacc["n_rows"] += 1
 
             okey = (collkey, genus_norm, binom_norm)
+            if not binom_norm:
+                # 2026-10-21 (B3 fix): 种加词未验证时 binom_norm 为空串,
+                # 只按 (collkey, genus, binom) 去重会把同属不同种折叠成
+                # 一条 —— 实测 3 行折叠成 1 行,undulata 这个种在
+                # Occurrences.csv 里彻底消失,而统计仍报 n_rows=3,
+                # 损失在报告里完全不可见。
+                # 未验证种各自成行:去重键带上可区分的行内标识,
+                # 原始物种名列同时保留每个种的原文(可审计)。
+                okey = (collkey, genus_norm, binom_norm, sp)
             if okey not in occ:
                 occ[okey] = {
                     "tier": tier,
@@ -229,6 +238,8 @@ def main():
                     "panels": [],
                     "n_rows": 0,
                 }
+            else:
+                stats["n_occ_rows_merged"] += 1
             occ[okey]["n_rows"] += 1
             occ[okey]["panels"].append(f"{r.get('figure_id','')}/{r.get('panel_id','')}")
             stats[f"row_tier{tier}"] += 1
@@ -286,7 +297,10 @@ def main():
         w = csv.writer(f)
         w.writerow(["collection_key", "属(归一)", "种(归一,空=属级记录)", "原始物种名", "属名判定", "属名来源",
                     "种名判定", "种名来源", "限定词(cf/aff)", "上传层(tier)", "源图版行", "源行数"])
-        for (collkey, g, b), v in sorted(occ.items()):
+        for key, v in sorted(occ.items()):
+            # key 可能是 3 元组(种加词已验证)或 4 元组(未验证种 + 行内
+            # 区分标识);输出列只取前三项,区分标识不落盘。
+            collkey, g, b = key[0], key[1], key[2]
             w.writerow([collkey, g, b, v["genus_raw"], v["gv"], v["gsrc"], v["bv"], v["bsrc"],
                         v["qualifier"], v["tier"],
                         " | ".join(v["panels"][:20]) + ("…" if len(v["panels"]) > 20 else ""),
@@ -324,6 +338,13 @@ def main():
     for k, v in stats.most_common():
         print(f"  {k}: {v}")
     print(f"References {len(refs)} | Sections {len(sec_acc)} | Collections {len(coll_acc)} | Occurrences {len(occ)}")
+    # 2026-10-21 (B3 fix): 落盘行数与源行数口径对齐 —— 被折叠掉多少行
+    # 直接可见,不能再出现"报 3 行、实际落 1 行"的不可见损失。
+    n_occ_src_rows = sum(v["n_rows"] for v in occ.values())
+    print(
+        f"Occurrences 落盘行 {len(occ)} | 覆盖源行 {n_occ_src_rows} "
+        f"| 被折叠行 {stats['n_occ_rows_merged']}"
+    )
     print(f"输出目录: {OUT}")
 
 

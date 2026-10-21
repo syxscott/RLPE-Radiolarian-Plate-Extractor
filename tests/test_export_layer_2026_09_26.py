@@ -3,8 +3,10 @@
 - export_common.load_journal_rows: paper-block keep-last over the
   append-only matches.jsonl journal (crash retry / resume rounds append
   a paper's full row block a second time).
-- export_common.bbox_xyxy: pipeline stores [x, y, w, h]; the CSV must
-  expose corner coordinates (x2 = x + w).
+- export_common.bbox_xyxy: the frozen dataset stores CORNER coordinates
+  (pipeline.normalize_bbox / commit 172047f) → those rows pass through
+  unchanged; legacy non-monotonic [x, y, w, h] rows are converted to
+  corner form (x2 = x + w, y2 = y + h).
 - export_common.is_stub_row / needs_review_flag.
 - RadiolarianPipeline._merge_resume_rows: journal-only papers carry
   their full last block (the old per-LINE keep-last collapsed them to
@@ -159,8 +161,29 @@ class TestLoadJournalRows:
 
 
 class TestBboxXYXY:
+    def test_corner_form_passes_through(self):
+        """角点形式是冻结数据集的标准(pipeline.normalize_bbox / commit 172047f)。
+
+        [10, 20, 30, 40] 在角点约定下是**合法的角点框**,必须原样透传 ——
+        一律按 xywh 换算会把每个 bbox 都算坏(这正是 2026-09-28 R1 修复
+        要根除的问题:角点数据被当成 xywh 后 x2 被重复加上 x1)。
+        """
+        assert bbox_xyxy({"bbox": [10, 20, 30, 40]}) == (10, 20, 30, 40)
+
     def test_xywh_to_corners(self):
-        assert bbox_xyxy({"bbox": [10, 20, 30, 40]}) == (10, 20, 40, 60)
+        """真正 legacy 的 [x, y, w, h] 行(非单调)按 x+|w| / y+|h| 换算。
+
+        x=10 / y=20 / w=5 / h=40 → 角点 (10, 20, 15, 60)。
+        """
+        assert bbox_xyxy({"bbox": [10, 20, 5, 40]}) == (10, 20, 15, 60)
+
+    def test_conversion_is_idempotent(self):
+        """换算后单调,再跑一次结果不变;角点行透传两次也一致。"""
+        once = bbox_xyxy({"bbox": [10, 20, 5, 40]})
+        assert once == (10, 20, 15, 60)
+        assert bbox_xyxy({"bbox": list(once)}) == once
+        corner = bbox_xyxy({"bbox": [10, 20, 30, 40]})
+        assert bbox_xyxy({"bbox": list(corner)}) == corner
 
     def test_missing_or_short(self):
         assert bbox_xyxy({}) == ("", "", "", "")
@@ -168,6 +191,7 @@ class TestBboxXYXY:
         assert bbox_xyxy({"bbox": [1, 2, 3]}) == ("", "", "", "")
 
     def test_non_numeric_passes_through(self):
+        """非数字分量:原始 x1/y1 原样透传,派生 x2/y2 留空(不可信)。"""
         x1, y1, x2, y2 = bbox_xyxy({"bbox": ["a", 2, 3, 4]})
         assert x1 == "a" and x2 == ""
 

@@ -15,6 +15,7 @@
 
 import csv
 import json
+import math
 import os
 import sys
 import time
@@ -62,13 +63,31 @@ def joinlist(v, sep="; "):
     return v if v else ""
 
 
+def _json_safe(v):
+    """递归把 NaN/Inf 换成 None(容器里的 NaN 同样不能进交付物)。"""
+    if isinstance(v, float):
+        return v if math.isfinite(v) else None
+    if isinstance(v, dict):
+        return {k: _json_safe(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_json_safe(x) for x in v]
+    return v
+
+
 def s(v):
-    """CSV 单元格:非基本类型转 JSON,其余原样。"""
+    """CSV 单元格:非基本类型转 JSON,其余原样。
+
+    2026-10-21 (B7 fix): NaN/Inf 原样写出会在 CSV 里变成 "nan"/"inf"
+    —— Excel 显示 #NAME?、GBIF/PBDB ingest 拒收。写出前归一化成空串
+    (与 src/rlpe/export.py::_sanitise_csv_cell 同一口径)。
+    """
     if v is None:
+        return ""
+    if isinstance(v, float) and not math.isfinite(v):
         return ""
     if isinstance(v, (int, float, str)):
         return v
-    return json.dumps(v, ensure_ascii=False)
+    return json.dumps(_json_safe(v), ensure_ascii=False)
 
 
 def geo_col(r, field, sep=" | "):
