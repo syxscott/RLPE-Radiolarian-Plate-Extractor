@@ -27,6 +27,7 @@ tests/test_bbox_normalize_2026_09_28.py 的 25 夹具同语义;species 判定
 回滚:删 matches_final.jsonl + final_dataset_report.json。
 """
 import json
+import math
 import os
 import sys
 from collections import Counter, defaultdict
@@ -103,6 +104,22 @@ def normalize_bbox_inplace(bbox, panel_size=None):
         # 倒置角点:整体取 min/max 对角(分别 swap 会再产生倒置)
         return [min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)]
     return [x1, y1, x2, y2]
+
+
+def _json_safe(obj):
+    """递归把 NaN/Inf 换成 None(JSON null);其余原样。
+
+    2026-10-21 (B7 fix): json.dumps 默认把 NaN/Inf 写成裸 ``NaN`` /
+    ``Infinity`` —— 那不是合法 JSON,下游(pandas / GBIF ingest / Excel)
+    会当成脏值或直接解析失败。写出交付物前归一化成 null。
+    """
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {k: _json_safe(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_json_safe(v) for v in obj]
+    return obj
 
 
 def main() -> None:
@@ -244,7 +261,7 @@ def main() -> None:
             else:
                 stats["n_true_final"] += 1
 
-            out_fh.write(json.dumps(winner, ensure_ascii=False) + "\n")
+            out_fh.write(json.dumps(_json_safe(winner), ensure_ascii=False) + "\n")
 
     report = {
         "input_path": str(SRC),

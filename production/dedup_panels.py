@@ -5,7 +5,7 @@
 输出 : 同目录下 matches_deduped.jsonl 与 dedup_report.json
 
 算法:
-  对每个 (paper_id, panel_id) 组,按以下降序排序后保留首行:
+  对每个 (paper_id, figure_id, panel_id) 组,按以下降序排序后保留首行:
     1. panel_path 非空  (几何/视觉信号存在)
     2. bbox.w > 0 且 bbox.h > 0  (坐标合法)
     3. bbox.w * bbox.h  (面积越大信息越丰富)
@@ -71,7 +71,7 @@ def main() -> None:
     if not SRC.exists():
         raise SystemExit(f"missing input: {SRC}")
 
-    groups: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    groups: dict[tuple[str, str, str], list[dict]] = defaultdict(list)
     n_total = 0
     n_skipped_parse = 0
     with SRC.open(encoding="utf-8") as fh:
@@ -85,10 +85,19 @@ def main() -> None:
                 n_skipped_parse += 1
                 continue
             pid = r.get("paper_id")
+            fid = r.get("figure_id")
             plid = r.get("panel_id")
             if pid is None or plid is None:
                 continue
-            groups[(pid, plid)].append(r)
+            # 2026-10-21 (B1 fix): 分组键必须是 (paper_id, figure_id, panel_id)
+            # 三元组。放射虫图版册在同一 paper 下不同 plate 复用同一
+            # panel_id 是常规形态(如 panel_id "8"/"9"/"10" 横跨 10 个
+            # figure_id);只按 (paper_id, panel_id) 分组会把不同图版的
+            # 同号面板当成同一块合并,实测 gold bandini2011(273 行)只剩
+            # 42 组,147 个物种被压成 29 个(丢 118 个)。
+            # 行键三元组与 src/rlpe/pipeline.py 的去重口径、
+            # production/join_species_raw.py 的 join 键一致。
+            groups[(pid, fid, plid)].append(r)
 
     n_groups = len(groups)
     n_groups_merged = 0

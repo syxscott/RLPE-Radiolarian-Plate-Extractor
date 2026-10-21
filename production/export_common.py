@@ -195,9 +195,22 @@ def bbox_xyxy(r: dict):
     double-counted x1 into x2 for corner data (e.g. [135, 82, 410, 145]
     exported as x2=545) — every bbox in the 09-26 export is corrupted.
 
-    Defensive swap: if a legacy [x, y, w, h] row ever slips in
-    (x2 < x1), swap instead of re-adding — keeps x2 >= x1 guaranteed
-    without guessing the format.
+    2026-10-21 (B4 fix): the old "defensive swap" was wrong.  A legacy
+    ``[x, y, w, h]`` row was swapped instead of converted, so the width
+    landed on the left edge and the x on the right edge — the exported
+    rectangle looked perfectly legal (x2 >= x1) so the corruption was
+    invisible (measured: bbox_x1=112 (the width), bbox_x2=587 (the x)).
+
+    Correct handling — corner-form detection, then conversion:
+      * corner form (x2 >= x1 and y2 >= y1, the F4 dataset standard)
+        → pass through unchanged (idempotent);
+      * otherwise the row is legacy ``[x, y, w, h]`` → convert to
+        corner form with x2 = x + w, y2 = y + h (|w|, |h| so the result
+        stays monotonic and the conversion is idempotent);
+      * a non-numeric component makes the rectangle undecidable → the
+        ORIGINAL x1/y1 are passed through unchanged (keep the source
+        value for auditing) while the derived x2/y2 stay empty (they
+        cannot be trusted).  See ``test_non_numeric_passes_through``.
     """
     b = r.get("bbox")
     if not isinstance(b, list) or len(b) < 4:
@@ -208,17 +221,14 @@ def bbox_xyxy(r: dict):
 
     x1, y1, x2, y2 = (_num(b[0]), _num(b[1]), _num(b[2]), _num(b[3]))
     if None in (x1, y1, x2, y2):
-        return (
-            x1 if x1 is not None else "",
-            y1 if y1 is not None else "",
-            x2 if x2 is not None else "",
-            y2 if y2 is not None else "",
-        )
-    if x2 < x1:
-        x1, x2 = x2, x1
-    if y2 < y1:
-        y1, y2 = y2, y1
-    return x1, y1, x2, y2
+        # 非数字分量:矩形无法判定 —— 原始 x1/y1 原样透传(保留源值便于
+        # 排查),派生量 x2/y2 不可信 → 留空。
+        return b[0], b[1], "", ""
+    if x2 >= x1 and y2 >= y1:
+        # 角点形式(F4 标准)—— 原样透传。
+        return x1, y1, x2, y2
+    # 老格式 [x, y, w, h] —— 换算成角点,而不是交换(交换会把宽度放到左边)。
+    return x1, y1, x1 + abs(x2), y1 + abs(y2)
 
 
 # --- P2 metadata guards -----------------------------------------------------

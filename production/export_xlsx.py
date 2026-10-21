@@ -14,6 +14,7 @@
 
 import gzip
 import json
+import math
 import os
 import sys
 import time
@@ -51,7 +52,15 @@ def cell(v):
     """转字符串并处理超长(截断打标,完整内容在 jsonl 快照里)。"""
     if v is None:
         return ""
+    if isinstance(v, bool):
+        return v
     if isinstance(v, (int, float)):
+        # 2026-10-21 (L5 collateral): NaN / ±Inf are not valid spreadsheet
+        # values — Excel shows them as the literal text "nan" / "inf",
+        # which then leaks into the delivered dataset.  A non-finite
+        # float means "no value", so it is written as an empty cell.
+        if isinstance(v, float) and not math.isfinite(v):
+            return ""
         return v
     s = json.dumps(v, ensure_ascii=False) if isinstance(v, (list, dict)) else str(v)
     if len(s) > MAX_CELL:

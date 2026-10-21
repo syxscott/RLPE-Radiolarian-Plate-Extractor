@@ -120,6 +120,21 @@ _ICS_WORDS = {
 }
 
 
+def _text(v):
+    """字段安全化:非字符串值一律 str();None → ""。
+
+    2026-10-21 (B5 fix): 原实现直接 ``(gs.get("locality") or "").strip()``,
+    非字符串 locality(数字/列表/dict)会在 .strip() 上抛 AttributeError
+    让整条离线管线崩掉。归一后的字段保持字符串形态,下游
+    (gbdb_export / apply_final_enrich)不再需要各自防御。
+    """
+    if v is None:
+        return ""
+    if isinstance(v, str):
+        return v.strip()
+    return str(v).strip()
+
+
 def _add_reason(md, reason):
     reasons = list(md.get("geology_review_reasons") or [])
     if reason not in reasons:
@@ -132,8 +147,9 @@ def clean_geo_summary(gs, md, stats):
     if not isinstance(gs, dict):
         return gs
 
-    loc = (gs.get("locality") or "").strip()
+    loc = _text(gs.get("locality"))
     if loc:
+        gs["locality"] = loc
         low = loc.lower()
         if _CAPTION_FRAG.match(loc):
             gs["locality"] = None
@@ -152,7 +168,9 @@ def clean_geo_summary(gs, md, stats):
         else:
             stats["locality_keep"] += 1
 
-    ctry = (gs.get("country") or "").strip()
+    ctry = _text(gs.get("country"))
+    if ctry:
+        gs["country"] = ctry
     if ctry and ctry.lower() not in _ISO:
         gs["country"] = None
         prev = md.get("geology_dropped_reason")
@@ -161,8 +179,9 @@ def clean_geo_summary(gs, md, stats):
     elif ctry:
         stats["country_keep"] += 1
 
-    age = (gs.get("age") or "").strip()
+    age = _text(gs.get("age"))
     if age:
+        gs["age"] = age
         words = age.split()
         _MODIFIERS = {"late", "early", "middle", "upper", "lower"}
         has_ics = any(w.lower().strip(",;-–") in _ICS_WORDS for w in words)
@@ -192,12 +211,16 @@ def clean_geo_summary(gs, md, stats):
 
 
 def main() -> None:
-    pass
+    """清洗并写出完整结果。
 
-
-if __name__ == "__main__":
+    2026-10-21 (B5 fix): 原实现把整段管线留在 ``if __name__ ==
+    "__main__":`` 块里,而 ``main()`` 是空壳 —— 任何按 main() 调用的
+    入口都会拿到空/半截的输出文件(输出被截断)且不报错。现在
+    main() 是唯一入口,输出目录缺失时自动创建,写完显式 flush。
+    """
     stats = Counter()
     n = 0
+    OUT.parent.mkdir(parents=True, exist_ok=True)
     with SRC.open(encoding="utf-8") as fh, OUT.open("w", encoding="utf-8") as out:
         for line in fh:
             if not line.strip():
@@ -218,9 +241,15 @@ if __name__ == "__main__":
             if isinstance(gs, dict):
                 md["geology_summary"] = clean_geo_summary(gs, md, stats)
             out.write(json.dumps(r, ensure_ascii=False) + "\n")
+        out.flush()
 
+    REPORT.parent.mkdir(parents=True, exist_ok=True)
     REPORT.write_text(json.dumps({
         "n_rows": n,
         **{k: v for k, v in stats.items()},
     }, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({"n_rows": n, **dict(stats)}, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()
