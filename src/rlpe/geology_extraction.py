@@ -65,9 +65,27 @@ LOCALITY_PATTERN = re.compile(
 # much narrower ``[A-Z][A-Za-z\-]{0,30}`` with a non-greedy ``?``
 # quantifier and explicit word boundaries so the match terminates at
 # the first lowercase word or sentence end.
-_GROUP_RE = re.compile(r"\b([A-Z][A-Za-z\-]{0,30}?\s+(?:Group|Gp\.))\b")
-_FORMATION_RE = re.compile(r"\b([A-Z][A-Za-z\-]{0,30}?\s+(?:Formation|Fm\.))\b")
-_MEMBER_RE = re.compile(r"\b([A-Z][A-Za-z\-]{0,30}?\s+(?:Member|Mb\.))\b")
+# 2026-10-21 (B8): the Round-18 narrowing above went one step too
+# far — the name part captured exactly ONE capitalised token, so a
+# multi-word unit name lost its leading word: "Rosso Ammonitico
+# Formation" matched as "Ammonitico Formation" (and "Scaglia Rossa
+# Formation" as "Rossa Formation"). The three rank patterns now
+# accept a chain of 1-3 consecutive capitalised tokens — the same
+# "proper-noun phrase" shape ``FORMATION_PATTERN`` above uses — while
+# keeping the two properties the Round-18/19 audits required:
+#   * any lowercase word still terminates the chain, so
+#     "RAM is the Fonzaso Formation" cannot match;
+#   * the chain may not START on an article / stopword, so
+#     "The Fonzaso Formation" still matches as "Fonzaso Formation".
+_GROUP_RE = re.compile(
+    r"\b((?!(?:The|A|An|In|Of|And|From|Near|By)\b)(?:[A-Z][A-Za-z\-]{0,30}?\s+){1,3}(?:Group|Gp\.))\b"
+)
+_FORMATION_RE = re.compile(
+    r"\b((?!(?:The|A|An|In|Of|And|From|Near|By)\b)(?:[A-Z][A-Za-z\-]{0,30}?\s+){1,3}(?:Formation|Fm\.))\b"
+)
+_MEMBER_RE = re.compile(
+    r"\b((?!(?:The|A|An|In|Of|And|From|Near|By)\b)(?:[A-Z][A-Za-z\-]{0,30}?\s+){1,3}(?:Member|Mb\.))\b"
+)
 
 # Lithology dictionary: lowercase match against a curated set of
 # sedimentary / volcanic / biogenic rock names that appear in
@@ -1034,10 +1052,10 @@ def extract_geology_from_sections(sections: list[dict[str, str]]) -> list[Geolog
         if country is None:
             text_l = text.lower()
             for region, fallback_country in _REGION_TO_COUNTRY:
-                # 2026-09-17 (geology review):  regex — the padded-
+                # 2026-09-17 (geology review): \b regex — the padded-
                 # substring check missed sentence-final mentions
                 # ("…western Sicily." has no trailing space).
-                if re.search(rf"{re.escape(region)}", text_l):
+                if re.search(rf"\b{re.escape(region)}\b", text_l):
                     country = fallback_country
                     break
 

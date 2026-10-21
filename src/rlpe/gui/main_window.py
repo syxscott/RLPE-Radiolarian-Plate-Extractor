@@ -108,6 +108,39 @@ from .run_tab import RunTab
 from .settings_tab import SettingsTab
 
 # ============================================================
+# Retry helper (B13)
+# ============================================================
+
+
+def _retry_export_root(job_output_dir: str) -> str:
+    """Derive the Run tab's export root from a job's recorded output dir.
+
+    2026-10-21 (B13): the retry handler restored the PDF and the
+    settings but NOT the output directory, so a retried job was
+    written to whatever folder the Run tab happened to be pointing at
+    instead of the failed job's own folder.
+
+    The Run tab's ``_out_edit`` holds the EXPORT ROOT and appends
+    ``/work`` itself (``RunTab._on_start``:
+    ``output_dir = str(out_path / "work")``), while
+    ``JobRecord.output_dir`` stores the resolved results directory.
+    The shapes recorded in the wild are ``<root>/work`` (GUI-launched
+    job), ``<root>/work/output`` (batch placeholder) and
+    ``<root>/output`` (on-disk job scan), so the export root is
+    recovered by stripping the known trailing ``output`` / ``work``
+    components.
+    """
+    if not job_output_dir:
+        return ""
+    p = Path(job_output_dir)
+    if p.name == "output":
+        p = p.parent
+    if p.name == "work":
+        p = p.parent
+    return str(p)
+
+
+# ============================================================
 # Batch export worker (M-25)
 # ============================================================
 
@@ -1121,6 +1154,19 @@ class MainWindow(QMainWindow):
         # Re-push the PDF + settings into Run tab, switch to it, start.
         self._run_tab._set_pdf_path(path)
         self._run_tab.apply_settings(dict(getattr(job, "settings", None) or {}))
+        # 2026-10-21 (B13): the retry restored the PDF and the settings
+        # but NOT the output directory, so the retried job was written
+        # to whatever folder the Run tab happened to be pointing at
+        # instead of the failed job's own output folder. The
+        # ``jobs_tab.retry_requested`` contract (see the comment block
+        # next to that signal) expects the output dir to be restored
+        # too.
+        out_root = _retry_export_root(getattr(job, "output_dir", "") or "")
+        if out_root:
+            # ``_out_edit`` is the Run tab's export root — the same
+            # widget the batch path already writes to (see
+            # ``_on_batch_started`` below).
+            self._run_tab._out_edit.setText(out_root)
         self._tabs.setCurrentIndex(TAB_RUN)
         # GUI-F2: actually re-run. ``_on_start`` is the Start button's
         # handler; routing through it keeps the single-flight guard

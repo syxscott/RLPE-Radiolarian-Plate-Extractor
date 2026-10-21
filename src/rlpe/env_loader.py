@@ -45,23 +45,29 @@ def _unquote(value: str) -> str:
     wrapped in a matching pair, and also handle escape sequences
     ``\\n`` / ``\\t`` / ``\\\\`` / ``\\"`` (the standard .env
     convention).
+
+    2026-10-21 (B7): the escape decoding ran UNCONDITIONALLY, so an
+    unquoted value kept its literal backslashes being rewritten —
+    ``FOO=a\\nb`` became a real newline in the environment variable.
+    The .env convention only interprets escape sequences inside a
+    quoted value; an unquoted value is taken verbatim.
     """
     if not value:
         return value
     v = value.strip()
     if len(v) >= 2 and v[0] == v[-1] and v[0] in ('"', "'"):
         body = v[1:-1]
-    else:
-        body = v
-    # Decode standard backslash escapes — \", \\, \n, \r, \t
-    body = (
-        body.replace('\\"', '"')
-        .replace("\\\\", "\\")
-        .replace("\\n", "\n")
-        .replace("\\r", "\r")
-        .replace("\\t", "\t")
-    )
-    return body
+        # Decode standard backslash escapes — \", \\, \n, \r, \t
+        body = (
+            body.replace('\\"', '"')
+            .replace("\\\\", "\\")
+            .replace("\\n", "\n")
+            .replace("\\r", "\r")
+            .replace("\\t", "\t")
+        )
+        return body
+    # Unquoted value — keep the backslashes as-is.
+    return v
 
 
 def load_env_file(

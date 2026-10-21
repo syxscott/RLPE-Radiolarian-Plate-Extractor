@@ -144,10 +144,20 @@ def _coerce(name: str, value: Any, default: Any) -> Any:
                 # audit 2026-07-26: bool("0") is True (non-empty str),
                 # which would flip a "0"/"false"-meaning flag on. Handle
                 # the common string spellings explicitly.
+                #
+                # 2026-10-21 (B6): the explicit sets were missing the
+                # "no" / "off" / "yes" / "on" spellings, so a config
+                # with ``"save_intermediate": "no"`` fell through to
+                # ``bool("no")`` → True and silently ENABLED the very
+                # flag the user disabled. The sets now match the
+                # repo-wide convention used by
+                # ``llm_backends._coerce_bool`` (``true``/``1``/
+                # ``yes``/``on`` vs ``false``/``0``/``no``/``off``/
+                # ``""``).
                 lv = value.strip().lower()
-                if lv in {"true", "1"}:
+                if lv in {"true", "1", "yes", "on"}:
                     return True
-                if lv in {"false", "0", ""}:
+                if lv in {"false", "0", "no", "off", ""}:
                     return False
             return bool(value)
         # Audit 2026-09-01 CR-10: the previous ``return default`` for

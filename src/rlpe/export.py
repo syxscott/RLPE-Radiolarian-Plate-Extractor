@@ -144,6 +144,27 @@ def _sanitize(obj: Any) -> Any:
 # Flatten — lift commonly-used metadata.* keys to top-level CSV columns
 # ---------------------------------------------------------------------------
 
+# Internal bookkeeping flag stamped by ``flatten_for_csv`` so the
+# metadata lift is idempotent. 2026-10-21 (B10): the flag used to be
+# written straight into the delivered files — it appeared as an extra
+# ``__rlpe_flattened__`` column in the CSV header and as a key in
+# every JSON / JSONL object. It is an implementation detail, not a
+# column of the results table, so it is stripped before writing.
+_FLATTEN_SENTINEL = "__rlpe_flattened__"
+
+
+def _strip_flatten_sentinel(row: dict[str, Any]) -> dict[str, Any]:
+    """Return ``row`` without the internal ``__rlpe_flattened__`` flag.
+
+    Used by every writer that flattens rows so the sentinel never
+    reaches a delivered CSV / JSON / JSONL file.
+    """
+    if _FLATTEN_SENTINEL not in row:
+        return row
+    out = dict(row)
+    out.pop(_FLATTEN_SENTINEL, None)
+    return out
+
 
 # Mapping: metadata key → top-level column name. If a top-level field with
 # this name already exists, the metadata value is merged under "_md__{name}"
@@ -190,7 +211,7 @@ def flatten_for_csv(row: dict[str, Any]) -> dict[str, Any]:
     # cannot push the row into ``_md__*`` overflow keys with
     # JSON-encoded strings (different downstream type than the
     # original primitive).
-    if row.get("__rlpe_flattened__"):
+    if row.get(_FLATTEN_SENTINEL):
         return row
     out = dict(row)
     for src, dst in _MD_LIFT_KEYS:
@@ -205,7 +226,7 @@ def flatten_for_csv(row: dict[str, Any]) -> dict[str, Any]:
             out[dst] = val
         else:
             out[dst] = _jsonify(val)
-    out["__rlpe_flattened__"] = True
+    out[_FLATTEN_SENTINEL] = True
     return out
 
 
@@ -221,13 +242,16 @@ def _jsonify(val: Any) -> str:
 
 def export_jsonl(rows: list[dict[str, Any]], path: Path) -> None:
     ensure_dir(path.parent)
-    lines = [json.dumps(_sanitize(flatten_for_csv(row)), ensure_ascii=False) for row in rows]
+    lines = [
+        json.dumps(_sanitize(_strip_flatten_sentinel(flatten_for_csv(row))), ensure_ascii=False)
+        for row in rows
+    ]
     _atomic_write_text(path, "\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
 
 
 def export_json(rows: list[dict[str, Any]], path: Path) -> None:
     ensure_dir(path.parent)
-    sanitized = [_sanitize(flatten_for_csv(r)) for r in rows]
+    sanitized = [_sanitize(_strip_flatten_sentinel(flatten_for_csv(r))) for r in rows]
     _atomic_write_text(
         path,
         json.dumps(sanitized, ensure_ascii=False, indent=2),
@@ -244,7 +268,7 @@ def export_csv(rows: list[dict[str, Any]], path: Path) -> None:
         # helper so the BOM-only file is also written via tmp + os.replace.
         _atomic_write_text(path, "﻿", encoding="utf-8")
         return
-    flat = [flatten_for_csv(r) for r in rows]
+    flat = [_strip_flatten_sentinel(flatten_for_csv(r)) for r in rows]
     fieldnames = sorted({k for row in flat for k in row.keys()})
     # Build the CSV in memory so we can hand the whole string to the
     # atomic helper. utf-8-sig adds a single BOM at file start.
@@ -456,7 +480,15 @@ def export_summary_csv(rows: list[dict[str, Any]], path: Path) -> None:
 
 
 def export_summary_xlsx(rows: list[dict[str, Any]], path: Path) -> None:
-    """Write the flat summary table as XLSX (openpyxl, atomic tmp+replace)."""
+    """Write the flat summary table as XLSX (openpyxl, atomic tmp+replace).
+
+    2026-10-21 (B5): the CSV path runs every string cell through
+    :func:`_csv_cell` (the shared CWE-1236 formula-injection
+    sanitiser), but this XLSX path wrote the raw value — a species or
+    formation name starting with ``=`` / ``+`` / ``-`` / ``@`` was
+    stored as an Excel formula and executed on open. Route every cell
+    through the SAME sanitiser so both paths share one defence.
+    """
     ensure_dir(path.parent)
     from openpyxl import Workbook
 
@@ -466,7 +498,7 @@ def export_summary_xlsx(rows: list[dict[str, Any]], path: Path) -> None:
     ws.title = "species_geology_summary"
     ws.append(list(_SUMMARY_COLUMNS))
     for row in flat:
-        ws.append([row.get(k) for k in _SUMMARY_COLUMNS])
+        ws.append([_csv_cell(row.get(k)) for k in _SUMMARY_COLUMNS])
     fd, tmp_path = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
     os.close(fd)  # Windows: the open fd blocks the final os.replace
     try:
