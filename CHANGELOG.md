@@ -5,6 +5,130 @@ All notable changes to RLPE are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased 22] - 2026-10-21 — bug audit round 1: 37 defects across the LLM layer, bbox pipeline, API and production scripts
+
+A read-only review of `src/rlpe/` + `production/` (7-group sub-agent
+fan-out, every headline finding re-executed by hand) found 37 defects.
+All of them are fixed in this round, each with a regression test that
+fails against the pre-fix code.
+
+### Security
+- `api/app.py` — `job_id` is caller-controlled and was joined to a
+  directory name with no validation, so `GET /jobs/%2e%2e/files/.env`
+  served the repository's `.env` (API key names included) and
+  `.../files/src/rlpe/api/app.py` served the server's own source.
+  `job_id` is now whitelisted (`[A-Za-z0-9_-]{1,64}`) **before** it
+  reaches the filesystem, the resolved root must still sit under a
+  known work directory, and the endpoint now requires the API key like
+  every other job endpoint.
+- `api/app.py` — `grobid_url` is caller-supplied and the server fetches
+  it. A per-request guard now rejects non-HTTP(S) schemes, embedded
+  credentials, and addresses that resolve to link-local / unspecified /
+  multicast / reserved space (the cloud metadata endpoint). Loopback
+  and RFC1918 stay ALLOWED by default because GROBID is a local
+  service and the web form pre-fills `http://localhost:8070`;
+  `RLPE_STRICT_GROBID_SSRF=1` enables the hardened policy and
+  `RLPE_ALLOW_ANY_GROBID_URL=1` disables the address check.
+- `export.py` — the summary XLSX path did not run the CSV path's
+  CWE-1236 formula-injection sanitiser, so a species or formation name
+  starting with `=` / `+` / `-` / `@` was stored as an Excel formula.
+  Both paths now share one sanitiser.
+
+### Correctness
+- `pipeline.py` — the Stage-3 crop site ran the CORNER-form
+  normaliser over the xywh boxes that both stage-3 producers actually
+  write, then unpacked the result as xywh again, so the crop was
+  neither the LLM's box nor a sane rectangle.
+- `pipeline.py` — the OCR read-back window unpacked a CORNER row bbox
+  as `[x, y, w, h]`, computing the right/bottom edge as `x1 + x2`;
+  the window was inflated and neighbouring panels' printed numbers
+  leaked into the row.
+- `semantic_engine.py` — one malformed LLM bbox made `segment_panels`
+  raise; the pipeline's outer handler then discarded the whole
+  figure's Stage 1 caption pairs **and** Stage 2 plate classification
+  **and** Stage 3 panels. The bad panel is now skipped, the good ones
+  kept.
+- `semantic_engine.py` — the "normalized coordinate > 1.0" guard could
+  only fire inside the razor-thin `(1.0, 1.01]` sliver, so the
+  docstring's own example `[0.5, 0.3, 1.5, 0.2]` was silently
+  clamped to a degenerate `1x1` box.
+- `llm_backends.py` — a schema EXAMPLE in the response shadowed the
+  real answer: the "last balanced object" scan ran after the
+  first-match path, which accepted any object carrying a `species` /
+  `label` key. A single trailing comma likewise discarded an
+  otherwise valid answer outright.
+- `llm_backends.py` — `max_retries` now means what it says for every
+  error class: 429 / connection errors got one attempt FEWER than 5xx
+  errors, and `max_retries=1` gave a rate limit ZERO retries.
+- `llm_backends.py` — a 429 left a stale "last error was a 5xx" flag,
+  so a mixed 500-then-429 sequence was counted as a 5xx storm and the
+  pipeline started skipping non-core vision calls for 5 minutes on
+  misattributed evidence.
+- `llm_backends.py` — every exhausted retry sequence slept one extra
+  full backoff interval (up to 60 s) before raising.
+- `llm_backends.py` — `fallback_llm_backend` never fired on a
+  first-attempt 4xx, i.e. in exactly the case it was built for; the
+  first 4xx now retries the primary once and the second recommends the
+  fallback.
+- `gemma_postprocess.py` — the `is_radiolarian` verdict was checked
+  with `is False`, so the JSON string `"false"` bypassed the refusal
+  contract and the verdict text was written verbatim into `species`.
+- `opendataloader_extractor.py`, `geology_extraction.py` — literal
+  `0x08` bytes sat where `\b` belonged, so the ICS age regex never
+  matched and the whole region→country fallback table was dead.
+- `evaluation/image_label_check.py` — the OCR label (int) was compared
+  against the predicted `panel_id` (str), so the hit rate was
+  structurally 0.0; a non-numeric OCR token such as `"7a"` also
+  aborted the whole check with a `ValueError`.
+- `geology_extraction.py` — the rank regexes captured only ONE
+  capitalised token, so `Rosso Ammonitico Formation` was recorded as
+  `Ammonitico Formation`.
+- `export.py` — the internal `__rlpe_flattened__` bookkeeping flag
+  leaked into the delivered CSV header and every JSON / JSONL object.
+- `config_io.py` — `"no"` / `"off"` were parsed as True.
+- `env_loader.py` — unquoted `.env` values were unescape-decoded.
+- `geo_coords.py` — DMS minutes/seconds were not range-checked, so
+  `35°72'00"N` silently became 36.2°N (~180 km off).
+- `converters.py` — empty parentheses survived in `normalized_name`.
+- `range_chart_extractor.py` — a `formations` string was split
+  character by character.
+- `gui/main_window.py` — a retry restored the PDF and the settings but
+  not the output directory.
+
+### Production scripts
+- `production/dedup_panels.py` — the dedup key was
+  `(paper_id, panel_id)`; radiolarian plates reuse the same panel ids
+  across plates of one paper, so the key is now the triple
+  `(paper_id, figure_id, panel_id)`. Measured on the gold set: 273
+  rows / 147 species collapsed to 42 groups / 29 species — **118
+  species were being dropped**.
+- `production/vision_rescue/quality_gate.py` — `setdefault` cannot
+  upgrade an existing `False`, so rows the gate flagged for review
+  still landed in the `*_clean.csv` deliverable.
+- `production/gbdb_prep/gbdb_export.py` — unverified species collapsed
+  into one row because the dedup key carried an empty binomial.
+- `production/export_common.py` — the "defensive swap" put the width on
+  the left edge and the x on the right edge, and the result still
+  looked like a legal rectangle.
+- `production/clean_geology_offline.py` — a non-string locality
+  aborted the run, and `main()` was an empty shell.
+- `production/join_llm_verdicts.py` — a missing key raised, and a
+  failed run left the previous v3 file on disk to be consumed as if
+  it were the new result.
+- `production/export_csv.py`, `build_final_dataset.py`,
+  `export_xlsx.py` — `NaN` / `Inf` reached the delivered files.
+
+### Tests / infrastructure
+- `tests/conftest.py` — `Path.read_text()` without `encoding` used the
+  locale default, so on a Windows GBK box the conftest import itself
+  raised `UnicodeDecodeError` and the whole suite could not start.
+- `tests/conftest.py` — the PySide6 SIGSEGV guard only covered
+  Python 3.11; the CI 3.12 job crashed the same way.
+- The 11 CI failures left over from the 2026-09-29 bbox unification
+  were stale assertions against the pre-unification `[x, y, w, h]`
+  form; they are aligned with the corner convention now. The code was
+  not reverted.
+
 ## [Unreleased 21] - 2026-09-11 — F19: subprocess-isolated batch runner + resume merge + journal fix
 
 Live validation (random-20 corpus, MiniMax M3 through the F18 preset
