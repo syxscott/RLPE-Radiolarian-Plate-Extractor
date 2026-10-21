@@ -50,6 +50,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 _CLI_PATH = Path(__file__).resolve().parents[1] / "src" / "rlpe" / "cli.py"
 
 
+def _sandbox_home(monkeypatch, home: Path) -> None:
+    """Point every home-directory env var at ``home``.
+
+    audit 2026-10-13 (Windows test portability): POSIX resolves
+    ``~`` / ``Path.home()`` via ``HOME``; Windows resolves them via
+    ``USERPROFILE`` (with HOMEDRIVE/HOMEPATH as legacy fallbacks).
+    Tests that patched only ``HOME`` passed on Linux CI but silently
+    used the real user profile on Windows — producing three
+    false failures in this file. Patch all of them.
+    """
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    if sys.platform == "win32":  # pragma: no cover — platform guard
+        drive, _, tail = str(home).partition(":")
+        if drive and tail.startswith("\\"):
+            monkeypatch.setenv("HOMEDRIVE", drive)
+            monkeypatch.setenv("HOMEPATH", tail)
+
+
 # ---------------------------------------------------------------------------
 # NIT-1: ExpandUserPath
 # ---------------------------------------------------------------------------
@@ -177,7 +196,7 @@ class TestExpandUserPath:
         # Sandbox HOME so "~" -> tmp_path / "sandbox_home".
         sandbox_home = tmp_path / "sandbox_home"
         sandbox_home.mkdir()
-        monkeypatch.setenv("HOME", str(sandbox_home))
+        _sandbox_home(monkeypatch, sandbox_home)
 
         # Pre-create the expanded work_dir so the existence check
         # succeeds — we want to prove the expansion *happened*, not
@@ -291,6 +310,7 @@ class TestDefaultConfigExample:
         from rlpe.cli import EXAMPLE_CONFIG_FILENAME, default_config_path
 
         monkeypatch.setenv("HOME", "/tmp/fakehome")
+        monkeypatch.setenv("USERPROFILE", "/tmp/fakehome")
         result = default_config_path()
         assert result == Path("/tmp/fakehome/.rlpe") / EXAMPLE_CONFIG_FILENAME
 
@@ -307,7 +327,7 @@ class TestDefaultConfigExample:
 
         sandbox_home = tmp_path / "home"
         sandbox_home.mkdir()
-        monkeypatch.setenv("HOME", str(sandbox_home))
+        _sandbox_home(monkeypatch, sandbox_home)
 
         # Use a missing --pdf-dir so the run fails fast (exit 2)
         # after the config example has been written. We only care

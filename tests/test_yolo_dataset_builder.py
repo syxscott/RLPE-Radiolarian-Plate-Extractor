@@ -14,6 +14,7 @@ output must satisfy:
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -210,7 +211,12 @@ class TestDataYamlSchema:
         # The ``path`` line should be an absolute path.
         assert "path: " in content
         path_line = next(line for line in content.splitlines() if line.startswith("path: "))
-        assert path_line.split(": ", 1)[1].startswith("/")
+        # audit 2026-10-13: the old assertion (``startswith("/")``) was
+        # POSIX-only — on Windows an absolute path is ``C:\...``. Use
+        # the platform-correct check instead.
+        assert os.path.isabs(path_line.split(": ", 1)[1]), (
+            f"data.yaml path must be absolute, got: {path_line!r}"
+        )
 
 
 # ---------------------------------------------------------------------------

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
 
@@ -19,17 +18,28 @@ class TestConfigIO:
         from rlpe.config import PipelineConfig
         from rlpe.config_io import load_config, save_config
 
+        # audit 2026-10-13 (Windows portability): the old assertion used
+        # POSIX-rooted paths ("/data/pdfs") and compared with
+        # ``.replace("\\", "/")``. save_config deliberately resolves
+        # paths to absolute (see its docstring), so on Windows
+        # "/data/pdfs" round-trips as "C:/data/pdfs" — correct product
+        # behaviour, Linux-only test assumption. Use tmp_path-rooted
+        # paths (already absolute, resolve is idempotent) so the test
+        # verifies the actual contract — round-trip fidelity — on any
+        # platform.
         config_file = tmp_path / "test_config.yaml"
+        pdf_dir = tmp_path / "data" / "pdfs"
+        work_dir = tmp_path / "data" / "work"
         original = PipelineConfig(
-            pdf_dir=Path(os.path.join(os.sep, "data", "pdfs")),
-            work_dir=Path("/data/work"),
+            pdf_dir=pdf_dir,
+            work_dir=work_dir,
             grobid_url="http://localhost:8070",
         )
         save_config(original, config_file)
         loaded = load_config(config_file)
         assert loaded is not None
-        assert str(loaded.pdf_dir).replace("\\", "/") == "/data/pdfs"
-        assert str(loaded.work_dir).replace("\\", "/") == "/data/work"
+        assert loaded.pdf_dir == pdf_dir
+        assert loaded.work_dir == work_dir
         assert loaded.grobid_url == "http://localhost:8070"
 
     def test_load_missing_file_raises(self):

@@ -69,6 +69,21 @@ class PipelineWorker(QThread):
     # argument type #1 used in call of meta function (that may
     # be a signal): PyVariant`` when the wrapped object is a
     # complex pydantic dict (audit 2026-09-03 zhang2014 GUI run).
+    #
+    #
+    # audit 2026-10-14: NOT WIRED — declared for future per-row
+    # streaming updates (docstring below) but ``run()`` never emits
+    # it and nothing connects to it. Rows currently arrive only via
+    # the single ``finished_ok`` payload at job end.
+    #
+    # audit 2026-10-15: deliberately NOT deleted (unlike
+    # ``api_tab.providers_changed`` / ``batch_dialog.batch_closed``):
+    # this one is a documented, pending feature (per-row streaming to
+    # the Results tab) that an operator may enable deliberately. Keeping
+    # the declaration lets a future implementation emit and connect it
+    # without touching the class surface. If per-row streaming is
+    # dropped as a roadmap item, remove this line together with the
+    # docstring bullet above.
     result_row = Signal(object)
     finished_ok = Signal(object)
     # failed(error_message)

@@ -1018,6 +1018,20 @@ class RunTab(QWidget):
         cancelled = "cancelled" in (error or "").lower() or "取消" in (error or "")
         self._pending_outcome = "cancelled" if cancelled else "failed"
         self._log.error("Job %s failed: %s", self._current_job_id, error)
+        # audit 2026-10-14 (GUI-F1): propagate the terminal outcome to
+        # MainWindow. ``job_failed`` was declared (run_tab.py:92) and
+        # connected (main_window.py:627 -> _on_job_failed, which marks
+        # the Jobs-tab row, applies batch stop-on-error policy and
+        # advances the batch queue) but NEVER emitted — a failed job
+        # left its Jobs-tab row stuck at "running" and, in batch mode,
+        # every remaining PDF stuck at "queued" (the queue is only
+        # advanced by _on_job_failed / _on_job_finished). Cancellations
+        # are deliberately NOT re-emitted: MainWindow's
+        # ``_on_job_failed`` re-derives "cancelled" from the same error
+        # string and calls mark_cancelled, so passing the error through
+        # unchanged preserves the cancellation path end to end.
+        if self._current_job_id:
+            self.job_failed.emit(self._current_job_id, error or "")
         # audit 2026-07-31: a user cancellation is not a pipeline
         # failure — no red error dialog, status shows "cancelled".
         if cancelled:

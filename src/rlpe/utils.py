@@ -59,47 +59,85 @@ def _exclusive_file_lock(lock_path: Path, timeout: float = 120.0):
     something is pathologically wrong; raising then is safe because
     the caller treats append failures as non-fatal (the end-of-run
     aggregate still covers the paper).
+
+    audit 2026-10-14 (Windows open-vs-lock race): the ``open()`` below
+    used to sit OUTSIDE the retry loop. On Windows, opening a file
+    whose byte range is locked by another handle can itself fail with
+    ``PermissionError`` (errno 13) — CPython's ``open('a+')`` requests
+    GENERIC_READ|GENERIC_WRITE, and CreateFile validates the requested
+    access against the byte-range locks already held on the file
+    *before* LockFile can be retried. Under 8-thread contention the
+    first wave of openers hit the window between another thread's
+    ``locking()`` and its ``close()`` and crashed with EACCES (the
+    test suite's ``test_multithreaded_appends_no_tear`` reproduced
+    this on nearly every run). Fix: move the open inside the retry
+    loop so the same deadline covers both phases; a locked file just
+    means "wait and open again".
     """
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    fh = open(lock_path, "a+")
-    try:
-        # msvcrt.locking locks a region relative to the CURRENT file
-        # position; pin it to 0 so the locked region is deterministic
-        # regardless of append-mode positioning (the lock file stays
-        # empty — we never write to it — but don't rely on that).
-        fh.seek(0)
-        if sys.platform == "win32":
-            import msvcrt
-
-            deadline = time.monotonic() + timeout
-            while True:
-                try:
-                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
-                    break
-                except OSError:
-                    if time.monotonic() > deadline:
-                        raise
-                    time.sleep(0.05)
-        else:
+    deadline = time.monotonic() + timeout
+    if sys.platform != "win32":
+        fh = open(lock_path, "a+")
+        try:
             import fcntl
 
             fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        finally:
+            fh.close()
+        return
+
+    import msvcrt
+
+    # (Re-)open inside the loop: the PermissionError documented above is
+    # transient — once the current holder closes its handle the lock
+    # region vanishes and the open succeeds. On success the LAST fh
+    # (the one holding the lock) is carried out of the loop.
+    fh = None
+    try:
+        while True:
+            # The open itself can hit EACCES while another handle still
+            # holds the byte-range lock — treat it exactly like a
+            # failed locking() attempt: retry until deadline.
+            try:
+                fh = open(lock_path, "a+")
+            except PermissionError:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.05)
+                continue
+            # msvcrt.locking locks a region relative to the CURRENT file
+            # position; pin it to 0 so the locked region is deterministic
+            # regardless of append-mode positioning (the lock file stays
+            # empty — we never write to it — but don't rely on that).
+            fh.seek(0)
+            try:
+                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                break  # lock acquired on THIS fh — keep it
+            except OSError:
+                # Lock held elsewhere: drop this handle and retry with
+                # a fresh one.
+                if time.monotonic() > deadline:
+                    raise
+                fh.close()
+                fh = None
+                time.sleep(0.05)
         try:
             yield
         finally:
-            if sys.platform == "win32":
-                import msvcrt
-
-                try:
-                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
-                except OSError:
-                    pass  # best-effort release; close() drops the handle anyway
-            else:
-                import fcntl
-
-                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            try:
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+            except OSError:
+                pass  # best-effort release; close() drops the handle anyway
     finally:
-        fh.close()
+        if fh is not None:
+            try:
+                fh.close()
+            except OSError:
+                pass
 
 
 def _append_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:

@@ -19,8 +19,20 @@ from typing import Any
 # no-op on POSIX (sys.platform != 'win32') where UTF-8 is already the
 # console default. ``line_buffering=True`` keeps the existing print-
 # every-line UX so progress output is still flushed promptly.
+#
+# Audit 2026-10-13 (test-infra): the rewrap is ALSO skipped when this
+# module is imported inside a pytest process. Replacing ``sys.stdout``
+# with a new TextIOWrapper at import time steals the underlying buffer
+# from pytest's capture manager; when the wrap happens while capture
+# holds a suspended/partial state, capture teardown later dies with
+# ``ValueError: I/O operation on closed file`` and cascades into
+# hundreds of downstream fixture errors (observed: first import of
+# rlpe.cli mid-suite -> 1977 errors). Importing a module must not have
+# stream side effects; pytest gets the untouched stock streams, real
+# CLI runs (``python -m rlpe``) still get the UTF-8 wrap because
+# ``pytest`` is not in ``sys.modules`` there.
 # -----------------------------------------------------------------------
-if sys.platform == "win32":
+if sys.platform == "win32" and "pytest" not in sys.modules:
     for _stream_name in ("stdout", "stderr"):
         _stream = getattr(sys, _stream_name, None)
         _buf = getattr(_stream, "buffer", None)

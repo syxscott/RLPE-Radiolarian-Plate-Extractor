@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RLPE 科研优化路线图</title>
+<style>
+  :root{ --ink:#1a2332; --muted:#5a6b7f; --line:#dbe2ea; --bg:#f7f9fb; --card:#fff; --accent:#0f6ba8; --accent-soft:#e8f2fa; --ok:#1a7f4b; --ok-soft:#e6f4ec; --warn:#b26a00; --warn-soft:#fdf2e0; --bad:#b03a2e; --bad-soft:#fbeae8; --purple:#6b4fa0; --purple-soft:#f0eafa; }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  body{font-family:"Segoe UI","Microsoft YaHei",system-ui,sans-serif; color:var(--ink); background:var(--bg); line-height:1.65; font-size:15px;}
+  .wrap{max-width:1080px; margin:0 auto; padding:36px 28px 80px;}
+  h1{font-size:25px; margin-bottom:4px;}
+  h2{font-size:20px; margin:36px 0 12px; padding-bottom:8px; border-bottom:2px solid var(--accent); color:var(--accent);}
+  h3{font-size:16px; margin:20px 0 8px;}
+  .meta{color:var(--muted); font-size:13px; margin-bottom:16px;}
+  table{width:100%; border-collapse:collapse; margin:12px 0; background:var(--card); font-size:13px;}
+  th{background:var(--accent-soft); text-align:left; padding:7px 9px; border:1px solid var(--line); font-size:12.5px;}
+  td{padding:6px 9px; border:1px solid var(--line); vertical-align:top;}
+  tr:nth-child(even) td{background:#fbfcfe;}
+  code{background:#eef2f6; padding:1px 5px; border-radius:4px; font-size:12.5px; font-family:Consolas,monospace;}
+  .card{background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 18px; margin:12px 0;}
+  .key{background:var(--ok-soft); border:1px solid #bfe3cf; border-radius:10px; padding:14px 18px; margin:12px 0;}
+  .warnbox{background:var(--warn-soft); border:1px solid #f0d9ab; border-radius:10px; padding:14px 18px; margin:12px 0;}
+  .badge{display:inline-block; padding:2px 10px; border-radius:12px; font-size:12px; font-weight:600; margin-right:6px;}
+  .b-ok{background:var(--ok-soft); color:var(--ok);} .b-warn{background:var(--warn-soft); color:var(--warn);} .b-bad{background:var(--bad-soft); color:var(--bad);} .b-info{background:var(--accent-soft); color:var(--accent);} .b-purple{background:var(--purple-soft); color:var(--purple);}
+  .mono{font-family:Consolas,monospace; font-size:12.5px;}
+  .note{font-size:12.5px; color:var(--muted);}
+  ul{margin:6px 0 6px 22px;} li{margin:3px 0;}
+  .timeline{border-left:3px solid var(--accent); margin:14px 0 14px 8px; padding-left:20px;}
+  .timeline .t-item{margin-bottom:14px; position:relative;}
+  .timeline .t-item::before{content:""; position:absolute; left:-27px; top:6px; width:11px; height:11px; border-radius:50%; background:var(--accent);}
+  .timeline .t-date{font-weight:700; color:var(--accent); font-size:13.5px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>RLPE 科研优化路线图</h1>
+<div class="meta">前提：基于《RLPE 可行性与可用性深度评估》与《GBDB 官方数据包解析与 RLPE 对齐研究》两份结论 ｜ 目标：科研产出最大化（数据集 / 方法论文 / GBDB 增量 / TS6 / 博士申请 portfolio / Patent 1）｜ 日期：2026-10-13</div>
+
+<div class="key">
+<b>核心判断：工程侧已到「够用」拐点——继续堆功能（五阶段/Stage6/各种旗标）的边际收益趋零；下一阶段的所有优化都应为「可验证的科研产出」服务。三件事的优先级重排：① 台机提取产物 → 数据集发布（最快到手的硬产出）；② 人工 gold 集 → 可发表准确率声明（科学诚信生命线）；③ 方法学空白点 → benchmark 论文（多字符标签检测是公开空白）。</b>
+</div>
+
+<h2>一、RLPE 的四个科研身份</h2>
+<table>
+<tr><th style="width:170px">身份</th><th>含义</th><th style="width:260px">对应产出</th></tr>
+<tr><td><b>数据生产线</b></td><td>Rad_Syn_DB 12,893 篇放射虫文献 → occurrence 级结构化数据。Neptune 团队手工做 30 年攒了 147K 条；RLPE 是流水线复现</td><td>Zenodo 数据集（DOI）+ 数据论文</td></tr>
+<tr><td><b>方法学载体</b></td><td>图版 panel-物种对齐 + 多字符标签检测，学术界无同类（figpanel 仅单字符、Plazi 无 panel 语义）</td><td>benchmark + 方法论文</td></tr>
+<tr><td><b>基础设施贡献</b></td><td>GBDB 放射虫存量仅 937 行且集中于二叠纪——RLPE 产出即数量级级增量；同步覆盖 GBIF/PBDB</td><td>GBDB 提交包 + DwC-A 发布</td></tr>
+<tr><td><b>叙事资产</b></td><td>「30 年人肉压缩为可复现流水线」+ P-T 剖面实证（Longtan/Gufeng 已在 GBDB 官方数据中验证重叠）</td><td>TS6 演讲 + 博士申请 portfolio</td></tr>
+</table>
+
+<h2>二、优化路线图：按科研产出类型重排</h2>
+
+<h3>A 线 — 数据产品线（最高优先，2026 Q4 即可产出）</h3>
+<table>
+<tr><th style="width:60px">编号</th><th style="width:230px">任务</th><th>做法</th><th style="width:200px">验收标准</th></tr>
+<tr><td>A1</td><td>GBDB 双通道导出器</td><td>按《GBDB_SCHEMA_STUDY》第五节六条修订实现 <code>exporters/gbdb.py</code>；官方 Radiolaria 行（~2,000 行）作 golden-file diff 基准</td><td>台机提取产物直接导出两表 zip；diff 零差异（词表/拆分/方向）</td></tr>
+<tr><td>A2</td><td>数据集发布模板</td><td>RLPE 已有 provenance 体系（git commit/input SHA256/config 快照）——直接转化为数据集的「可复现性附录」，这是相对 Neptune 手工汇编的<b>代差卖点</b></td><td>README + schema 文档 + provenance 块 + 引用格式（CITATION.cff 已有）</td></tr>
+<tr><td>A3</td><td>Zenodo 数据集 v1.0</td><td>发布范围：结构化 occurrence 表 + schema + 提取报告；<b>不发布 panel 裁剪图</b>（版权红线）；数据论文模式参照 GBDB 自身（ESSD 12:3443 的 Zenodo 10.5281/zenodo.4245603）</td><td>Zenodo DOI 到手；规模叙事：若 ≥50K occurrence 即超过 Neptune 放射虫部分总量</td></tr>
+<tr><td>A4</td><td>数据论文</td><td>目标期刊：Earth System Science Data（GBDB 数据论文同款）或 Palaeontologia Electronica（Neptune 数据论文同款）</td><td>2027 Q1 投稿</td></tr>
+</table>
+
+<h3>B 线 — 方法学线（可发表增量的来源）</h3>
+<table>
+<tr><th style="width:60px">编号</th><th style="width:230px">任务</th><th>做法</th><th style="width:200px">验收标准</th></tr>
+<tr><td>B1</td><td><b>image-verified gold 集（缩到最小可发表规模）</b></td><td>不必 50 篇全字段——先做 panel bbox + label + species + collection 四元组，按「文本层好/中/扫描」三层抽 30 篇 × ~500 panel，走 Web review_priority 分流标注。这是所有准确率声明与 benchmark 的共同前置</td><td>首份 image-verified 端到端准确率报告（替代 0.075 口径）；可写进论文的数字</td></tr>
+<tr><td>B2</td><td>多字符标签检测 benchmark</td><td>figpanel-yolov12 只支持单字符 caption（a/b/c），放射虫图版 1–14b 型标签是公开空白。用 gold 集副产品微调 radiolarian_yolo label 类</td><td>多字符标签 AP 指标 + 与单字符模型对比；<b>单独成文点</b></td></tr>
+<tr><td>B3</td><td>评估协议升级</td><td>引入 FigEx/BioSci-Fig 协议（subfigure AP + caption-label 对齐率），废弃 string F1（0.075 事件证明其失真的）</td><td>评估报告全部带 image-verified 口径 + gold_provenance</td></tr>
+<tr><td>B4</td><td>扫描版召回专项</td><td>对准 JGSJ/BSJ 日刊老文献——Neptune 存量以英文 DSDP/ODP 报告为主，<b>日文文献层是 RLPE 的差异化数据集</b>。方案已在评估报告 P0-3</td><td>3 篇全页扫描论文 panel 召回 ≥60%；日文文献层单独成包</td></tr>
+<tr><td>B5</td><td>方法论文</td><td>「图版→occurrence」全链路方法 + 多字符标签贡献；目标 Scientific Reports / Frontiers in Earth Science / Biodiversity Data Journal</td><td>2027 Q2 投稿（依赖 B1/B2）</td></tr>
+</table>
+
+<h3>C 线 — 生态位线（长期壁垒）</h3>
+<table>
+<tr><th style="width:60px">编号</th><th style="width:230px">任务</th><th>说明</th></tr>
+<tr><td>C1</td><td>GBDB 提交包</td><td>A1 产出的双通道表 + 官方词表对齐 → 按 GBDB 注册+专家审核流程试提交。<b>注意：RLPE 产出是「预提交包」，审核前不得对外宣称已入库</b></td></tr>
+<tr><td>C2</td><td>GBIF/PBDB 发布通道</td><td>DwC-A 导出器已 GBIF 校验级，缺 IPT 发布流程与 dataset key。低成本动作，换来「GBIF 数据提供方」身份</td></tr>
+<tr><td>C3</td><td>Neptune/mikrotax 互操作</td><td>mikrotax taxonomy 骨架（8,500 taxa + synonymy）作为 RLPE 分类学输出的上游校验；长期看 RLPE 可成为 Neptune 的文献增量来源（Neptune 1994 年论文原话：「ever expanding published literature is rapidly becoming unmanageable by purely manual compilation」——30 年后仍未解，RLPE 正是解法）</td></tr>
+<tr><<td>C4</td><td><b>Patent 1 反向集成</b></td><td>RLPE 的 verbatim name 层 → KG 嵌入同义词解析 → 回填 GBDB opinion 数据（GBDB taxonomy 硬要求 synonym opinion，而 GBDB 官方导出包实测<b>无</b>此列——这是你专利产出的独占填位）</td></tr>
+</table>
+
+<h3>D 线 — 叙事线（TS6 与博士申请）</h3>
+<div class="card">
+<p><b>TS6 演讲骨架（建议）</b>：一个数字对比讲全程——</p>
+<ul>
+<li>输入侧：Rad_Syn_DB 12,893 篇 / 66 GB / 5.08 亿字符（已建成）</li>
+<li>流水线侧：LLM-first 图版理解 + ICS 年代对齐 + 三源比例尺（差异化能力清单）</li>
+<li>输出侧：GBDB 放射虫存量 <b>937 行</b> vs RLPE 单批产出（台机提取中，给出实际数字）——数量级对比图是全場记忆点</li>
+<li>案例：Longtan 剖面 Gufeng 组 *Pseudoalbaillella*（GBDB 官方存量行已实证，2026-10-11 解析）→ RLPE 从同文献自动重建</li>
+</ul>
+<p><b>博士申请 portfolio 四件套</b>：① 数据集（Zenodo DOI，A3）；② 方法论文（B5，投稿中亦可）；③ 专利申请（Patent 1）；④ 基础设施贡献（GBDB 增量 + GBIF 提供方身份）。四者有共同底座（RLPE），互相引用形成闭环。</p>
+</div>
+
+<h2>三、风险红线（科研产品的生命线）</h2>
+<table>
+<tr><th style="width:260px">红线</th><th>纪律</th></tr>
+<tr><td><b>0.075 无标定</b></td><td>B1 完成前，任何对外材料（演讲/数据集/论文）的准确率数字必须标注「未经 image-verified 标定」。你的科学诚信原则在此是硬约束——评审者发现一次夸大，整个 portfolio 折价</td></tr>
+<tr><td><b>panel 图像版权</b></td><td>数据集只发布结构化数据 + 原文 DOI 引用，不发布裁剪图。RLPE 出站合规体系已覆盖，发布环节延续该纪律</td></tr>
+<tr><td><b>LLM 依赖可复现性</b></td><td>数据集必须记录 extraction_method + 后端/模型版本（RLPE provenance 已有 git commit/config 快照）——相同输入重跑必须可复现（--deterministic 已接线）</td></tr>
+<tr><td><b>GBDB 状态表述</b></td><td>「预提交包」≠「已入库」。GBDB 上传需注册+专家审核，审核通过前所有材料用「submission-ready」措辞</td></tr>
+<tr><td><b>数据质量准入线高于官方存量</b></td><td>GBDB 官方数据有 PleaseSelect/Depth 异常值——RLPE 导出宁空勿填。审校队列（Collection/坐标缺失行）是质量门而非成本</td></tr>
+</table>
+
+<h2>四、时间轴（2026-10 → 2027-12）</h2>
+<div class="timeline">
+<div class="t-item"><div class="t-date">2026 Q4（当前）</div>GBDB 双通道导出器 + golden file（A1）｜数据集 v0.1 内部版（台机产物入库）｜gold 集标注启动（B1）｜<b>TS6 演讲用内部数字定稿</b></div>
+<div class="t-item"><div class="t-date">2027 Q1</div>gold 集完成 + 首份 image-verified 准确率报告（B1）｜<b>Zenodo 数据集 v1.0 发布 + DOI（A3）</b>｜数据论文初稿（A4）｜方法论文初稿（B5）</div>
+<div class="t-item"><div class="t-date">2027 Q2</div>扫描版专项 + 日文文献层包（B4）｜多字符标签 benchmark 成文（B2）｜GBDB 试提交走审核流程（C1）｜数据论文投稿 ESSD/PE（A4）</div>
+<div class="t-item"><div class="t-date">2027 Q3–Q4</div>Neptune/mikrotax 互操作 + Patent 1 反向集成（C3/C4）｜数据集 v2.0（增量+日文层）｜方法论文投稿（B5）｜GBIF 提供方身份（C2）</div>
+</div>
+
+<h2>五、结论与下一步</h2>
+<div class="card">
+<p><b>一句话：RLPE 的科研优化 = 把「工具指标」翻译成「可引用资产」。</b>工程侧停止扩张，全部精力投向三件可交付物：数据集（DOI）、gold 集（可信度）、benchmark 空白点（方法学贡献）。Patent 1 与 GBDB opinion 缺口咬合，是只有你能填的生态位。</p>
+<p><b>可立即执行（不依赖台机结果）：</b></p>
+<ul>
+<li>① GBDB 导出器（A1）——规格已冻结在《GBDB_SCHEMA_STUDY》第五节，本周可开工；</li>
+<li>② gold 集标注（B1）——30 篇 × 500 panel 的标注动员，用现有 Web 审校视图，可与台机提取并行；</li>
+<li>③ 数据论文框架（A4）——按 ESSD 数据论文结构起草骨架，数字占位，台机产物到位后填数。</li>
+</ul>
+</div>
+
+<div class="note">系列报告：① RLPE_FEASIBILITY_ASSESSMENT.html（可行性）② GBDB_SCHEMA_STUDY.html（官方数据字典与映射）③ 本文（科研路线图）。</div>
+
+</div>
+</body>
+</html>

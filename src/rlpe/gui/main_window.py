@@ -1090,8 +1090,16 @@ class MainWindow(QMainWindow):
         # ``TypeError: missing 1 required positional argument: 'settings'``
         # and crashed the Qt main window. Fetch settings from the stored
         # JobRecord instead of accepting them through the signal.
-        settings: dict = {}
-
+        #
+        # Audit 2026-10-14 (GUI-F2): the previous implementation used a
+        # constant ``settings: dict = {}`` (the JobRecord lookup below
+        # never fed it) and never started the pipeline — "Retry" merely
+        # re-selected the PDF and dropped the user on the Run tab with
+        # default settings, silently discarding the failed job's
+        # configuration. Now: restore the job's settings, then hand off
+        # to the Run tab's start path (the same code path as the Start
+        # button, so all its guards — running-worker check, path
+        # validation — still apply).
         jobs = getattr(self._jobs_tab, "_jobs", {})
         if job_id not in jobs:
             return
@@ -1110,11 +1118,15 @@ class MainWindow(QMainWindow):
                 i18n._tr("common.retry.body").format(path=str(path)),
             )
             return
-        # Re-push the PDF + settings into Run tab and start
+        # Re-push the PDF + settings into Run tab, switch to it, start.
         self._run_tab._set_pdf_path(path)
-        # Apply settings
-        self._run_tab.apply_settings(settings)
+        self._run_tab.apply_settings(dict(getattr(job, "settings", None) or {}))
         self._tabs.setCurrentIndex(TAB_RUN)
+        # GUI-F2: actually re-run. ``_on_start`` is the Start button's
+        # handler; routing through it keeps the single-flight guard
+        # (run_tab.py:793) and path validation between the user and a
+        # double-start.
+        self._run_tab._on_start()
 
     # ------------------------------------------------------------------
     # Batch

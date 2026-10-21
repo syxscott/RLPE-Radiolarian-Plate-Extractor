@@ -210,6 +210,11 @@ def test_xlsx_atomic_write_creates_file():
         # Load to confirm it's a valid xlsx
         wb = load_workbook(out, read_only=True)
         assert "panels" in wb.sheetnames
+        # audit 2026-10-13 (Windows): read_only workbooks hold an open
+        # file handle; without close() the TemporaryDirectory teardown
+        # hits WinError 32 (file in use) and the test fails on Windows
+        # only. Close before the context manager exits.
+        wb.close()
 
 
 def test_xlsx_atomic_write_cleans_tmp_on_failure(tmp_path, monkeypatch):

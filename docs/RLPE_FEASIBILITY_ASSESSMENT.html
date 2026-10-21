@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RLPE 可行性与可用性深度评估报告</title>
+<style>
+  :root{
+    --ink:#1a2332; --muted:#5a6b7f; --line:#dbe2ea; --bg:#f7f9fb; --card:#ffffff;
+    --accent:#0f6ba8; --accent-soft:#e8f2fa;
+    --ok:#1a7f4b; --ok-soft:#e6f4ec;
+    --warn:#b26a00; --warn-soft:#fdf2e0;
+    --bad:#b03a2e; --bad-soft:#fbeae8;
+    --purple:#6b4fa0; --purple-soft:#f0eafa;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  body{font-family:"Segoe UI","Microsoft YaHei",system-ui,sans-serif; color:var(--ink); background:var(--bg); line-height:1.65; font-size:15px;}
+  .wrap{max-width:1080px; margin:0 auto; padding:36px 28px 80px;}
+  h1{font-size:26px; margin-bottom:4px;}
+  h2{font-size:20px; margin:38px 0 14px; padding-bottom:8px; border-bottom:2px solid var(--accent); color:var(--accent);}
+  h3{font-size:16px; margin:22px 0 8px;}
+  p{margin:8px 0;}
+  .meta{color:var(--muted); font-size:13px; margin-bottom:18px;}
+  .badge{display:inline-block; padding:2px 10px; border-radius:12px; font-size:12px; font-weight:600; margin-right:6px;}
+  .b-ok{background:var(--ok-soft); color:var(--ok);}
+  .b-warn{background:var(--warn-soft); color:var(--warn);}
+  .b-bad{background:var(--bad-soft); color:var(--bad);}
+  .b-info{background:var(--accent-soft); color:var(--accent);}
+  .b-purple{background:var(--purple-soft); color:var(--purple);}
+  table{width:100%; border-collapse:collapse; margin:12px 0; background:var(--card); font-size:13.5px;}
+  th{background:var(--accent-soft); color:var(--ink); text-align:left; padding:8px 10px; border:1px solid var(--line); font-size:13px;}
+  td{padding:7px 10px; border:1px solid var(--line); vertical-align:top;}
+  tr:nth-child(even) td{background:#fbfcfe;}
+  code{background:#eef2f6; padding:1px 5px; border-radius:4px; font-size:12.5px; font-family:Consolas,monospace;}
+  .card{background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px 20px; margin:14px 0;}
+  .verdict{background:linear-gradient(135deg,#0f6ba8,#0a4f7e); color:#fff; border-radius:12px; padding:20px 24px; margin:16px 0;}
+  .verdict h2{color:#fff; border-color:rgba(255,255,255,.4); margin-top:0;}
+  .verdict table{background:transparent;}
+  .verdict th{background:rgba(255,255,255,.14); color:#fff; border-color:rgba(255,255,255,.25);}
+  .verdict td{background:rgba(255,255,255,.06); color:#eaf3fb; border-color:rgba(255,255,255,.25);}
+  .kpi{display:flex; gap:14px; flex-wrap:wrap; margin:14px 0;}
+  .kpi .box{flex:1 1 150px; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 16px; text-align:center;}
+  .kpi .num{font-size:24px; font-weight:700; color:var(--accent);}
+  .kpi .lbl{font-size:12px; color:var(--muted);}
+  .note{font-size:12.5px; color:var(--muted); margin-top:4px;}
+  ul{margin:6px 0 6px 22px;}
+  li{margin:4px 0;}
+  .tag-p0{color:var(--bad); font-weight:700;}
+  .tag-p1{color:var(--warn); font-weight:700;}
+  .tag-p2{color:var(--ok); font-weight:700;}
+  .flow{background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 18px; font-family:Consolas,monospace; font-size:13px; white-space:pre; overflow-x:auto; margin:12px 0; color:var(--ink);}
+  .src{font-size:12px; color:var(--muted);}
+  .footer{margin-top:50px; padding-top:14px; border-top:1px solid var(--line); font-size:12px; color:var(--muted);}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>RLPE 可行性与可用性深度评估</h1>
+<div class="meta">评估目标：用户给定放射虫论文 → 提取全部数据 → 整理至 GBDB 直接可用状态 ｜ 评估方法：仓库内证（代码/文档/评估基线） + GitHub 开源对标 + 学术相似工作检索 ｜ 日期：2026-10-11</div>
+
+<div class="verdict">
+<h2>〇、执行摘要</h2>
+<table>
+<tr><th style="width:180px">评估维度</th><th>结论</th></tr>
+<tr><td><b>技术可行性</b></td><td><b>高。</b>核心链路（PDF→图版→panel→物种→地质富化→DwC 导出）已全部打通且有可复现测试背书。GitHub 上<b>不存在</b>同竞品——没有任何开源项目同时做「图版 panel 切分 + 图注-物种对齐 + 地质上下文 + 标准格式导出」。</td></tr>
+<tr><td><b>当前可用性</b></td><td><b>预标注器级别（这是 README 自己的诚实定位，本次评估维持该结论）。</b>论文级产出率 36%、panel 召回随版面质量波动大、无人工核验 gold 集。距离「直接可用」的差距是<b>明确的、可收窄的</b>（见路线图 P0）。</td></tr>
+<tr><td><b>GBDB 对齐度</b></td><td><b>结构失配是最大发现。</b>GBDB 是「剖面制」（section→unit→collection→occurrence），RLPE 是「图版制」（paper→figure→panel）。两者可映射但需新增一层 section/collection 抽象与 GBDB 导出器——<b>目前代码中 GBDB 相关为 0 命中</b>。好消息：GBDB 无公开 API、靠注册+专家审核录入，因此「满足 GBDB」的实际含义是「产出录入级结构化表格」，这恰好是 RLPE 导出器族的强项延伸。</td></tr>
+<tr><td><b>战略判断</b></td><td>放射虫 occurrence 的国际主场是 <b>Neptune/mikrotax/PBDB</b>（DSDP/ODP 钻孔数据），GBDB 的核心覆盖是中国剖面——但你的 P–T 界线研究用的正是中国剖面（如华南），GBDB 对齐定位正确。<b>建议双通道：GBDB（section 制）+ DwC-A（GBIF/PBDB），一次提取双格式产出。</b></td></tr>
+</table>
+</div>
+
+<h2>一、仓库现状盘点（内证）</h2>
+
+<div class="kpi">
+  <div class="box"><div class="num">98%</div><div class="lbl">物种精确度<br>（25 篇覆盖测试）</div></div>
+  <div class="box"><div class="num">36%</div><div class="lbl">论文级产出率<br>（9/25）</div></div>
+  <div class="box"><div class="num">~81%</div><div class="lbl">panel 召回<br>（文本层良好）</div></div>
+  <div class="box"><div class="num">0</div><div class="lbl">扫描版图版召回</div></div>
+  <div class="box"><div class="num">410</div><div class="lbl">测试文件<br>（~4510 用例）</div></div>
+  <div class="box"><div class="num">0.075</div><div class="lbl">诚实端到端 F1<br>（v19 复测，最大伤疤）</div></div>
+</div>
+
+<h3>1.1 已建成的能力（有代码+测试证据）</h3>
+<table>
+<tr><th style="width:150px">模块</th><th>证据</th><th style="width:110px">成熟度</th></tr>
+<tr><td>PDF 双前端</td><td><code>opendataloader_extractor.py</code>（进程内）+ <code>grobid.py</code>（TEI）互为回退，深度守卫防循环</td><td><span class="badge b-ok">可用</span></td></tr>
+<tr><td>LLM-first 主路径</td><td><code>pipeline.py</code> L8682 起：单次视觉调用直出 panel+species JSON，confidence 门控，caption 级幻觉抑制（未提及物种→null 且 conf&lt;0.3）</td><td><span class="badge b-ok">可用</span></td></tr>
+<tr><td>五阶段引擎</td><td>caption 结构化→图版分类→视觉 bbox→逐 panel 匹配→自批判；YOLO 权重 24/24 验证（<code>docs/eval/yolo_comparison_3way.md</code>：yolo11x P 0.92/R 0.93）</td><td><span class="badge b-ok">可用</span></td></tr>
+<tr><td>地质富化</td><td>ICS 2023 数值年龄映射、Formation/Member/Group、biozone、三源比例尺合并、Euler 古纬度、PBDB 分类补全（<code>paleodb.py</code> 深度对接 data1.2 API）</td><td><span class="badge b-ok">可用</span></td></tr>
+<tr><td>DwC-A 导出</td><td><code>exporters/archive.py</code>：23 个 DwC 术语、meta.xml、eml.xml、occurrenceID（paper:figure:panel 三段式）、GBIF 校验级分隔符</td><td><span class="badge b-ok">可用</span></td></tr>
+<tr><td>人工核验回流</td><td><code>image_verified</code> 位 + <code>review_priority</code> 三级分流 + Web/GUI "Mark verified"→corrections.jsonl</td><td><span class="badge b-ok">可用</span></td></tr>
+<tr><td>合规体系</td><td>三档出站策略（api_redacted 默认/api_full 需显式 opt-in/local_only）、input SHA256、provenance 强制</td><td><span class="badge b-ok">可用</span></td></tr>
+</table>
+
+<h3>1.2 与「直接可用」目标的硬差距（按影响排序）</h3>
+<table>
+<tr><th>#</th><th style="width:220px">差距</th><th>证据</th><th style="width:120px">严重度</th></tr>
+<tr><td>1</td><td>无人工 image-verified gold 集</td><td>0.075 事件证明 string F1 ≠ 真实准确率；所有现有数字未经人工标定，<b>任何对 GBDB 的数据贡献都需要可审计的准确率声明</b></td><td><span class="badge b-bad">最大阻塞项</span></td></tr>
+<tr><td>2</td><td>GBDB 结构层缺失</td><td>全仓库 GBDB/geobiodiversity 检索 0 命中；现有 schema 无 section/unit/collection/horizon 层级</td><td><span class="badge b-bad">结构性缺口</span></td></tr>
+<tr><td>3</td><td>panel 召回依赖文本层</td><td>全页扫描版（日刊老文献，如 Motoyama 1998 型）整篇为 0；JGSJ/BSJ 出版商集群 ~10/40 篇失败</td><td><span class="badge b-bad">召回瓶颈</span></td></tr>
+<tr><td>4</td><td>物种表格回退未实现</td><td>Munasri 型论文：caption pairs 正确解析但 0-row 时未回退 species 查找（F12 增强了触发但未覆盖）</td><td><span class="badge b-warn">待实现</span></td></tr>
+<tr><td>5</td><td>同义名/观点数据（opinion）缺失</td><td>GBDB taxonomy 要求 synonym opinion（不同作者观点）；RLPE 有 ICZN/taxon 处理但无 synonymy 管理层</td><td><span class="badge b-warn">数据层缺口</span></td></tr>
+<tr><td>6</td><td>分布表明细未进 Web 视图</td><td>knowledge_graphs/range_charts 已进 run_output v1.3.0 但结果页不展示</td><td><span class="badge b-warn">体验债</span></td></tr>
+<tr><td>7</td><td>OCR 纠错词典未接入生产</td><td><code>ocr_corrections</code> 仅测试可用——对老文献拉丁名 OCR 错误率影响直接</td><td><span class="badge b-warn">低成本高收益</span></td></tr>
+</table>
+
+<h2>二、GBDB 要求解析与差距矩阵</h2>
+
+<h3>2.1 GBDB 数据模型（据 ESSD 2020, 12:3443 官方论文 + bio-one 平台元数据）</h3>
+<div class="card">
+<p><b>组织方式：地质剖面制（section-based）。</b>每条记录按剖面录入，可细分 dozens 个基本层（unit/bed/layer）。缺失完整地层描述的记录按「假定剖面（assumed section）」录入（可只含单层或单个 collection）——<b>这个设计对文献提取非常友好，意味着 RLPE 从论文抽取的地质上下文可以直接挂到 assumed section 上。</b></p>
+<div class="flow">GBDB 层级：  Section（剖面/钻孔）
+   └─ Unit（基本层：层号、颜色、岩性、厚度、horizon）
+        └─ Collection（化石采集：样品号、产地、时代）
+             └─ Occurrence（产出：taxon × collection）
+Taxonomy：species→genus→family→order→class→division + major group
+         + synonym（opinion data，不同作者观点）+ description（key features）
+其他层：lithostratigraphy / biostratigraphy / chemostratigraphy /
+       radio-isotopic age / palaeogeography / reference</div>
+<p><b>关键事实：</b>① <b>无公开 API</b>（bio-one 元数据明示「开放API：无」）；② 上传需注册 + 专家审核；③ 现存数据 626,770 occurrences / 123,345 taxonomies / 31,638 sections（2026-10 官网计数）；④ Zenodo 有官方全量导出包 <code>GBDB fossils and sections.zip</code>（174.5 MB, DOI 10.5281/zenodo.4245603）——<b>这是逆向官方数据字典的合法途径</b>。</p>
+</div>
+
+<h3>2.2 RLPE 字段 → GBDB 映射矩阵</h3>
+<table>
+<tr><th style="width:180px">GBDB 实体</th><th>GBDB 必需内容</th><th style="width:300px">RLPE 现有对应</th><th style="width:150px">差距动作</th></tr>
+<tr><td>Section（或 assumed）</td><td>剖面名、位置、古板块、时代</td><td>localities（地名/国家/经纬度）+ palaeo-block 近似</td><td><span class="tag-p0">P0</span> 新增 section 归并逻辑（一论文一或多 section）+ 导出列</td></tr>
+<tr><td>Unit（层）</td><td>层号、岩性、厚度、颜色</td><td>geology_links.formation/member + evidence_text；<b>层号/厚度基本缺失</b></td><td><span class="tag-p1">P1</span> 层号正则（Bed N / Unit N）+ LLM 抽取厚度（有则填）</td></tr>
+<tr><td>Collection</td><td>样品号、层位归属、产地</td><td><b>samples 已有</b>（caption 正则，含 B_DP2 型编码）——但未与 locality/unit 结构化挂接</td><td><span class="tag-p0">P0</span> sample→collection 表 + 与 geology_links 外键关联</td></tr>
+<tr><td>Occurrence</td><td>taxon × collection + 来源文献</td><td>panel→species 行（matches.jsonl）+ paper_metadata.doi</td><td><span class="tag-p0">P0</span> occurrences.csv（taxon_id, collection_id, ref）</td></tr>
+<tr><td>Taxonomy</td><td>属种全层级 + major group</td><td>taxa（verbatim/规范名/属种拆分）+ <b>PBDB paleodb_taxonomy 已注入科/目/纲</b></td><td><span class="tag-p1">P1</span> 补 division 层级映射（Radiolaria→Polycystina→…）</td></tr>
+<tr><td>Synonym / Opinion</td><td>不同作者的同义名观点</td><td><b>无</b>——但这是你 Rad_Syn_DB + Patent 1 的主场</td><td><span class="tag-p1">P1</span> 接 Rad_Syn_DB synonym API 导出 opinion 列</td></tr>
+<tr><td>Biostratigraphy</td><td>biozone 归属</td><td><b>已有</b>（geology_links.biozone + range_charts）</td><td>对齐 GBDB zone 命名词表即可</td></tr>
+<tr><td>Geological age</td><td>stage/epoch/数值 Ma</td><td><b>已有</b>（ICS 2023 映射，ma_top/base/mid）</td><td>无</td></tr>
+<tr><td>图版/图像</td><td>GBDB 本身不存图版，但 occurrence 可附图链</td><td><b>已有</b>（panel PNG + bbox + provenance）——相对 GBDB 数据团队的<b>独特增值</b></td><td>作为附属证据包（audit bundle）随行</td></tr>
+</table>
+<p class="note">结论：RLPE 与 GBDB 的字段重叠度其实很高（geology/taxa/occurrence 三大块都有），缺的是<b>「层级组织 + 四张表的外键结构 + GBDB 词表对齐」</b>，属于导出器层工作量（估算 1–2 周级），不是架构重构。</p>
+
+<h2>三、GitHub 开源相似项目对标</h2>
+
+<table>
+<tr><th style="width:190px">项目</th><th style="width:120px">核心能力</th><th>与 RLPE 的关系</th><th style="width:150px">可复用资产</th></tr>
+<tr><td><b>Plazi TreatmentBank</b><br><span class="src">plazi.org（AGPL 开源工具 GoldenGATE）</span></td><td>文献→taxonomic treatment→DwC-A，GBIF 最大数据源（90,600 篇文章 / 2.1M material citations）</td><td><b>端到端唯一对标。</b>其 9 文件 DwC-A 架构（taxa.txt core + occurrences/description/distribution/media/references 扩展表 + meta/eml）值得 RLPE 的 GBDB 导出器直接借鉴为「一 core 多扩展表」模式。但 Plazi <b>不做图版 panel-物种对应</b>，也不做地质富化——RLPE 的差异化正落在这里</td><td>导出器星型架构；taxon treatment XML（TaxPub）模式</td></tr>
+<tr><td><b>ELIES + panel-extractor</b><br><span class="src">researchintegrity（YOLOv5）</span></td><td>科研图像完整性分析平台：PDF→图像→YOLO panel 检测，FastAPI+Celery+MongoDB</td><td>架构形态与 RLPE Web 服务高度相似（FastAPI+任务队列），但 <b>panel 检测后没有任何语义（无 caption 对齐、无物种、无地质）</b>——它服务于图像查重/造假检测</td><td>无直接可复用；架构可对照</td></tr>
+<tr><td><b>figpanel-yolov12</b><br><span class="src">Plottie（AGPL，HF 开源权重）</span></td><td>subplot + caption 标签两类检测，5,000+ 标注图训练</td><td>能力是 RLPE Stage3 bbox 检测的子集。<b>致命局限：caption OCR 只支持单字符标签（a/b/c），放射虫图版是 1–14b 型多字符标签</b>——这是 RLPE 的天然优势区，也是机会点</td><td>其标注 schema 可参考；权重不适用于放射虫图版</td></tr>
+<tr><td><b>YOLO-OCR</b><br><span class="src">SDM 2024（港城大）</span></td><td>端到端复合图分离 + 标签识别一体化网络，ImageCLEF 2016 SOTA</td><td>方法论与 RLPE「分割→OCR→匹配」三段式直接竞争；其「检测+识别共享卷积特征」思路可用于 RLPE 的 printed_panel_id 识别提速</td><td>方法借鉴：统一检测-识别网络</td></tr>
+<tr><td><b>FigEx + BioSci-Fig</b><br><span class="src">EMNLP 2025 Findings</span></td><td>VLM 对齐提取子图+子标题；7,174 复合图 benchmark 开源</td><td><b>与 RLPE LLM-first 路线同代同构</b>（视觉模型直出 panel+caption 对齐）。BioSci-Fig 是医学/生物期刊复合图，版面规律与放射虫图版不同，但<b>评估协议（subfigure AP + caption BLEU）值得引入 RLPE 评估体系</b>，替代当前被证明不可靠的 string F1</td><td>评估协议；GitHub.com/Huang-AI4Medicine-Lab/FigEx 代码可读</td></tr>
+<tr><td><b>FigSplit</b><br><span class="src">Bioinformatics 2018</span></td><td>连通域分析复合图分离（MATLAB）</td><td>经典基线，无语义。RLPE 的 OpenCV 回退路径已是同类能力</td><td>无</td></tr>
+</table>
+
+<div class="card">
+<b>对标结论：</b>① GitHub/学术开源界<b>没有任何项目覆盖「图版→panel→物种→地质→标准格式」全链路</b>，RLPE 独特性成立；② RLPE 的短板（panel 召回）恰是对标项目的主战场，它们的检测器思路（YOLO 统一检测-识别、VLM 对齐）是现成的升级路径；③ RLPE 的短板之二（无 benchmark）可以用 BioSci-Fig 式协议 + 自建放射虫 gold 集补齐，且「多字符标签检测」本身就是可发表的增量贡献点。
+</div>
+
+<h2>四、学术界相似工作与方法定位</h2>
+
+<table>
+<tr><th style="width:210px">工作</th><th style="width:130px">发表</th><th>与 RLPE 的异同</th></tr>
+<tr><td><b>ChatGPT-4 提取全球叠层石数据库</b>（Li & Zhang）——文献→occurrence（位置/时代/地层/相），3,248 位置-时代对</td><td>Front. Earth Sci. 2025</td><td>同为「LLM 从文献提取古生物 occurrence」，但纯文本路线，<b>无图版/图像处理</b>。RLPE 的视觉+文本双通道是明确超出。可引用为方法论先例支撑「LLM 提取 occurrence 可发表」</td></tr>
+<tr><td><b>GeoGPT</b>（之江实验室）——地学领域多模态 LLM，4,347 标注实例 benchmark（fossil occurrence 31%）</td><td>EGU 2025</td><td>「图约束-满足校验回溯 + 数据溯源 lineage」与 RLPE provenance/evidence_text 设计同构，路线互相印证。GeoGPT 是通用平台，RLPE 是放射虫垂直专精——<b>垂直深度（ICS 词表、比例尺三源、ICZN 限定词）是 RLPE 的护城河</b></td></tr>
+<tr><td><b>元古大模型</b>（中国地质大学武汉+讯飞）——120 类化石识别 90% 准确率、地质文献数据抽取助手</td><td>2024-12 发布</td><td>化石图像识别方向重叠小（RLPE 不做属种图像鉴定，只做 panel-图注对应——这是正确的范围切割）。其「45 万条地质实体标注」的数据建设规模值得参照</td></tr>
+<tr><td><b>Neptune / mikrotax radiolaria</b>（Lazarus 等）——DSDP/ODP 放射虫 occurrence：~12,000 样本、147,000+ 记录、8,800 物种名；mikrotax 8,500 taxa 目录</td><td>持续维护</td><td><b>放射虫 occurrence 的国际主场。</b>mikrotax 的 taxonomy 骨架（含 synonymy）与 Neptune 的 age-model 校准是 RLPE 分类学输出的理想上游/下游。RLPE 的文献提取能力恰好补 Neptune 手工录入不可持续的痛点（Neptune 论文原话：「ever expanding published literature is rapidly becoming unmanageable by purely manual compilation methods」——1994 年的痛点至今未解，RLPE 正是解法）</td></tr>
+<tr><td><b>TaxonNERD / TaxoGrouper 等分类 NER</b></td><td>持续</td><td>RLPE 已集成 TaxonNERD（但 <code>--taxon-model</code> 四选项无差异是已知库限制）。LLM-first 路线已在事实上绕开该瓶颈</td></tr>
+</table>
+
+<h2>五、可行性综合裁定</h2>
+
+<table>
+<tr><th style="width:170px">维度</th><th style="width:80px">裁定</th><th>依据</th></tr>
+<tr><td>技术可行性（能做出来）</td><td><span class="badge b-ok">成立</span></td><td>全链路已打通且有 4,510 用例背书；对标项目均为单环节工具，无全链路竞品；LLM-first 路线与 EMNLP 2025 SOTA 同代</td></tr>
+<tr><td>数据可行性（放射虫文献可提取）</td><td><span class="badge b-warn">有条件成立</span></td><td>文本层良好的论文 ~56% 产出率可用；扫描版老文献（恰恰是日刊放射虫的大头）召回为 0，需要 P0-3 专项。你的 Rad_Syn_DB 12,893 篇语料中扫描版占比决定真实可提取量——<b>建议先跑一次格式分布统计</b></td></tr>
+<tr><td>GBDB 可用性（录入级输出）</td><td><span class="badge b-warn">差一层结构</span></td><td>字段重叠度高，缺 section/collection 层级 + 四表外键 + GBDB 词表；GBDB 无 API 意味着不需要对接成本，只需要导出格式对齐 + 人工审核兜底。Zenodo 官方包可逆向数据字典，消除猜测</td></tr>
+<tr><td>准确率可信度</td><td><span class="badge b-bad">未达标</span></td><td>0.075 端到端 F1（诚实口径）/ 36% 论文级产出率，距「直接可用」有明确差距；必须先建 50 篇级人工 gold 集才能对 GBDB 贡献数据做质量声明</td></tr>
+<tr><td>合规与版权</td><td><span class="badge b-ok">已设防</span></td><td>出站三档策略 + opt-in 门禁已实现；panel 图像再分发的版权边界需在 GBDB 贡献时只传结构化数据+原图链接（DOI），不传裁剪图</td></tr>
+<tr><td>独特性/发表价值</td><td><span class="badge b-ok">强</span></td><td>无竞品；多字符标签检测、三源比例尺、ICS 对齐、诚实评估体系都是可写进论文的增量贡献；对 TS6 演讲与 2028 博士申请 portfolio 是直接素材</td></tr>
+</table>
+
+<h2>六、优化路线图（按优先级）</h2>
+
+<h3><span class="tag-p0">P0 —— 决定「GBDB 可用」成败的三件事（先做）</span></h3>
+<table>
+<tr><th style="width:60px">编号</th><th style="width:240px">任务</th><th>做法</th><th style="width:230px">验收标准</th></tr>
+<tr><td>P0-1</td><td><b>GBDB 对齐导出器</b></td><td>下载解析 Zenodo 官方包（10.5281/zenodo.4245603）逆向数据字典 → 新增 <code>exporters/gbdb.py</code>：五表（sections/units/collections/occurrences/taxa）+ 外键 + 词表映射；沿用 Plazi「一 core 多扩展表」DwC-A 星型结构做 zip 打包；一论文缺剖面信息时自动落 assumed-section 语义并标注</td><td>任一已提取论文一键导出 GBDB 五表 zip；字段覆盖率报告（per-paper %）</td></tr>
+<tr><td>P0-2</td><td><b>人工 image-verified gold 集</b></td><td>用现有 review_priority 分流 + Web 标注回流，按「文本层好/中/扫描」三层抽 50 篇（rad 既有语料），标 panel bbox+label+species+collection；复用 <code>data/gold_calibration/</code> 已生成模板。这是所有准确率声明、模型微调、论文发表的<b>共同前置</b></td><td>50 篇 image-verified gold；首次真实端到端准确率报告（替代 0.075 口径）</td></tr>
+<tr><td>P0-3</td><td><b>扫描版图版召回专项</b></td><td>caption 抢救已修（F1），panel 切分仍 0。方案：整页渲染→yolo11x 检测（已有 24/24 验证）→批量 panel 候选→LLM caption 注入。以 Motoyama 1998 型论文为靶标。借鉴 YOLO-OCR 的检测-识别一体化思路给 printed_panel_id 提速</td><td>3 篇全页扫描论文 panel 召回 ≥60%；JGSJ/BSJ 失败集群复测</td></tr>
+</table>
+
+<h3><span class="tag-p1">P1 —— 提升可用性与数据深度（P0 之后 1–2 个迭代）</span></h3>
+<table>
+<tr><th style="width:60px">编号</th><th style="width:240px">任务</th><th>做法与理由</th></tr>
+<tr><td>P1-1</td><td><b>Synonym/Opinion 数据层</b></td><td>接 Rad_Syn_DB 同义词数据 + mikrotax taxonomy 骨架，为 taxa 输出增加 <code>synonym_opinions[]</code>（当前名/作者/文献/观点类型）。这同时是 <b>Patent 1 的工程化落地出口</b>——KG 嵌入同义词解析直接消费 RLPE 输出的 verbatim name 层</td></tr>
+<tr><td>P1-2</td><td><b>分布表→occurrence 直通</b></td><td>range_charts 已有 FAD/LAD+Ma 轴，补层位（horizon/sample）列映射到 GBDB unit/collection 外键；分布表型论文（无逐 panel 图注）由此获得第二条 occurrence 产出通道，直接抬升论文级产出率</td></tr>
+<tr><td>P1-3</td><td><b>多字符标签检测微调</b></td><td>figpanel 只支持单字符标签=公开空白；用 gold 集（P0-2 副产品）微调 radiolarian_yolo 的 label 类支持 1–14b 型标签，形成可发表的 benchmark 差异</td></tr>
+<tr><td>P1-4</td><td><b>OCR 纠错词典接入生产</b></td><td><code>ocr_corrections</code> 已写好未接线；接入 LLM-first 后的 species 规范化管道，低风险高收益</td></tr>
+<tr><td>P1-5</td><td><b>评估协议升级</b></td><td>引入 FigEx/BioSci-Fig 协议（subfigure AP + label 对齐率）替代 string F1；评估报告自动附 gold_provenance（已有）+ image-verified 口径</td></tr>
+</table>
+
+<h3><span class="tag-p2">P2 —— 生态互操作与长期资产</span></h3>
+<table>
+<tr><th style="width:60px">编号</th><th style="width:240px">任务</th><th>说明</th></tr>
+<tr><td>P2-1</td><td>GBIF/PBDB 发布通道</td><td>DwC-A 已是 GBIF 校验级；走 IPT 或 PBDB 直传把审校后的 occurrence 公开发布，反哺引用</td></tr>
+<tr><td>P2-2</td><td>Neptune/mikrotax 互操作</td><td>输出对齐 mikrotax taxonomy id；长期看可成为 Neptune 的文献增量来源（其官方痛点表述见第四节）</td></tr>
+<tr><td>P2-3</td><td>日文/俄文老文献 OCR</td><td>paddleocr 多语种已具备条件；日刊放射虫文献是 Rad_Syn_DB 语料的重要组成</td></tr>
+<tr><td>P2-4</td><td>死模块清理与 config 收口</td><td>metrics.py/batch.py 等 7 个死模块、5 个无生产者 config 键、_iou 双实现——工程债，单独一轮做</td></tr>
+</table>
+
+<h2>七、风险与边界（诚实清单）</h2>
+<table>
+<tr><th style="width:250px">风险</th><th>说明与对策</th></tr>
+<tr><td><b>「直接可用」的预期管理</b></td><td>即使 P0 全部完成，GBDB 专家审核仍要求人工复核。「提取→整理→<b>审校→</b>入库」才是诚实链路；RLPE 的价值是把审校工作量从「从零录入」压缩到「快速确认」——Web 审校视图（review_priority 分流）正是为此设计，应作为主卖点而非回避点</td></tr>
+<tr><td><b>扫描版占比未知</b></td><td>Rad_Syn_DB 12,893 篇中扫描版比例未统计；若占比高，P0-3 优先级还应提前。第一步动作：对语料跑一次「文本层可提取率」分布统计（半天工作量）</td></tr>
+<tr><td><b>GBDB 词表对齐的不确定性</b></td><td>官方数据字典需从 Zenodo 包逆向 + 与 GBDB 数据团队（南古所，qjli@nigpas.ac.cn）确认；assumed-section 的接受口径建议发邮件问询一次</td></tr>
+<tr><td><b>LLM 成本与稳定性</b></td><td>500 风暴韧性已加强但物种提取质量仍完全依赖云端 API；本地后端质量未对标。批量跑 Rad_Syn_DB 语料前先做 10 篇成本核算</td></tr>
+<tr><td><b>图像再分发版权</b></td><td>GBDB 贡献只传结构化数据 + 原文 DOI 引用；panel 裁剪图保留本地/受控访问。现有出站策略体系已覆盖，需在 GBDB 导出器中延续该纪律</td></tr>
+</table>
+
+<h2>八、一句话总结</h2>
+<div class="card">
+<p><b>RLPE 是目前唯一覆盖「放射虫图版→结构化数据」全链路的开源实现，可行性成立；距「GBDB 直接可用」差三件事：GBDB 五表导出器（差结构不差字段）、人工 gold 集定标（差证据不差能力）、扫描版召回（差专项不差架构）。</b>建议以 P0 三件套为下一迭代全部内容，P1 的 synonym 层与 Patent 1 天然咬合，作为第二个迭代。</p>
+</div>
+
+<div class="footer">
+来源：仓库内证（README/SCHEMA/EVALUATION/docs/baselines/v19_re-measured.md/exporters/archive.py/pipeline.py L8682+，含行号）｜ GBDB：ESSD 12:3443 (2020) 官方论文 + geobiodiversity.com + bio-one 平台元数据 + Zenodo 10.5281/zenodo.4245603 ｜ GitHub：plazi.org/treatmentbank、researchintegrity/elies 与 panel-extractor、Plottie/figpanel-yolov12、FigSplit、YOLO-OCR (SDM 2024)、FigEx (EMNLP 2025 Findings, BioSci-Fig 7,174 图) ｜ 学术：Front. Earth Sci. 12:1563011 (2025)、EGU25-14239 (GeoGPT)、CUG 元古大模型 (2024)、Neptune (Lazarus et al. 1995; Spencer-Cervato 1999)、mikrotax.org/radiolaria
+</div>
+
+</div>
+</body>
+</html>

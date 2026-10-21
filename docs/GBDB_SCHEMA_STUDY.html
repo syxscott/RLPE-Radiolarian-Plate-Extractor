@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GBDB 官方数据包解析与 RLPE 对齐研究</title>
+<style>
+  :root{ --ink:#1a2332; --muted:#5a6b7f; --line:#dbe2ea; --bg:#f7f9fb; --card:#fff; --accent:#0f6ba8; --accent-soft:#e8f2fa; --ok:#1a7f4b; --ok-soft:#e6f4ec; --warn:#b26a00; --warn-soft:#fdf2e0; --bad:#b03a2e; --bad-soft:#fbeae8; }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  body{font-family:"Segoe UI","Microsoft YaHei",system-ui,sans-serif; color:var(--ink); background:var(--bg); line-height:1.65; font-size:15px;}
+  .wrap{max-width:1080px; margin:0 auto; padding:36px 28px 80px;}
+  h1{font-size:25px; margin-bottom:4px;}
+  h2{font-size:20px; margin:36px 0 12px; padding-bottom:8px; border-bottom:2px solid var(--accent); color:var(--accent);}
+  h3{font-size:16px; margin:20px 0 8px;}
+  .meta{color:var(--muted); font-size:13px; margin-bottom:16px;}
+  table{width:100%; border-collapse:collapse; margin:12px 0; background:var(--card); font-size:13px;}
+  th{background:var(--accent-soft); text-align:left; padding:7px 9px; border:1px solid var(--line); font-size:12.5px;}
+  td{padding:6px 9px; border:1px solid var(--line); vertical-align:top;}
+  tr:nth-child(even) td{background:#fbfcfe;}
+  code{background:#eef2f6; padding:1px 5px; border-radius:4px; font-size:12.5px; font-family:Consolas,monospace;}
+  .card{background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 18px; margin:12px 0;}
+  .key{background:var(--ok-soft); border:1px solid #bfe3cf; border-radius:10px; padding:14px 18px; margin:12px 0;}
+  .warnbox{background:var(--warn-soft); border:1px solid #f0d9ab; border-radius:10px; padding:14px 18px; margin:12px 0;}
+  .badge{display:inline-block; padding:2px 10px; border-radius:12px; font-size:12px; font-weight:600; margin-right:6px;}
+  .b-ok{background:var(--ok-soft); color:var(--ok);} .b-warn{background:var(--warn-soft); color:var(--warn);} .b-bad{background:var(--bad-soft); color:var(--bad);}
+  .mono{font-family:Consolas,monospace; font-size:12.5px;}
+  .note{font-size:12.5px; color:var(--muted);}
+  ul{margin:6px 0 6px 22px;} li{margin:3px 0;}
+  .kpi{display:flex; gap:12px; flex-wrap:wrap; margin:14px 0;}
+  .kpi .box{flex:1 1 140px; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 14px; text-align:center;}
+  .kpi .num{font-size:22px; font-weight:700; color:var(--accent);} .kpi .lbl{font-size:11.5px; color:var(--muted);}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>GBDB 官方数据包解析与 RLPE 对齐研究</h1>
+<div class="meta">数据源：Zenodo 10.5281/zenodo.4245604（GBDB fossils and sections.zip，v5-Nov-2020，md5 校验通过）｜ 解析日期：2026-10-11 ｜ 方法：openpyxl 只读全表流式统计（T_Fossil 422,948 数据行；sections 764,544 数据行）</div>
+
+<div class="key">
+<b>一句话结论：GBDB 官方交换格式比 ESSD 论文描述的层级模型简单得多——两张扁平 Excel 宽表（occurrence 宽表 19 字段 + 剖面长表 72 列），无 taxonomy 表、无 opinion 表、无 API。RLPE 现有输出经一层映射即可产出两张表的「录入级」数据；放射虫在 GBDB 仅 937+1,109 条且集中于二叠纪—三叠纪（正是你的研究区），RLPE 是对 GBDB 的直接增量贡献。</b>
+</div>
+
+<h2>一、包内容与数据规模</h2>
+<table>
+<tr><th>文件</th><th>Sheet</th><th>规模</th><th>内容</th></tr>
+<tr><td><code>GBDB_fossils.xlsx</code>（55.3 MB）</td><td><code>T_Fossil</code></td><td>422,948 行 × 28 列（19 列有效）</td><td>化石产出宽表：一担 = 一个 taxon × 一个 collection（简化 occurrence 视图）</td></tr>
+<tr><td><code>GBDB_all sections.xlsx</code>（137.6 MB）</td><td><code>Sheet1</code></td><td>764,544 行 × 72 列</td><td>剖面长表：一行 = unit × collection × taxon（含完整地层细节）</td></tr>
+</table>
+<p class="note">校验：md5 <code>d8ab936d309bb9bdeacb029deade1f11</code> 与官方一致。两表均为人工录入后的导出快照，列名含官方拼写笔误（<code>fromation_id</code>、<code>percison</code>），见第五节。</p>
+
+<h2>二、T_Fossil 宽表数据字典（19 有效字段 + 全表填充率）</h2>
+<table>
+<tr><th>#</th><th>列名</th><th>示例值（放射虫行）</th><th>填充率</th><th style="width:250px">RLPE 源字段</th></tr>
+<tr><td>1</td><td>ID</td><td>128406</td><td>100%</td><td>导出时自增</td></tr>
+<tr><td>2</td><td>fossil species</td><td>Pseudoalbaillella scalprata</td><td>100%</td><td>panel.species（verbatim）/ range_charts.taxon</td></tr>
+<tr><td>3</td><td>FossilGroup</td><td>Radiolaria</td><td>98.4%</td><td>固定 <code>Radiolaria</code>（官方词表值）</td></tr>
+<tr><td>4</td><td>SectionName</td><td>Longtan(Westsouth)</td><td>99.9%</td><td>geology_links.locality 归并</td></tr>
+<tr><td>5</td><td>Collection</td><td>3</td><td><b>100%</b></td><td>geology_links.sample_id / samples；<b>无 sample 的行需回填策略</b>（如「unfigured horizon」→ 无法编造，需审校补）</td></tr>
+<tr><td>6</td><td>Country</td><td>China</td><td>99.6%</td><td>geology_links.country</td></tr>
+<tr><td>7</td><td>Province</td><td>Jiangsu</td><td>96.1%</td><td>无直接源 → <b>geo_coords 扩展省/县级反查</b>（P1）</td></tr>
+<tr><td>8</td><td>County</td><td>Nanjing City</td><td>91.0%</td><td>同上</td></tr>
+<tr><td>9</td><td>Village</td><td>Longtan</td><td>72.0%</td><td>同上（可空）</td></tr>
+<tr><td>10</td><td>LongitudeDecimal</td><td>119.03333333</td><td><b>100%</b></td><td>modern_longitude；缺时国家质心兜底（coord_source 机制已有）</td></tr>
+<tr><td>11</td><td>LatitudeDecimal</td><td>32.16666666</td><td><b>100%</b></td><td>modern_latitude</td></tr>
+<tr><td>12</td><td>Formation</td><td>Gufeng</td><td>100%</td><td>geology_links.formation</td></tr>
+<tr><td>13</td><td>Lithology</td><td>dark black silicolite</td><td>100%</td><td>geology_links.lithology</td></tr>
+<tr><td>14</td><td>Depth</td><td>2686376.55 ⚠</td><td>100%</td><td><b>无 RLPE 源，且官方数据该列明显异常</b>（268 万米）——建议导出留空</td></tr>
+<tr><td>15</td><td>RefAuthorInfo</td><td>Zhang,Rui,Zhou</td><td>100%</td><td>paper_metadata.authors（仅姓氏、逗号连接）</td></tr>
+<tr><td>16</td><td>RefPublicationYear</td><td>1988</td><td>100%</td><td>paper_metadata.year</td></tr>
+<tr><td>17</td><td>RefTitle</td><td>江苏地区下扬子准地台…</td><td>100%</td><td>paper_metadata.title</td></tr>
+<tr><td>18</td><td>RefJournalOrBookTitle</td><td>南京大学出版社</td><td>62.8%</td><td>paper_metadata.journal（RLPE 可显著优于官方 62.8%）</td></tr>
+<tr><td>19</td><td>Enterer</td><td>Jing Ge</td><td>100%</td><td>固定 <code>RLPE pipeline vX (auto-preannotated)</code></td></tr>
+</table>
+<div class="warnbox"><b>质量观察：</b>官方数据并非全金——<code>Country='PleaseSelect'</code> 7,785 行（1.8%）、<code>Depth</code> 存在 268 万米级异常值、期刊字段缺 37%。这给 RLPE 的启示：<b>导出数据的准入质量线应该高于官方存量</b>（这正是「预标注+审校」工作流的价值），空值诚实留空 &gt; 仿照官方填占位符。</div>
+
+<h2>三、sections 长表数据字典（72 列，按语义分组）</h2>
+<table>
+<tr><th style="width:120px">列组</th><th>列名</th><th style="width:330px">RLPE 映射</th></tr>
+<tr><td>剖面标识</td><td>sectionID, SectionName, Country, Province, County, Village, Locality</td><td>locality 归并出 section；sectionID 本地自增（无官方 ID 授权）</td></tr>
+<tr><td>坐标</td><td>LatitudeDecimal/Direction, LongitudeDecimal/Direction</td><td>modern_latitude/longitude + 方向列（N/E 由符号导出）</td></tr>
+<tr><td>岩石地层</td><td>fromation_id <span class="note">(官方 typo)</span>, group_, Formation_name, bed</td><td>group→group_、formation→Formation_name；bed 多空、无强源</td></tr>
+<tr><td>地质年代</td><td>early_interval, intage_min/max, epoch_max/min, period_max, emlperiod_max, <b>early_age, late_age</b></td><td>early_interval←age/biozone；epoch/period←<code>stratigraphy.py</code> ICS 表反查；<b>early_age=ma_base（老界）、late_age=ma_top（新界）——方向别接反</b>（样本：Katian early_age=453 &gt; late_age=445.2）</td></tr>
+<tr><td>基本层 Unit</td><td>unit_id, unit_no, unit_color1A/2A, unit_lithology1A/2A, unit_mainlithologyA, unit_relationA（+B/C/D 组同构）</td><td>unit 本地编号；岩性←lithology；<b>颜色 RLPE 现无抽取（P1 可加 LLM 颜色字段）</b>；B/C/D 组为多岩性分解，可空</td></tr>
+<tr><td>厚度与接触</td><td>ThicknessSign(>,=,&lt;), Thickness, ThicknessUnit, ContactBase</td><td>无强源 → ContactBase 固定 <code>unknown</code>（官方 24.8% 也是 unknown）</td></tr>
+<tr><td>沉积相</td><td>Facies, Environment, Details</td><td>Details←geology_links.evidence_text（官方样本 Details 存中文岩性描述，与 evidence_text 定位一致）</td></tr>
+<tr><td>采集</td><td>CollectionNo, collection_depthlower/upper, collection_thicknessunit</td><td>CollectionNo←sample_id；depth 三列 RLPE 无源</td></tr>
+<tr><td><b>分类学</b></td><td><b>FossilGroup, TaxonType, genusname, speciesname, speciesname_suffix</b></td><td><b>学名三列拆分</b>：<code>genusname=Cenosphaera, speciesname='', speciesname_suffix='sp.'</code> → TaxonType=<code>species-incomplete</code>。映射用 RLPE <code>_taxon_parts</code>（已处理 cf./aff./sp./三名/权威）——<b>零新开发</b></td></tr>
+<tr><td>精度</td><td>percison <span class="note">(官方 typo)</span></td><td>枚举 high/low：映射 <code>image_verified=True → high</code>；否则 <code>confidence≥0.7 → high</code>，else <code>low</code></td></tr>
+<tr><td>文献</td><td>ReferenceID, refFirstAuthor, ref_FirstAuthorLastName, ref_Title, ref_PublicationYear, ref_JournalOrBookTitle, ref_title</td><td>paper_metadata 全覆盖；ref_Title 与 ref_title 疑为原文题/译题双列（中文文献样本：ref_Title=中文题、ref_title=英文题）</td></tr>
+</table>
+
+<h3>3.1 官方枚举词表（导出器必须内嵌）</h3>
+<table>
+<tr><th style="width:130px">列</th><th>枚举值（全表实测频次）</th></tr>
+<tr><td><b>TaxonType</b></td><td><span class="mono">species-original 256,407 ｜ species-incomplete 163,210 ｜ genus 150,183 ｜ family 2,828 ｜ class 472 ｜ phylum-division 307 ｜ order 257 ｜ superfamily 150 ｜ subfamily 94 ｜ Group incertae sedis 54 ｜ unknown 17 ｜ species-revised 2 ｜ suborder 1</span></td></tr>
+<tr><td><b>percison</b></td><td><span class="mono">high 586,030 ｜ low 14,443</span></td></tr>
+<tr><td><b>ContactBase</b></td><td><span class="mono">conformity 553,108 ｜ unknown 189,418 ｜ unconformity 9,215 ｜ disconformity 7,784 ｜ by fault 3,877</span></td></tr>
+<tr><td><b>FossilGroup</b></td><td>受控词表（'Radiolaria' 为官方取值；另有 'Foraminifera'、'Graptolithina (Hemichordata)' 等「类名 (门名)」格式，Radiolaria 无括号后缀）</td></tr>
+</table>
+
+<h2>四、放射虫生态位：GBDB 的薄弱区 = RLPE 的增量区</h2>
+<div class="kpi">
+  <div class="box"><div class="num">937</div><div class="lbl">T_Fossil 中 Radiolaria 行<br>（占比 0.22%，422,948 行中）</div></div>
+  <div class="box"><div class="num">1,109</div><div class="lbl">sections 中 Radiolaria 行</div></div>
+  <div class="box"><div class="num">第 28 位</div><div class="lbl">FossilGroup 排名<br>（第 1 位 Graptolithina 69,998）</div></div>
+  <div class="box"><div class="num">78.4%</div><div class="lbl">全表 China 占比<br>（331,651 行）</div></div>
+</div>
+<table>
+<tr><th style="width:250px">观察</th><th>含义</th></tr>
+<tr><td><b>GBDB 放射虫存量极薄（937 行）</b>，且样本行全部是二叠纪硅质岩相（江苏 Longtan 剖面 Gufeng 组，Wordian 268.8–265.1 Ma，Pseudoalbaillella 属群，张瑞等 1988）</td><td>与你的 P–T 界线研究<b>完全重叠</b>：RLPE 批量提取的 P–T 放射虫 occurrence 对 GBDB 是数量级级的增量（一篇系统描述论文的产出即可超过存量）</td></tr>
+<tr><td><b>early_interval 频次 TOP15 中 6 个是二叠—三叠纪 stage</b>（Changhsingian 18,405 居首、Wuchiapingian 10,400、Kungurian、Asselian、Artinskian、Induan）</td><td>GBDB 数据重心就在 P–T 区段——RLPE 的 P–T 专项提取与 GBDB 的补全需求<b>严丝合缝</b>；TS6 演讲的「数据基础设施贡献」叙事也有了落点</td></tr>
+<tr><td>伊朗 6,943 行（第 4 大来源国）</td><td>伊朗是 P–T 放射虫经典区（如 Abadeh/Gurop 剖面文献），RLPE 语料若含 Iran 文献可直接对标</td></tr>
+<tr><td>sections 放射虫行 TaxonType 全部为 <code>species-original</code> 或 genus+<code>'sp.'</code> suffix 组合</td><td>GBDB 现存放射虫连 <code>species-incomplete</code> 都标注规范——RLPE 导出必须严格走 <code>_taxon_parts</code> 映射，不能整串塞 scientificName</td></tr>
+</table>
+
+<h2>五、P0-1 导出器设计修订（相对评估报告的具体化）</h2>
+<div class="card">
+<p><b>修订 1：从「五表」改为「双通道两表」。</b>原设计（sections/units/collections/occurrences/taxa 五张关系表）是为自建库设想的；官方交换格式实测只有两张宽表。导出器应输出：</p>
+<ul>
+<li><b>通道 A（简单）</b>：<code>GBDB_T_Fossil_export.xlsx</code> —— 19 列同官方列名（含官方 typo，供直接对照/导入），从 <code>run_output.panels</code> + <code>range_charts</code> 直出；</li>
+<li><b>通道 B（完整）</b>：<code>GBDB_sections_export.xlsx</code> —— 72 列长表，一行 = unit × collection × taxon，从 geology_links + samples + taxa 联合展开。</li>
+</ul>
+<p><b>修订 2：TaxonType 映射表（内嵌词表）。</b></p>
+<ul>
+<li><code>_taxon_parts</code> 拆出种加词 → <code>species-original</code></li>
+<li>属名 + <code>sp./cf./aff./spp.</code> → <code>species-incomplete</code>（后缀进 speciesname_suffix）</li>
+<li>仅属名 → <code>genus</code>；科/目/纲级条目（range chart 可产出）→ <code>family/order/class</code></li>
+</ul>
+<p><b>修订 3：percison 映射</b>：<code>image_verified → high</code>；未核验但 <code>confidence ≥ 0.7 → high</code>；否则 <code>low</code>。RLPE 的 Wilson CI 与 review_priority 可顺带写入自留 audit 列（不进官方 19/72 列，另附 <code>_rlpe_audit.csv</code>）。</p>
+<p><b>修订 4：坐标硬要求。</b>T_Fossil 的经纬度官方 100% 填充——RLPE 导出行若无 modern 坐标，必须走国家质心兜底并标注 coord_source（机制已有），否则该行降级到通道 B（sections 表坐标允许空）。</p>
+<p><b>修订 5：Collection 硬要求。</b>官方 100% 填充。RLPE caption 抽到 sample_id 则用之；抽不到的行在导出前进入 Web 审校队列（review_priority=2）人工补——<b>这正是「预标注+审校」流程闭环的落点</b>。</p>
+<p><b>修订 6：不模仿的官方瑕疵</b>——Depth 异常值（留空）、'PleaseSelect' 占位（留空）、Enterer 填实名（填 RLPE 标识）。</p>
+</div>
+
+<h3>5.1 映射覆盖度自查（RLPE 现有字段 vs 官方列）</h3>
+<table>
+<tr><th style="width:140px">通道</th><th style="width:150px">官方列组</th><th style="width:110px">RLPE 现状</th><th>缺口动作</th></tr>
+<tr><td>A + B</td><td>分类学 5 列</td><td><span class="badge b-ok">100% 就绪</span></td><td>零新开发（_taxon_parts + FossilGroup 固定值）</td></tr>
+<tr><td>A + B</td><td>文献 7 列</td><td><span class="badge b-ok">100% 就绪</span></td><td>零新开发（paper_metadata 直通）</td></tr>
+<tr><td>A + B</td><td>年代 6+9 列</td><td><span class="badge b-ok">就绪</span></td><td>stratigraphy.py ICS 表补 epoch/period 反查（小改）</td></tr>
+<tr><td>A + B</td><td>岩性/Formation</td><td><span class="badge b-ok">就绪</span></td><td>零新开发；颜色列留空（P1 LLM 颜色抽取）</td></tr>
+<tr><td>A</td><td>坐标 2 列</td><td><span class="badge b-warn">条件就绪</span></td><td>质心兜底已有；无坐标行的降级规则（修订 4）</td></tr>
+<tr><td>A + B</td><td>Collection</td><td><span class="badge b-warn">条件就绪</span></td><td>sample_id 缺失行走审校队列（修订 5）</td></tr>
+<tr><td>A</td><td>Province/County/Village</td><td><span class="badge b-bad">缺</span></td><td>P1：geo_coords 增加省/县级地理反查（reverse geocode 按坐标查行政）</td></tr>
+<tr><td>B</td><td>Unit/厚度/接触</td><td><span class="badge b-bad">缺</span></td><td>无强源列固定留空/unknown（官方自身 24.8% unknown，可接受）；厚度 P1 视 caption 抽取实验结果决定</td></tr>
+</table>
+<p class="note">结论：双通道导出器的<b>「零新开发即可跑通 ~70% 列」</b>，其余 30% 中一半走规则兜底、一半进审校队列或留 P1。工程量较原评估进一步下调（原估 1–2 周 → 五表改两表后约 1 周）。</p>
+
+<h2>六、方法备注与可复现性</h2>
+<ul>
+<li>下载：Zenodo API <code>/api/records/4245604</code>（version DOI 4245603 重定向而来），经 7890 代理，174,469,214 字节，md5 校验一致；</li>
+<li>解析：<code>openpyxl read_only</code> 全表流式（dev 环境 Python 3.x），无全表驻留内存；中间产物在 <code>%TEMP%/gbdb/</code>（fossil_stats.json / section_stats.json / schema_dump.txt / schema_sections.txt）；</li>
+<li>口径：填充率分母 = 422,948（T_Fossil 数据行）/ 764,544（sections 数据行）；枚举值为全表实测非官方文档。</li>
+</ul>
+
+<div class="card">
+<b>下一步（供决策）：</b>① 以本字典为规格实现 <code>src/rlpe/exporters/gbdb.py</code>（双通道 + TaxonType/percison 映射 + audit 旁列），配回归测试——台机大规模提取的产物即可直接过一遍导出器形成 GBDB 交付包；② 把官方包两个 xlsx 中的 Radiolaria 行抽成小样本（~2,000 行）作为导出器的 diff 基准（golden file）；③ 省县级反查（P1）可先用离线 GeoNames 中国子集，不必上 API。
+</div>
+
+</div>
+</body>
+</html>
