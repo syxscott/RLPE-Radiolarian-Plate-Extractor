@@ -40,17 +40,25 @@ if str(_SRC) not in sys.path:
 # letting pure-source-guard tests (which only read .py source
 # files and never instantiate QWidgets) keep running.
 #
-# The flag is intentionally conservative: it returns True only
-# for the exact (PySide6 == 6.11, Python == 3.11) pair observed
-# to SIGSEGV in CI run 32336497446. Newer PySide6 (6.12+) or
-# Python 3.12+ pairs run the tests normally.
+# The flag was originally scoped to the exact (PySide6 == 6.11,
+# Python == 3.11) pair observed to SIGSEGV in CI run 32336497446,
+# on the assumption that "Python 3.12+ pairs run the tests
+# normally".  CI run 39564907727 disproved that: the Python 3.12
+# job (PySide6 >= 6.11) segfaulted at the SAME place (GC phase,
+# 128 extension modules, stack includes ``PySide6.QtTest``), so the
+# original ``== (3, 11)`` guard let 3.12 crash the whole suite.
+#
+# The crash is a PySide6/Qt lifetime problem, not a Python-version
+# problem, so the guard now covers every Python >= 3.11 that pairs
+# with PySide6 >= 6.11.  ``RLPE_FORCE_QT_RUNTIME=1`` still opts back
+# in for local debugging.
 try:
     import PySide6 as _pyside6  # noqa: F401
 
     _PYSIDE6_VERSION = tuple(int(x) for x in _pyside6.__version__.split(".")[:2])
     _PYSIDE6_SEGFAULT_ENV = (
         _PYSIDE6_VERSION >= (6, 11)
-        and sys.version_info[:2] == (3, 11)
+        and sys.version_info[:2] >= (3, 11)
         and os.environ.get("RLPE_FORCE_QT_RUNTIME", "0") != "1"
     )
 except ImportError:
@@ -64,9 +72,9 @@ except ImportError:
 # actually instantiate QThread / drive QEventLoop are excluded
 # under the (3.11, 6.11) combo without affecting other platforms.
 _SKIP_REASON = (
-    "PySide6 >= 6.11 + Python 3.11 SIGSEGV in QEventLoop "
-    "(audit 2026-08-20 CI run 32336497446); set "
-    "RLPE_FORCE_QT_RUNTIME=1 to override."
+    "PySide6 >= 6.11 + Python >= 3.11 SIGSEGV in QEventLoop "
+    "(audit 2026-08-20 CI run 32336497446; same crash on 3.12 in "
+    "CI run 39564907727); set RLPE_FORCE_QT_RUNTIME=1 to override."
 )
 
 # Test names that are KNOWN to be pure source-guard tests: they
@@ -86,13 +94,22 @@ _SAFE_SOURCE_GUARD_TEST_NAME_RE = re.compile(
 # modules that ``import PySide6`` or call ``pytest.importorskip("PySide6")``.
 # A test module that touches Qt at module level almost certainly
 # also instantiates Qt widgets in its test bodies — and those are
-# the tests that SIGSEGV on the (3.11, 6.11) combo.
+# the tests that SIGSEGV on the (>=3.11, >=6.11) combo.
+#
+# NOTE: the read MUST be encoding-pinned.  ``Path.read_text()``
+# without ``encoding`` uses the locale default, which on Windows is
+# GBK — any test file containing a non-ASCII byte (a Chinese
+# docstring, an emoji, a smart quote) then raises UnicodeDecodeError
+# at conftest IMPORT time, which takes down the entire pytest run
+# before a single test is collected.  ``errors="replace"`` keeps the
+# guard robust even against a file that is not valid UTF-8; we only
+# need to know whether the literal string "PySide6" appears.
 _PYSIDE6_TEST_MODULES: frozenset[str] = frozenset(
     str(p.resolve())
     for p in Path(__file__).resolve().parent.glob("test_*.py")
     if re.search(
         r"^(?:from PySide6|import PySide6|.*pytest\.importorskip\([\"']PySide6)",
-        p.read_text(),
+        p.read_text(encoding="utf-8", errors="replace"),
         re.MULTILINE,
     )
 )
