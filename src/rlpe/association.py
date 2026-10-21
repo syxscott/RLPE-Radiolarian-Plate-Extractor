@@ -33,6 +33,7 @@ def _panel_bbox_corners(bbox):
         pass
     return list(bbox)
 
+
 from .text_filters import looks_like_placeholder_caption as _looks_like_placeholder_caption
 from .types import CaptionRecord, MatchResult, PanelCandidate, PaperMetadata
 
@@ -1201,7 +1202,11 @@ def match_panels(
         # 通过临时 dict 走 helper,再把 keep/drop/flag 三态落到构造参数。
         _san_post_meta = {}
         if best_species:
-            _tmp = {"species": best_species, "caption_text": caption.caption[:2000] if caption and caption.caption else None, "metadata": _san_post_meta}
+            _tmp = {
+                "species": best_species,
+                "caption_text": caption.caption[:2000] if caption and caption.caption else None,
+                "metadata": _san_post_meta,
+            }
             sanitize_species_for_writer(_tmp)
             best_species = _tmp.get("species")
         # Caption-pair override: if LLM gave us a structured (label, species) map
@@ -1268,18 +1273,21 @@ def match_panels(
                 # Phase 55 audit fix: propagate panel.panel_index so
                 # pipeline_panel_index is no longer permanently None.
                 panel_index=getattr(panel, "panel_index", None),
-                metadata={**_panel_metadata(
-                    panel,
-                    panel_score=panel.score,
-                    ocr_count=len(ocr_tokens),
-                    taxon_count=len(taxon_entities),
-                    figure_number=caption.figure_number,
-                    page_index=caption.page_index,
-                    matcher_used=matcher_used,
-                    matcher_type="neural-graph" if matcher_used else "heuristic",
-                    matcher_conf=neural_conf[idx] if idx < len(neural_conf) else 0.0,
-                    caption_pairs_used=caption_pairs_used,
-                ), **_san_post_meta},
+                metadata={
+                    **_panel_metadata(
+                        panel,
+                        panel_score=panel.score,
+                        ocr_count=len(ocr_tokens),
+                        taxon_count=len(taxon_entities),
+                        figure_number=caption.figure_number,
+                        page_index=caption.page_index,
+                        matcher_used=matcher_used,
+                        matcher_type="neural-graph" if matcher_used else "heuristic",
+                        matcher_conf=neural_conf[idx] if idx < len(neural_conf) else 0.0,
+                        caption_pairs_used=caption_pairs_used,
+                    ),
+                    **_san_post_meta,
+                },
             )
         )
 
@@ -1316,7 +1324,11 @@ def match_panels(
         # MatchResult 不可 mutate species kwarg,构造前 sanitize 通过临时 dict
         _fb_post_meta = {}
         if fallback_species:
-            _tmp = {"species": fallback_species, "caption_text": caption.caption[:2000] if caption and caption.caption else None, "metadata": _fb_post_meta}
+            _tmp = {
+                "species": fallback_species,
+                "caption_text": caption.caption[:2000] if caption and caption.caption else None,
+                "metadata": _fb_post_meta,
+            }
             sanitize_species_for_writer(_tmp)
             fallback_species = _tmp.get("species")
         matches.append(

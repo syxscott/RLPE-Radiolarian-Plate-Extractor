@@ -8,6 +8,7 @@ Contract:
   - The 7-row behavior matrix mirrors the comments in
     src/rlpe/pipeline.py normalize_bbox
 """
+
 import pytest
 
 from rlpe.pipeline import normalize_bbox

@@ -96,7 +96,7 @@ from .semantic_engine import (
     SemanticEngine,
     species_supported_by_text,
 )
-from .taxon import TaxonRecognizer, sanitize_species_value, sanitize_species_for_writer
+from .taxon import TaxonRecognizer, sanitize_species_for_writer, sanitize_species_value
 from .text_filters import (
     looks_like_placeholder_caption as _looks_like_placeholder_caption,
 )
