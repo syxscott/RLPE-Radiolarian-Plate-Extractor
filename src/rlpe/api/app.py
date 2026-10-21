@@ -799,12 +799,18 @@ class JobOptions(BaseModel):
     # Audit 2026-10-21 (B3): the GROBID URL is supplied by the API
     # caller and the server then makes outbound HTTP requests to it.
     # It is therefore validated on EVERY request (never once at
-    # start-up): non-http(s) schemes, credential-bearing URLs and any
-    # host that resolves to a loopback / private / link-local / reserved
-    # address are refused (the classic SSRF payloads: cloud metadata
-    # at 169.254.169.254, RFC1918 hosts, localhost services).
-    # Operators whose GROBID server runs on a private address can set
-    # RLPE_ALLOW_PRIVATE_GROBID=1 to waive the address check.
+    # start-up): non-http(s) schemes and credential-bearing URLs are
+    # always refused, and any host that resolves to a link-local /
+    # unspecified / multicast / reserved address is refused too (the
+    # classic SSRF payload: the cloud metadata endpoint at
+    # 169.254.169.254).
+    #
+    # Loopback and RFC1918 are ALLOWED by default: GROBID is a local
+    # service and the web form pre-fills http://localhost:8070, so
+    # blocking them would silently disable the whole GROBID path.
+    # RLPE_STRICT_GROBID_SSRF=1 enables the hardened policy (blocks
+    # loopback / private as well); RLPE_ALLOW_ANY_GROBID_URL=1 waives
+    # the address check entirely. See _validate_outbound_url().
     @field_validator("grobid_url")
     @classmethod
     def _validate_grobid_url(cls, v: str | None) -> str | None:
