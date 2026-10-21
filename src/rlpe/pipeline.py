@@ -3980,11 +3980,27 @@ class RadiolarianPipeline:
             bbox = matched.get("bbox")
             if not bbox or len(bbox) != 4:
                 continue
-            # 2026-09-28 (F4): canonicalize LLM bbox before using for crop.
-            # Without this, ~70% of LLM bboxes have negative width/height
-            # (data audit 2026-09-28) and the crop helper silently produces
-            # empty or mirrored images.
-            bbox = normalize_bbox(bbox)
+            # 2026-10-21 (bug audit H1): this site consumes
+            # ``llm_diagnostic["stage3_panels"]`` — and BOTH producers
+            # of that structure write ``[x, y, w, h]`` (width/height)
+            # pixel boxes:
+            #   * the LLM path: ``PanelBox.bbox`` is ``_coerce_bbox``'s
+            #     ``(x_px, y_px, w_px, h_px)`` (semantic_engine.py);
+            #   * the YOLO fallback: its docstring states
+            #     "bbox — [x, y, w, h] in plate-image pixels".
+            #
+            # It used to run the CORNER-form normalizer
+            # ``normalize_bbox`` over that xywh data and then unpack
+            # the result as xywh — two format errors stacked:
+            #   normalize_bbox([500, 300, 200, 150])  ->  [200,150,500,300]
+            #   x, y, w, h = ...                        ->  x=200 y=150 w=500 h=300
+            #   crop = im.crop((x, y, x + w, y + h))   ->  (200,150)-(700,450)
+            # i.e. the crop was neither the LLM's box nor a sane
+            # rectangle — it was silently wrong.
+            #
+            # Fixed: normalize in the format we actually have (xywh),
+            # keeping the crop math xywh end-to-end.
+            bbox = _normalize_bbox_xywh(bbox)
             if bbox is None:
                 continue
             # The plate image MUST be plate-level (not a panel crop) to
@@ -8222,12 +8238,21 @@ class RadiolarianPipeline:
                 bbox = r.get("bbox")
                 words_j, digits, crop_digits = "", [], []
                 if isinstance(bbox, (list, tuple)) and len(bbox) == 4:
-                    try:
-                        x, y, w, h = (float(v) for v in bbox)
-                    except (TypeError, ValueError):
-                        x = y = w = h = 0.0
-                    if w > 0 and h > 0:
-                        x0, y0, x1, y1 = x - 25.0, y - 25.0, x + w + 25.0, y + h + 25.0
+                    # 2026-10-21 (bug audit M1): row bboxes are in the
+                    # CORNER form [x1, y1, x2, y2] — the dataset
+                    # standard since the 2026-09-29 unification commit
+                    # (association.py writes corners via
+                    # _panel_bbox_corners; the phase67 segmentation
+                    # recovery writes [x, y, x+w, y+h]).  This code
+                    # unpacked them as [x, y, w, h] and computed the
+                    # window as (x-25, y-25, x+w+25, y+h+25) — i.e.
+                    # the RIGHT/BOTTOM edges were computed as x1+x2
+                    # instead of x2, inflating the search window and
+                    # letting neighbouring panels' printed numbers leak
+                    # into this row's read-back.
+                    window = _bbox_read_window(bbox)
+                    if window is not None:
+                        x0, y0, x1, y1 = window
                         digits = [
                             txt for txt, cx, cy in digit_pts if x0 <= cx <= x1 and y0 <= cy <= y1
                         ]
@@ -11301,6 +11326,69 @@ def normalize_bbox(
     if y1 > y2:
         y1, y2 = y2, y1
     return [x1, y1, x2, y2]
+
+
+def _normalize_bbox_xywh(
+    bbox: list[float | int] | tuple[float | int, ...] | None,
+) -> list[int] | None:
+    """Canonicalize a ``[x, y, w, h]`` (width/height) pixel bbox.
+
+    2026-10-21 (bug audit H1).  Companion to :func:`normalize_bbox`,
+    which handles the CORNER form ``[x1, y1, x2, y2]``.  The two must
+    not be mixed: feeding xywh data to the corner normalizer swaps the
+    coordinates and silently produces the wrong rectangle.
+
+    This helper keeps the width/height semantics intact and only
+    repairs the shapes that would otherwise produce a degenerate or
+    mirrored crop:
+
+      * non-4-length / non-numeric input  -> ``None`` (caller skips)
+      * negative width/height              -> absolute value
+      * zero width/height                  -> clamped to 1 px
+      * already-valid input                -> returned unchanged
+    """
+    if bbox is None or not isinstance(bbox, (list, tuple)) or len(bbox) != 4:
+        return None
+    try:
+        coords = [int(round(float(v))) for v in bbox]
+    except (TypeError, ValueError):
+        return None
+    x, y, w, h = coords
+    x = max(0, x)
+    y = max(0, y)
+    w = max(1, abs(w))
+    h = max(1, abs(h))
+    return [x, y, w, h]
+
+
+def _bbox_read_window(
+    bbox: list[float | int] | tuple[float | int, ...] | None,
+    pad: float = 25.0,
+) -> tuple[float, float, float, float] | None:
+    """Return the padded read-back search window for a row bbox.
+
+    2026-10-21 (bug audit M1).  Row bboxes are in the CORNER form
+    ``[x1, y1, x2, y2]`` — the dataset standard since the 2026-09-29
+    unification commit.  The read-back code used to unpack them as
+    ``[x, y, w, h]`` and compute the window as
+    ``(x-25, y-25, x+w+25, y+h+25)``, i.e. the right/bottom edges were
+    computed as ``x1 + x2`` instead of ``x2``.  For a 450x250 panel that
+    turned the 500x300 window into a 550x450 one — neighbouring
+    panels' printed numbers then leaked into this row's OCR read-back
+    and could trigger a bogus "printed number mismatch" review flag.
+
+    Returns ``None`` when the bbox is malformed or degenerate (the
+    caller then simply does not filter OCR tokens by position).
+    """
+    if not isinstance(bbox, (list, tuple)) or len(bbox) != 4:
+        return None
+    try:
+        x1, y1, x2, y2 = (float(v) for v in bbox)
+    except (TypeError, ValueError):
+        return None
+    if not (x2 > x1 and y2 > y1):
+        return None
+    return (x1 - pad, y1 - pad, x2 + pad, y2 + pad)
 
 
 def _page_from_filename(fname: str) -> int | None:

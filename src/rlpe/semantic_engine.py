@@ -47,6 +47,7 @@ from .llm_backends import (  # noqa: E402
     LLMAuthenticationError,
     LLMRateLimitError,
     _apply_geo_whitelist,
+    _json_loads_lenient,
 )
 from .ocr_corrections import _normalize_ocr_chars  # noqa: E402
 from .taxon import HIGHER_RANK_NAMES  # noqa: E402
@@ -131,6 +132,15 @@ def _safe_json_loads(text: str) -> Any:
     parsing fails on a top-level array (e.g. LLM produced a syntax error
     inside), falls back to extracting *individual* balanced objects from
     the text so we can recover as much structure as possible.
+
+    2026-10-21 (audit H5): a single TRAILING COMMA in an otherwise
+    valid object (``{"label": "1", "species": "Genus sp.",}``) made the
+    whole answer unrecoverable — the object-regex fallback below also
+    failed to parse it, so the function raised and the panel's LLM
+    identification was lost entirely.  The array path already recovered
+    trailing commas (via the balanced-object recovery), so the object
+    path was the inconsistent one.  ``_json_loads_lenient`` is now used
+    for every parse attempt here.
     """
     if not text:
         raise ValueError("empty text")
@@ -140,7 +150,7 @@ def _safe_json_loads(text: str) -> Any:
     text = re.sub(r"\s*```$", "", text, flags=re.MULTILINE)
     # 1) Whole text
     try:
-        parsed = json.loads(text)
+        parsed = _json_loads_lenient(text)
         # Audit 2026-09-04 (CI regression fix): do NOT unwrap a
         # top-level array to its first element. ``parse_caption``
         # expects a list of items and iterates ``for item in data``;
@@ -168,7 +178,7 @@ def _safe_json_loads(text: str) -> Any:
     arr_attempted_and_failed = False
     if arr_match:
         try:
-            return json.loads(arr_match.group(0))
+            return _json_loads_lenient(arr_match.group(0))
         except Exception:
             arr_attempted_and_failed = True
     # M20: when the array regex matched but failed to parse (typical
@@ -193,7 +203,7 @@ def _safe_json_loads(text: str) -> Any:
     # non-greedily and return the first that parses.
     for obj_match in re.finditer(r"\{.*?\}", text, re.DOTALL):
         try:
-            return json.loads(obj_match.group(0))
+            return _json_loads_lenient(obj_match.group(0))
         except Exception:
             continue
     raise ValueError(f"No JSON object/array found in text: {text[:200]!r}")
@@ -243,7 +253,7 @@ def _extract_balanced_objects(text: str) -> list[Any]:
             break
         snippet = text[i : j + 1]
         try:
-            out.append(json.loads(snippet))
+            out.append(_json_loads_lenient(snippet))
         except Exception:
             # Try the "balanced to the closest closing brace" approach.
             # If this also fails, skip and continue.
@@ -3979,7 +3989,30 @@ class SemanticEngine:
         for item in data:
             if not isinstance(item, dict):
                 continue
-            bbox = _coerce_bbox(item.get("bbox"), w, h)
+            # 2026-10-21 (bug audit H2): ``_coerce_bbox`` raises
+            # ValueError on malformed LLM output (negative coordinate,
+            # out-of-range normalized coordinate).  The raise is
+            # INTENDED — the docstring says the caller should "log the
+            # source figure / caption and decide whether to skip the
+            # panel or retry the LLM call".  This call site did not
+            # honour that contract: the exception propagated straight
+            # out of ``segment_panels`` into the pipeline's outer
+            # ``except Exception`` around LLM stage 1-3, which wipes
+            # llm_caption_pairs / llm_panels / llm_plate_cls.  One bad
+            # bbox therefore destroyed the WHOLE figure's LLM work
+            # (stage 1 caption pairs + stage 2 plate classification +
+            # stage 3 panels), not just the one malformed panel.
+            #
+            # Skip the bad panel, keep the good ones.
+            try:
+                bbox = _coerce_bbox(item.get("bbox"), w, h)
+            except ValueError as exc:
+                logger.warning(
+                    "Stage 3: skipping panel %r with malformed bbox: %s",
+                    item.get("panel_id"),
+                    exc,
+                )
+                continue
             if bbox is None:
                 continue
             try:
@@ -5783,6 +5816,16 @@ def _coerce_bbox(v: Any, img_w: int, img_h: int) -> tuple[int, int, int, int] | 
     or ``[0.5, 0.3, 1.5, 0.2]``). We now raise :class:`ValueError` so
     the caller can log the source figure / caption and decide whether
     to skip the panel or retry the LLM call.
+
+    2026-10-21 (bug audit M4): the "normalized coordinate > 1.0" guard
+    used to be ``max(nums) <= 1.01 and any(n > 1.0)`` — which could only
+    ever fire inside the razor-thin ``(1.0, 1.01]`` sliver, so the
+    example cited in the docstring above (``[0.5, 0.3, 1.5, 0.2]``)
+    did NOT raise; it was silently clamped to the degenerate
+    ``(0, 0, 1, 1)`` box.  The classification now also treats a box
+    whose ORIGIN is fractional-normalized (``x <= 1.0 and y <= 1.0``
+    with at least one non-integral) as normalized, so mixed
+    coordinate-system boxes are rejected as intended.
     """
     if not isinstance(v, (list, tuple)) or len(v) != 4:
         return None
@@ -5797,13 +5840,35 @@ def _coerce_bbox(v: Any, img_w: int, img_h: int) -> tuple[int, int, int, int] | 
         raise ValueError(
             f"_coerce_bbox: negative coordinate in {v!r} (img_w={img_w}, img_h={img_h})"
         )
-    # NIT-1: for normalized bbox (max <= 1.01), every value must be
-    # in [0.0, 1.0]. Silently clamping > 1.0 to the image edge would
-    # collapse a malformed bbox into a full-image rectangle, which
-    # then poisons the segmenter with a panel that spans the whole
-    # figure. Use the 1.01 tolerance only to CLASSIFY the bbox as
-    # normalized, not to excuse out-of-range values within it.
-    if max(nums) <= 1.01 and any(n > 1.0 for n in nums):
+    # NIT-1: for normalized bbox, every value must be in [0.0, 1.0].
+    # Silently clamping > 1.0 to the image edge would collapse a
+    # malformed bbox into a full-image rectangle, which then poisons
+    # the segmenter with a panel that spans the whole figure.
+    #
+    # 2026-10-21 (bug audit): the ORIGINAL condition was
+    # ``max(nums) <= 1.01 and any(n > 1.0)`` — a tautology in disguise.
+    # ``max(nums) <= 1.01`` is what CLASSIFIES a box as normalized, so
+    # the guard could only ever fire for values inside the razor-thin
+    # (1.0, 1.01] sliver.  The docstring's own example
+    # ``[0.5, 0.3, 1.5, 0.2]`` (max = 1.5 > 1.01) therefore never
+    # raised at all — it fell through to the pixel path and was
+    # silently clamped to the degenerate ``(0, 0, 1, 1)`` box.
+    #
+    # Fixed classification: a box is NORMALIZED when EITHER
+    #   (a) max(nums) <= 1.01                      (the historical rule), OR
+    #   (b) the ORIGIN is fractional-normalized: x <= 1.0 and y <= 1.0
+    #       and at least one of them is non-integral.
+    # Case (b) catches the mixed box the docstring describes: the
+    # origin says "normalized", the extent says "pixel", so the box
+    # mixes coordinate systems and must be rejected rather than
+    # clamped.  A genuine pixel box is unaffected because pixel
+    # coordinates are integers — ``[0, 0, 100, 80]`` keeps the pixel
+    # path, and ``[10, 20, 100, 200]`` is plainly pixel.
+    origin_is_fractional = (
+        nums[0] <= 1.0 and nums[1] <= 1.0 and (nums[0] != int(nums[0]) or nums[1] != int(nums[1]))
+    )
+    looks_normalized = max(nums) <= 1.01 or origin_is_fractional
+    if looks_normalized and any(n > 1.0 for n in nums):
         raise ValueError(
             f"_coerce_bbox: normalized coordinate > 1.0 in {v!r} (img_w={img_w}, img_h={img_h})"
         )

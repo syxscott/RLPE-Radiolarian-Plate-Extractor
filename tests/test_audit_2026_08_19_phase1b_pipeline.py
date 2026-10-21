@@ -153,10 +153,13 @@ class TestRecoverBboxesDuplicatePanelId:
         out = pipe._recover_bboxes_via_segmentation(results, plate, paper_id="p1", figure_id="pl01")
 
         # Each row's bbox must equal one of the three segmented bboxes.
+        # 2026-10-21: the emitted bbox is a CORNER box [x1, y1, x2, y2]
+        # (the dataset standard since the 2026-09-29 unification), so a
+        # 60x80 segment at (10, 10) is [10, 10, 70, 90].
         expected = [
-            [10, 10, 60, 80],
-            [200, 10, 60, 80],
-            [400, 10, 60, 80],
+            [10, 10, 70, 90],
+            [200, 10, 260, 90],
+            [400, 10, 460, 90],
         ]
         assigned = [r["bbox"] for r in out]
         assert assigned == expected, (
@@ -197,9 +200,9 @@ class TestRecoverBboxesDuplicatePanelId:
         #   sorted_idx 1 (orig_2, "1") → seg1
         #   sorted_idx 2 (orig_1, "2") → seg2
         expected = [
-            [10, 10, 60, 80],  # orig_0  ("1") gets seg0
-            [400, 10, 60, 80],  # orig_1  ("2") gets seg2
-            [200, 10, 60, 80],  # orig_2  ("1") gets seg1
+            [10, 10, 70, 90],  # orig_0  ("1") gets seg0
+            [400, 10, 460, 90],  # orig_1  ("2") gets seg2
+            [200, 10, 260, 90],  # orig_2  ("1") gets seg1
         ]
         assigned = [r["bbox"] for r in out]
         assert assigned == expected, (

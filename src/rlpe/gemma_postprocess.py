@@ -22,6 +22,46 @@ from .llm_backends import (
 )
 from .types import MatchResult
 
+
+def _safe_bool(v: Any, default: bool = False) -> bool:
+    """Parse a JSON boolean that the LLM may have emitted as a STRING.
+
+    2026-10-21 (audit M3): the ``is_radiolarian`` verdict was checked
+    with the strict identity test ``out.get("is_radiolarian") is False``.
+    A model that answers ``"is_radiolarian": "false"`` (a quoted JSON
+    boolean — the prompt asks for ``true/false`` and providers quote
+    them often) therefore NEVER triggered the refusal contract: the
+    verdict text was written verbatim into the ``species`` field, the
+    confidence was bumped to the model's value and ``gemma_used`` was
+    set to True.
+
+    Measured before the fix (real ``apply_gemma_to_matches`` with
+    ``is_radiolarian="false"``):
+        species                = 'not a radiolarian specimen'
+        confidence             = 0.95
+        metadata[gemma_used]   = True
+        llm_rejected_non_radiolarian present = False
+    With a real boolean ``False`` the same call correctly nulls the
+    species and sets the rejection flag.
+
+    ``semantic_engine._safe_bool`` already implements exactly this
+    coercion and is used for the same field on the engine side
+    (``semantic_engine.py:4238``); this local copy keeps
+    ``gemma_postprocess`` importable in environments where
+    ``semantic_engine`` is unavailable (see the guarded import below).
+    """
+    if isinstance(v, bool):
+        return v
+    if v is None:
+        return default
+    s = str(v).strip().lower()
+    if s in {"true", "yes", "1", "y", "t"}:
+        return True
+    if s in {"false", "no", "0", "n", "f", ""}:
+        return False
+    return default
+
+
 # Audit 2026-08-19 Phase 4C (Bug M-10): historically Gemma hard-coded its
 # own copy of the per-panel system prompt here. When LLM's prompt was
 # updated upstream, this copy drifted — silently invalidating the Gemma
@@ -505,7 +545,7 @@ def apply_gemma_to_matches(
             # model's verdict text ("not a radiolarian", ...) verbatim
             # into the species field.  Honor the verdict here too, but
             # keep the panel geometry updates.
-            if out.get("is_radiolarian") is False:
+            if not _safe_bool(out.get("is_radiolarian"), default=True):
                 match.metadata["llm_rejected_non_radiolarian"] = True
                 match.metadata["gemma_reasoning"] = (
                     out.get("reasoning") or "LLM: not a radiolarian specimen"
@@ -528,7 +568,7 @@ def apply_gemma_to_matches(
             # real low-confidence verdict.  A "not a specimen" answer is a
             # normal pipeline outcome (the panel was just a page header /
             # placeholder), not a fallback error to surface to the user.
-            if out.get("is_radiolarian") is False:
+            if not _safe_bool(out.get("is_radiolarian"), default=True):
                 match.metadata["llm_rejected_non_radiolarian"] = True
                 match.metadata["gemma_reasoning"] = (
                     out.get("reasoning") or "LLM: not a radiolarian specimen"
@@ -628,7 +668,7 @@ def batch_gemma_postprocess_rows(
             # 2026-09-26 (production audit P1): same is_radiolarian
             # contract as the per-match writer — a high-confidence
             # refusal must not write the verdict text into the species.
-            if result.get("is_radiolarian") is False:
+            if not _safe_bool(result.get("is_radiolarian"), default=True):
                 new_row["species"] = None
                 new_row["llm_rejected_non_radiolarian"] = True
             else:

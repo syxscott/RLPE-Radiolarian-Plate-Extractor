@@ -125,8 +125,17 @@ class TestM3BackendCallCounter:
     """M7: every attempt (success or failure) must bump total_calls.
 
     We construct a backend stub with a mock client that always raises
-    RateLimitError, then verify total_calls == max_retries after
+    RateLimitError, then verify total_calls == max_retries + 1 after
     the retry sequence exhausts.
+
+    2026-10-21 (bug audit H12): the count was ``max_retries`` because
+    the retry loop capped 429 / connection errors one attempt BELOW the
+    configured value — ``max_retries=1`` gave a rate limit ZERO
+    retries.  ``max_retries`` now means what its name says (the number
+    of retries), so the loop performs ``max_retries + 1`` attempts for
+    every error class.  The 5xx path is unchanged (it already got
+    ``max_retries + 1``); only 429 / connection errors gained the
+    attempt they were owed.
 
     The backend's __init__ requires the real ``anthropic`` SDK to
     construct an Anthropic client. In sandbox test envs without the
@@ -188,10 +197,11 @@ class TestM3BackendCallCounter:
         with pytest.raises(fake_anthropic.RateLimitError):
             backend._call_api(system_prompt="x", messages=[{"role": "user", "content": "y"}])
 
-        # After max_retries=3 attempts, total_calls must be 3 (not 2).
-        assert backend.total_calls == 3, (
+        # max_retries=3 → 1 initial attempt + 3 retries = 4 calls,
+        # every one of them counted (the final failed attempt too).
+        assert backend.total_calls == 4, (
             f"_call_api did not bump total_calls for failed attempts; "
-            f"expected 3, got {backend.total_calls}"
+            f"expected 4, got {backend.total_calls}"
         )
         assert backend.total_errors == 1
 

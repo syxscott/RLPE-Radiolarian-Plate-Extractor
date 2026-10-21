@@ -229,6 +229,16 @@ def _tok(text, cx, cy):
 
 
 def _plate_row(tmp_path, pid, bbox, plate):
+    """Build one dataset row.
+
+    2026-10-21 (bug audit M1): row bboxes are in the CORNER form
+    ``[x1, y1, x2, y2]`` — the dataset standard since the 2026-09-29
+    unification commit.  The fixtures below were still written in the
+    old ``[x, y, w, h]`` form, which the read-back window helper now
+    reads as corners: row 1 happened to survive (its window was
+    identical by coincidence), but row 2's ``y2 < y1`` made the box
+    degenerate and the whole read-back silently stopped firing.
+    """
     return {
         "figure_id": "f",
         "panel_id": pid,
@@ -260,8 +270,8 @@ def test_readback_confirms_matching_digit(tmp_path):
         recognize_panel_label=lambda image, bbox, label_corner="tl": [],
     )
     rows = [
-        _plate_row(tmp_path, "3", (50, 80, 120, 100), plate),
-        _plate_row(tmp_path, "4", (50, 360, 120, 100), plate),
+        _plate_row(tmp_path, "3", (50, 80, 170, 180), plate),
+        _plate_row(tmp_path, "4", (50, 360, 170, 460), plate),
     ]
     out = pipe._verify_panel_pairings(rows, "p")
     assert out[0]["metadata"]["association_method"] == "printed_number_ocr_readback"
@@ -281,14 +291,14 @@ def test_readback_swaps_transposed_crops(tmp_path):
         recognize_panel_label=lambda image, bbox, label_corner="tl": [],
     )
     rows = [
-        _plate_row(tmp_path, "3", (50, 80, 120, 100), plate),
-        _plate_row(tmp_path, "4", (50, 360, 120, 100), plate),
+        _plate_row(tmp_path, "3", (50, 80, 170, 180), plate),
+        _plate_row(tmp_path, "4", (50, 360, 170, 460), plate),
     ]
     out = pipe._verify_panel_pairings(rows, "p")
     methods = {r["panel_id"]: r["metadata"].get("association_method") for r in out}
     assert methods == {"3": "readback_swap", "4": "readback_swap"}
     # crops were exchanged with the printed number
-    assert out[0]["bbox"] == [50, 360, 120, 100]
+    assert out[0]["bbox"] == [50, 360, 170, 460]
 
 
 def test_readback_clears_chart_fragment(tmp_path):
@@ -303,8 +313,8 @@ def test_readback_clears_chart_fragment(tmp_path):
         recognize_panel_label=lambda image, bbox, label_corner="tl": [_tok("fields")],
     )
     rows = [
-        _plate_row(tmp_path, "1", (50, 80, 120, 100), plate),
-        _plate_row(tmp_path, "4", (50, 360, 120, 100), plate),
+        _plate_row(tmp_path, "1", (50, 80, 170, 180), plate),
+        _plate_row(tmp_path, "4", (50, 360, 170, 460), plate),
     ]
     out = pipe._verify_panel_pairings(rows, "p")
     assert out[0]["species"] is None
@@ -323,8 +333,8 @@ def test_readback_flags_unclaimed_digits(tmp_path):
         recognize_panel_label=lambda image, bbox, label_corner="tl": [],
     )
     rows = [
-        _plate_row(tmp_path, "1", (50, 80, 120, 100), plate),
-        _plate_row(tmp_path, "2", (50, 360, 120, 100), plate),
+        _plate_row(tmp_path, "1", (50, 80, 170, 180), plate),
+        _plate_row(tmp_path, "2", (50, 360, 170, 460), plate),
     ]
     out = pipe._verify_panel_pairings(rows, "p")
     assert any(
