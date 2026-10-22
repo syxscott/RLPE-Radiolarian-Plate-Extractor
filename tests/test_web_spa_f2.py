@@ -124,19 +124,41 @@ class TestFetchWithTimeout:
 
 
 # -----------------------------------------------------------------------
-# M2: addFiles size limit (256 MB)
+# M2: addFiles size limit
+#
+# Audit 2026-10-22 (frontend review): the limit was 256 MB while the
+# server enforces 100 MB (``app.py``: ``MAX_UPLOAD_SIZE_MB``), so a
+# 100–256 MB PDF was accepted by the UI, uploaded in full, and only then
+# rejected with HTTP 413. The limit now matches the server.
+#
+# The "oversized" branch was also unreachable: the check ran on the
+# already-filtered PDF list, so an oversized file was dropped silently
+# behind a "请选择 PDF 文件" message that contradicted the fact. It now
+# runs on the unfiltered list and names the file.
 # -----------------------------------------------------------------------
 class TestAddFilesSizeLimit:
     def test_add_files_size_limit_constant(self):
-        js = WEB_JS.read_text()
-        assert re.search(r"MAX_FILE_SIZE\s*=\s*256\s*\*\s*1024\s*\*\s*1024", js), (
-            "MAX_FILE_SIZE = 256 * 1024 * 1024 must be defined in addFiles()"
+        js = WEB_JS.read_text(encoding="utf-8")
+        assert re.search(r"MAX_FILE_SIZE\s*=\s*100\s*\*\s*1024\s*\*\s*1024", js), (
+            "MAX_FILE_SIZE = 100 * 1024 * 1024 must be defined in addFiles()"
         )
-        assert "f.size > MAX_FILE_SIZE" in js or "f.size > 256" in js, (
-            "addFiles must check file.size against MAX_FILE_SIZE"
+        assert "f.size > MAX_FILE_SIZE" in js, "addFiles must check file.size against MAX_FILE_SIZE"
+        assert "MB" in js and ("已跳过" in js or "超过" in js), (
+            "Oversized files must trigger a toast that names the limit"
         )
-        assert "showToast" in js and "超过 256 MB" in js, (
-            "Oversized files must trigger a showToast warning"
+
+    def test_oversized_check_runs_on_the_unfiltered_list(self):
+        """The oversized branch must look at the raw ``files`` list.
+
+        Checking the already-filtered PDF list can never fire, so
+        oversized files were dropped with no explanation.
+        """
+        js = WEB_JS.read_text(encoding="utf-8")
+        m = re.search(r"const\s+oversized\s*=\s*([A-Za-z_$][\w$]*)\.filter\(", js)
+        assert m, "找不到 oversized 的定义"
+        assert m.group(1) == "files", (
+            f"oversized 必须在未过滤的 files 上判定（当前用的是 {m.group(1)!r}）—— "
+            "在已过滤集合上判定会恒为空，超大文件被静默丢弃"
         )
 
 

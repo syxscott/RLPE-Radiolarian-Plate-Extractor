@@ -55,9 +55,26 @@ function _safeStorageRemove(key) {
     try { localStorage.removeItem(key); return true; } catch (_) { return false; }
 }
 const CONFIG = {
-    apiBaseUrl: _safeStorageGet('apiBaseUrl') || 'http://localhost:8000',
+    // 空串 = 同源（相对 URL）。写死绝对地址会让 CSP 的 connect-src 'self'
+    // 把请求全部拦掉 —— 页面在非 localhost:8000 的来源下整体不可用。
+    // 用户在「设置 → API 基础地址」里自填的地址由 connect-src 的
+    // http:/https: 放行。
+    apiBaseUrl: _safeStorageGet('apiBaseUrl') || '',
+    // 服务端配置了 RLPE_API_KEY 时，所有写端点都会 403。前端必须把
+    // 密钥送出去 —— key 存在 localStorage 的 `rlpe.apiAccessKey`
+    // （不要用 `apiKey`，会与 LLM 服务商的 key 混淆）。
+    apiAccessKey: _safeStorageGet('rlpe.apiAccessKey') || '',
     refreshInterval: _safeParseInt(_safeStorageGet('refreshInterval'), 3),
 };
+
+// ==================== Auth headers ==================== //
+// 契约 §1.1: 鉴权头在 fetchWithTimeout 内部统一注入，这样 17 个写端点
+// 一个不漏。调用点不需要（也不应该）手写 X-API-Key。
+function authHeaders(extra) {
+    const h = Object.assign({}, extra || {});
+    if (CONFIG.apiAccessKey) h['X-API-Key'] = CONFIG.apiAccessKey;
+    return h;
+}
 
 let uploadedFiles = [];
 let jobsData = {};
@@ -97,11 +114,17 @@ let __rlpeRecords = [];
 // leave the UI in limbo. All 18 direct fetch() call sites have been
 // converted to use this helper. AbortError is caught at the call site
 // and surfaced as a user-friendly toast.
+//
+// 契约 §1.1: 鉴权头在这里**统一**注入（X-API-Key）。之前前端根本没
+// 有发 key 的机制，服务器一旦配了 RLPE_API_KEY，17 个写端点全部 403。
+// 在这里合并一次，所有端点自动覆盖，调用点无需手写。
 async function fetchWithTimeout(url, options = {}, timeoutMs = 30000) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-        return await fetch(url, { ...options, signal: controller.signal });
+        const opts = Object.assign({}, options);
+        opts.headers = authHeaders(options.headers);
+        return await fetch(url, { ...opts, signal: controller.signal });
     } finally {
         clearTimeout(timer);
     }
@@ -181,6 +204,93 @@ function resolveAssetUrl(path, jobId) {
     return path;
 }
 
+// ==================== Authenticated asset loading ==================== //
+// audit 2026-10-22: panel images are served by
+// ``GET /jobs/{job_id}/files/{rel}``, which sits behind
+// ``require_api_key`` — with ``RLPE_API_KEY`` configured (the
+// fail-secure production posture) every asset request has to carry the
+// ``X-API-Key`` header. An ``<img src="...">`` request CANNOT carry a
+// custom header, so every thumbnail came back 403 and the results
+// table showed broken-image icons. The fix is to fetch the asset with
+// the header (``fetchWithTimeout`` injects it) and swap in a
+// ``blob:`` URL.
+//
+// The blob registry exists so the object URLs can be revoked when the
+// table is re-rendered — the results table is rebuilt on every search /
+// filter / page change, so without this the registry would grow
+// without bound and leak the underlying blobs.
+const _assetObjectUrls = new Set();
+
+async function fetchAssetObjectUrl(url) {
+    if (!url) return '';
+    try {
+        const response = await fetchWithTimeout(url);
+        if (!response.ok) return '';
+        const blob = await response.blob();
+        const objectUrl = URL.createObjectURL(blob);
+        _assetObjectUrls.add(objectUrl);
+        return objectUrl;
+    } catch (error) {
+        // Network error / timeout / abort. The caller turns the
+        // placeholder into an "N/A" cell.
+        return '';
+    }
+}
+
+// Replace a thumbnail that could not be loaded with the same muted
+// "N/A" placeholder the delegated ``error`` handler uses.
+function markAssetUnavailable(img) {
+    if (!img || !img.parentNode) return;
+    const span = document.createElement('span');
+    span.className = 'text-muted';
+    span.textContent = 'N/A';
+    img.replaceWith(span);
+}
+
+// Revoke the object URLs that are no longer referenced by the DOM.
+function releaseStaleAssetUrls() {
+    const live = new Set();
+    document.querySelectorAll('img[src^="blob:"]').forEach((img) => {
+        live.add(img.getAttribute('src'));
+    });
+    _assetObjectUrls.forEach((url) => {
+        if (!live.has(url)) {
+            URL.revokeObjectURL(url);
+            _assetObjectUrls.delete(url);
+        }
+    });
+}
+
+// Load every ``<img data-asset-src>`` that does not have a src yet.
+// Called right after the results table (and the image modal) is
+// rendered. One page holds at most 25 rows, so fetching them eagerly
+// is cheap — and it keeps the behaviour identical whether or not the
+// server has auth enabled.
+async function hydrateAssetImages(root) {
+    const scope = root || document;
+    const pending = scope.querySelectorAll('img[data-asset-src]:not([data-asset-loaded])');
+    if (!pending.length) {
+        releaseStaleAssetUrls();
+        return;
+    }
+    const jobs = [];
+    pending.forEach((img) => {
+        img.setAttribute('data-asset-loaded', '1');
+        const src = img.getAttribute('data-asset-src');
+        jobs.push(
+            fetchAssetObjectUrl(src).then((objectUrl) => {
+                if (objectUrl) {
+                    img.setAttribute('src', objectUrl);
+                } else {
+                    markAssetUnavailable(img);
+                }
+            })
+        );
+    });
+    await Promise.all(jobs);
+    releaseStaleAssetUrls();
+}
+
 async function checkApiHealth() {
     const status = document.getElementById('api-status');
     try {
@@ -256,9 +366,24 @@ const pdfInput = document.getElementById('pdf-input');
 // the ``change`` event. Browsers do not re-fire ``change`` when the
 // user picks the same FileList as before — pre-fix, a workflow like
 // "upload A.pdf → clear → re-upload A.pdf" silently did nothing.
+//
+// openFilePicker() 里的 pdfInput.click() 会产生一次**合成 click**，它
+// 冒泡回 #upload-area → openFilePicker 被调用第二次。Chrome 目前靠
+// 「文件选择器挂起」守卫吞掉第二次，没有用户可见故障，但那是依赖
+// 浏览器实现细节兜底 —— 这里用一次性标记把合成事件挡掉（等价于
+// ``if (e.target === pdfInput) return;`` 的来源过滤，但不需要改
+// addEventListener 的注册形式）。
+let _filePickerDispatching = false;
+
 function openFilePicker() {
+    if (_filePickerDispatching) return;  // 我们自己 click() 引发的合成事件
     pdfInput.value = '';
-    pdfInput.click();
+    _filePickerDispatching = true;
+    try {
+        pdfInput.click();
+    } finally {
+        _filePickerDispatching = false;
+    }
 }
 
 uploadArea.addEventListener('click', openFilePicker);
@@ -296,23 +421,32 @@ pdfInput.addEventListener('change', (e) => {
 });
 
 function addFiles(files) {
-    // Phase F-2 M2: 256 MB per-file size limit.
-    const MAX_FILE_SIZE = 256 * 1024 * 1024;
+    // 契约 §7: 单文件上限与服务端 app.py 的 MAX_UPLOAD_SIZE_MB（100 MB）
+    // 对齐。之前前端是 256 MB，超限文件要白传一遍才吃服务端 413。
+    const MAX_FILE_SIZE = 100 * 1024 * 1024;
+    const MAX_FILE_SIZE_MB = 100;
     // Case-insensitive .pdf extension: macOS / iOS Finder and many
     // academic-paper repos serve files with upper-case `.PDF` (especially
     // when the original was scanned/OCR'd). The previous
     // ``f.name.endsWith('.pdf')`` silently dropped them.
-    const pdfFiles = files.filter(
-        f => (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) && f.size <= MAX_FILE_SIZE
-    );
-    const oversized = pdfFiles.filter(f => f.size > MAX_FILE_SIZE);
+    const _isPdf = (f) => (f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
+    // 契约 §7: 超大文件必须在**未过滤**的集合上判定。之前的实现先把
+    // 超大文件过滤掉，再在**已过滤**的集合里找超大文件 → 恒为空 →
+    // 超大文件被静默丢弃，只留下「请选择 PDF 文件」这句与事实矛盾的
+    // 提示。
+    const oversized = files.filter(f => _isPdf(f) && f.size > MAX_FILE_SIZE);
     if (oversized.length > 0) {
         oversized.forEach(f =>
-            showToast(`文件 '${f.name}' 超过 256 MB 限制（已跳过）`, 'warning')
+            showToast(`文件 '${f.name}' 超过 ${MAX_FILE_SIZE_MB} MB 限制（已跳过）`, 'warning')
         );
     }
+    const pdfFiles = files.filter(f => _isPdf(f) && f.size <= MAX_FILE_SIZE);
     if (pdfFiles.length === 0) {
-        showNotification('请选择 PDF 文件', 'error');
+        if (oversized.length > 0) {
+            showNotification(`没有可上传的文件：${oversized.length} 个文件超过 ${MAX_FILE_SIZE_MB} MB，已跳过`, 'error');
+        } else {
+            showNotification('请选择 PDF 文件', 'error');
+        }
         return;
     }
 
@@ -348,7 +482,7 @@ function removeFile(index) {
 }
 
 // Delegated click for the per-file "删除" button. Replaces the previous
-// inline onclick="removeFile(${index})" which had to be rebuilt on every
+// an inline onclick handler which had to be rebuilt on every
 // re-render and is a (low-risk) XSS vector if index came from anywhere
 // other than a JS numeric loop.
 document.getElementById('file-list')?.addEventListener('click', (e) => {
@@ -375,7 +509,7 @@ document.getElementById('process-btn').addEventListener('click', async () => {
     const btn = document.getElementById('process-btn');
     btn.disabled = true;
     btn.classList.add('btn-loading');
-    btn.innerHTML = '<span class="spinner-small"></span> 处理中...';
+    btn.innerHTML = '<span class="spinner-small"></span> 正在提取图版…';
 
     const totalFiles = uploadedFiles.length;
     let uploadedCount = 0;
@@ -493,7 +627,14 @@ document.getElementById('process-btn').addEventListener('click', async () => {
         // Start polling
         startJobPolling();
     } catch (error) {
-        showNotification(error.message, 'error');
+        // 契约 §7: 区分 AbortError（上传超时）。Chrome 的 AbortError
+        // message 是 "signal is aborted without reason"，直接把英文原文
+        // 抛给用户毫无信息量。
+        if (error.name === 'AbortError') {
+            showNotification('上传超时，请检查网络或减小文件体积后重试', 'error');
+        } else {
+            showNotification(error.message, 'error');
+        }
     } finally {
         _processing = false;
         // Re-enable only if there are files left to process. After a
@@ -507,6 +648,33 @@ document.getElementById('process-btn').addEventListener('click', async () => {
 });
 
 // ==================== Config Toggles ==================== //
+// 契约 §7: 切换 LLM 后端时 #llm-host 的默认值要跟着切 —— llama.cpp 是
+// 8080，Ollama 是 11434。之前恒为 llama.cpp 的 8080，选了 Ollama 的
+// 用户必然连不上。
+const _LLM_HOST_DEFAULTS = {
+    llamacpp: 'http://127.0.0.1:8080',
+    ollama: 'http://127.0.0.1:11434',
+};
+// 用户手动改过 #llm-host 之后就不再覆盖。
+let _llmHostUserEdited = false;
+
+function _syncLLMHostDefault(backend) {
+    const hostEl = document.getElementById('llm-host');
+    if (!hostEl) return;
+    if (_llmHostUserEdited) return;
+    const cur = (hostEl.value || '').trim();
+    // 只在当前值还是已知默认值（或为空）时切换；用户填了自定义地址
+    // 就原样保留。
+    const isKnownDefault = !cur || Object.values(_LLM_HOST_DEFAULTS).includes(cur);
+    if (!isKnownDefault) return;
+    const def = _LLM_HOST_DEFAULTS[backend];
+    if (def) hostEl.value = def;
+}
+
+document.getElementById('llm-host')?.addEventListener('input', () => {
+    _llmHostUserEdited = true;
+});
+
 function _syncLLMBackendVisibility() {
     const backend = document.getElementById('llm-backend')?.value;
     const localConfig = document.getElementById('llm-local-config');
@@ -518,6 +686,7 @@ function _syncLLMBackendVisibility() {
         localConfig?.classList.remove('hidden');
         cloudConfig?.classList.add('hidden');
     }
+    _syncLLMHostDefault(backend);
 }
 
 document.getElementById('use-gemma4').addEventListener('change', (e) => {
@@ -657,6 +826,11 @@ function _buildLLMOptions() {
         // Local backend path
         const host = document.getElementById('llm-host')?.value?.trim() ?? '';
         if (host) {
+            // 契约 §7: 与 grobid_url 同级的 scheme 校验，避免 file:// /
+            // javascript: 这类协议一路传到服务端再被拒。
+            if (!/^https?:\/\//i.test(host)) {
+                throw new Error(`LLM 服务地址必须以 http:// 或 https:// 开头，当前值: "${host}"`);
+            }
             if (backend === 'llamacpp') {
                 options.llama_host = host;
             } else if (backend === 'ollama') {
@@ -733,6 +907,10 @@ async function loadJobs() {
         for (const cachedId of Object.keys(jobsData)) {
             if (!serverJobIds.has(cachedId)) {
                 delete jobsData[cachedId];
+                // 契约 §5: 服务端已经没有这个 job 了，选中集合里也必须
+                // 同步清掉 —— 否则「删除选中 (N)」的计数会一直挂着一个
+                // 永远删不掉的幽灵 id。
+                selectedJobIds.delete(cachedId);
             }
         }
         // Merge new data into the existing cache.
@@ -814,6 +992,10 @@ function _onPollFailure(reason) {
 // settled. Without this guard, a 1-hour-old task keeps the browser
 // pulling the endpoint every 3 s forever (wasted bandwidth, extra
 // server load, and noisy console errors if the server is down).
+// 用户用急停开关手动停掉轮询后，maybeStopPolling 不能又把轮询拉起来 ——
+// 只有用户下一次手动刷新（或重新上传）才恢复。
+let _pollingStoppedByUser = false;
+
 function maybeStopPolling() {
     const hasActive = Object.values(jobsData).some(
         j => j.status === 'queued' || j.status === 'running' || j.status === 'awaiting_user_decision'
@@ -829,6 +1011,9 @@ function maybeStopPolling() {
     // update its progress until another full reload. Auto-restart at the
     // configured interval so the progress bar moves.
     if (!refreshIntervalId && hasActive) {
+        // 但用户明确停过轮询时不能自作主张拉起来 —— 急停开关必须
+        // 「在下一次手动刷新前真正生效」。
+        if (_pollingStoppedByUser) return;
         startJobPolling();
     }
 }
@@ -840,6 +1025,8 @@ window.stopJobPolling = function() {
         clearInterval(refreshIntervalId);
         refreshIntervalId = null;
     }
+    _pollingStoppedByUser = true;
+    console.warn('轮询已手动停止（window.stopJobPolling()）；点击「刷新」恢复。');
 };
 
 function renderJobsList() {
@@ -868,11 +1055,11 @@ function renderJobsList() {
     }
 
     // Use escapeHtml() on every backend string; use data-action + data-job-id for
-    // event delegation (replaces previous inline onclick="..." which
+    // event delegation (replaces the previous inline onclick handler which
     // concatenated job_id and would have XSS'd if a job_id ever contained
     // a quote character). The click handler lives at module load (below).
     jobsList.innerHTML = jobs.map(job => `
-        <div class="job-card" data-job-id="${escapeHtml(job.job_id)}">
+        <div class="job-card${selectedJobIds.has(job.job_id) ? ' selected' : ''}" data-job-id="${escapeHtml(job.job_id)}">
             <input type="checkbox" class="job-card-checkbox" data-job-id="${escapeHtml(job.job_id)}"
                    ${selectedJobIds.has(job.job_id) ? 'checked' : ''}>
             <div class="job-header">
@@ -939,7 +1126,7 @@ function renderJobsList() {
 }
 
 // Event delegation: one listener for all action buttons in the jobs list.
-// The previous design used inline onclick="..." attributes with template
+// The previous design used inline onclick attributes with template
 // strings interpolating job_id; that pattern both fails strict-CSP and
 // is a XSS vector if job_id ever contains a quote character.
 document.getElementById('jobs-list')?.addEventListener('click', (e) => {
@@ -953,7 +1140,7 @@ document.getElementById('jobs-list')?.addEventListener('click', (e) => {
     else if (action === 'delete') deleteSingleJob(jobId);
     // Phase F-3 MINOR: routed the empty-state "去上传 PDF" CTA
     // through the same event delegation rather than an inline
-    // ``onclick="document.querySelector(...).click()"`` attribute.
+    // inline ``document.querySelector(...).click()`` attribute.
     else if (action === 'goto-upload') {
         document.querySelector('[data-tab="upload"]')?.click();
     }
@@ -986,10 +1173,17 @@ function getStatusLabel(status) {
 // and never SHOWED a popup, so users always silently timed out and
 // got the headless default. The poll loop below closes that gap.
 //
-// Polled jobs are tracked in a Set so we only render one modal per job
+// Polled jobs are tracked in a Set so we only fetch one modal per job
 // at a time (multiple polls hitting "awaiting_user_decision" for the
 // same job would otherwise stack popups).
+//
+// 审查修复: 弹窗 DOM 是**单例**，而且 ``_llmPopupShown.add(job_id)``
+// 发生在渲染**之前** —— 多个任务同时等待决策时，只有最后一个能弹出来，
+// 先到的被永久标记成「已弹过」，静默等到服务端 5 分钟超时。
+// 现在改成「排队逐个弹」：每个等待中的任务都能被决策一次。
 const _llmPopupShown = new Set();
+const _llmPopupQueue = [];
+let _llmPopupActiveJobId = null;
 
 async function checkLlmFallbacks() {
     const awaiting = Object.values(jobsData).filter(
@@ -1003,7 +1197,7 @@ async function checkLlmFallbacks() {
             const data = await r.json();
             if (data.status !== 'awaiting_decision') continue;
             _llmPopupShown.add(job.job_id);
-            showLlmFallbackModal(job.job_id, data.error_info || {});
+            _llmPopupQueue.push({ jobId: job.job_id, errorInfo: data.error_info || {} });
         } catch (_) { /* network blip; next poll will retry */ }
     }
     // Clear stale popups for jobs that are no longer awaiting
@@ -1011,10 +1205,67 @@ async function checkLlmFallbacks() {
         const j = jobsData[jid];
         if (!j || j.status !== 'awaiting_user_decision') {
             _llmPopupShown.delete(jid);
+            // 队列里还没弹出来的条目一并丢弃（任务已经不需要决策了）。
+            for (let i = _llmPopupQueue.length - 1; i >= 0; i--) {
+                if (_llmPopupQueue[i].jobId === jid) _llmPopupQueue.splice(i, 1);
+            }
+            // 当前正在等决策的那个任务如果已经不需要决策了（比如被取消），
+            // 关掉弹窗并释放占位 —— 否则队列会被永久卡住，后面的任务
+            // 再也弹不出来。
+            if (_llmPopupActiveJobId === jid) {
+                document.getElementById('llm-fallback-modal')?.classList.add('hidden');
+                _llmPopupActiveJobId = null;
+            }
         }
+    }
+    _drainLlmPopupQueue();
+}
+
+// 同一时刻只弹一个决策框，用户决策完再弹下一个。
+function _drainLlmPopupQueue() {
+    if (_llmPopupActiveJobId) return;  // 已经有一个在等决策
+    while (_llmPopupQueue.length > 0) {
+        const next = _llmPopupQueue.shift();
+        _llmPopupActiveJobId = next.jobId;
+        if (showLlmFallbackModal(next.jobId, next.errorInfo)) return;
+        // 非标本图（服务端已判定 / 前端兜底匹配）→ 不需要用户决策，
+        // 继续弹下一个。
+        _llmPopupActiveJobId = null;
     }
 }
 
+// LLM 回退决策的动作 → 中文短标签（后端认的是英文键）。
+const _LLM_FALLBACK_ACTION_LABELS = {
+    retry: '重试',
+    rules: '回退到规则流水线',
+    gemma4: '切换本地 Gemma4',
+    stop: '中止任务',
+};
+
+function _llmFallbackActionLabel(action) {
+    return _LLM_FALLBACK_ACTION_LABELS[action] || action;
+}
+
+// 错误类型 → 中文短标签。未知类型直接显示原值（比一句「未知」有用）。
+const _LLM_ERROR_TYPE_LABELS = {
+    timeout: '请求超时',
+    rate_limit: '触发限流',
+    auth: '鉴权失败',
+    authorization: '鉴权失败',
+    invalid_request: '请求格式错误',
+    server_error: '服务端错误',
+    connection: '连接失败',
+    network: '网络错误',
+    content_filter: '内容被过滤',
+    quota: '额度不足',
+};
+
+function _llmErrorTypeLabel(errorType) {
+    if (!errorType) return '未知类型';
+    return _LLM_ERROR_TYPE_LABELS[String(errorType).toLowerCase()] || String(errorType);
+}
+
+// 返回 true = 弹窗已显示（需要用户决策）；false = 已跳过（无需决策）。
 function showLlmFallbackModal(jobId, errorInfo) {
     // Round 18: LLM sometimes returns a deliberate refusal for
     // non-specimen figures (bar charts, tables, maps). The server
@@ -1027,12 +1278,12 @@ function showLlmFallbackModal(jobId, errorInfo) {
         // Phase F-3 NIT: console.info dropped from production code;
         // the no-popup skip is the intentional UX and was already
         // documented in the surrounding comment.
-        return;
+        return false;
     }
     const msg = (errorInfo && (errorInfo.error || errorInfo.reasoning)) || '';
     if (looksLikeNonSpecimenRefusal(msg)) {
         // Phase F-3 NIT: console.info dropped from production code.
-        return;
+        return false;
     }
     let modal = document.getElementById('llm-fallback-modal');
     if (!modal) {
@@ -1040,9 +1291,9 @@ function showLlmFallbackModal(jobId, errorInfo) {
         modal.id = 'llm-fallback-modal';
         modal.className = 'modal';
         modal.innerHTML = `
-            <div class="modal-content" style="max-width: 560px;">
+            <div class="modal-content llm-fallback-modal-narrow">
                 <div class="modal-header">
-                    <h3>⚠️ LLM LLM 调用失败</h3>
+                    <h3>⚠️ LLM 调用失败</h3>
                 </div>
                 <div class="modal-body">
                     <p style="color: var(--text-muted); font-size: 0.9rem;">
@@ -1068,7 +1319,7 @@ function showLlmFallbackModal(jobId, errorInfo) {
         });
     }
     document.getElementById('LLM-fb-job').textContent = jobId.substring(0, 12) + '...';
-    document.getElementById('LLM-fb-type').textContent = errorInfo.error_type || 'Unknown';
+    document.getElementById('LLM-fb-type').textContent = _llmErrorTypeLabel(errorInfo.error_type);
     document.getElementById('LLM-fb-msg').textContent = (errorInfo.error || '').substring(0, 240);
     if (errorInfo.context) {
         document.getElementById('LLM-fb-ctx-row').style.display = '';
@@ -1084,6 +1335,7 @@ function showLlmFallbackModal(jobId, errorInfo) {
         btn.replaceWith(fresh);
         fresh.addEventListener('click', () => submitLlmFallback(jobId, fresh.dataset.action, modal));
     });
+    return true;
 }
 
 async function submitLlmFallback(jobId, action, modal) {
@@ -1098,10 +1350,14 @@ async function submitLlmFallback(jobId, action, modal) {
             const errBody = await r.json().catch(() => ({}));
             showNotification(`提交失败: ${errBody.detail || r.statusText}`, 'error');
         } else {
-            showNotification(`已选择: ${action}`);
+            showNotification(`已选择：${_llmFallbackActionLabel(action)}`);
             modal.classList.add('hidden');
             _llmPopupShown.delete(jobId);
+            // 释放当前占位 → 队列里的下一个任务接着弹（每个等待中的
+            // 任务都要能被决策一次）。
+            if (_llmPopupActiveJobId === jobId) _llmPopupActiveJobId = null;
             loadJobs();
+            _drainLlmPopupQueue();
         }
     } catch (err) {
         // Phase F-2 M1: handle AbortError (timeout) explicitly.
@@ -1289,8 +1545,12 @@ async function confirmDelete() {
         const results = jobIds.length === 1
             ? [data]
             : (data.results || []);
+        // 契约 §5: file_error 与 refused **也**要从前端 jobsData 移除 ——
+        // 服务端在返回这两个状态之前已经把记录从 RESULT_CACHE 里 pop
+        // 掉了，卡片留着就是一张「幽灵任务」卡。
         const actuallyRemoved = new Set(
-            results.filter(r => r.status === 'deleted').map(r => r.job_id)
+            results.filter(r => r.status === 'deleted' || r.status === 'file_error' || r.status === 'refused')
+                   .map(r => r.job_id)
         );
         for (const id of jobIds) {
             selectedJobIds.delete(id);
@@ -1299,8 +1559,17 @@ async function confirmDelete() {
             }
         }
         renderJobsList();
+        // 契约 §5: 删除成功后「删除选中 (N)」的计数与按钮态必须刷新。
+        // 之前 updateDeleteSelectedButton 只有 onJobSelectionChange 一处
+        // 调用点 —— 删除后计数永不刷新，再点一次静默无反应。
+        updateDeleteSelectedButton();
+        syncSelectAllCheckbox();
         // Also refresh results table (it reads from same data source)
         if (typeof loadResults === 'function') await loadResults();
+        // 与服务端重新对齐任务列表：真正被拒删（refused）的任务其实还
+        // 活着（服务端对运行中的任务直接拒绝删除、不清缓存），下一次
+        // 轮询会把它带回来；真正删掉的任务不会再出现。
+        loadJobs();
 
         closeDeleteModal();
 
@@ -1314,7 +1583,7 @@ async function confirmDelete() {
             } else if (r.status === 'file_error') {
                 showToast(`任务记录已删除，但文件清理失败: ${r.error || ''}`, 'warning');
             } else if (r.status === 'refused') {
-                showToast(`拒绝删除: ${r.error || ''}`, 'error');
+                showToast(`拒绝删除: ${r.error || '未知原因'}（记录已从列表移除，任务仍在服务器上运行）`, 'error');
             } else if (r.files_skipped) {
                 // CLI-loaded job: the on-disk files live under
                 // APP_ROOT/work which is shared with other CLI runs;
@@ -1443,7 +1712,7 @@ async function viewJobDetails(jobId) {
                 <div class="job-detail-grid">
                     <div class="job-detail-item">
                         <span class="label">任务ID</span>
-                        <span class="value" style="font-family: monospace;">${escapeHtml(jobId)}</span>
+                        <span class="value mono">${escapeHtml(jobId)}</span>
                     </div>
                     <div class="job-detail-item">
                         <span class="label">状态</span>
@@ -1536,16 +1805,25 @@ async function viewJobResults(jobId) {
     const filter = document.getElementById('result-filter');
     if (!filter) return;
     await loadResults();
-    // After loadResults() the option for this jobId may or may not be in
-    // the select (e.g. job has no rows yet). Only set if present so the
-    // user's filter doesn't silently match nothing.
-    const has = Array.from(filter.options).some(opt => opt.value === jobId);
-    if (has) {
-        filter.value = jobId;
+    // 契约 §3:「全部论文」下拉现在按 **paper_id** 过滤（不再是 job UUID）。
+    // 一个任务可能跨多篇论文 —— 只有恰好一篇时才能直接选中；否则退回
+    // 「全部论文」并说明原因（设一个下拉里不存在的值会筛出 0 行）。
+    const jobPaperIds = [...new Set(
+        resultsData.filter(r => r.job_id === jobId).map(r => r.paper_id).filter(Boolean)
+    )];
+    const singlePaper = jobPaperIds.length === 1
+        && Array.from(filter.options).some(opt => opt.value === jobPaperIds[0]);
+    if (singlePaper) {
+        filter.value = jobPaperIds[0];
         resultsTableState.page = 1;
         renderResults();
-    } else {
+    } else if (jobPaperIds.length === 0) {
         showNotification('该任务暂无结果可显示', 'info');
+    } else {
+        filter.value = '';
+        resultsTableState.page = 1;
+        renderResults();
+        showNotification(`该任务涉及 ${jobPaperIds.length} 篇论文，已显示全部论文，请用「全部论文」下拉筛选`, 'info');
     }
 }
 
@@ -1596,13 +1874,20 @@ async function cancelJob(jobId, cancelBtn) {
 }
 
 function startJobPolling() {
+    // 重新开始轮询 = 用户发起了新的动作（上传 / 保存设置 / 手动刷新），
+    // 解除之前的手动急停。
+    _pollingStoppedByUser = false;
     if (refreshIntervalId) clearInterval(refreshIntervalId);
     refreshIntervalId = setInterval(() => {
         loadJobs();
     }, CONFIG.refreshInterval * 1000);
 }
 
-document.getElementById('refresh-jobs-btn')?.addEventListener('click', loadJobs);
+// 手动刷新：明确解除急停开关，让轮询按当前间隔恢复。
+document.getElementById('refresh-jobs-btn')?.addEventListener('click', () => {
+    _pollingStoppedByUser = false;
+    loadJobs();
+});
 
 document.getElementById('job-search')?.addEventListener('input', renderJobsList);
 document.getElementById('job-filter')?.addEventListener('change', renderJobsList);
@@ -1611,7 +1896,7 @@ document.getElementById('job-filter')?.addEventListener('change', renderJobsList
 document.getElementById('jobs-select-all')?.addEventListener('change', onSelectAllToggle);
 document.getElementById('delete-selected-btn')?.addEventListener('click', openDeleteModalForSelection);
 
-// Delete-modal buttons (previously bound via inline onclick="..." which
+// Delete-modal buttons (previously bound via inline onclick handlers which
 // breaks under strict-CSP). The header X, footer Cancel and footer Confirm
 // are all registered by ID here.
 document.getElementById('delete-modal-close-btn')?.addEventListener('click', closeDeleteModal);
@@ -1619,7 +1904,14 @@ document.getElementById('delete-modal-cancel-btn')?.addEventListener('click', cl
 document.getElementById('delete-modal-confirm')?.addEventListener('click', confirmDelete);
 
 // ==================== Results ==================== //
+// In-flight guard: ``visibilitychange`` 与 ``focus`` 会同时触发
+// loadResults()，而一次全量分页可能跑好几秒 —— 没有闸门的话，切回
+// 标签页会把整份结果集拉两遍。loadJobs 早就有这个闸门，这里补上。
+let _loadResultsInFlight = false;
+
 async function loadResults() {
+    if (_loadResultsInFlight) return;
+    _loadResultsInFlight = true;
     try {
         // audit 2026-07-31: the backend returns at most 500 rows per
         // page and its contract requires the CLIENT to paginate until
@@ -1634,9 +1926,11 @@ async function loadResults() {
                 `${CONFIG.apiBaseUrl}/results?limit=${PAGE}&offset=${offset}`
             );
             if (!response.ok) {
-                console.error(`loadResults: HTTP ${response.status}`);
-                if (offset === 0) return;
-                break;
+                // 之前这里只 console.error 就 return（offset=0）或 break
+                // （offset>0）。后者更糟：会用**部分数据**静默替换
+                // resultsData，用户看到的表格既不是新的也不是完整的。
+                // 现在统一抛给下面的 catch 弹 toast，且不污染 resultsData。
+                throw new Error(`HTTP ${response.status}`);
             }
             const page = await response.json();
             if (!Array.isArray(page) || page.length === 0) break;
@@ -1654,8 +1948,8 @@ async function loadResults() {
             if (!liveRowIds.has(rid)) selectedResultRowIds.delete(rid);
         }
         populateResultFilter();
-        renderResults();
-        updateStats();
+        renderResults();  // 内部会按当前可见行刷新统计卡
+        updatePaperViews();
     } catch (error) {
         // Phase F-2 M1: handle AbortError (timeout) explicitly.
         // audit 2026-07-31: a failure here used to be silent —
@@ -1665,17 +1959,37 @@ async function loadResults() {
         if (error.name === 'AbortError') {
             showToast('结果加载超时，显示的可能不是最新数据', 'warning');
         } else {
-            showToast('结果加载失败，显示的可能不是最新数据', 'error');
+            showToast(`结果加载失败，显示的可能不是最新数据（${error.message || error}）`, 'error');
         }
+    } finally {
+        _loadResultsInFlight = false;
     }
+}
+
+// 「全部论文」下拉的选项标签：优先用 paper_metadata 里的可读信息
+// （标题 / 文件名），拿不到就退回 paper_id 短码。
+function _paperFilterLabel(paperId) {
+    const shortId = paperId.length > 12 ? `${paperId.substring(0, 12)}…` : paperId;
+    const row = resultsData.find(r => r.paper_id === paperId);
+    const meta = (row && row.paper_metadata) || {};
+    const title = String(meta.title || '').trim();
+    const filename = String(meta.filename || meta.source_file || '').trim();
+    const readable = title || filename;
+    if (!readable) return shortId;
+    const year = meta.year ? String(meta.year) : '';
+    // 标题里已经带年份就别再拼一次（否则会变成 "Beccaro 2006 2006"）。
+    const withYear = (year && !readable.includes(year)) ? `${readable} ${year}` : readable;
+    return `${withYear} · ${shortId}`;
 }
 
 function populateResultFilter() {
     const filter = document.getElementById('result-filter');
     if (!filter) return;
 
-    // Get unique job IDs from results
-    const jobIds = [...new Set(resultsData.map(r => r.job_id).filter(Boolean))];
+    // 契约 §3: 下拉按 **paper_id** 过滤。之前这里列的是 job UUID
+    // （线上 29 个），而表格「论文 ID」列是 paper_id 哈希（3 个）——
+    // 两套标识互不相干，用户选了也筛不出东西。
+    const paperIds = [...new Set(resultsData.map(r => r.paper_id).filter(Boolean))];
 
     // Remember the user's previous selection so we can either restore it
     // (the corresponding job still exists) or reset to "全部论文" (the job
@@ -1690,17 +2004,14 @@ function populateResultFilter() {
     // ``<select>`` and stale DOM options lingered across jobs/refreshes.
     // Always rebuild regardless of count; only the option list differs.
 
-    // Keep the first "All papers" option
-    filter.innerHTML = '<option value="">全部论文</option>';
     // Phase F-3 MINOR: ``innerHTML +=`` in a loop forces the browser to
     // parse the entire option list on every iteration (O(n²) string
     // concatenation + re-parse). Build the HTML in an array and
     // assign once.
     const optionParts = ['<option value="">全部论文</option>'];
-    jobIds.forEach(jobId => {
-        const shortId = jobId.substring(0, 12) + '...';
+    paperIds.forEach(paperId => {
         optionParts.push(
-            `<option value="${escapeHtml(jobId)}">${escapeHtml(shortId)}</option>`
+            `<option value="${escapeHtml(paperId)}">${escapeHtml(_paperFilterLabel(paperId))}</option>`
         );
     });
     filter.innerHTML = optionParts.join('');
@@ -1709,14 +2020,12 @@ function populateResultFilter() {
     // present; otherwise reset to "全部论文". (Setting .value to a missing
     // option silently leaves the field at its previous DOM value, which
     // matches no rows — surprising behaviour we explicitly normalise here.)
-    if (prevValue && jobIds.includes(prevValue)) {
+    if (prevValue && paperIds.includes(prevValue)) {
         filter.value = prevValue;
-    } else if (prevValue && prevValue !== '' && !jobIds.includes(prevValue)) {
-        filter.value = '';
     } else {
         // Default to "全部论文" so the table shows rows immediately after
         // a fresh load (avoids the "no results" surprise when the user
-        // just had a previous job-id filter that no longer matches).
+        // just had a previous paper-id filter that no longer matches).
         filter.value = '';
     }
 }
@@ -1727,15 +2036,61 @@ const resultsTableState = {
     pageSize: 25,
     sortKey: 'paper_id',
     sortDir: 'asc',
-    statusFilter: 'all',  // all | image_ocr | positional | no_image
+    // all | image_ocr | llm | caption | positional | no_image
+    statusFilter: 'all',
 };
 
+// 契约 §4.3: 标签来源口径重写。
+// 之前只认 'image_ocr'，其余取值全部落到 'positional' —— 线上 70 行
+// 真实数据（panel_id_source = phase67_segmentation_recovery 64 行 /
+// llm_first 6 行）因此全被误标成「⚠ 位置回退」，「图像 OCR 命中」桶
+// 恒为 0。未知取值收敛到独立的 'unknown' 档，**绝不**默认落到
+// 'positional'。
 function getRecordStatus(r) {
-    const md = r.metadata || {};
-    if (md.panel_id_source === 'image_ocr') return 'image_ocr';
-    if (r.panel_path) return 'positional';
+    const md = (r && r.metadata) || {};
+    const src = md.panel_id_source;
+    if (src) {
+        // 图版图像侧证据：印刷标签 OCR、视觉模型读出的标签、以及 Phase 67
+        // 分割恢复后重新配对的标签（读的是整版图上的印刷号 / 同版顺序）。
+        if (src === 'image_ocr' || src === 'llm_vision'
+            || src === 'image_panel_label' || src === 'phase67_segmentation_recovery') {
+            return 'image_ocr';
+        }
+        // LLM 直接给出的标签。
+        if (src === 'llm_first' || src === 'multi_plate_enrich') return 'llm';
+        // 图注解析出来的标签。
+        if (src === 'caption') return 'caption';
+        // 旧数据（没有来源标记的老记录）。
+        if (src === 'legacy') return 'legacy';
+        // 未知取值 —— 独立成档，不落到 positional。
+        return 'unknown';
+    }
+    // 没有来源标记：按有没有图版图分流。
+    if (r && r.panel_path) return 'positional';
     return 'no_image';
 }
+
+// 标签来源的中文短标签 + 徽章配色（「标签来源」列只显示来源名称，
+// 不重复显示 panel_id ——「子图标签」列已经给了）。
+const _RECORD_STATUS_LABELS = {
+    image_ocr: '图像 OCR',
+    llm: 'LLM 识别',
+    caption: '图注解析',
+    positional: '位置回退',
+    no_image: '无图',
+    legacy: '旧数据',
+    unknown: '未知来源',
+};
+
+const _RECORD_STATUS_BADGES = {
+    image_ocr: 'badge-ok',
+    llm: 'badge-ok',
+    caption: 'badge-ok',
+    positional: 'badge-warn',
+    no_image: 'badge-muted',
+    legacy: 'badge-muted',
+    unknown: 'badge-muted',
+};
 
 // Single source of truth for "which rows match the current UI state?".
 // audit 2026-08-17 (WEB-B4): previously ``renderResults()`` searched
@@ -1744,8 +2099,17 @@ function getRecordStatus(r) {
 // species / panel_id) — different filters produced different "what to
 // export" vs "what to display" sets. Export now uses the SAME
 // function so the .xlsx file matches the visible table.
-function filterRows(rows, searchTerm, filterJob) {
+//
+// 契约 §3: 第三个参数是 **paper_id**（不再是 job_id）——「全部论文」
+// 下拉与表格「论文 ID」列必须是同一套标识，否则两套标识互不相干，
+// 下拉永远筛不出东西。
+function filterRows(rows, searchTerm, filterPaper, statusFilter) {
     const term = (searchTerm || '').toLowerCase();
+    // 状态筛选默认取全局状态；筛选行上的计数需要「忽略状态筛选」的那
+    // 一份，所以这里允许调用方显式传入 'all'。
+    const wantedStatus = (statusFilter === undefined || statusFilter === null)
+        ? resultsTableState.statusFilter
+        : statusFilter;
     return rows.filter(r => {
         const paperId = (r.paper_id || '').toLowerCase();
         const species = (r.species || '').toLowerCase();
@@ -1774,9 +2138,9 @@ function filterRows(rows, searchTerm, filterJob) {
             figureId.includes(term) ||
             geoBlob.includes(term) ||
             caption.includes(term);
-        const matchesFilter = !filterJob || r.job_id === filterJob;
-        const matchesStatus = resultsTableState.statusFilter === 'all'
-            || getRecordStatus(r) === resultsTableState.statusFilter;
+        const matchesFilter = !filterPaper || r.paper_id === filterPaper;
+        const matchesStatus = wantedStatus === 'all'
+            || getRecordStatus(r) === wantedStatus;
         return matchesSearch && matchesFilter && matchesStatus;
     });
 }
@@ -1785,10 +2149,26 @@ function renderResults() {
     // Reset the record stash so indices in the new render refer to fresh data.
     __rlpeRecords = [];
     const searchTerm = document.getElementById('result-search')?.value.toLowerCase() || '';
-    const filterJob = document.getElementById('result-filter')?.value || '';
+    // 契约 §3: 下拉现在按 paper_id 过滤。
+    const filterPaper = document.getElementById('result-filter')?.value || '';
 
     const all = resultsData;
-    const filtered = filterRows(all, searchTerm, filterJob);
+    const filtered = filterRows(all, searchTerm, filterPaper);
+    // 筛选行上的计数要回答「点这个按钮会得到多少行」，所以基于
+    // 「搜索 + 论文」的结果统计、**不**受当前状态筛选影响。
+    const statusRows = filterRows(all, searchTerm, filterPaper, 'all');
+    const counts = {
+        all: statusRows.length,
+        image_ocr: 0,
+        llm: 0,
+        caption: 0,
+        positional: 0,
+        no_image: 0,
+    };
+    for (const r of statusRows) {
+        const st = getRecordStatus(r);
+        if (counts[st] !== undefined) counts[st] += 1;
+    }
 
     // Sort
     const { sortKey, sortDir } = resultsTableState;
@@ -1855,7 +2235,10 @@ function renderResults() {
                 <span style="font-size: 0.85rem;">完成 PDF 处理后，结果会自动显示在这里</span>
             </td></tr>`;
         renderResultsPagination(0, 0, 0);
-        renderResultsStatusFilterCounts({});
+        renderResultsStatusFilterCounts(counts);
+        // 统计卡跟随筛选 —— 空结果时也要归零，否则屏幕上一边是 0、
+        // 一边还留着上一次的总数。
+        updateStats(getFilteredResults());
         return;
     }
 
@@ -1874,11 +2257,23 @@ function renderResults() {
         const ocrSource = md.panel_id_source;
         const oldPanelId = md.v18_old_panel_id;
         const status = getRecordStatus(r);
-        const ocrCell = status === 'image_ocr'
-            ? `<span class="badge badge-ok" title="Re-OCR'd from panel image${oldPanelId && oldPanelId !== r.panel_id ? ' (was: ' + escapeHtml(oldPanelId) + ')' : ''}">✓ ${escapeHtml(r.panel_id) || 'N/A'}</span>`
+        // 契约 §4.3:「标签来源」列直接显示**来源名称**（中文短标签），
+        // 不再重复显示 panel_id ——「子图标签」列已经给了。tooltip 里
+        // 显示真实的来源值（metadata.panel_id_source），方便排错。
+        const sourceLabel = _RECORD_STATUS_LABELS[status] || status;
+        const sourceBadge = _RECORD_STATUS_BADGES[status] || 'badge-muted';
+        const sourceNote = ocrSource
+            ? `来源：${ocrSource}`
             : (status === 'positional'
-                ? `<span class="badge badge-warn" title="panel_id came from caption list (positional); image OCR did not return a usable label">⚠ ${escapeHtml(r.panel_id) || 'N/A'}</span>`
-                : `<span class="badge badge-muted" title="No panel image available for OCR verification">— ${escapeHtml(r.panel_id) || 'N/A'}</span>`);
+                ? '来源：未记录（按图注列表位置推断）'
+                : '来源：未记录');
+        const oldNote = (oldPanelId && oldPanelId !== r.panel_id)
+            ? `（原标签：${oldPanelId}）`
+            : '';
+        const reviewBadge = md.needs_review
+            ? ' <span class="badge badge-warn" title="流水线已标记需要人工复核（needs_review）">⚑ 待复核</span>'
+            : '';
+        const ocrCell = `<span class="badge ${sourceBadge}" title="${escapeHtml(sourceNote + oldNote)}">${escapeHtml(sourceLabel)}</span>${reviewBadge}`;
         return `
         <tr data-row-id="${escapeHtml(r.row_id || '')}">
             <td class="col-check">
@@ -1914,7 +2309,7 @@ function renderResults() {
                 })()}
             </td>
             <td>
-                ${r.panel_path ? `<img src="${panelPathEscaped}" class="thumbnail-img" loading="lazy" data-record-index="${recordIndex}" data-species="${species}" alt="panel thumbnail">` : '<span class="text-muted">—</span>'}
+                ${r.panel_path ? `<img class="thumbnail-img" data-asset-src="${panelPathEscaped}" data-record-index="${recordIndex}" data-species="${species}" alt="panel thumbnail">` : '<span class="text-muted">—</span>'}
             </td>
             <td>
                 <button class="btn btn-small" data-correct-index="${recordIndex}">纠正</button>
@@ -1935,7 +2330,11 @@ function renderResults() {
                 const idx = parseInt(img.getAttribute('data-record-index'), 10);
                 const record = __rlpeRecords[idx];
                 if (record) {
-                    openImageModal(img.getAttribute('src'), record.species || '', record);
+                    // The src is a blob: URL (loaded with the auth
+                    // header); fall back to the original asset URL when
+                    // the image has not finished loading yet.
+                    const src = img.getAttribute('src') || img.getAttribute('data-asset-src');
+                    openImageModal(src, record.species || '', record);
                 }
                 return;
             }
@@ -1955,22 +2354,18 @@ function renderResults() {
         tbody.addEventListener('error', (ev) => {
             const img = ev.target.closest && ev.target.closest('.thumbnail-img');
             if (img && img.parentNode) {
-                const span = document.createElement('span');
-                span.className = 'text-muted';
-                span.textContent = 'N/A';
-                img.replaceWith(span);
+                markAssetUnavailable(img);
             }
         }, true);  // capture: error events don't bubble otherwise
         tbody.__rlpeListenersWired = true;
     }
 
+    // Load the panel images WITH the auth header (an <img src> request
+    // cannot carry one) and swap in blob: URLs. Fire-and-forget: the
+    // table is usable before the thumbnails arrive.
+    hydrateAssetImages(tbody);
+
     renderResultsPagination(total, resultsTableState.page, totalPages);
-    const counts = {
-        all: all.length,
-        image_ocr: all.filter(r => getRecordStatus(r) === 'image_ocr').length,
-        positional: all.filter(r => getRecordStatus(r) === 'positional').length,
-        no_image: all.filter(r => getRecordStatus(r) === 'no_image').length,
-    };
     renderResultsStatusFilterCounts(counts);
     // Restore checkbox state from the persistent set so a search/filter
     // change doesn't silently drop the user's selection. Then refresh the
@@ -1981,6 +2376,10 @@ function renderResults() {
     });
     updateResultsDeleteButton();
     syncResultsSelectAllCheckbox();
+    // 契约 §4.2: 统计卡统计的是**当前可见（已筛选）**的行。之前的实现
+    // 读全局 resultsData 且只在 loadResults 之后调一次，于是同一屏上
+    // 出现「筛选行 全部 0」和「统计卡 总匹配数 98」两个互相矛盾的数。
+    updateStats(getFilteredResults());
 }
 
 // ---------------------------------------------------------------------------
@@ -2132,6 +2531,8 @@ function renderResultsStatusFilterCounts(counts) {
     const buttons = [
         ['all', '全部', counts.all || 0],
         ['image_ocr', '✓ 图像 OCR', counts.image_ocr || 0],
+        ['llm', '✓ LLM 识别', counts.llm || 0],
+        ['caption', '✓ 图注解析', counts.caption || 0],
         ['positional', '⚠ 位置回退', counts.positional || 0],
         ['no_image', '— 无图', counts.no_image || 0],
     ];
@@ -2221,43 +2622,69 @@ function renderResultsPagination(total, page, totalPages) {
     }
 }
 
+// 置信度分档：表格、统计卡、详情弹窗共用同一套阈值。
+// 统一「用原值分档、取整显示」—— 之前分档用原值、显示用 toFixed(0)，
+// 0.796 会显示成「80% 低」，看起来自相矛盾（它确实没到 0.8，所以分档
+// 是「低」；阈值同时写在统计卡 sub 与表头 tooltip 里）。
+const CONFIDENCE_TIER_HIGH = 0.8;
+const CONFIDENCE_TIER_MEDIUM = 0.5;
+
+function getConfidenceTier(confidence) {
+    const c = Number(confidence) || 0;
+    if (c >= CONFIDENCE_TIER_HIGH) return { key: 'high', label: '高' };
+    if (c >= CONFIDENCE_TIER_MEDIUM) return { key: 'medium', label: '中' };
+    return { key: 'low', label: '低' };
+}
+
 function getConfidenceClass(confidence) {
-    const c = confidence || 0;
-    if (c >= 0.8) return 'confidence-high';
-    if (c >= 0.5) return 'confidence-medium';
+    const t = getConfidenceTier(confidence);
+    if (t.key === 'high') return 'confidence-high';
+    if (t.key === 'medium') return 'confidence-medium';
     return 'confidence-low';
 }
 
 function getConfidenceLabel(confidence) {
-    const c = confidence || 0;
-    if (c >= 0.8) return 'High';
-    if (c >= 0.5) return 'Med';
-    return 'Low';
+    return getConfidenceTier(confidence).label;
 }
 
-function updateStats() {
+// 契约 §4.1: 失败行（提取失败占位行）不是「结果」—— 不计入有效匹配数，
+// 单独计数。线上 100 行里有 30 行是这种占位行，之前的实现把它们全算成
+// 「结果」，高估 43%。
+function isFailedRow(r) {
+    const md = (r && r.metadata) || {};
+    return !!(md.ingestion_warning || md.ingestion_error);
+}
+
+// 契约 §4.2: 统计卡统计的是**当前可见（已筛选）**的行。之前的实现读
+// 全局 resultsData 且只在 loadResults 之后调用一次，于是同一屏上出现
+// 「筛选行 全部 0」和「统计卡 总匹配数 98」两个互相矛盾的数字。
+function updateStats(rows) {
+    const visible = Array.isArray(rows) ? rows : [];
+    const valid = visible.filter(r => !isFailedRow(r));
     const stats = {
-        total: resultsData.length,
-        high_confidence: resultsData.filter(r => r.confidence >= 0.8).length,
-        species_matched: resultsData.filter(r => r.species).length,
-        unique_species: new Set(resultsData.map(r => r.species).filter(s => s)).size,
-        papers: new Set(resultsData.map(r => r.paper_id).filter(Boolean)).size,
-        image_ocr: resultsData.filter(r => getRecordStatus(r) === 'image_ocr').length,
-        positional: resultsData.filter(r => getRecordStatus(r) === 'positional').length,
-        no_image: resultsData.filter(r => getRecordStatus(r) === 'no_image').length,
+        total: valid.length,
+        failed: visible.length - valid.length,
+        review: visible.filter(r => !!(r && r.metadata && r.metadata.needs_review)).length,
+        high_confidence: valid.filter(r => (r.confidence || 0) >= CONFIDENCE_TIER_HIGH).length,
+        species_matched: valid.filter(r => r.species).length,
+        unique_species: new Set(valid.map(r => r.species).filter(s => s)).size,
+        papers: new Set(valid.map(r => r.paper_id).filter(Boolean)).size,
+        image_ocr: valid.filter(r => getRecordStatus(r) === 'image_ocr').length,
+        positional: valid.filter(r => getRecordStatus(r) === 'positional').length,
+        no_image: valid.filter(r => getRecordStatus(r) === 'no_image').length,
     };
     const imgOcrPct = stats.total > 0 ? (stats.image_ocr / stats.total * 100) : 0;
 
     const statsHtml = `
         <div class="stat-card">
-            <div class="stat-label">总匹配数</div>
+            <div class="stat-label">有效匹配</div>
             <div class="stat-value">${stats.total}</div>
-            <div class="stat-sub">${stats.papers} 篇论文</div>
+            <div class="stat-sub">共 ${visible.length} 条 · 失败 ${stats.failed} 条</div>
         </div>
         <div class="stat-card secondary">
             <div class="stat-label">高置信度</div>
             <div class="stat-value">${stats.high_confidence}</div>
-            <div class="stat-sub">≥ 80% 置信度</div>
+            <div class="stat-sub">≥ 80% 置信度（分档 0.8 / 0.5）</div>
         </div>
         <div class="stat-card">
             <div class="stat-label">已识别物种</div>
@@ -2269,15 +2696,26 @@ function updateStats() {
             <div class="stat-value">${stats.image_ocr}</div>
             <div class="stat-sub">${imgOcrPct.toFixed(1)}% · ⚠ ${stats.positional} 位置回退</div>
         </div>
+        <div class="stat-card warning">
+            <div class="stat-label">待人工复核</div>
+            <div class="stat-value">${stats.review}</div>
+            <div class="stat-sub">流水线标记 needs_review</div>
+        </div>
     `;
 
     const statsContainer = document.getElementById('results-stats');
     if (statsContainer) {
         statsContainer.innerHTML = statsHtml;
     }
+}
 
-    // Audit 2026-09-07: fetch and display paper-level views
-    // (knowledge_graphs / range_charts) from run_output.json.
+// Audit 2026-09-07: fetch and display paper-level views
+// (knowledge_graphs / range_charts) from run_output.json.
+//
+// 从 updateStats 里拆出来：统计卡现在每次筛选/搜索变化都会重绘，
+// 而这里每次都要发一次网络请求 —— 留在 updateStats 里会变成「每敲
+// 一个字符发一次 run_output.json」。
+function updatePaperViews() {
     const currentJobId = resultsTableState.job_id || (resultsData[0] && resultsData[0].job_id);
     if (!currentJobId) return;
     const paperViewsContainer = document.getElementById('paper-views');
@@ -2328,7 +2766,12 @@ document.querySelectorAll('#results-table th[data-sort-key]').forEach(th => {
         renderResults();
     });
     th.classList.add('sortable');
-    th.setAttribute('title', `点击按 ${th.textContent.trim()} 排序`);
+    // 置信度列的 tooltip 里写明分档阈值（0.8 / 0.5），用户才知道
+    // 「高 / 中 / 低」是怎么分的（显示值是四舍五入的整数百分比）。
+    const sortTitle = th.getAttribute('data-sort-key') === 'confidence'
+        ? `点击按 置信度 排序 · 分档：高 ≥ 0.8、中 ≥ 0.5、低 < 0.5（显示为四舍五入整数百分比）`
+        : `点击按 ${th.textContent.trim()} 排序`;
+    th.setAttribute('title', sortTitle);
 });
 updateSortIndicators();
 
@@ -2339,8 +2782,8 @@ updateSortIndicators();
 // operator had hidden).
 function getFilteredResults() {
     const searchTerm = document.getElementById('result-search')?.value.toLowerCase() || '';
-    const filterJob = document.getElementById('result-filter')?.value || '';
-    return filterRows(resultsData, searchTerm, filterJob);
+    const filterPaper = document.getElementById('result-filter')?.value || '';
+    return filterRows(resultsData, searchTerm, filterPaper);
 }
 
 document.getElementById('export-btn')?.addEventListener('click', async () => {
@@ -2439,11 +2882,25 @@ function openImageModal(src, title, record) {
     const img = document.getElementById('modal-image');
     const info = document.getElementById('modal-info');
 
-    img.src = src;
+    // audit 2026-10-22: the panel image is behind the same protected
+    // endpoint as the thumbnails, so a plain ``img.src = ...`` would 403
+    // whenever the server has ``RLPE_API_KEY`` set. Load it with the
+    // auth header and swap in a blob: URL. A blob: src (already
+    // hydrated) is used as-is.
+    const isBlob = typeof src === 'string' && src.startsWith('blob:');
+    if (isBlob) {
+        img.src = src;
+        img.removeAttribute('data-asset-src');
+    } else {
+        img.removeAttribute('src');
+        img.setAttribute('data-asset-src', src || '');
+        img.removeAttribute('data-asset-loaded');
+        hydrateAssetImages(img.parentNode || document);
+    }
     img.alt = title || 'Panel image';
 
     if (!record) {
-        info.innerHTML = `<strong>物种:</strong> ${escapeHtml(title || 'Unknown')}`;
+        info.innerHTML = `<strong>物种:</strong> ${escapeHtml(title || '未知')}`;
     } else {
         const md = record.metadata || {};
         const ocrSource = md.panel_id_source;
@@ -2506,7 +2963,7 @@ function openImageModal(src, title, record) {
         const paperBlock = (paperTitle || paperAuthors.length || paperJournal || paperYear)
             ? `<div class="modal-row modal-row-wide"><span class="modal-label">论文元数据:</span>
                     <div class="modal-paper-meta">
-                        ${paperTitle ? `<div><strong>${escapeHtml(paperTitle)}</strong>${paperReviewReasons.length ? ` <span class="badge badge-warn" title="${escapeHtml(paperReviewReasons.join('; '))}">⚠ ${escapeHtml(paperReviewReasons[0])}</span>` : ''}</div>` : '<div class="text-muted">(title 未抽取)</div>'}
+                        ${paperTitle ? `<div><strong>${escapeHtml(paperTitle)}</strong>${paperReviewReasons.length ? ` <span class="badge badge-warn" title="${escapeHtml(paperReviewReasons.join('; '))}">⚠ ${escapeHtml(paperReviewReasons[0])}</span>` : ''}</div>` : '<div class="text-muted">（未抽取到论文标题）</div>'}
                         ${paperAuthors.length ? `<div class="text-muted">作者: ${escapeHtml(paperAuthors.slice(0, 5).join('; '))}${paperAuthors.length > 5 ? ' …' : ''}</div>` : ''}
                         ${paperJournal ? `<div class="text-muted">期刊: ${escapeHtml(paperJournal)}${paperYear ? ` (${paperYear})` : ''}</div>` : ''}
                     </div>
@@ -2523,7 +2980,7 @@ function openImageModal(src, title, record) {
                 <div class="modal-row"><span class="modal-label">Panel 来源:</span> ${ocrBadge}</div>
                 <div class="modal-row"><span class="modal-label">物种:</span> ${record.species ? `<em class="species-name modal-species-name">${escapeHtml(record.species)}</em>` : '<span class="text-muted">N/A</span>'}</div>
                 <div class="modal-row"><span class="modal-label">置信度:</span> ${((record.confidence || 0) * 100).toFixed(0)}% <span class="confidence-badge ${getConfidenceClass(record.confidence || 0)}">${getConfidenceLabel(record.confidence || 0)}</span></div>
-                ${(md.extraction_method || md.extraction_source) ? `<div class="modal-row"><span class="modal-label">提取方法:</span> <code>${escapeHtml(md.extraction_method || md.extraction_source || '')}</code></div>` : ''}
+                ${_extractionMethodLabel(record) ? `<div class="modal-row"><span class="modal-label">提取方法:</span> ${escapeHtml(_extractionMethodLabel(record))}</div>` : ''}
                 ${geoScope ? `<div class="modal-row"><span class="modal-label">地质范围:</span> ${scopeBadge}</div>` : ''}
                 ${reassignNote}
                 ${record.bbox && Array.isArray(record.bbox) && record.bbox.some(v => v > 0) ? `<div class="modal-row"><span class="modal-label">BBox:</span> <code>[${record.bbox.map(v => escapeHtml(String(v))).join(', ')}]</code></div>` : ''}
@@ -2614,6 +3071,32 @@ function openImageModal(src, title, record) {
     modal.classList.remove('hidden');
 }
 
+// 「提取方法」行的值来自 metadata.extraction_method / extraction_source
+// —— 那是**内部字段名**（zero_rows / llm_first / …），直接显示等于把
+// 内部实现甩给用户。这里翻成中文短标签；没收录的原样显示。
+const _EXTRACTION_METHOD_LABELS = {
+    zero_rows: '提取失败（未抽到任何图版）',
+    od_failed: '抽取失败（OpenDataLoader）',
+    grobid_failed: '抽取失败（GROBID）',
+    range_chart: '分布表图版',
+    range_chart_vision: '分布表图版（视觉识别）',
+    geo_vision: '地质信息（视觉识别）',
+    schematic_vision: '示意图（视觉识别）',
+    llm_first: 'LLM 直接识别',
+    llm_vision: 'LLM 视觉识别',
+    multi_plate_enrich: '多图版补充识别',
+    caption: '图注解析',
+    image_ocr: '图像 OCR',
+    legacy: '旧数据',
+};
+
+function _extractionMethodLabel(record) {
+    const md = (record && record.metadata) || {};
+    const raw = String(md.extraction_method || md.extraction_source || '');
+    if (!raw) return '';
+    return _EXTRACTION_METHOD_LABELS[raw] || raw;
+}
+
 // Attach close handlers to all modal close buttons
 document.querySelectorAll('.modal-close').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -2652,7 +3135,7 @@ function openCorrectionModal(paperId, figureId, panelPath, record) {
     // string "undefined", which the backend would happily accept and
     // persist as a dirty review row. Bail early instead.
     if (!paperId || !figureId || paperId === 'undefined' || figureId === 'undefined') {
-        showNotification('该记录缺少 paper_id / figure_id，无法提交纠正', 'error');
+        showNotification('该记录缺少「论文 ID」或「图版 ID」，无法提交纠正', 'error');
         return;
     }
     const modal = document.getElementById('correction-modal');
@@ -2668,20 +3151,45 @@ function openCorrectionModal(paperId, figureId, panelPath, record) {
     speciesInput.dataset.figureId = figureId;
     speciesInput.dataset.panelPath = panelPath || '';
     // audit 2026-08-17 (WEB-B7): pre-populate the image_verified
-    // checkbox from the row's current value so the operator can see
+    // control from the row's current value so the operator can see
     // whether the row has already been verified and decide whether
-    // their correction should re-verify it. Default unchecked + the
-    // hidden "omit" value means a regular text correction does NOT
-    // silently clobber the existing image_verified flag.
-    const ivCheckbox = document.getElementById('correction-image-verified');
-    if (ivCheckbox) {
-        const currentVer = record && record.metadata
-            ? record.metadata.image_verified === true
-            : false;
-        ivCheckbox.checked = !!currentVer;
+    // their correction should re-verify it.
+    //
+    // 契约 §6: 三态 —— ""（未知 / 从未核实）、"true"（已核实）、
+    // "false"（明确未核实）。预填来源是 record.metadata.image_verified
+    // （/results 的 ResultRecord 没有顶层 image_verified 字段）。
+    // 未知 → 提交时**省略**该字段，普通的文字纠正不会把人工核实过的
+    // 标记清掉。
+    const ivEl = document.getElementById('correction-image-verified');
+    if (ivEl) {
+        const raw = (record && record.metadata) ? record.metadata.image_verified : undefined;
+        const state = (raw === true) ? 'true' : (raw === false ? 'false' : '');
+        ivEl.value = state;
+        // 复选框形态的控件：值是三态、勾选状态是二态，两者要同步。
+        if (ivEl.type === 'checkbox') ivEl.checked = (state === 'true');
     }
     modal.classList.remove('hidden');
 }
+
+// 读取「图像核实」控件的三态值：true / false / null（null = 省略该
+// 字段）。复选框形态下用户勾选写 "true"、取消写 "false"。
+function _readImageVerifiedState(ivEl) {
+    if (!ivEl) return null;
+    const raw = String(ivEl.value == null ? '' : ivEl.value).trim().toLowerCase();
+    if (raw === 'true' || raw === '1') return true;
+    if (raw === 'false' || raw === '0') return false;
+    if (ivEl.type === 'checkbox' && ivEl.checked) return true;
+    return null;  // 未知 → 省略
+}
+
+// 复选框形态的「图像核实」控件：用户勾选 / 取消时把三态 value 同步
+// 过去（value="" = 未知 = 省略该字段）。
+document.getElementById('correction-image-verified')?.addEventListener('change', (e) => {
+    const el = e.target;
+    if (el && el.type === 'checkbox') {
+        el.value = el.checked ? 'true' : 'false';
+    }
+});
 
 function closeCorrectionModal() {
     document.getElementById('correction-modal')?.classList.add('hidden');
@@ -2713,13 +3221,15 @@ document.getElementById('correction-form')?.addEventListener('submit', async (e)
         reviewer: document.getElementById('reviewer-name').value,
         notes: document.getElementById('correction-notes').value
     };
-    // audit 2026-08-17 (WEB-B7): include image_verified so a reviewer
-    // can flip the verified bit as part of a correction. Always send
-    // it (true OR false) — the previous behaviour omitted the field
-    // entirely which meant operators had no UI to un-verify a row.
+    // 契约 §6: image_verified 走三态。value === "" 表示「未知」→ **省略**
+    // 该字段。之前的实现无论勾没勾都发 true/false：而 panel_path 为空
+    // 时后端会跳过 target_panel，把同 figure 下**每个** panel 的
+    // image_verified 写成 false —— 人工核实过的标记被一次普通文字纠正
+    // 就清掉了。
     const ivEl = document.getElementById('correction-image-verified');
-    if (ivEl) {
-        payload.image_verified = !!ivEl.checked;
+    const ivState = _readImageVerifiedState(ivEl);
+    if (ivState !== null) {
+        payload.image_verified = ivState;
     }
 
     try {
@@ -2740,16 +3250,16 @@ document.getElementById('correction-form')?.addEventListener('submit', async (e)
         } else {
             // Surface the server's detail (e.g. "paper_id: field required")
             // so the user can fix the form instead of seeing a generic error.
-            let detail = '提交失败';
+            let detail = '纠正提交失败';
             try {
                 const errBody = await response.json();
-                if (errBody && errBody.detail) detail = `提交失败: ${errBody.detail}`;
+                if (errBody && errBody.detail) detail = `纠正提交失败: ${errBody.detail}`;
             } catch (_) { /* body wasn't JSON */ }
             throw new Error(detail);
         }
     } catch (error) {
         // Phase F-2 M1: handle AbortError (timeout) explicitly.
-        const msg = error.name === 'AbortError' ? '提交失败: 请求超时' : error.message;
+        const msg = error.name === 'AbortError' ? '纠正提交失败: 请求超时' : error.message;
         showNotification(msg, 'error');
     }
 });
@@ -2757,6 +3267,9 @@ document.getElementById('correction-form')?.addEventListener('submit', async (e)
 // ==================== Settings ==================== //
 document.getElementById('save-settings-btn')?.addEventListener('click', () => {
     const apiUrl = document.getElementById('api-base-url').value;
+    // 契约 §1.1: API 访问密钥（服务端 RLPE_API_KEY）。留空 = 不带 key
+    // （服务器未设 RLPE_API_KEY 时）。
+    const apiKey = document.getElementById('api-access-key')?.value?.trim() ?? '';
     const refreshRaw = document.getElementById('refresh-interval').value;
     // Validate refresh interval before saving — an empty / non-numeric /
     // out-of-range value would otherwise bake NaN into CONFIG and break
@@ -2769,9 +3282,11 @@ document.getElementById('save-settings-btn')?.addEventListener('click', () => {
 
     // Quota / private-mode safe — see _safeStorageSet.
     _safeStorageSet('apiBaseUrl', apiUrl);
+    _safeStorageSet('rlpe.apiAccessKey', apiKey);
     _safeStorageSet('refreshInterval', String(refreshSec));
 
     CONFIG.apiBaseUrl = apiUrl;
+    CONFIG.apiAccessKey = apiKey;
     CONFIG.refreshInterval = refreshSec;
     // Restart the polling loop at the new interval. Without this, a
     // user changing the value from 3 → 30 would still see poll ticks
@@ -2787,6 +3302,9 @@ document.getElementById('save-settings-btn')?.addEventListener('click', () => {
 document.addEventListener('DOMContentLoaded', () => {
     // Load saved settings
     document.getElementById('api-base-url').value = CONFIG.apiBaseUrl;
+    // 密钥回填到 password 类型的输入框（不落到任何可见文本里）。
+    const apiKeyEl = document.getElementById('api-access-key');
+    if (apiKeyEl) apiKeyEl.value = CONFIG.apiAccessKey;
     document.getElementById('refresh-interval').value = CONFIG.refreshInterval;
 
     // Load system info
@@ -2892,22 +3410,23 @@ async function loadSystemInfo() {
         const info = await response.json();
         const infoDiv = document.getElementById('system-info');
         if (infoDiv) {
+            // 服务端字段一律走 escapeHtml —— 它们被直接拼进 innerHTML。
             infoDiv.innerHTML = `
                 <div class="info-row">
                     <span class="info-label">RLPE 版本:</span>
-                    <span class="info-value">${info.version || 'N/A'}</span>
+                    <span class="info-value">${escapeHtml(info.version || 'N/A')}</span>
                 </div>
                 <div class="info-row">
                     <span class="info-label">GROBID 服务:</span>
-                    <span class="info-value">${info.grobid_url || 'N/A'}</span>
+                    <span class="info-value">${escapeHtml(info.grobid_url || 'N/A')}</span>
                 </div>
                 <div class="info-row">
                     <span class="info-label">Python 版本:</span>
-                    <span class="info-value">${info.python_version || 'N/A'}</span>
+                    <span class="info-value">${escapeHtml(info.python_version || 'N/A')}</span>
                 </div>
                 <div class="info-row">
                     <span class="info-label">活跃任务:</span>
-                    <span class="info-value">${info.active_jobs || 0}</span>
+                    <span class="info-value">${escapeHtml(String(info.active_jobs || 0))}</span>
                 </div>
             `;
         }
@@ -2950,11 +3469,18 @@ function initOnboardingBanner() {
 const VIEW_PREF_KEY = 'rlpe.configView';
 const LLM_BACKEND_KEY = 'rlpe.llmBackend';
 
+// 视图值来自 localStorage，可能被手工改坏。非法值会让「② 处理配置」
+// 整张卡片变空白（basic 与 advanced 同时 hidden）—— 非法值回退到
+// 'basic'。
+const _CONFIG_VIEWS = ['basic', 'advanced'];
+
 function initViewToggle() {
     const buttons = document.querySelectorAll('.view-toggle-btn');
     if (!buttons.length) return;
     const savedView = _safeStorageGet(VIEW_PREF_KEY) || 'basic';
-    applyConfigView(savedView);
+    const applied = applyConfigView(savedView);
+    // 顺手把非法值写回合法值，免得每次刷新都再判一次。
+    if (applied !== savedView) _safeStorageSet(VIEW_PREF_KEY, applied);
     buttons.forEach(btn => {
         btn.addEventListener('click', () => {
             const view = btn.dataset.view;
@@ -2965,13 +3491,15 @@ function initViewToggle() {
 }
 
 function applyConfigView(view) {
+    const effective = _CONFIG_VIEWS.includes(view) ? view : 'basic';
     document.querySelectorAll('.view-toggle-btn').forEach(b => {
-        b.classList.toggle('active', b.dataset.view === view);
+        b.classList.toggle('active', b.dataset.view === effective);
     });
     const basic = document.getElementById('config-basic-view');
     const advanced = document.getElementById('config-advanced-view');
-    if (basic) basic.classList.toggle('hidden', view !== 'basic');
-    if (advanced) advanced.classList.toggle('hidden', view !== 'advanced');
+    if (basic) basic.classList.toggle('hidden', effective !== 'basic');
+    if (advanced) advanced.classList.toggle('hidden', effective !== 'advanced');
+    return effective;
 }
 
 // ====================================================================
@@ -3130,8 +3658,17 @@ function _renderOutboundConsent(data) {
         `<div style="margin-top:6px;font-size:11px;opacity:0.75">
             (audit 2026-09-03 BLOCKER-#2 / BLOCKER-#3)
         </div>`;
-    // Insert at top of body, before any other Run tab content.
-    const target = document.querySelector('.run-panel, .tab-content, body');
+    // 插到「上传处理」标签页的顶部。
+    // 之前的选择器是 '.run-panel, .tab-content, body' —— HTML 里并没有
+    // .run-panel，而 body 是 main.tab-content 的**祖先**、按文档顺序先
+    // 命中 → 横幅被插到 <body> 首位（整个 App 上方，每个 Tab 都在），
+    // .tab-content 那一支是死代码。
+    // 现在用可靠的锚点：优先 #run-panel（上传面板容器），其次
+    // #upload-tab（上传处理标签页，也就是 .tab-content 的直接子容器），
+    // 最后才退到 .tab-content。
+    const target = document.getElementById('run-panel')
+        || document.getElementById('upload-tab')
+        || document.querySelector('.tab-content');
     if (target) target.insertBefore(banner, target.firstChild);
 }
 
@@ -3143,6 +3680,18 @@ function _gotoApiTab() {
     document.querySelector('.tab-btn[data-tab="api"]')?.click();
     return false;
 }
+
+// 事件委托：#llm-status-body 每次轮询都会被 innerHTML 重写，链接上挂
+// 内联事件属性在 script-src 'self'（不含 'unsafe-inline'）的 CSP 下会
+// 被浏览器直接拦死 —— 链接点了毫无反应。改成文档级委托。
+document.addEventListener('click', (e) => {
+    const link = e.target && e.target.closest
+        ? e.target.closest('#llm-goto-api-presets, #llm-goto-api-tab')
+        : null;
+    if (!link) return;
+    e.preventDefault();
+    _gotoApiTab();
+});
 
 async function refreshLLMStatus() {
     const iconEl = document.getElementById('llm-status-icon');
@@ -3180,7 +3729,7 @@ async function refreshLLMStatus() {
                 </span>
                 <span class="llm-status-detail">
                     累计 ${totalCalls} 次调用 ·
-                    <a href="#" onclick="return _gotoApiTab();">管理 API 预设</a>
+                    <a href="#" id="llm-goto-api-presets">管理 API 预设</a>
                 </span>
             `;
         } else {
@@ -3196,7 +3745,7 @@ async function refreshLLMStatus() {
                     写入 <code>ANTHROPIC_API_KEY</code> 后重启服务。
                 </span>
                 <span class="llm-status-detail">
-                    <a href="#" onclick="return _gotoApiTab();">→ 前往 API 配置</a>
+                    <a href="#" id="llm-goto-api-tab">→ 前往 API 配置</a>
                 </span>
             `;
         }
@@ -3332,7 +3881,7 @@ async function refreshLlmUsage() {
     try {
         const resp = await fetchWithTimeout(`${CONFIG.apiBaseUrl}/system/llm-status`);
         if (!resp.ok) {
-            panel.innerHTML = `<p style="color: var(--text-muted);">无法读取用量（HTTP ${resp.status}）</p>`;
+            panel.innerHTML = `<p class="text-muted">无法读取用量（HTTP ${resp.status}）</p>`;
             return;
         }
         const data = await resp.json();
@@ -3359,7 +3908,7 @@ async function refreshLlmUsage() {
             </div>
         `;
     } catch (err) {
-        panel.innerHTML = `<p style="color: var(--danger-color);">读取失败：${escapeHtml(err.message || String(err))}</p>`;
+        panel.innerHTML = `<p class="text-error">读取失败：${escapeHtml(err.message || String(err))}</p>`;
     }
 }
 
@@ -3383,13 +3932,13 @@ async function loadProviders() {
     try {
         const resp = await fetchWithTimeout(`${CONFIG.apiBaseUrl}/system/llm-providers`);
         if (!resp.ok) {
-            listEl.innerHTML = `<p style="color: var(--danger-color);">读取预设失败（HTTP ${resp.status}）</p>`;
+            listEl.innerHTML = `<p class="text-error">读取预设失败（HTTP ${resp.status}）</p>`;
             return;
         }
         const data = await resp.json();
         renderProviderList(data.providers || []);
     } catch (err) {
-        listEl.innerHTML = `<p style="color: var(--danger-color);">读取失败：${escapeHtml(err.message || String(err))}</p>`;
+        listEl.innerHTML = `<p class="text-error">读取失败：${escapeHtml(err.message || String(err))}</p>`;
     }
 }
 
@@ -3397,7 +3946,7 @@ function renderProviderList(providers) {
     const listEl = document.getElementById('provider-list');
     if (!listEl) return;
     if (!providers.length) {
-        listEl.innerHTML = '<p style="color: var(--text-muted);">还没有预设 — 点击下方「＋ 新增预设」创建第一套配置。</p>';
+        listEl.innerHTML = '<p class="text-muted">还没有预设 — 点击下方「＋ 新增预设」创建第一套配置。</p>';
         return;
     }
     listEl.innerHTML = providers.map(p => `
@@ -3414,13 +3963,26 @@ function renderProviderList(providers) {
                 </div>
             </div>
             <div class="provider-card-actions">
-                ${p.current ? '' : `<button class="btn btn-small btn-secondary" type="button" onclick="activateProvider('${_escapeAttr(p.id)}')">启用</button>`}
-                <button class="btn btn-small btn-secondary" type="button" onclick="editProvider('${_escapeAttr(p.id)}')">编辑</button>
-                <button class="btn btn-small btn-danger" type="button" onclick="deleteProvider('${_escapeAttr(p.id)}')">删除</button>
+                ${p.current ? '' : `<button class="btn btn-small btn-secondary" type="button" data-action="activate-provider" data-provider-id="${_escapeAttr(p.id)}">启用</button>`}
+                <button class="btn btn-small btn-secondary" type="button" data-action="edit-provider" data-provider-id="${_escapeAttr(p.id)}">编辑</button>
+                <button class="btn btn-small btn-danger" type="button" data-action="delete-provider" data-provider-id="${_escapeAttr(p.id)}">删除</button>
             </div>
         </div>
     `).join('');
 }
+
+// 契约 §2.1: 预设卡片的「启用 / 编辑 / 删除」按钮原来挂的是内联事件
+// 属性，在 script-src 'self'（不含 'unsafe-inline'）的 CSP 下会被浏览器
+// 拦死 —— 按钮点了毫无反应。改成容器级事件委托
+// （data-action + data-provider-id）。
+document.getElementById('provider-list')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-action]');
+    if (!btn) return;
+    const id = btn.dataset.providerId;
+    if (btn.dataset.action === 'activate-provider') activateProvider(id);
+    else if (btn.dataset.action === 'edit-provider') editProvider(id);
+    else if (btn.dataset.action === 'delete-provider') deleteProvider(id);
+});
 
 function resetProviderForm() {
     _editingProviderId = null;
@@ -3457,6 +4019,31 @@ function editProvider(id) {
         .catch(err => showNotification(`读取预设失败：${err.message || String(err)}`, 'error'));
 }
 
+// 把服务端的错误响应体翻译成一句人能看懂的话。FastAPI 的
+// RequestValidationError 会把 detail 变成一个数组；500 的错误体形如
+// {"detail": "Internal server error", "type": "AttributeError"} ——
+// 只显示前半句会让人完全不知道该补什么。
+function _describeApiError(data, status) {
+    if (!data || typeof data !== 'object') return `HTTP ${status}`;
+    const parts = [];
+    const detail = data.detail;
+    if (typeof detail === 'string' && detail) {
+        parts.push(detail);
+    } else if (Array.isArray(detail)) {
+        detail.forEach(d => {
+            if (typeof d === 'string') {
+                parts.push(d);
+            } else if (d && d.msg) {
+                const loc = Array.isArray(d.loc) ? d.loc.slice(1).join('.') : '';
+                parts.push(loc ? `${loc}: ${d.msg}` : d.msg);
+            }
+        });
+    }
+    if (data.type) parts.push(`(${data.type})`);
+    if (!parts.length) parts.push(`HTTP ${status}`);
+    return parts.join(' · ');
+}
+
 async function saveProvider() {
     const statusEl = document.getElementById('provider-form-status');
     const body = {
@@ -3468,7 +4055,14 @@ async function saveProvider() {
     if (keyVal) body.api_key = keyVal;
     if (_editingProviderId) body.id = _editingProviderId;
     if (!body.base_url) {
-        statusEl.innerHTML = '<span style="color: var(--danger-color);">API 地址不能为空</span>';
+        statusEl.innerHTML = '<span class="text-error">API 地址不能为空</span>';
+        return;
+    }
+    // 新建预设必须给 API Key：服务端对「新建但没有 api_key」会返回
+    // 400（此前是 500 Internal server error，前端只显示那句英文，
+    // 用户根本不知道要补什么）。编辑时留空 = 沿用已保存的 Key。
+    if (!_editingProviderId && !keyVal) {
+        statusEl.innerHTML = '<span class="text-error">新建预设必须填写 API Key（编辑已有预设时留空表示沿用已保存的 Key）</span>';
         return;
     }
     try {
@@ -3479,7 +4073,7 @@ async function saveProvider() {
         });
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) {
-            statusEl.innerHTML = `<span style="color: var(--danger-color);">保存失败：${escapeHtml(data.detail || `HTTP ${resp.status}`)}</span>`;
+            statusEl.innerHTML = `<span class="text-error">保存失败：${escapeHtml(_describeApiError(data, resp.status))}</span>`;
             return;
         }
         showNotification('✅ 预设已保存', 'success');
@@ -3487,7 +4081,7 @@ async function saveProvider() {
         loadProviders();
         refreshLLMStatus();
     } catch (err) {
-        statusEl.innerHTML = `<span style="color: var(--danger-color);">保存失败：${escapeHtml(err.message || String(err))}</span>`;
+        statusEl.innerHTML = `<span class="text-error">保存失败：${escapeHtml(err.message || String(err))}</span>`;
     }
 }
 
