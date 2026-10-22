@@ -5,47 +5,58 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>放射虫图版提取系统 - RLPE</title>
     <link rel="stylesheet" href="/web/css/style.css?v=20260907a">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none';">
+    <!-- CSP: must stay in sync with the response header in src/rlpe/api/app.py.
+         frame-ancestors is deliberately absent here — it is ignored in a <meta>
+         and only meaningful as a response header. connect-src keeps http:/https:
+         so a user-supplied API base URL in Settings is not blocked. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' http: https:; font-src 'self'">
 </head>
 <body>
     <div class="container">
-        <!-- Header -->
-        <header class="header">
-            <div class="header-content">
-                <h1>
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                    RLPE · Radiolarian Plate Extractor
-                </h1>
-                <p class="subtitle">放射虫文献图版提取流水线</p>
-                <div class="header-status">
-                    <span id="api-status" class="status-indicator">连接中...</span>
+        <!-- Sticky top block: the header and the tab bar stick to the viewport
+             as one unit, so the tab bar always sits flush under the header.
+             The old hard-coded `top: 56px` matched exactly one viewport
+             width (it overlapped the header on desktop and left a gap on
+             phones) — the offset is now derived from the real header box. -->
+        <div class="app-sticky-top">
+            <!-- Header -->
+            <header class="header">
+                <div class="header-content">
+                    <h1>
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                        RLPE · Radiolarian Plate Extractor
+                    </h1>
+                    <p class="subtitle">放射虫文献图版提取流水线</p>
+                    <div class="header-status">
+                        <span id="api-status" class="status-indicator">连接中...</span>
+                    </div>
                 </div>
-            </div>
-        </header>
+            </header>
 
-        <!-- Navigation Tabs -->
-        <nav class="nav-tabs">
-            <button class="tab-btn active" data-tab="upload">
-                <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-                上传处理
-            </button>
-            <button class="tab-btn" data-tab="api">
-                <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
-                API 配置
-            </button>
-            <button class="tab-btn" data-tab="jobs">
-                <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6"/><path d="M9 16h6"/></svg>
-                任务管理
-            </button>
-            <button class="tab-btn" data-tab="results">
-                <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="LLM 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
-                结果查看
-            </button>
-            <button class="tab-btn" data-tab="settings">
-                <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-                设置
-            </button>
-        </nav>
+            <!-- Navigation Tabs -->
+            <nav class="nav-tabs">
+                <button class="tab-btn active" data-tab="upload">
+                    <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                    上传处理
+                </button>
+                <button class="tab-btn" data-tab="api">
+                    <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+                    API 配置
+                </button>
+                <button class="tab-btn" data-tab="jobs">
+                    <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6"/><path d="M9 16h6"/></svg>
+                    任务管理
+                </button>
+                <button class="tab-btn" data-tab="results">
+                    <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
+                    结果查看
+                </button>
+                <button class="tab-btn" data-tab="settings">
+                    <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                    设置
+                </button>
+            </nav>
+        </div>
 
         <!-- Tab Content -->
         <main class="tab-content">
@@ -60,12 +71,14 @@
                         系统已为您预设最佳配置（Anthropic 兼容云端 API），<strong>3 步即可完成第一次提取</strong>：
                     </p>
                     <ol class="onboarding-steps">
-                        <li><strong>① 检查 API Key</strong> — 下方"LLM 服务状态"会显示 Key 是否已配置</li>
-                        <li><strong>② 拖入 PDF 文件</strong> — 支持单文件或批量</li>
-                        <li><strong>③ 点击"开始处理"</strong> — 等待 30 秒到几分钟即可看到结果</li>
+                        <li><strong>① 上传 PDF 文件</strong> — 拖入或点选 PDF（支持单文件或批量）</li>
+                        <li><strong>② 处理配置</strong> — 保持默认即可，必要时切换到「高级」调整</li>
+                        <li><strong>③ 开始提取图版</strong> — 点击「开始提取图版」，等待 30 秒到几分钟即可看到结果</li>
                     </ol>
                     <p class="onboarding-hint">
-                        💡 没有配置？切换到「API 配置」页，保存任意 Anthropic 兼容服务的预设
+                        💡 <strong>先检查 API Key</strong> — 下方「LLM 服务状态」会显示 Key 是否已配置；
+                        服务器若设置了 <code>RLPE_API_KEY</code>，把密钥填到「设置 → API 访问密钥」。
+                        没有配置？切换到「API 配置」页，保存任意 Anthropic 兼容服务的预设
                         （MiniMax / DeepSeek / Kimi……可存多套、随时切换）；也可以把 Key 写入项目根目录的
                         <code>.env</code> 文件（ANTHROPIC_API_KEY / ANTHROPIC_BASE_URL / ANTHROPIC_MODEL），重启服务生效。
                     </p>
@@ -89,23 +102,27 @@
                     </div>
                 </div>
 
-                <div class="card">
-                    <h2>① 上传 PDF 文件</h2>
-                    <div class="upload-area" id="upload-area" role="button" tabindex="0" aria-label="选择或拖拽 PDF 文件">
-                        <svg class="upload-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor">
-                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                            <polyline points="17 8 12 3 7 8"></polyline>
-                            <line x1="12" y1="3" x2="12" y2="15"></line>
-                        </svg>
-                        <h3>拖拽 PDF 文件到此</h3>
-                        <p>或点击选择文件（支持多选）</p>
-                        <p class="upload-area-hint">仅支持 PDF 格式 · 单文件最大 100 MB</p>
-                        <input type="file" id="pdf-input" accept=".pdf" multiple hidden>
-                    </div>
-                    <div id="file-list" class="file-list"></div>
-                    <div id="cost-estimate" class="cost-estimate hidden">
-                        <span class="cost-estimate-icon">💰</span>
-                        <span id="cost-estimate-text">预估调用 LLM 约 — 次，约 ¥—</span>
+                <!-- 外发同意横幅（app.js: _renderOutboundConsent）的落点：
+                     横幅会被插到本容器的第一个子节点，即上传面板顶部。 -->
+                <div id="run-panel">
+                    <div class="card">
+                        <h2>① 上传 PDF 文件</h2>
+                        <div class="upload-area" id="upload-area" role="button" tabindex="0" aria-label="选择或拖拽 PDF 文件">
+                            <svg class="upload-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                <polyline points="17 8 12 3 7 8"></polyline>
+                                <line x1="12" y1="3" x2="12" y2="15"></line>
+                            </svg>
+                            <h3>拖拽 PDF 文件到此</h3>
+                            <p>或点击选择文件（支持多选）</p>
+                            <p class="upload-area-hint">仅支持 PDF 格式 · 单文件最大 100 MB</p>
+                            <input type="file" id="pdf-input" accept=".pdf" multiple hidden>
+                        </div>
+                        <div id="file-list" class="file-list"></div>
+                        <div id="cost-estimate" class="cost-estimate hidden">
+                            <span class="cost-estimate-icon">💰</span>
+                            <span id="cost-estimate-text">预估调用 LLM 约 — 次，约 ¥—</span>
+                        </div>
                     </div>
                 </div>
 
@@ -121,7 +138,7 @@
                     <!-- BASIC VIEW: 默认显示 — 只有最关键的开关 -->
                     <div id="config-basic-view" class="config-view">
                         <div class="config-row">
-                            <label class="checkbox-label checkbox-label-prominent">
+                            <label class="checkbox-label checkbox-label-prominent" for="use-gemma4">
                                 <input type="checkbox" id="use-gemma4" checked>
                                 <span>
                                     <strong>启用 LLM 智能识别</strong>
@@ -133,7 +150,7 @@
                         <div class="config-row">
                             <label class="config-row-label" for="llm-backend-basic">
                                 LLM 引擎
-                                <span class="tooltip-icon" data-tooltip="Anthropic 兼容云端 API：任意兼容服务商（MiniMax / DeepSeek / Kimi / OpenRouter 等），无需本地 GPU。其他选项需要自行部署本地模型。">?</span>
+                                <span class="tooltip-icon" tabindex="0" role="tooltip" aria-label="Anthropic 兼容云端 API：任意兼容服务商（MiniMax / DeepSeek / Kimi / OpenRouter 等），无需本地 GPU。其他选项需要自行部署本地模型。" data-tooltip="Anthropic 兼容云端 API：任意兼容服务商（MiniMax / DeepSeek / Kimi / OpenRouter 等），无需本地 GPU。其他选项需要自行部署本地模型。">?</span>
                             </label>
                             <select id="llm-backend-basic" class="config-row-input">
                                 <option value="anthropic" selected>🌟 Anthropic 兼容 API（云端，推荐）</option>
@@ -156,10 +173,10 @@
                             <div class="config-group">
                                 <label for="grobid-url">
                                     GROBID 服务地址
-                                    <span class="tooltip-icon" data-tooltip="GROBID 是开源的 PDF 解析服务，需要单独部署 (Docker)。如果使用 OpenDataLoader 则可忽略此项。">?</span>
+                                    <span class="tooltip-icon" tabindex="0" role="tooltip" aria-label="GROBID 是开源的 PDF 解析服务，需要单独部署 (Docker)。如果使用 OpenDataLoader 则可忽略此项。" data-tooltip="GROBID 是开源的 PDF 解析服务，需要单独部署 (Docker)。如果使用 OpenDataLoader 则可忽略此项。">?</span>
                                 </label>
                                 <input type="text" id="grobid-url" value="http://localhost:8070" placeholder="GROBID 服务 URL">
-                                <label class="checkbox-label" style="margin-top:8px">
+                                <label class="checkbox-label checkbox-label-spaced" for="use-opendataloader">
                                     <input type="checkbox" id="use-opendataloader" checked>
                                     使用 OpenDataLoader-pdf（无需 GROBID 服务，默认开启）
                                 </label>
@@ -167,7 +184,7 @@
                             <div class="config-group">
                                 <label for="ocr-backend">
                                     OCR 引擎
-                                    <span class="tooltip-icon" data-tooltip="PaddleOCR 默认更准；EasyOCR 安装更简单。两者效果接近，新手保持默认即可。">?</span>
+                                    <span class="tooltip-icon" tabindex="0" role="tooltip" aria-label="PaddleOCR 默认更准；EasyOCR 安装更简单。两者效果接近，新手保持默认即可。" data-tooltip="PaddleOCR 默认更准；EasyOCR 安装更简单。两者效果接近，新手保持默认即可。">?</span>
                                 </label>
                                 <select id="ocr-backend">
                                     <option value="paddleocr">PaddleOCR（推荐）</option>
@@ -177,14 +194,14 @@
                             <div class="config-group">
                                 <label for="num-workers">
                                     并发处理数
-                                    <span class="tooltip-icon" data-tooltip="同时处理的 PDF 数量。CPU 弱机建议 2-4，强机可设 8-16。">?</span>
+                                    <span class="tooltip-icon" tabindex="0" role="tooltip" aria-label="同时处理的 PDF 数量。CPU 弱机建议 2-4，强机可设 8-16。" data-tooltip="同时处理的 PDF 数量。CPU 弱机建议 2-4，强机可设 8-16。">?</span>
                                 </label>
                                 <input type="number" id="num-workers" value="4" min="1" max="32">
                             </div>
                             <div class="config-group">
                                 <label for="min-panel-score">
                                     Panel 分割置信度阈值
-                                    <span class="tooltip-icon" data-tooltip="低于此分数的候选 Panel 区域被丢弃。默认 0.8，调低会拿到更多 Panel 但噪声变多。">?</span>
+                                    <span class="tooltip-icon" tabindex="0" role="tooltip" aria-label="低于此分数的候选 Panel 区域被丢弃。默认 0.8，调低会拿到更多 Panel 但噪声变多。" data-tooltip="低于此分数的候选 Panel 区域被丢弃。默认 0.8，调低会拿到更多 Panel 但噪声变多。">?</span>
                                 </label>
                                 <input type="number" id="min-panel-score" value="0.8" min="0" max="1" step="0.05">
                             </div>
@@ -206,7 +223,7 @@
                             <div id="llm-local-config" class="config-group hidden">
                                 <label for="llm-host">
                                     本地 LLM 服务地址
-                                    <span class="tooltip-icon" data-tooltip="llama.cpp 默认 http://127.0.0.1:8080；Ollama 默认 http://127.0.0.1:11434">?</span>
+                                    <span class="tooltip-icon" tabindex="0" role="tooltip" aria-label="llama.cpp 默认 http://127.0.0.1:8080；Ollama 默认 http://127.0.0.1:11434" data-tooltip="llama.cpp 默认 http://127.0.0.1:8080；Ollama 默认 http://127.0.0.1:11434">?</span>
                                 </label>
                                 <input type="text" id="llm-host" value="http://127.0.0.1:8080" placeholder="llamacpp:8080 / ollama:11434">
                             </div>
@@ -216,7 +233,7 @@
                                 <div class="config-group">
                                     <label for="llm-api-key">
                                         API Key
-                                        <span class="tooltip-icon" data-tooltip="留空则自动从 .env 文件的 ANTHROPIC_API_KEY 读取（推荐）。在此处填写仅用于临时覆盖。">?</span>
+                                        <span class="tooltip-icon" tabindex="0" role="tooltip" aria-label="留空则自动从 .env 文件的 ANTHROPIC_API_KEY 读取（推荐）。在此处填写仅用于临时覆盖。" data-tooltip="留空则自动从 .env 文件的 ANTHROPIC_API_KEY 读取（推荐）。在此处填写仅用于临时覆盖。">?</span>
                                     </label>
                                     <div class="input-with-toggle">
                                         <input type="password" id="llm-api-key" placeholder="不填则从 .env 读取 ANTHROPIC_API_KEY">
@@ -234,23 +251,23 @@
                                     <input type="text" id="llm-model" placeholder="留空 = 使用已保存配置 / ANTHROPIC_MODEL">
                                 </div>
                                 <div class="config-group">
-                                    <label class="checkbox-label">
+                                    <label class="checkbox-label" for="llm-enable-thinking">
                                         <input type="checkbox" id="llm-enable-thinking">
                                         启用扩展思考（extended thinking，会增加 token 消耗）
-                                        <span class="tooltip-icon" data-tooltip="开启后 LLM 会在内部多走一轮推理，提高准确率但增加成本。默认关闭以减少 API 费用。">?</span>
+                                        <span class="tooltip-icon" tabindex="0" role="tooltip" aria-label="开启后 LLM 会在内部多走一轮推理，提高准确率但增加成本。默认关闭以减少 API 费用。" data-tooltip="开启后 LLM 会在内部多走一轮推理，提高准确率但增加成本。默认关闭以减少 API 费用。">?</span>
                                     </label>
                                 </div>
                                 <div class="config-group">
                                     <label for="llm-thinking-budget">
                                         思考 Token 预算
-                                        <span class="tooltip-icon" data-tooltip="允许 LLM 内部思考使用的最大 token 数。0 表示关闭思考。默认 1024 平衡了精度和成本。">?</span>
+                                        <span class="tooltip-icon" tabindex="0" role="tooltip" aria-label="允许 LLM 内部思考使用的最大 token 数。0 表示关闭思考。默认 1024 平衡了精度和成本。" data-tooltip="允许 LLM 内部思考使用的最大 token 数。0 表示关闭思考。默认 1024 平衡了精度和成本。">?</span>
                                     </label>
                                     <input type="number" id="llm-thinking-budget" value="1024" min="0" max="131072" step="64">
                                 </div>
                                 <div class="config-group">
                                     <label for="llm-fallback-default">
                                         API 失败时回退动作
-                                        <span class="tooltip-icon" data-tooltip="LLM API 报错时（限流/网络/Key 失效）系统采取的默认动作。">?</span>
+                                        <span class="tooltip-icon" tabindex="0" role="tooltip" aria-label="LLM API 报错时（限流/网络/Key 失效）系统采取的默认动作。" data-tooltip="LLM API 报错时（限流/网络/Key 失效）系统采取的默认动作。">?</span>
                                     </label>
                                     <select id="llm-fallback-default">
                                         <option value="rules" selected>使用规则流水线（推荐）</option>
@@ -264,7 +281,7 @@
                             <div class="config-group">
                                 <label for="gemma-conf-threshold">
                                     LLM 置信度阈值
-                                    <span class="tooltip-icon" data-tooltip="LLM 给出的置信度低于此值时回退到规则匹配结果。默认 0.7。">?</span>
+                                    <span class="tooltip-icon" tabindex="0" role="tooltip" aria-label="LLM 给出的置信度低于此值时回退到规则匹配结果。默认 0.7。" data-tooltip="LLM 给出的置信度低于此值时回退到规则匹配结果。默认 0.7。">?</span>
                                 </label>
                                 <input type="number" id="gemma-conf-threshold" value="0.7" min="0" max="1" step="0.05">
                             </div>
@@ -272,10 +289,10 @@
 
                         <h3 class="config-section-title">古生物数据库（可选）</h3>
                         <div id="paleodb-section">
-                            <label class="checkbox-label">
+                            <label class="checkbox-label" for="use-paleodb">
                                 <input type="checkbox" id="use-paleodb">
                                 启用 Paleobiology Database (PBDB) 物种比对
-                                <span class="tooltip-icon" data-tooltip="比对识别到的物种名，附加分类层级（界→种）和出现记录（产地、年代、坐标）。">?</span>
+                                <span class="tooltip-icon" tabindex="0" role="tooltip" aria-label="比对识别到的物种名，附加分类层级（界→种）和出现记录（产地、年代、坐标）。" data-tooltip="比对识别到的物种名，附加分类层级（界→种）和出现记录（产地、年代、坐标）。">?</span>
                             </label>
                             <div id="paleodb-config" class="config-section hidden">
                                 <div class="config-group">
@@ -286,14 +303,14 @@
                                     <label for="paleodb-endpoint">PBDB 接口地址（留空使用默认）</label>
                                     <input type="text" id="paleodb-endpoint" placeholder="https://paleobiodb.org/data1.2">
                                 </div>
-                                <label class="checkbox-label">
+                                <label class="checkbox-label" for="paleodb-offline">
                                     <input type="checkbox" id="paleodb-offline">
                                     仅使用本地缓存（不联网）
                                 </label>
                             </div>
                         </div>
 
-                        <p class="config-hint" style="margin-top: 16px;">
+                        <p class="config-hint config-hint-spaced">
                             提示：中间结果（裁剪的 panel、OCR JSON、caption 解析）默认始终保存。
                         </p>
                     </div>
@@ -313,7 +330,7 @@
                 <div class="card">
                     <h2>处理任务列表</h2>
                     <div class="jobs-toolbar">
-                        <label class="checkbox-label" title="全选当前可见任务">
+                        <label class="checkbox-label" title="全选当前可见任务" for="jobs-select-all">
                             <input type="checkbox" id="jobs-select-all">
                             <span>全选</span>
                         </label>
@@ -327,7 +344,7 @@
                             <option value="cancelled">已取消</option>
                         </select>
                         <button id="refresh-jobs-btn" class="btn btn-small" aria-label="刷新任务列表">
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="LLM.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
     刷新
 </button>
                         <button id="delete-selected-btn" class="btn btn-small btn-danger" disabled aria-label="删除选中的任务">
@@ -340,17 +357,17 @@
             </section>
 
             <!-- Delete Confirmation Modal -->
-            <div id="delete-modal" class="modal hidden">
+            <div id="delete-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="delete-modal-title">
                 <div class="modal-content">
                     <div class="modal-header">
-                        <h3>⚠️ 确认删除</h3>
-                        <button class="modal-close" id="delete-modal-close-btn">&times;</button>
+                        <h3 id="delete-modal-title">⚠️ 确认删除</h3>
+                        <button class="modal-close" id="delete-modal-close-btn" aria-label="关闭">&times;</button>
                     </div>
                     <div class="modal-body">
                         <p id="delete-modal-summary"></p>
                         <div id="delete-modal-jobs" class="delete-modal-jobs"></div>
                         <div class="delete-modal-option">
-                            <label class="checkbox-label">
+                            <label class="checkbox-label" for="delete-modal-files">
                                 <input type="checkbox" id="delete-modal-files" checked>
                                 <span>同时删除磁盘文件（service_work / work 目录）</span>
                             </label>
@@ -375,7 +392,7 @@
                 <div class="card">
                     <h2>图版与标签匹配结果</h2>
                     <div class="results-toolbar">
-                        <input type="text" id="result-search" placeholder="搜索论文 ID、panel_id、物种名...">
+                        <input type="text" id="result-search" placeholder="搜索论文 ID、子图标签、物种名...">
                         <select id="result-filter">
                             <option value="">全部论文</option>
                         </select>
@@ -402,7 +419,7 @@
                                     <th data-sort-key="paper_id" scope="col">论文 ID</th>
                                     <th data-sort-key="figure_id" scope="col">图版 ID</th>
                                     <th data-sort-key="panel_id" scope="col">子图标签</th>
-                                    <th scope="col">标签来源</th>
+                                    <th scope="col">来源 / 复核</th>
                                     <th data-sort-key="species" scope="col">拉丁学名</th>
                                     <th data-sort-key="confidence" scope="col">置信度</th>
                                     <th data-sort-key="_geo_age" scope="col">地质关联</th>
@@ -412,7 +429,7 @@
                             </thead>
                             <tbody id="results-tbody">
                                 <tr class="placeholder">
-                                    <td colspan="10" style="text-align: center; color: var(--text-muted);">暂无结果</td>
+                                    <td colspan="10" class="results-placeholder-cell">暂无结果</td>
                                 </tr>
                             </tbody>
                         </table>
@@ -425,7 +442,7 @@
             <section id="api-tab" class="tab-pane">
                 <div class="card">
                     <h2>API 配置</h2>
-                    <p class="config-hint" style="margin-top:0;">
+                    <p class="config-hint config-hint-flush">
                         保存多套 Anthropic 兼容服务的预设（MiniMax、DeepSeek、Kimi……），随时一键切换。
                         配置保存在 <code>~/.rlpe/llm_api.json</code>，Web / 桌面端 / 命令行共用；
                         编辑预设时 Key 留空表示不修改已保存的 Key。
@@ -434,9 +451,9 @@
                     <div class="settings-section">
                         <h3>我的预设</h3>
                         <div id="provider-list" class="provider-list">
-                            <p style="color: var(--text-muted);">加载中...</p>
+                            <p class="text-muted">加载中...</p>
                         </div>
-                        <div style="margin-top: 12px;">
+                        <div class="provider-list-actions">
                             <button id="provider-new-btn" class="btn btn-primary" type="button">＋ 新增预设</button>
                         </div>
                     </div>
@@ -464,8 +481,8 @@
                             <label for="provider-model">模型名</label>
                             <input type="text" id="provider-model" placeholder="服务商的模型名">
                         </div>
-                        <div id="provider-form-status" class="llm-usage" style="margin: 8px 0;"></div>
-                        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                        <div id="provider-form-status" class="llm-usage provider-form-status"></div>
+                        <div class="provider-form-actions">
                             <button id="provider-save-btn" class="btn btn-primary" type="button">保存预设</button>
                             <button id="provider-cancel-btn" class="btn btn-secondary" type="button">取消编辑</button>
                             <button id="provider-test-btn" class="btn btn-secondary" type="button">测试当前预设连接</button>
@@ -482,11 +499,15 @@
                         <h3>API 配置</h3>
                         <div class="config-group">
                             <label for="api-base-url">API 基础地址</label>
-                            <input type="text" id="api-base-url" value="http://localhost:8000" placeholder="API 基础 URL">
+                            <input type="text" id="api-base-url" placeholder="留空 = 与页面同源（推荐）">
+                        </div>
+                        <div class="config-group">
+                            <label for="api-access-key">API 访问密钥</label>
+                            <input type="password" id="api-access-key" placeholder="留空 = 无需鉴权（服务器未设 RLPE_API_KEY 时）">
                         </div>
                         <div class="config-group">
                             <label for="refresh-interval">任务刷新间隔（秒）</label>
-                            <input type="number" id="refresh-interval" value="3" min="1" max="60">
+                            <input type="number" id="refresh-interval" value="3" min="1" max="600">
                         </div>
                     </div>
 
@@ -498,7 +519,7 @@
                     <div class="settings-section">
                         <h3>LLM 累计用量</h3>
                         <div id="llm-usage" class="llm-usage">
-                            <p style="color: var(--text-muted);">加载中...</p>
+                            <p class="text-muted">加载中...</p>
                         </div>
                     </div>
 
@@ -542,23 +563,23 @@
         <!-- Modal for Review & Correction -->
         <div id="correction-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="correction-modal-title">
             <div class="modal-content correction-form">
-                <button class="modal-close">&times;</button>
+                <button class="modal-close" aria-label="关闭">&times;</button>
                 <h2 id="correction-modal-title">标注纠正</h2>
                 <form id="correction-form">
                     <div class="form-group">
-                        <label>物种名（拉丁学名）</label>
+                        <label for="corrected-species">物种名（拉丁学名）</label>
                         <input type="text" id="corrected-species" placeholder="例如: Thecopsammatium sp.">
                     </div>
                     <div class="form-group">
-                        <label>Panel 标签</label>
+                        <label for="corrected-label">Panel 标签</label>
                         <input type="text" id="corrected-label" placeholder="例如: A, B, 1, 2 等">
                     </div>
                     <div class="form-group">
-                        <label>审核者</label>
+                        <label for="reviewer-name">审核者</label>
                         <input type="text" id="reviewer-name" placeholder="您的名字">
                     </div>
                     <div class="form-group">
-                        <label>备注</label>
+                        <label for="correction-notes">备注</label>
                         <textarea id="correction-notes" placeholder="可选的备注信息" rows="3"></textarea>
                     </div>
                     <!-- audit 2026-08-17 (WEB-B7): three-state image_verified toggle.
@@ -567,15 +588,15 @@
                          The hidden default "" tells the JS to omit the field entirely so a
                          regular text correction does NOT clobber the existing image_verified flag. -->
                     <div class="form-group form-group-checkbox">
-                        <label class="checkbox-label">
+                        <label class="checkbox-label" for="correction-image-verified">
                             <input type="checkbox" id="correction-image-verified" value="">
-                            <span>标记为图像核实通过（覆盖原有 image_verified）</span>
+                            <span>标记为图像核实通过（覆盖原有的图像核实标记）</span>
                         </label>
                     </div>
                     <div class="form-buttons">
                         <button type="submit" class="btn btn-primary">
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
-    提交纠正
+    保存纠正
 </button>
                         <button type="button" class="btn btn-secondary" id="correction-modal-cancel-btn">取消</button>
                     </div>

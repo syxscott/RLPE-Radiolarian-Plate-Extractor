@@ -36,10 +36,19 @@
     --bg-light:        #f9fafb;
     --bg-lighter:      #f3f4f6;
     --bg-white:        #ffffff;
+    --bg-secondary:    #f3f4f6;     /* secondary surface (preset cards) — was never
+                                       defined, so ``var(--bg-secondary, #fafafa)``
+                                       fell back to near-white in dark mode and
+                                       dropped the card text to 1.18:1 contrast */
     --text-dark:       #111827;
     --text-base:       #1f2937;
     --text-muted:      #6b7280;
     --text-light:      #9ca3af;
+
+    /* Layout */
+    --header-h:        62px;        /* floor for the header box (see .header);
+                                       the tab bar follows the real header
+                                       height, so this is not an offset */
 
     /* Elevation */
     --shadow-sm: 0 1px 2px 0 rgba(15, 23, 42, 0.04);
@@ -82,6 +91,8 @@
         --bg-light:   #1e293b;
         --bg-lighter: #334155;
         --bg-white:   #1e293b;
+        --bg-secondary: #334155;    /* preset-card surface (dark) — keeps the
+                                       card text at ~8.4:1 instead of 1.18:1 */
         --text-dark:  #f1f5f9;
         --text-base:  #e2e8f0;
         --text-muted: #94a3b8;
@@ -132,16 +143,31 @@ body {
  * marketing landing page, but consumes ~280 px of real estate on every
  * load of a tool whose actual job is to display tabular data. The new
  * header is 64 px tall, brand-coloured, and keeps the API health pill.
+ *
+ * The header and the navigation tab bar live inside one sticky block
+ * (.app-sticky-top) instead of being two independent sticky elements
+ * with a hard-coded offset. The old `top: 56px` on the tab bar was a
+ * magic number that only matched one viewport width: on desktop it
+ * pushed the tab bar 6 px *under* the 62 px header, on phones it left
+ * a 5 px gap through which the scrolled content showed. Sticking the
+ * two as one unit derives the offset from the real header box at every
+ * width — including the narrow one where the header wraps to two rows.
  */
+.app-sticky-top {
+    position: sticky;
+    top: 0;
+    z-index: var(--z-sticky);
+}
+
 .header {
     background: var(--bg-white);
     color: var(--text-dark);
     padding: 0.875rem 1.5rem;
     border-bottom: 1px solid var(--border-color);
     box-shadow: var(--shadow-sm);
-    position: sticky;
-    top: 0;
-    z-index: var(--z-sticky);
+    /* Floor for the header box; the tab bar below follows it exactly,
+       so this value no longer has to match a measured height. */
+    min-height: var(--header-h);
 }
 
 .header::before { content: none; }   /* kill the SVG wave overlay */
@@ -229,9 +255,8 @@ body {
     box-shadow: var(--shadow-sm);
     overflow-x: auto;
     align-items: center;
-    position: sticky;
-    top: 56px;     /* sit just under the header */
-    z-index: calc(var(--z-sticky) - 10);   /* 90 — sit just under the header */
+    /* Sticky offset comes from .app-sticky-top (the header + tab bar
+       stick together), so no magic pixel value is needed here. */
 }
 
 .tab-btn {
@@ -381,10 +406,11 @@ body {
 }
 
 /* Phase F-3 NIT: lifted from inline ``style="..."`` on the upload
-   hint in index.html. */
+   hint in index.html. The hint carries the file-size limit, so it must
+   pass WCAG AA — --text-light (#9ca3af) was only 2.54:1. */
 .upload-area-hint {
     font-size: 0.78rem;
-    color: var(--text-light);
+    color: var(--text-muted);
     margin-top: 0.5rem;
 }
 
@@ -481,8 +507,21 @@ body {
     box-shadow: 0 0 0 3px var(--primary-soft);
 }
 
-.config-group input::placeholder {
-    color: var(--text-light);
+/* Placeholder text is the ONLY instruction shown for several fields
+   (API Key / Endpoint / Model / API base URL). --text-light (#9ca3af)
+   measured 2.54:1 — below WCAG AA — so placeholders use --text-muted
+   (#6b7280 → 4.8:1 on white, 5.7:1 in dark mode) instead. */
+.config-group input::placeholder,
+.config-group select::placeholder,
+.config-group textarea::placeholder,
+.results-toolbar input::placeholder,
+.results-toolbar select::placeholder,
+.jobs-toolbar input::placeholder,
+.jobs-toolbar select::placeholder,
+.form-group input::placeholder,
+.form-group textarea::placeholder {
+    color: var(--text-muted);
+    opacity: 1;
 }
 
 /* ==================== Config Section ==================== */
@@ -674,8 +713,10 @@ body {
     border-radius: var(--radius-sm);
     font-size: 0.72rem;
     font-weight: 600;
-    letter-spacing: 0.03em;
-    text-transform: uppercase;
+    /* Chinese status labels: no uppercase (a no-op for CJK) and no
+       letter-spacing — tracking breaks the square rhythm of hanzi. */
+    text-transform: none;
+    letter-spacing: 0;
     border: 1px solid transparent;
 }
 
@@ -826,8 +867,9 @@ body {
     font-weight: 600;
     color: var(--text-dark);
     font-size: 0.8rem;
-    letter-spacing: 0.03em;
-    text-transform: uppercase;
+    /* Column headers are Chinese — no uppercase / no tracking. */
+    text-transform: none;
+    letter-spacing: 0;
     border-bottom: 2px solid var(--border-color);
     white-space: nowrap;
     user-select: none;
@@ -1305,8 +1347,9 @@ body {
     font-size: 0.78rem;
     color: var(--text-muted);
     font-weight: 500;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
+    /* Chinese label — see .job-status for why tracking is dropped. */
+    text-transform: none;
+    letter-spacing: 0;
 }
 
 /* ==================== LLM fallback modal ==================== */
@@ -1316,6 +1359,11 @@ body {
 #llm-fallback-modal .modal-content {
     max-width: 560px;
     padding: 1.75rem;
+}
+/* app.js creates this modal at runtime and marks the content box with
+   the class — the width must not depend on the wrapper element's id. */
+.llm-fallback-modal-narrow {
+    max-width: 560px;
 }
 .llm-fallback-err {
     background: var(--danger-soft);
@@ -1705,7 +1753,7 @@ body {
     padding: 1rem;
     border-radius: 8px;
     font-size: 0.75rem;
-    font-family: 'Courier New', monospace;
+    font-family: var(--font-mono);
     overflow-x: auto;
     margin-top: 0.5rem;
     white-space: pre-wrap;
@@ -1848,6 +1896,10 @@ body {
 
 /* Tablet: 768px - 1024px */
 @media (max-width: 1024px) {
+    :root {
+        --header-h: 58px;     /* header padding shrinks at this breakpoint */
+    }
+
     .header {
         padding: 0.75rem 1rem;
     }
@@ -1879,6 +1931,10 @@ body {
 
 /* Mobile: 768px and below */
 @media (max-width: 768px) {
+    :root {
+        --header-h: 54px;     /* floor for the (two-row) mobile header */
+    }
+
     body {
         font-size: 14px;
     }
@@ -1904,7 +1960,6 @@ body {
         gap: 0;
         overflow-x: auto;
         -webkit-overflow-scrolling: touch;
-        top: 48px;
     }
 
     .tab-btn {
@@ -2310,8 +2365,9 @@ body {
     margin: 1.25rem 0 0.75rem 0;
     font-size: 0.95rem;
     color: var(--text-base);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    /* Chinese heading — see .job-status for why tracking is dropped. */
+    text-transform: none;
+    letter-spacing: 0;
     border-bottom: 1px solid var(--border-color);
     padding-bottom: 0.35rem;
 }
@@ -2381,6 +2437,15 @@ body {
     background: var(--primary-soft);
     color: var(--primary-color);
     border-color: var(--primary-color);
+}
+
+/* The tooltip icons carry tabindex="0" so keyboard users (and touch
+   devices, which have no hover) can open the hint. Make the focus
+   ring visible — the :focus rules below were dead code before. */
+.tooltip-icon:focus,
+.tooltip-icon:focus-visible {
+    outline: 2px solid var(--primary-color);
+    outline-offset: 2px;
 }
 
 .tooltip-icon::after {
@@ -2484,8 +2549,9 @@ body {
 .llm-usage-label {
     font-size: 0.75rem;
     color: var(--text-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    /* Chinese label — see .job-status for why tracking is dropped. */
+    text-transform: none;
+    letter-spacing: 0;
 }
 
 .llm-usage-value {
@@ -2548,14 +2614,14 @@ body {
     justify-content: space-between;
     gap: 12px;
     padding: 12px 14px;
-    border: 1px solid var(--border-color, #e0e0e0);
+    border: 1px solid var(--border-color);
     border-radius: 10px;
-    background: var(--bg-secondary, #fafafa);
+    background: var(--bg-secondary);
 }
 
 .provider-card-active {
-    border-color: var(--primary-color, #2563eb);
-    background: color-mix(in srgb, var(--primary-color, #2563eb) 6%, transparent);
+    border-color: var(--primary-color);
+    background: color-mix(in srgb, var(--primary-color) 6%, transparent);
 }
 
 .provider-card-main {
@@ -2579,4 +2645,115 @@ body {
     gap: 6px;
     flex-shrink: 0;
     flex-wrap: wrap;
+}
+
+/* ====================================================================
+ * Layout helpers migrated from inline style="" in index.html
+ * ------------------------------------------------------------------
+ * Inline styles are silently dropped when a deployment tightens the
+ * CSP (style-src without 'unsafe-inline'), which breaks the layout
+ * without any visible error. Every inline style in index.html now has
+ * a class here instead.
+ * ==================================================================== */
+
+/* Secondary/placeholder text. Also used by app.js for the "N/A" cells
+   in the results table (class="text-muted") — that class had no rule
+   at all until now. */
+.text-muted {
+    color: var(--text-muted);
+}
+
+/* Error text (app.js: preset read/save failures, empty API address). */
+.text-error {
+    color: var(--danger-color);
+}
+
+/* Monospace run (app.js: job id in the job-details list). */
+.mono {
+    font-family: var(--font-mono);
+}
+
+/* OpenDataLoader checkbox under the GROBID address field. */
+.checkbox-label-spaced {
+    margin-top: 8px;
+}
+
+/* Hint paragraph at the bottom of the advanced config view. */
+.config-hint-spaced {
+    margin-top: 16px;
+}
+
+/* Hint paragraph at the top of the API 配置 tab. */
+.config-hint-flush {
+    margin-top: 0;
+}
+
+/* "暂无结果" placeholder row in the results table. */
+.results-placeholder-cell {
+    text-align: center;
+    color: var(--text-muted);
+}
+
+/* "＋ 新增预设" button row under the preset list. */
+.provider-list-actions {
+    margin-top: 12px;
+}
+
+/* Status line of the preset form (error / success message). */
+.provider-form-status {
+    margin: 8px 0;
+}
+
+/* Button row of the preset form. */
+.provider-form-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+/* Paper-level summary rows (app.js renders them into #paper-views). */
+.paper-view-item {
+    margin-bottom: 0.35rem;
+    line-height: 1.55;
+}
+
+/* ====================================================================
+ * Reduced motion
+ * ------------------------------------------------------------------
+ * The UI had four infinite animations (status dot, awaiting-decision
+ * badge, two loading spinners) plus smooth scrolling, and never
+ * checked the OS "reduce motion" setting. Vestibular-sensitive users
+ * get none of it.
+ * ==================================================================== */
+@media (prefers-reduced-motion: reduce) {
+    html {
+        scroll-behavior: auto;
+    }
+
+    /* Infinite animations. */
+    .status-connected::before,
+    .status-awaiting_user_decision,
+    .spinner,
+    .spinner-small {
+        animation: none;
+    }
+
+    /* Entrance animations that move content around. */
+    .tab-pane,
+    .modal:not(.hidden),
+    .modal-content,
+    .gemma-config,
+    .toast {
+        animation: none;
+    }
+
+    /* Anything else that animates gets a single, instant frame. */
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
 }
