@@ -819,6 +819,31 @@ class JobOptions(BaseModel):
         _validate_outbound_url(v, what="grobid_url")
         return v
 
+    # Audit 2026-10-22: the PBDB endpoint is supplied by the API
+    # caller and the server then makes outbound HTTP requests to it
+    # (``rlpe.paleodb`` builds ``{endpoint}/taxa/list.json`` URLs and
+    # calls ``urllib.request.urlopen``). It therefore gets the SAME
+    # guard as ``grobid_url`` — it was previously UNVALIDATED, so the
+    # endpoint doubled as an internal-network prober (the cloud
+    # metadata address 169.254.169.254, RFC1918 hosts, localhost
+    # services, ...). Reusing ``_validate_outbound_url`` keeps a
+    # single SSRF policy for every caller-supplied URL.
+    #
+    # An empty / whitespace-only value means "use the default PBDB
+    # endpoint" (``rlpe.paleodb.DEFAULT_ENDPOINT``) — it is
+    # normalised to ``None`` so the field is dropped from the
+    # ``model_dump(exclude_none=True)`` payload exactly as before.
+    @field_validator("paleodb_endpoint")
+    @classmethod
+    def _validate_paleodb_endpoint(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        v = v.strip()
+        if not v:
+            return None
+        _validate_outbound_url(v, what="paleodb_endpoint")
+        return v
+
     @model_validator(mode="before")
     @classmethod
     def _log_unknown_fields(cls, values: Any) -> Any:
@@ -952,17 +977,27 @@ app.add_middleware(
     # ``RLPE_CORS_ALLOWED_ORIGINS`` (comma-separated). Default is
     # the loopback-only safe set defined in
     # ``_DEFAULT_CORS_ALLOWED_ORIGINS`` above; the wildcard ``*``
-    # is REJECTED by ``_resolve_cors_allowed_origins``. The methods
-    # allow-list is also tightened from ``["*"]`` to ``["GET","POST"]``
-    # — every endpoint in this service is one of those two, and a
-    # wildcard methods list also lets a malicious origin drive
-    # DELETE / PUT / PATCH against the jobs router. Headers are
-    # restricted to the two the frontend actually sends:
-    # ``X-API-Key`` for the optional key header and ``Content-Type``
-    # for the JSON / multipart uploads.
+    # is REJECTED by ``_resolve_cors_allowed_origins``.
+    #
+    # audit 2026-10-22: the methods allow-list was tightened from
+    # ``["*"]`` to ``["GET","POST"]`` on the (wrong) assumption that
+    # every endpoint in this service is one of those two — but the
+    # router also serves four DELETE endpoints (``DELETE /jobs/{id}``,
+    # ``DELETE /results``, ``DELETE /results/batch`` and
+    # ``DELETE /system/llm-providers/{id}``). A cross-origin
+    # preflight for DELETE therefore failed with
+    # ``400 Disallowed CORS method`` and the web SPA could never
+    # delete anything from another origin. The list now names the
+    # methods the router actually serves; PUT / PATCH are listed for
+    # completeness but no endpoint uses them today. A wildcard
+    # methods list is still avoided — it would let any allowed
+    # origin drive every verb against the jobs router.
+    # Headers are restricted to the two the frontend actually
+    # sends: ``X-API-Key`` for the optional key header and
+    # ``Content-Type`` for the JSON / multipart uploads.
     allow_origins=_resolve_cors_allowed_origins(),
     allow_credentials=False,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "DELETE", "PUT", "PATCH"],
     allow_headers=["X-API-Key", "Content-Type"],
 )
 
@@ -970,6 +1005,46 @@ app.add_middleware(
 # ------------------------------------------------------------------
 # Security headers — audit 2026-08-19 phase 5b (M-5)
 # ------------------------------------------------------------------
+# The Content-Security-Policy below is the SINGLE source of truth for
+# the response header. ``web/index.html`` carries the SAME policy in a
+# ``<meta http-equiv="Content-Security-Policy">`` tag; the two must
+# stay identical because a browser enforces the INTERSECTION of the
+# meta policy and the response header (the header wins where they
+# disagree), so a stricter header silently overrides the page's own
+# policy.
+#
+# audit 2026-10-22: the previous value was the bare
+# ``default-src 'self'``. That is far too strict for the web SPA:
+#
+#   * ``style-src`` fell back to ``default-src 'self'``, so every
+#     inline ``style="..."`` attribute in the page was BLOCKED — the
+#     buttons collapsed from a row into a column, the progress bars
+#     lost their widths and the error banners lost their colours.
+#   * ``script-src`` fell back to ``default-src 'self'`` too, so the
+#     inline event attributes (``onclick="..."``) were blocked as well.
+#   * ``connect-src`` fell back to ``default-src 'self'``, which would
+#     break the operator who points the SPA at a different API origin
+#     in the settings panel.
+#
+# The explicit policy below keeps the same-origin default while
+# allowing the inline styles the page actually uses and letting the
+# operator configure an arbitrary API base URL. ``script-src`` stays
+# at ``'self'`` (no ``'unsafe-inline'``) — the frontend moves its
+# inline event attributes to delegated listeners instead.
+# ``frame-ancestors`` is only honoured in a response header (a ``meta``
+# tag is ignored for it), so it stays here.
+_CSP_POLICY = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; "
+    "connect-src 'self' http: https:; "
+    "font-src 'self'; "
+    "frame-ancestors 'none'"
+)
+
+
+#
 # Three "best-practice" headers that cost nothing and shut off the
 # most common browser-side attack vectors:
 #
@@ -1006,8 +1081,9 @@ async def _security_headers_middleware(request: Request, call_next):
     )
     # Phase 6b NIT-4: CSP locks down what the API's responses can be
     # used for in a browser context — none of the API endpoints are
-    # meant to be embedded in a third-party page.
-    response.headers.setdefault("Content-Security-Policy", "default-src 'self'")
+    # meant to be embedded in a third-party page. The explicit policy
+    # is defined once in ``_CSP_POLICY`` (see the comment above).
+    response.headers.setdefault("Content-Security-Policy", _CSP_POLICY)
     return response
 
 
@@ -1055,7 +1131,7 @@ async def _unhandled_exception_handler(request: Request, exc: Exception):
             # Phase 6b NIT-4: HSTS + CSP — see security middleware
             # comment for rationale.
             "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
-            "Content-Security-Policy": "default-src 'self'",
+            "Content-Security-Policy": _CSP_POLICY,
         },
     )
 
@@ -1102,7 +1178,7 @@ async def _validation_error_handler(request: Request, exc: RequestValidationErro
             "X-Frame-Options": "DENY",
             "Referrer-Policy": "no-referrer",
             "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
-            "Content-Security-Policy": "default-src 'self'",
+            "Content-Security-Policy": _CSP_POLICY,
         },
     )
 
@@ -1120,9 +1196,8 @@ async def _validation_error_handler(request: Request, exc: RequestValidationErro
 #   * If the server is bound to a loopback interface (the
 #     ``run_web_server.py`` default; see ``RLPE_HOST``), the dependency
 #     is a no-op so existing workflows (tests, the SPA on loopback)
-#     keep working without configuration. On first request the server
-#     prints an ephemeral one-shot key to stderr so the operator can
-#     paste it into the SPA onboarding banner.
+#     keep working without configuration. The SPA's "Settings -> API
+#     access key" input then simply stays empty.
 #   * If the server is bound to a LAN-reachable interface
 #     (``RLPE_HOST=0.0.0.0`` or a routable IP), ``require_api_key``
 #     fails fast with HTTP 503 — there is no silent auth-free mode for
@@ -1130,6 +1205,10 @@ async def _validation_error_handler(request: Request, exc: RequestValidationErro
 #     closing the historical opt-in LAN exposure.
 #
 # Opt-in: set ``RLPE_API_KEY`` to a known string in the server's env.
+# The client then sends the same string in the ``X-API-Key`` request
+# header (the only channel this dependency reads — there is no query
+# parameter fallback). The web SPA stores it in localStorage under the
+# key ``rlpe.apiAccessKey`` and injects it into every request.
 def _is_loopback_bind() -> bool:
     """Return True iff the configured server host is a loopback interface.
 
@@ -1149,6 +1228,15 @@ def _is_loopback_bind() -> bool:
 def require_api_key(
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
 ) -> None:
+    """FastAPI dependency enforcing the optional ``RLPE_API_KEY`` gate.
+
+    The key is read from the ``X-API-Key`` REQUEST HEADER — the
+    parameter below is bound to it via ``alias="X-API-Key"``. There is
+    deliberately no query-parameter fallback: a key in the URL leaks
+    into browser history, proxy logs and ``Referer`` headers. The web
+    SPA sends the header on every request (the "Settings -> API access
+    key" input, localStorage key ``rlpe.apiAccessKey``).
+    """
     expected = os.environ.get("RLPE_API_KEY")
     if expected is None:
         if not _is_loopback_bind():
@@ -1170,10 +1258,15 @@ def require_api_key(
                 headers={"WWW-Authenticate": "ApiKey"},
             )
         # Loopback bind + no key — return early so the dependency is a
-        # no-op for the local dev / test case. ``run_web_server.py``
-        # prints an ephemeral key to stderr at startup so the SPA
-        # onboarding banner can require it without forcing one more
-        # config round-trip from first-run operators.
+        # no-op for the local dev / test case. The web SPA does NOT
+        # need a key in this mode: it has a "Settings -> API access key"
+        # input (localStorage key ``rlpe.apiAccessKey``) whose value is
+        # sent as the ``X-API-Key`` header, and that input simply stays
+        # empty when the server has no ``RLPE_API_KEY`` configured.
+        # (``run_web_server.py`` still prints an ephemeral key to stderr
+        # at startup, but only as a convenience for operators who want
+        # to switch auth ON without restarting — the server never
+        # requires it and no SPA banner asks for it.)
         return
     if x_api_key is None:
         raise HTTPException(
@@ -1473,7 +1566,7 @@ def options_preflight(path: str) -> Response:  # noqa: ARG001  (path consumed by
             "X-Frame-Options": "DENY",
             "Referrer-Policy": "no-referrer",
             "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
-            "Content-Security-Policy": "default-src 'self'",
+            "Content-Security-Policy": _CSP_POLICY,
         },
     )
 
@@ -1991,8 +2084,9 @@ def export_job_xlsx(
     produced the full job and silently disagreed with the
     visible table). Each list param is comma-separated; values
     are matched case-insensitively. ``search`` does a substring
-    match across paper_id, species, panel_id, figure_id and the
-    first geology-link's formation/locality/country/age/lithology.
+    match across paper_id, species, panel_id, figure_id, the
+    caption_snippet and the first geology-link's
+    formation/locality/country/age/lithology.
     """
     job = RESULT_CACHE.get(job_id)
     if not job:
@@ -2029,6 +2123,14 @@ def export_job_xlsx(
             if panel_id_list and str(p.get("panel_id") or "") not in panel_id_list:
                 return False
             if search_term:
+                # audit 2026-10-22: the field set MUST mirror the
+                # frontend's ``filterRows`` (``web/js/app.js``), which
+                # searches paper_id / species / panel_id / figure_id /
+                # the first geology link's fields / caption_snippet.
+                # ``caption_snippet`` was missing here, so a search
+                # term that only occurred in a caption exported ZERO
+                # rows while the on-screen table showed the matches
+                # — the classic "what I see is not what I get" bug.
                 blob = " ".join(
                     str(x or "").lower()
                     for x in [
@@ -2036,6 +2138,7 @@ def export_job_xlsx(
                         p.get("species"),
                         p.get("panel_id"),
                         p.get("figure_id"),
+                        p.get("caption_snippet"),
                     ]
                 )
                 md = p.get("metadata") or {}
@@ -3164,6 +3267,9 @@ class LLMProviderRequest(BaseModel):
     - ``api_key``: ``None`` = keep the stored key on update (required on
       create); ``""`` = explicitly clear it; non-empty = replace.
     - ``name`` / ``base_url`` / ``model`` overwrite when provided.
+    - audit 2026-10-22: a missing / empty ``api_key`` on CREATE is
+      refused with ``400`` (it used to raise an AttributeError and
+      surface as a bare ``500``).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -3214,12 +3320,45 @@ def save_llm_provider(
     Update semantics: fields overwrite; an absent (None) ``api_key``
     keeps the stored key so the model/address can be edited without
     re-typing the secret. Creating the first preset auto-activates it.
+
+    audit 2026-10-22: a missing / empty ``api_key`` on CREATE is
+    refused with ``400`` and an explicit message — the storage layer
+    cannot store a ``None`` key (``rlpe.llm_settings`` calls
+    ``provider.api_key.strip()``) and the resulting AttributeError used
+    to surface as an opaque ``500``.
     """
     from ..llm_settings import ProviderConfig, get_provider, upsert_provider
 
     existing = get_provider(req.id) if req.id else None
     if req.id and existing is None:
         raise HTTPException(status_code=404, detail=f"Unknown provider id: {req.id}")
+    # audit 2026-10-22: creating a preset WITHOUT an api_key used to
+    # crash with an AttributeError (``NoneType`` has no attribute
+    # ``api_key``) and surface as a bare
+    # ``500 {"detail": "Internal server error"}`` — the preset was
+    # never created and the operator saw no reason why. The contract
+    # documented on ``LLMProviderRequest`` already says the key is
+    # required on create ("None = keep the stored key on update
+    # (required on create)"), so refuse it explicitly with a 400
+    # instead of letting it reach the storage layer
+    # (``rlpe.llm_settings.upsert_provider`` calls
+    # ``provider.api_key.strip()`` and would raise on ``None``).
+    #
+    # An EMPTY api_key is refused on create for the same reason: there
+    # is nothing to "keep" and no stored key to clear, so the preset
+    # would be born unusable. On UPDATE the semantics are unchanged —
+    # an omitted (None) api_key keeps the stored secret and an empty
+    # string explicitly clears it.
+    if existing is None and not (req.api_key or "").strip():
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "api_key is required when creating a new provider preset. "
+                "Send a non-empty api_key, or include the provider id to "
+                "update an existing preset (an omitted api_key then keeps "
+                "the stored key)."
+            ),
+        )
     api_key = existing.api_key if req.api_key is None else req.api_key.strip()
     # F19 review: reject scheme-less addresses at save time instead of
     # letting the run fail later with the SSRF-guard error.
@@ -3680,6 +3819,19 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
 
         # Build extra config, allowing the web client to inject LLM options.
         extra: dict[str, Any] = {"use_gemma4": False}
+        # Audit 2026-10-22: the PBDB endpoint is caller-supplied and
+        # the pipeline makes outbound HTTP requests to it
+        # (``rlpe.paleodb`` → ``urllib.request.urlopen``). Re-run the
+        # SSRF guard here — i.e. immediately BEFORE the value is
+        # forwarded into ``extra`` and therefore before the first
+        # outbound PBDB request. The ``JobOptions`` validator already
+        # checked the URL when the request arrived; re-checking at the
+        # point of use keeps the guarantee even if the option reaches
+        # the pipeline through a path that bypassed the model
+        # validation (same rationale as the ``grobid_url`` re-check
+        # further down).
+        if options.get("paleodb_endpoint"):
+            _validate_outbound_url(str(options["paleodb_endpoint"]), what="paleodb_endpoint")
         # NOTE: keep this list in sync with the CLI flags in cli.py
         for key in (
             "llm_backend",
