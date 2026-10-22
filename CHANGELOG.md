@@ -5,6 +5,230 @@ All notable changes to RLPE are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased 23] - 2026-10-22 — frontend bug audit round 2: 40 defects across the web SPA, the PySide6 desktop app and the API
+
+A read-only review of `web/` (the three-file SPA) and `src/rlpe/gui/`
+(the PySide6 desktop app) found 90 defects, 40 of which were selected
+for this round and **all 40 are fixed**. Each fix lands with a
+regression test; every headline finding was re-executed by hand
+before it was accepted.
+
+The root causes were concentrated in four places:
+
+1. **CSP written twice and too strict** — `web/index.html` carried a
+   `meta` policy and `src/rlpe/api/app.py` a response-header policy.
+   They were different, and their intersection killed every inline
+   `onclick` / `style="..."` *and* the hard-coded cross-origin API
+   base URL.
+2. **No API-key plumbing** — the SPA hard-coded
+   `http://localhost:8000` and had no way to send `X-API-Key`, so a
+   server with `RLPE_API_KEY` set was unusable from the browser.
+3. **The desktop app killed its own threads** — the shutdown path
+   either abandoned a running `QThread` (Qt then aborts the process)
+   or killed it (`terminate()` orphans the OpenDataLoader JVM).
+4. **The GUI and the web SPA disagreed about the data** — panel
+   source buckets, statistic cards, export filters and the paper
+   dropdown each had their own idea of what a "row" is.
+
+### Security
+- `api/app.py` — the Content-Security-Policy is now a single
+  constant (`_CSP_POLICY`) used by all four response-header sites, and
+  `web/index.html` carries a `meta` policy that matches it directive
+  for directive (minus `frame-ancestors`, which is invalid in a
+  `meta`). The policy is
+  `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' http: https:; font-src 'self'; frame-ancestors 'none'`.
+  `script-src` stays free of `'unsafe-inline'`; the nine inline
+  `style` attributes in the markup moved into CSS classes.
+- `api/app.py` — CORS `allow_methods` used to be `["GET","POST"]`
+  while the router also serves four `DELETE` endpoints, so a
+  cross-origin preflight for `DELETE` failed with
+  `400 Disallowed CORS method` and the SPA could never delete
+  anything. The list now names the methods the router actually
+  serves; `allow_headers` is `["X-API-Key", "Content-Type"]`.
+- `api/app.py` — the caller-supplied `paleodb_endpoint` now goes
+  through the same `_validate_outbound_url` guard as `grobid_url`
+  (link-local / metadata / reserved addresses rejected; loopback and
+  RFC1918 allowed by default), so the Paleobiology-Database endpoint
+  is no longer an unvalidated SSRF sink.
+- `api/app.py` — creating a provider preset without `api_key` used to
+  crash with a 500 `AttributeError`; it is now a `400` with an
+  explicit message.
+- `web/js/app.js` — five inline `onclick` handlers were replaced by
+  event delegation, so the strict `script-src` no longer has to be
+  weakened with `'unsafe-inline'`.
+
+### Correctness — web SPA
+- `web/js/app.js` — `CONFIG.apiBaseUrl` now defaults to **same origin**
+  instead of a hard-coded `http://localhost:8000`. The old default
+  made the page unusable under the strict `connect-src 'self'`, and
+  silently pointed every request at the wrong server.
+- `web/js/app.js` — a new `X-API-Key` header (localStorage
+  `rlpe.apiAccessKey`, editable under *Settings → API access key*) is
+  injected inside `fetchWithTimeout`, so all ~17 endpoints are
+  covered by one change.
+- `web/js/app.js` — **panel thumbnails now load when auth is
+  enabled.** `<img src="...">` cannot carry a custom request header,
+  so with `RLPE_API_KEY` configured every thumbnail returned 403 and
+  the results table was full of broken images. The asset is now
+  fetched with the header and swapped in as a `blob:` URL; the object
+  URLs are revoked when the table is re-rendered. Verified in a real
+  browser: 15/15 thumbnails load, zero 4xx.
+- `web/js/app.js` — `getRecordStatus()` now covers every value the
+  pipeline actually writes (`image_ocr` / `llm_vision` /
+  `image_panel_label` / `phase67_segmentation_recovery` → image OCR,
+  `llm_first` / `multi_plate_enrich` → LLM, `caption` → caption,
+  `legacy` → legacy, unknown → **unknown**, not silently
+  `positional`).
+- `web/js/app.js` — the statistic cards count the **currently
+  visible** rows instead of the global result set, and were widened
+  from three to five cards (valid matches / high confidence /
+  species identified / image-OCR hits / pending manual review).
+  Failed rows (`ingestion_warning`) no longer count as valid
+  matches; they are reported separately as *“共 M 条 · 失败 F 条”*.
+- `web/js/app.js` — the *all papers* dropdown filters by `paper_id`
+  (it used to list job UUIDs, so it could never match a row).
+- `web/js/app.js` — the export search fields now match
+  `filterRows()`, so the exported `.xlsx` contains exactly the rows
+  the table shows.
+- `web/js/app.js` — the upload size limit is 100 MB (it was 256 MB,
+  above the server's own cap), and the `oversized` flag is computed
+  on the **unfiltered** file list, so a rejected file is still
+  reported when the user filters the list.
+- `web/js/app.js` — the Ollama / llama.cpp default ports are 11434 /
+  8080, the LLM host field validates its scheme, an upload timeout
+  reports "上传超时" instead of the raw `AbortError`, and the
+  correction form's `image_verified` is genuinely tri-state.
+- `web/js/app.js` — deleting rows updates the *select all* checkbox
+  and the batch-delete counter, and only counts a row as removed when
+  the server actually removed it.
+- `web/index.html` — `<label for>` on every control, `role`/`aria-*`
+  on the dialogs and the tooltip triggers, `tabindex` on the
+  tooltips, `<caption>` on the results table, and the refresh-interval
+  input is capped at 600 s.
+
+### Correctness — PySide6 desktop app
+- **New module `src/rlpe/gui/thread_lifecycle.py`.** The shutdown
+  paths had two mutually exclusive failure modes: killing the thread
+  orphans the OpenDataLoader JVM and any in-flight LLM request
+  (forbidden by the 2026-08-01 D20 contract), while abandoning a
+  running `QThread` lets Qt destroy it and abort the process
+  (`QThread: Destroyed while thread is still running` →
+  `0xC0000409`). Measured on this machine (PySide6 6.11.2 / Python
+  3.11.16):
+
+  | scenario | process exit code |
+  | --- | --- |
+  | parented thread, not detached | `-1073740791` (abort) |
+  | detached, no `atexit` drain | `-1073740791` (abort) |
+  | detached **and** drained at exit | `0` (clean) |
+  | detached, thread still stuck at drain | `-1073740791` (abort) |
+  | … plus *leave without teardown* | `0` (clean) |
+
+  The fix is **detach and drain, never terminate**: ask the thread to
+  stop cooperatively, wait for it in 100 ms slices while pumping the
+  event loop (so the window keeps painting instead of freezing for
+  30 s), and if it still refuses to stop, detach it from the widget
+  tree and drain it in an `atexit` hook. Applied to all seven
+  shutdown paths (`run_tab.shutdown`, `run_tab._on_thread_done`,
+  `main_window._stop_pipeline_worker`,
+  `main_window._stop_batch_export_worker`, the two `jobs_tab`
+  shutdowns and `results_tab.shutdown`).
+- `gui/thread_lifecycle.py` — the drain had a hard limit that the
+  first implementation missed: a thread that is *still* running when
+  the drain window closes gets its wrapper destroyed by the
+  interpreter teardown anyway (module globals are cleared on the way
+  out, so holding a reference does not help), and Qt then aborts the
+  process with `0xC0000409`. The exit hook now leaves the process
+  directly — flushing the streams and the logging handlers first — when
+  a detached thread refuses to stop. A **manual** call to
+  `drain_detached_threads()` never ends the process; only the exit
+  hook does. The drain window is tunable with
+  `RLPE_GUI_DRAIN_TIMEOUT_MS` (default 15 s).
+- `gui/main_window.py` — `_stop_pipeline_worker()` short-circuited on
+  `is_detached(worker)` **before** asking the worker to stop, so a
+  thread that `RunTab.shutdown()` had already detached never received
+  a stop request and kept running until the process died. The stop
+  request now always goes out first; the short-circuit only skips the
+  second 30 s wait.
+- `gui/pipeline_worker.py` — `requestInterruption()` is overridden to
+  **also set the pipeline's cancel event**. The inherited Qt method
+  only raises a Qt-level flag the pipeline never polls, so the
+  cooperative stop did not work and the GUI waited 30 s for nothing.
+- `gui/main_window.py` — `closeEvent` now calls
+  `ResultsTab.shutdown()` (Qt does not deliver a `closeEvent` to child
+  widgets, so that code was dead) and waits for the batch-export
+  workers, which were never waited for at all.
+- `gui/results_tab.py` — the row lookup used for the bbox-click
+  handler is built over the **visible** rows. It used to be built
+  over the unfiltered set, so after a filter or a search the
+  all-rows index was used as a table-row index and clicking a bbox
+  selected a *different* panel.
+- `gui/results_tab.py` / `gui/jobs_tab.py` — the species / family
+  dropdowns are filled with `addItem(label, userData=...)`; with
+  `addItems()` the `currentData()` was always `None` and the filter
+  never matched anything. `remove_job()` also removes the table row
+  instead of leaving a ghost row behind.
+- `gui/settings_tab.py` — the YOLO model path is validated **only
+  when the YOLO checkbox is on**. The shipped default
+  (`models/yolo11x.pt`) does not exist in the repository, so the
+  unconditional validation meant the *default* state of the page
+  could never be saved and every other setting on the page was
+  silently dropped.
+- `gui/settings_tab.py` — saving the settings no longer clobbers the
+  last-used directory.
+- `gui/run_tab.py` — the OCR-language combo falls back to
+  `currentText()`. Qt6's `setCurrentText()` writes only the line
+  edit, so a hand-typed `en,ja` was silently reduced to `en` and the
+  run did English-only OCR on a Japanese plate.
+- `gui/run_tab.py` — `collect_settings()` forwards
+  `paleodb_endpoint`; the Settings tab persisted it, but the value
+  never reached the pipeline.
+- `gui/image_preview.py` — large images are downscaled before they
+  are decoded, and the preview controls are re-translated on a
+  language switch.
+- `gui/api_tab.py` — *test connection* uses the **selected**
+  preset; a migration deletes the old `QSettings` key; the output
+  directory field is back next to its label.
+
+### Tests / infrastructure
+- **The test suite no longer touches the operator's real data.**
+  `rlpe.api.app` reads `RLPE_API_TEST_TMP` at **import** time, but
+  `tests/test_api_app.py` set that variable from a *fixture* — i.e.
+  after the module had already been imported by another test, so the
+  redirect never took effect and `WORK_DIR` kept pointing at the
+  real `service_work/`. `tests/test_audit_2026_08_01_api_app.py`
+  then called `DELETE /results`, which rewrites every job's
+  `output/manifests/matches.jsonl` to empty: 26 of 36 jobs were left
+  with zero rows. The data was restored from the backup and the
+  variable is now set at `tests/conftest.py` **module level**, which
+  runs before any test module is imported. Three regression guards
+  cover the isolation.
+- `tests/test_frontend_fixes_2026_10_22.py` (new, ~75 cases) pins
+  the root causes above: CSP, CORS preflight, the SSRF verdict for
+  `paleodb_endpoint`, the preset `400`, the export search filter, the
+  inline-handler ban, the API-base-URL default, the `X-API-Key`
+  plumbing, the authenticated-asset path, the `panel_id_source`
+  buckets, the statistics cards, the delete flow, the tri-state
+  correction form, the upload limit, the accessibility attributes and
+  the thread-lifecycle contract (including a subprocess test that
+  proves the process exits with code 0).
+- Five older source guards asserted a **spelling** rather than the
+  invariant they meant to protect, and were rewritten to state the
+  invariant (and, where the fix is stronger than before, to demand
+  the stronger form): the YOLO-before-first-write ordering, the
+  `X-API-Key` header, the 30 s shutdown timeout, and the
+  `worker.wait()` calls that moved into the shared
+  `wait_for_thread` helper.
+- **An offscreen end-to-end regression of the desktop app** was run
+  against the real `MainWindow` (four scenarios, each in its own
+  process, the process exit code being the verdict): cold start +
+  every tab, close while a cooperative worker is alive, close while a
+  *stuck* worker is alive, and a double close. It found the
+  `0xC0000409` abort described above, which the source guards could
+  not see; after the fix all four scenarios exit with code `0`.
+  `tests/test_frontend_fixes_2026_10_22.py` keeps a subprocess
+  version of the stuck-worker case as a regression guard.
+
 ## [Unreleased 22] - 2026-10-21 — bug audit round 1: 37 defects across the LLM layer, bbox pipeline, API and production scripts
 
 A read-only review of `src/rlpe/` + `production/` (7-group sub-agent
