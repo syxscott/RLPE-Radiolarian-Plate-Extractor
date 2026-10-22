@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,42 @@ import pytest
 _SRC = Path(__file__).resolve().parent.parent / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
+
+
+# ---------------------------------------------------------------------------
+# Sandbox the API service's work/upload roots BEFORE anything imports
+# ``rlpe.api.app``.
+# ---------------------------------------------------------------------------
+# Audit 2026-10-22 — the test suite destroyed the operator's real data.
+#
+# ``rlpe.api.app`` reads ``RLPE_API_TEST_TMP`` **at import time** (see
+# ``app.py``: ``_RLPE_API_TEST_TMP = Path(os.environ["RLPE_API_TEST_TMP"]) ...``)
+# and uses it to redirect ``WORK_DIR`` / ``UPLOAD_DIR`` away from the
+# project's real ``service_work/`` and ``uploads/``.
+#
+# ``tests/test_api_app.py`` set that variable from a *fixture* — i.e. AFTER
+# ``rlpe.api.app`` had already been imported by an earlier test module, so
+# the redirect never took effect and ``WORK_DIR`` kept pointing at the real
+# ``service_work/``. ``tests/test_audit_2026_08_01_api_app.py:300`` then
+# called ``client.delete("/results")``, and that endpoint **rewrites every
+# job's ``output/manifests/matches.jsonl`` to empty** (so a restart does not
+# resurrect the rows). One test run therefore wiped the operator's results:
+# 26 of 36 jobs were left with zero rows, and the Web UI showed 9 jobs /
+# 11 rows instead of 36 / 100+.
+#
+# Fix: set the variable here, at conftest import time, which pytest runs
+# before it collects (and therefore before any test module — and thus
+# ``rlpe.api.app`` — is imported). Every test process now gets its own
+# throwaway sandbox, and the real data directory is unreachable from the
+# suite.
+#
+# ``RLPE_API_TEST_TMP`` is only honoured when it is already set, so an
+# operator who wants to point the suite at a specific directory can still
+# export it before invoking pytest.
+if not os.environ.get("RLPE_API_TEST_TMP"):
+    _sandbox = Path(tempfile.gettempdir()) / "rlpe_pytest_sandbox"
+    _sandbox.mkdir(parents=True, exist_ok=True)
+    os.environ["RLPE_API_TEST_TMP"] = str(_sandbox)
 
 
 # Audit 2026-08-20 CI pytest 3.11 SIGSEGV guard.
