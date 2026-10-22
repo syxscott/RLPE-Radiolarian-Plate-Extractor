@@ -344,15 +344,34 @@ class TestM26CORSAllowedOrigins:
             methods = [m.strip() for m in methods.split(",")]
         if isinstance(headers, str):
             headers = [h.strip() for h in headers.split(",")]
-        # DELETE / PUT / PATCH must NOT be in the allow-list.
-        assert "DELETE" not in methods, f"DELETE allowed: {methods}"
-        assert "PUT" not in methods, f"PUT allowed: {methods}"
-        assert "PATCH" not in methods, f"PATCH allowed: {methods}"
         # Wildcard methods / headers must NOT be present.
         assert "*" not in methods, f"wildcard method: {methods}"
         assert "*" not in headers, f"wildcard header: {headers}"
         # Headers allow-list is exactly the two the frontend sends.
         assert set(headers) == {"X-API-Key", "Content-Type"}, f"unexpected headers: {headers}"
+        # Audit 2026-10-22 (frontend review): this block used to assert
+        # that DELETE / PUT / PATCH must NOT be allowed. That was only
+        # true while the service happened to expose GET + POST. The
+        # service actually declares four DELETE endpoints
+        # (DELETE /jobs/{id}, /results, /results/batch,
+        # /system/llm-providers/{id}), and a cross-origin preflight for
+        # DELETE answered "400 Disallowed CORS method" — so the web SPA
+        # could never delete anything from another origin.
+        #
+        # The invariant is now the correct, self-maintaining one: every
+        # HTTP method the routes actually declare must be allowed, and
+        # no wildcard may be present.
+        declared = {
+            verb
+            for route in app_module.app.routes
+            for verb in (getattr(route, "methods", None) or set())
+            if verb not in {"HEAD", "OPTIONS"}
+        }
+        missing = sorted(declared - set(methods))
+        assert not missing, (
+            f"CORS allow_methods 漏掉了路由实际使用的方法 {missing} —— "
+            f"跨源预检会返回 400 Disallowed CORS method（当前 allow_methods={methods}）"
+        )
 
 
 # ---------------------------------------------------------------------------

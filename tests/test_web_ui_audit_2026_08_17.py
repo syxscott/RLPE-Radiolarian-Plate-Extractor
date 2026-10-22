@@ -286,8 +286,16 @@ class TestExportFilterAudit20260817:
         """The endpoint threads the filter through write_xlsx."""
         marker = "def export_job_xlsx("
         i = api_src.find(marker)
-        # Body is well within the next 4KB.
-        body = api_src[i : i + 5000]
+        # Audit 2026-10-22: the window used to be a flat 5000 chars, and
+        # the endpoint grew past it once the search-field set was aligned
+        # with the frontend's ``filterRows`` (the ``_panel_filter`` helper
+        # now lives *before* the call site). Slice to the end of the
+        # function instead of guessing a byte count, so the assertion
+        # tracks the code rather than its size.
+        assert i >= 0, "export_job_xlsx not found in app.py"
+        rest = api_src[i:]
+        m = re.search(r"\n    @app\.|\n    def |\nclass |\n@app\.", rest)
+        body = rest[: m.start()] if m else rest
         assert "panel_filter=" in body, (
             "export_job_xlsx must thread a panel_filter callable into "
             "write_xlsx() so the .xlsx only contains rows matching the UI "
