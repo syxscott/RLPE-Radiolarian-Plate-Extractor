@@ -30,6 +30,7 @@ from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
@@ -49,6 +50,7 @@ from .constants import DEFAULT_API_URL, INPUT_WIDTH_LONG, RESULT_COLUMNS
 from .i18n_widgets import tr_button, tr_combobox, tr_label
 from .image_preview import ImagePreviewWidget
 from .styles import SPACE_M, SPACE_S
+from .thread_lifecycle import detach_thread, wait_for_thread
 from .utils import (
     get_gui_logger,
     html_escape,
@@ -120,6 +122,28 @@ _LOOPBACK_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1", "0.0.0.0"
 # Caption snippet truncation length for the detail pane. Phase F-3
 # NIT fix: the magic number 280 was repeated twice on the same line.
 _CAPTION_SNIPPET_MAX = 280
+
+# Column index of the "confidence" column in ``RESULT_COLUMNS``. The
+# table renders the confidence as a PERCENTAGE so it reads the same
+# way as the detail pane (audit 2026-10-22, defect 11).
+_CONFIDENCE_COL_INDEX: int = next(
+    (i for i, c in enumerate(RESULT_COLUMNS) if c.key == "confidence"), 2
+)
+
+
+def _row_key(paper_id: Any, figure_id: Any, panel_path: Any) -> tuple[str, str, str]:
+    """Normalise a row identity triple into a hashable lookup key.
+
+    The three identity fields come straight off the pipeline row and
+    are *usually* strings, but a numeric ``paper_id`` (e.g. an
+    integer job counter) is legal too. The bbox-click path used to
+    build the key with ``str(...)`` while the table-selection path
+    used the raw values, so a numeric id never matched and the click
+    silently selected the wrong row. Normalising every component with
+    ``str()`` makes both sides agree.
+    """
+    return (str(paper_id or ""), str(figure_id or ""), str(panel_path or ""))
+
 
 # Badge / inline-detail style block used by ``_render_detail``. Phase
 # F-3 MINOR fix: these CSS classes were previously an inline literal
@@ -504,6 +528,23 @@ class ResultsTab(QWidget):
         # closeEvent can remove the listener by identity.
         self._i18n_listener = self._on_language_changed
         i18n.add_listener(self._i18n_listener)
+        # audit 2026-10-22 (defect 2): Qt does NOT dispatch a close
+        # event to CHILD widgets when the parent window closes, so
+        # ``ResultsTab.closeEvent`` — and therefore ``shutdown()`` —
+        # never ran on the real "close the GUI" path. The export /
+        # flip QThreads were then reaped by the interpreter while
+        # still running → "QThread: Destroyed while thread is still
+        # running" → abort (0xC0000409 / exit code
+        # -1073740791). ``MainWindow.closeEvent`` now calls
+        # ``self._results_tab.shutdown()`` explicitly, and this
+        # ``aboutToQuit`` connection is the belt-and-braces safety net
+        # for the case where it does not.
+        self._app = QApplication.instance()
+        if self._app is not None:
+            try:
+                self._app.aboutToQuit.connect(self.shutdown)
+            except Exception:
+                self._app = None
 
     # ------------------------------------------------------------------
     # UI
@@ -596,6 +637,9 @@ class ResultsTab(QWidget):
         self._table.setHorizontalHeaderLabels(
             [i18n._tr(f"restab.col.{c.key}") for c in RESULT_COLUMNS]
         )
+        # The confidence cell carries a PERCENTAGE (audit 2026-10-22,
+        # defect 11) — state the unit in the header tooltip.
+        self._apply_confidence_header_tooltip()
         self._table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self._table.setSelectionMode(QAbstractItemView.SingleSelection)
         self._table.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -795,28 +839,56 @@ class ResultsTab(QWidget):
         self._refresh_filter_options()
         self._do_refresh_view()
 
+    def _apply_confidence_header_tooltip(self) -> None:
+        """State the confidence unit in the column-header tooltip.
+
+        audit 2026-10-22 (defect 11): the table renders the pipeline
+        confidence (0..1) as a PERCENTAGE so it matches the detail
+        pane. Without a hint the "85%" cell looks like it could be an
+        out-of-range 0..1 score, so the unit is spelled out in the
+        tooltip. The tooltip is translated, so it is re-applied on
+        every language switch.
+        """
+        item = self._table.horizontalHeaderItem(_CONFIDENCE_COL_INDEX)
+        if item is None:
+            return
+        item.setToolTip(
+            i18n._tr(
+                "restab.col.confidence_pct",
+                "Pipeline confidence, 0-100% (higher is better)",
+            )
+        )
+
     def _refresh_texts(self) -> None:
         """Re-translate column headers + filter labels."""
         for i, col in enumerate(RESULT_COLUMNS):
             item = self._table.horizontalHeaderItem(i)
             if item is not None:
                 item.setText(i18n._tr(f"restab.col.{col.key}"))
+        self._apply_confidence_header_tooltip()
         # "all"/"any" labels. We update only the *displayed text*
         # at the existing index rather than clearing + rebuilding,
         # which would lose the per-species / per-family items.
         for combo, key, sentinel in (
             (self._species_filter, "restab.filter.all", "__ALL__"),
             (self._family_filter, "restab.filter.all", "__ALL__"),
-            (self._has_pbdb, "restab.filter.any", "__ANY__"),
         ):
             for i in range(combo.count()):
-                ud = combo.itemData(i)
-                if ud == sentinel:
+                if combo.itemData(i) == sentinel:
                     combo.setItemText(i, i18n._tr(key))
-                elif ud == "yes":
-                    combo.setItemText(i, i18n._tr("restab.filter.yes"))
-                elif ud == "no":
-                    combo.setItemText(i, i18n._tr("restab.filter.no"))
+        # The PBDB dropdown is the ONLY one carrying the yes/no
+        # items. audit 2026-10-22: the species / family items now
+        # hold the raw taxon name as their userData, so the yes/no
+        # branch must not be applied to them (a taxon literally
+        # named "yes" would be renamed).
+        for i in range(self._has_pbdb.count()):
+            ud = self._has_pbdb.itemData(i)
+            if ud == "__ANY__":
+                self._has_pbdb.setItemText(i, i18n._tr("restab.filter.any"))
+            elif ud == "yes":
+                self._has_pbdb.setItemText(i, i18n._tr("restab.filter.yes"))
+            elif ud == "no":
+                self._has_pbdb.setItemText(i, i18n._tr("restab.filter.no"))
         # Phase 56 audit: refresh search placeholder on language switch
         self._search_edit.setPlaceholderText(i18n._tr("restab.search.placeholder"))
 
@@ -843,10 +915,26 @@ class ResultsTab(QWidget):
         ``QThread: Destroyed while thread is still running`` (exit
         code 134) on every close after a mark-verified click or an
         export.
+
+        audit 2026-10-22 (defect 2): drop the ``aboutToQuit``
+        connection installed in ``__init__`` so a later application
+        quit does not call back into a half-destroyed widget.
         """
         self.shutdown()
         self._remove_i18n_listener()
+        self._disconnect_app_signal()
         super().closeEvent(event)
+
+    def _disconnect_app_signal(self) -> None:
+        """Disconnect the ``aboutToQuit`` → ``shutdown`` connection."""
+        app = getattr(self, "_app", None)
+        if app is None:
+            return
+        try:
+            app.aboutToQuit.disconnect(self.shutdown)
+        except (RuntimeError, TypeError):
+            pass
+        self._app = None
 
     def shutdown(self) -> None:
         """Cancel and wait for any background workers to drain.
@@ -872,13 +960,20 @@ class ResultsTab(QWidget):
            the rest of the GUI shutdown paths. We swallow the
            ``RuntimeError`` that Qt raises if the QThread C++ object
            has already been deleted under us; that's a no-op race.
-        5. Log a WARNING if ``wait`` timed out — the OS will reclaim
-           the thread on process exit but we want it visible in the
-           troubleshooting log.
+        5. Log a WARNING if ``wait`` timed out — the thread is then
+           DETACHED from the widget tree and drained at process exit
+           (a QThread destroyed while running aborts the process with
+           0xC0000409, so it must outlive the widget teardown).
         6. Drop the reference (``self._flip_worker = None`` /
            ``self._export_worker = None``) so a subsequent start
            rebuilds a fresh worker rather than racing with the
-           deleted one.
+           deleted one — **but only when the thread actually
+           stopped**. audit 2026-10-22 (defect 2): dropping the
+           reference of a STILL-RUNNING QThread lets the GC reap it
+           → "QThread: Destroyed while thread is still running" →
+           abort (0xC0000409). On a timeout the thread is detached
+           instead, so a module-level reference keeps it alive until
+           the process exits.
 
         The method is idempotent — repeated calls after the workers
         have already drained are a no-op.
@@ -908,7 +1003,7 @@ class ResultsTab(QWidget):
                     exc,
                 )
             try:
-                finished = worker.wait(30000)
+                finished = wait_for_thread(worker, 30000, label=attr)
             except RuntimeError:
                 # Qt: "QThread: Destroyed while thread is still
                 # running" — the C++ object is gone already. We can
@@ -924,15 +1019,27 @@ class ResultsTab(QWidget):
                 setattr(self, attr, None)
                 continue
             if not finished:
-                # 30s wasn't enough. We refuse to call ``terminate()``
-                # (D20 contract); the OS will reclaim the thread on
-                # process exit. Surface a warning so the operator
-                # sees why the GUI close path took longer than usual.
+                # 30s wasn't enough. We refuse to kill the thread
+                # (D20 contract — it would orphan the subprocesses it
+                # owns). Instead we DETACH it from the widget tree and
+                # let :mod:`rlpe.gui.thread_lifecycle` drain it at
+                # process exit: a QThread that is destroyed while
+                # running aborts the process with 0xC0000409, so the
+                # reference must outlive the widget tree.
+                #
+                # audit 2026-10-22 (defect 2): the reference must be
+                # held somewhere that survives the widget teardown —
+                # keeping it only on ``self`` is not enough, because
+                # ``self`` is exactly what is being destroyed.
                 self._log.warning(
                     "ResultsTab.shutdown: %s did not finish within 30s; "
-                    "letting the OS reclaim on process exit",
+                    "detaching it from the widget tree and draining it at "
+                    "process exit",
                     attr,
                 )
+                detach_thread(worker, log=self._log, label=attr)
+                setattr(self, attr, None)
+                continue
             setattr(self, attr, None)
 
     def clear(self) -> None:
@@ -969,14 +1076,23 @@ class ResultsTab(QWidget):
         # filter logic compares against "__ALL__" instead of
         # the translated label text.
         self._species_filter.addItem(i18n._tr("restab.filter.all"), userData="__ALL__")
-        self._species_filter.addItems(species)
+        # audit 2026-10-22 (defect 1): ``addItems(species)`` creates
+        # items with ``userData = None``, so ``currentData()`` was
+        # ALWAYS None and ``_filter_rows`` never saw a species filter
+        # — the dropdown was a no-op. Store the species name as the
+        # item's userData so the filter actually bites.
+        for sp in species:
+            self._species_filter.addItem(sp, userData=sp)
         self._species_filter.setCurrentIndex(0)
         self._species_filter.blockSignals(False)
 
         self._family_filter.blockSignals(True)
         self._family_filter.clear()
         self._family_filter.addItem(i18n._tr("restab.filter.all"), userData="__ALL__")
-        self._family_filter.addItems(families)
+        # Same fix as the species dropdown above — the family filter
+        # was equally dead without a userData.
+        for fam in families:
+            self._family_filter.addItem(fam, userData=fam)
         self._family_filter.setCurrentIndex(0)
         self._family_filter.blockSignals(False)
 
@@ -1052,9 +1168,13 @@ class ResultsTab(QWidget):
         """
         # M-6: rebuild the stable key → index lookup first so
         # _on_row_selected can find live rows immediately after.
-        self._build_row_lookup()
+        #
+        # audit 2026-10-22 (defect 4): the lookup must be built AFTER
+        # the filtered rows are known — it indexes the VISIBLE rows,
+        # so the index it returns is a table row index.
         rows = self._filter_rows()
         self._filtered_rows = rows
+        self._build_row_lookup()
         # Phase 56 audit: use i18n template with placeholders so the
         # count label translates on language switch (previously a bare
         # English f-string).
@@ -1076,7 +1196,13 @@ class ResultsTab(QWidget):
                     item.setData(Qt.UserRole + 3, row.get("panel_path") or "")
                     item.setData(Qt.UserRole, row)
                 if col.key == "confidence" and isinstance(value, (int, float)):
-                    item.setText(f"{value:.2f}")
+                    # audit 2026-10-22 (defect 11): the detail pane
+                    # shows the confidence as a PERCENTAGE ("85%") —
+                    # the table used to show the raw 0..1 float
+                    # ("0.85"), so the same number read differently
+                    # in two places. Use the percentage here too; the
+                    # column-header tooltip states the unit.
+                    item.setText(f"{float(value) * 100:.0f}%")
                 if col.key == "species":
                     font = item.font()
                     font.setBold(True)
@@ -1084,6 +1210,18 @@ class ResultsTab(QWidget):
                 self._table.setItem(r_idx, c_idx, item)
         if rows:
             self._table.selectRow(0)
+            # audit 2026-10-22 (defect 7): when the selected row index
+            # does not change (0 → 0 after a re-filter) Qt does NOT
+            # emit ``itemSelectionChanged`` → ``_on_row_selected``
+            # never ran and the detail pane kept showing the PREVIOUS
+            # row's HTML. Force the refresh explicitly.
+            self._on_row_selected()
+        else:
+            # The filter / search matched nothing — clear the detail
+            # pane instead of leaving the last selected row's HTML on
+            # screen (it was only ever cleared by ``load_job``).
+            self._table.clearSelection()
+            self._reset_detail_pane()
 
     def _extract_column(self, row: dict[str, Any], key: str) -> Any:
         """Pull a display value out of a result row dict."""
@@ -1175,19 +1313,28 @@ class ResultsTab(QWidget):
         return None
 
     def _build_row_lookup(self) -> None:
-        """Rebuild ``self._row_lookup`` from ``self._all_rows``.
+        """Rebuild ``self._row_lookup`` from the rows currently SHOWN.
 
         M-6 fix: used to look up live row dicts in ``_on_row_selected``
         instead of reading a stale QVariant copy from the
         QTableWidgetItem. The lookup key is ``(paper_id, figure_id,
         panel_path)`` — the same triple the flip worker matches on.
+
+        audit 2026-10-22 (defect 4): the lookup used to be built over
+        ``self._all_rows`` while the TABLE is filled from
+        ``self._filtered_rows``. The two index spaces diverge as soon
+        as a filter or a search narrows the view, so the bbox-click
+        handler took an all-rows index and used it as a table row
+        index → clicking the bbox of panel A selected panel B.
+        The lookup is now built over the VISIBLE rows, so the index it
+        returns IS the table row index and both callers agree.
         """
         self._row_lookup.clear()
-        for idx, r in enumerate(self._all_rows):
-            key = (
-                r.get("paper_id") or "",
-                r.get("figure_id") or "",
-                r.get("panel_path") or "",
+        for idx, r in enumerate(self._filtered_rows):
+            key = _row_key(
+                r.get("paper_id"),
+                r.get("figure_id"),
+                r.get("panel_path"),
             )
             self._row_lookup[key] = idx
 
@@ -1202,17 +1349,28 @@ class ResultsTab(QWidget):
         triple ``_row_lookup`` is keyed on — look the row up, scroll to
         it and select it. ``_on_row_selected`` (wired to
         ``itemSelectionChanged``) then re-renders the detail pane.
+
+        audit 2026-10-22 (defect 4): the key is now normalised through
+        :func:`_row_key` (the click path used ``str(...)`` while the
+        lookup kept the raw values, so a numeric ``paper_id`` never
+        matched) and the index is a TABLE row index because
+        ``_row_lookup`` is built over the visible rows.
         """
         if not isinstance(bbox_data, dict):
             return
-        key = (
-            str(bbox_data.get("paper_id") or ""),
-            str(bbox_data.get("figure_id") or ""),
-            str(bbox_data.get("panel_path") or ""),
+        key = _row_key(
+            bbox_data.get("paper_id"),
+            bbox_data.get("figure_id"),
+            bbox_data.get("panel_path"),
         )
         idx = self._row_lookup.get(key)
         if idx is None:
             self._log.debug("bbox click: no row matches key %r", key)
+            return
+        if idx >= self._table.rowCount():
+            # Stale lookup (the filter changed between the click and
+            # the lookup) — nothing sensible to select.
+            self._log.debug("bbox click: row %d is outside the table", idx)
             return
         item = self._table.item(idx, 0)
         if item is None:
@@ -1228,15 +1386,23 @@ class ResultsTab(QWidget):
         # row in _row_lookup, and render that — never the QVariant
         # copy stored via setData(UserRole, row) which goes stale
         # after _flip_image_verified mutates _all_rows in place.
-        item = items[0]
-        paper_id = item.data(Qt.UserRole + 1) or ""
-        figure_id = item.data(Qt.UserRole + 2) or ""
-        panel_path = item.data(Qt.UserRole + 3) or ""
-        key = (paper_id, figure_id, panel_path)
+        #
+        # audit 2026-10-22 (defect 4): the identity triple is only
+        # stored on column 0, so pick the column-0 item explicitly
+        # (``selectedItems()`` does not guarantee an order).
+        item = next((i for i in items if i.column() == 0), items[0])
+        paper_id = item.data(Qt.UserRole + 1)
+        figure_id = item.data(Qt.UserRole + 2)
+        panel_path = item.data(Qt.UserRole + 3)
+        key = _row_key(paper_id, figure_id, panel_path)
         idx = self._row_lookup.get(key)
         if idx is None:
             return
-        row = self._all_rows[idx]
+        # ``_row_lookup`` indexes the VISIBLE rows (see
+        # ``_build_row_lookup``) — the filtered list holds the very
+        # same dict objects as ``_all_rows``, so the live mutation
+        # done by ``_flip_image_verified`` is still visible here.
+        row = self._filtered_rows[idx]
         self._render_detail(row)
         # Load image preview. audit 2026-07-31: the row bbox is in
         # PAGE/FIURE coordinates but panel_path is a PANEL CROP —
@@ -1376,6 +1542,25 @@ class ResultsTab(QWidget):
             f"{review_priority}</span>"
         )
 
+        # audit 2026-10-22 (defect 12): ``metadata.needs_review`` is
+        # the pipeline's "a human should look at this row" flag. The
+        # Web UI renders it as the "待复核" badge (Web contract §4.2 /
+        # §4.3) — the desktop detail pane now surfaces the SAME flag
+        # so both front-ends agree on what "待复核" means. It is
+        # independent of ``review_priority`` (a 0..2 urgency hint),
+        # so both badges can appear on the same row.
+        needs_review = bool(md.get("needs_review"))
+        if needs_review:
+            needs_review_badge = (
+                "<span class='badge-warn' "
+                "style='padding:1px 6px;border-radius:3px;font-size:11px;"
+                "background:#ffe0a0;color:#c07800'>"
+                f"&#9873; {html_escape(i18n._tr('restab.detail.needs_review', 'Needs review'))}"
+                "</span>"
+            )
+        else:
+            needs_review_badge = ""
+
         # audit 2026-08-17 (GUI-A3): render the scale bar metadata
         # the panel metadata carries. The ScaleBarRecord schema
         # field carries ``value`` (the number) + ``unit`` (e.g.
@@ -1401,9 +1586,21 @@ class ResultsTab(QWidget):
             "<table style='font-size:12px;border-collapse:collapse;width:100%;margin-bottom:8px'>"
         )
         meta_pairs = [
-            (i18n._tr("restab.detail.paper_id"), html_escape(row.get("paper_id") or "—")),
-            (i18n._tr("restab.detail.figure_id"), html_escape(row.get("figure_id") or "—")),
-            (i18n._tr("restab.detail.panel_label"), html_escape(panel_id or "—")),
+            (
+                i18n._tr("restab.detail.paper_id"),
+                # audit 2026-10-22: the ids are coerced to str before
+                # escaping — ``html_escape`` raises TypeError on a
+                # non-string, and a numeric ``paper_id`` is legal.
+                html_escape(str(row.get("paper_id") or "—")),
+            ),
+            (
+                i18n._tr("restab.detail.figure_id"),
+                html_escape(str(row.get("figure_id") or "—")),
+            ),
+            (
+                i18n._tr("restab.detail.panel_label"),
+                html_escape(str(panel_id or "—")),
+            ),
             (
                 i18n._tr("restab.detail.page"),
                 md.get("page_index") if md.get("page_index") is not None else "—",
@@ -1434,6 +1631,13 @@ class ResultsTab(QWidget):
         # priority as their own meta rows.
         meta_pairs.append((i18n._tr("restab.detail.image_verified"), verified_badge))
         meta_pairs.append((i18n._tr("restab.detail.review_priority"), priority_badge))
+        if needs_review_badge:
+            meta_pairs.append(
+                (
+                    i18n._tr("restab.detail.needs_review", "Needs review"),
+                    needs_review_badge,
+                )
+            )
         if scale_bar_str:
             meta_pairs.append((i18n._tr("restab.detail.scale_bar"), scale_bar_str))
         # Phase 56 audit: guard against non-numeric bbox elements (None, str)
@@ -1548,8 +1752,19 @@ class ResultsTab(QWidget):
                 # "family: {value}" / "科：{value}" used inline next
                 # to a species name. The taxonomy table cell layout
                 # wants a bare label, so strip the template part.
+                #
+                # audit 2026-10-22 (defect 8): the zh_CN template uses
+                # a FULL-WIDTH colon (U+FF1A) — "科：{value}" — so the
+                # ASCII-only ``split(":")`` left the whole template in
+                # the cell. Split on either colon flavour (and on the
+                # full-width space) instead.
                 if "{value}" in label:
-                    label = label.split(":", 1)[0].strip() or label.split("{", 1)[0].strip()
+                    head = label
+                    for sep in (":", "：", "　"):
+                        if sep in head:
+                            head = head.split(sep, 1)[0]
+                            break
+                    label = head.strip() or label.split("{", 1)[0].strip()
                 html.append(
                     f"<tr><td style='padding:1px 8px 1px 0;color:#888'>"
                     f"{html_escape(label)}</td>"

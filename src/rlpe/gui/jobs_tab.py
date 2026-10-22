@@ -51,6 +51,7 @@ from .constants import (
 )
 from .i18n_widgets import tr_button, tr_label
 from .styles import SPACE_M, SPACE_S
+from .thread_lifecycle import detach_thread, wait_for_thread
 from .utils import (
     fmt_count,
     fmt_duration,
@@ -938,10 +939,26 @@ class JobsTab(QWidget):
 
         audit 2026-07-31: used by the batch flow to promote a
         placeholder row to the real job id (the placeholder id never
-        matched the Run tab's generated id)."""
+        matched the Run tab's generated id).
+
+        audit 2026-10-22 (defect 3): the method only dropped the
+        ``_jobs`` entry — the TABLE row stayed behind, so after a
+        batch run the table showed 2N rows (N ``queued`` placeholders
+        + N real jobs). The leftover row was a ghost: its status was
+        ``queued`` so "Clear finished" could not remove it, and its
+        context menu refused to open (``_selected_job`` looks the id
+        up in ``_jobs`` and got ``None``). Remove the table row too,
+        so the ``len(_jobs) == rowCount()`` invariant holds.
+        """
         if job_id not in self._jobs:
             return
         del self._jobs[job_id]
+        # The row index must be looked up in the TABLE (not derived
+        # from the ``_jobs`` dict position) — the two orders are not
+        # guaranteed to match.
+        row = self._find_row(job_id)
+        if row >= 0:
+            self._table.removeRow(row)
         self._update_summary()
 
     def update_progress(self, job_id: str, current: int, total: int, msg: str) -> None:
@@ -977,6 +994,13 @@ class JobsTab(QWidget):
         job.progress_total = total
         job.progress_msg = msg
         self._refresh_row(job)
+        # audit 2026-10-22 (defect 9): every other state transition
+        # (``add_or_update_job`` / ``mark_done`` / ``mark_failed`` /
+        # ``mark_cancelled`` / ``_remove_job``) refreshes the summary
+        # counters — ``update_progress`` did not, so a RUNNING job was
+        # invisible in the "N jobs" label (it showed 0 while the table
+        # already had a row).
+        self._update_summary()
 
     def mark_done(self, job_id: str, rows: list[dict[str, Any]]) -> None:
         # See ``update_progress`` for the rationale behind creating
@@ -1486,14 +1510,51 @@ class JobsTab(QWidget):
     def _on_show_hidden_toggled(self, checked: bool) -> None:
         """Show / hide the rows the operator previously soft-deleted
         via ``Clear all``. The toggle persists across restarts so
-        the operator doesn't have to re-enable it every session."""
+        the operator doesn't have to re-enable it every session.
+
+        audit 2026-10-22 (defect 6): the disk scan is ADD-ONLY — a
+        hit calls ``add_or_update_job`` and never deletes a row that
+        is already in the table. Un-checking the toggle therefore only
+        re-ran the scan, so the previously-shown hidden jobs STAYED
+        visible: the operator could reveal hidden jobs but never hide
+        them again. Un-checking now reverse-filters the hidden jobs
+        back out of the table (and out of ``_jobs``, so the
+        ``len(_jobs) == rowCount()`` invariant keeps holding).
+        """
         from .constants import QS_KEY_SHOW_HIDDEN_JOBS as _K
 
         self._show_hidden = bool(checked)
         self._qsettings.setValue(_K, "1" if checked else "0")
-        # Easiest: re-run the disk scan which now applies the
-        # ``show_hidden`` flag.
+        # Re-run the disk scan which now applies the ``show_hidden``
+        # flag (the scan itself skips the hidden ids when the flag is
+        # off, so the async pass cannot resurrect them).
         self.load_recent_jobs_from_disk()
+        if not checked:
+            self._remove_hidden_jobs_from_view()
+
+    def _remove_hidden_jobs_from_view(self) -> None:
+        """Drop every soft-hidden job from the table and ``_jobs``.
+
+        Reverses the effect of "Show hidden": the jobs listed in
+        ``QS_KEY_HIDDEN_JOB_IDS`` are removed from the visible table
+        again. Rows are removed bottom-to-top so the row indices stay
+        valid while removing.
+        """
+        hidden = set(getattr(self, "_hidden_jids", set()) or set())
+        if not hidden:
+            return
+        rows_to_remove: list[int] = []
+        for r in range(self._table.rowCount()):
+            item = self._table.item(r, 0)
+            if item is not None and item.text() in hidden:
+                rows_to_remove.append(r)
+        for r in sorted(rows_to_remove, reverse=True):
+            self._table.removeRow(r)
+        for jid in list(self._jobs.keys()):
+            if jid in hidden:
+                self._jobs.pop(jid, None)
+        self._ctx_actions.clear()
+        self._update_summary()
 
     def _delete_permanently(self) -> None:
         """Wipe the on-disk data for ALL jobs currently in
@@ -1524,10 +1585,12 @@ class JobsTab(QWidget):
         # We use ``root`` from the disk-scan record when available,
         # else fall back to ``service_work/<jid>/``.
         deleted_jids: list[str] = []
+        unresolved_jids: list[str] = []
 
         for jid, job in list(self._jobs.items()):
             target = self._resolve_job_disk_root(jid, job)
             if target is None:
+                unresolved_jids.append(jid)
                 continue
             try:
                 import shutil
@@ -1544,6 +1607,16 @@ class JobsTab(QWidget):
                     target,
                     exc,
                 )
+        # audit 2026-10-22 (defect 5): log the jobs whose on-disk
+        # root could not be located. Without this the confirmation
+        # dialog promised "N jobs" while the disk kept every file —
+        # the operator had no way to tell that nothing was deleted.
+        if unresolved_jids:
+            self._log.warning(
+                "permanent delete: could not locate the on-disk root of %d job(s): %s",
+                len(unresolved_jids),
+                ", ".join(unresolved_jids),
+            )
         # Refresh in-memory + re-scan
         for jid in deleted_jids:
             self._jobs.pop(jid, None)
@@ -1554,27 +1627,142 @@ class JobsTab(QWidget):
     def _resolve_job_disk_root(self, jid: str, job: JobRecord | None) -> Path | None:
         """Best-effort: where on disk does this job's data live?
 
-        We support three layouts:
+        We support these layouts:
+
           1. Web server jobs: ``service_work/<jid>/``
-          2. PySide6 GUI single-PDF runs: ``<pdf_dir>/<stem>/work/``
-             (the disk scan stored ``root=<stem_dir>``)
-          3. PySide6 GUI batch runs: ``<export_dir>/<stem>_rlpe_out/work/``
+          2. PySide6 GUI runs (single PDF + batch): the directory the
+             pipeline actually wrote to. ``JobRecord.output_dir`` is
+             ``<out_path>/work`` (single run) or ``<out_path>/work/
+             output`` (batch), so its PARENT is the run root we want
+             to wipe.
+          3. Disk-scanned jobs (``user_<md5>`` / ``user_batch_<md5>``):
+             ``job.settings`` is EMPTY for these (the scanner does not
+             know the run settings), but ``job.output_dir`` is
+             ``<root>/output`` → the parent is the scan root.
+          4. Legacy / settings-driven layouts: ``<pdf_dir>/<jid>`` and
+             ``<pdf_dir>/<stem>`` where ``<stem>`` is the jid without
+             the ``-HHMMSS`` suffix the Run tab appends, plus
+             ``<export_dir>/<stem>_rlpe_out``.
+
+        audit 2026-10-22 (defect 5): the previous implementation only
+        knew layouts 1 and a broken variant of 4 — it looked for
+        ``Path(settings["last_pdf_dir"]) / jid``, but the GUI's job id
+        is ``<stem>-HHMMSS`` (so that path never existed) and
+        ``collect_settings()`` does not even carry ``last_pdf_dir``.
+        Disk-scanned jobs were skipped outright because their
+        ``settings`` dict is empty. Net effect: "Delete permanently…"
+        confirmed "N jobs" and deleted NOTHING.
         """
         from .constants import PROJECT_ROOT as _PR
 
         sw = _PR / "service_work" / jid
         if sw.exists():
             return sw
-        # The PySide6 GUI scanner wrote ``root=<stem_dir>`` (or
-        # ``<stem>_rlpe_out``); that's the directory we want to
-        # wipe because that's where work/output lives.
-        if job is not None and getattr(job, "settings", None):
-            pdf_path = str(job.settings.get("last_pdf_dir") or "")
-            if pdf_path:
-                stem_dir = Path(pdf_path) / jid
-                if stem_dir.exists():
-                    return stem_dir
+
+        if job is not None:
+            # (2) + (3): the JobRecord knows exactly where the
+            # pipeline wrote. We deliberately delete the pipeline's own
+            # ``work/`` directory — NOT the parent of it — because the
+            # parent is the directory the OPERATOR picked in the Run
+            # tab (it can be any folder on disk, e.g. their Documents
+            # folder) and wiping that would destroy unrelated files.
+            out_dir = str(getattr(job, "output_dir", "") or "").strip()
+            if out_dir:
+                out_path = Path(out_dir)
+                if out_path.name == "work":
+                    # GUI single run: output_dir == <out_path>/work
+                    root = out_path
+                elif out_path.name == "output":
+                    # GUI batch  : <out_path>/work/output
+                    # disk scan  : <scan_root>/output  (synthetic —
+                    #               the real data sits in
+                    #               <scan_root>/work)
+                    candidate = out_path.parent / "work"
+                    root = candidate if candidate.exists() else out_path.parent
+                else:
+                    root = None
+                if root is not None and self._is_safe_delete_root(root):
+                    return root
+
+            # (4): settings-driven layouts. ``settings`` is empty for
+            # disk-scanned jobs, hence the ``or {}`` guard.
+            settings = getattr(job, "settings", None) or {}
+            pdf_dir = str(settings.get("last_pdf_dir") or "").strip()
+            if pdf_dir:
+                stem = self._strip_run_suffix(jid)
+                for candidate in (Path(pdf_dir) / jid, Path(pdf_dir) / stem):
+                    if self._is_safe_delete_root(candidate):
+                        return candidate
+            export_dir = str(settings.get("last_export_dir") or "").strip()
+            if export_dir:
+                stem = self._strip_run_suffix(jid)
+                candidate = Path(export_dir) / f"{stem}_rlpe_out"
+                if self._is_safe_delete_root(candidate):
+                    return candidate
+
+        # (4b): fall back to the persisted "last used" directories —
+        # they are in QSettings, not in ``job.settings``.
+        try:
+            from PySide6.QtCore import QSettings
+
+            from .constants import (
+                APP_AUTHOR,
+                APP_NAME,
+                QS_KEY_LAST_DIR,
+                QS_KEY_LAST_EXPORT_DIR,
+            )
+
+            qs = QSettings(APP_AUTHOR, APP_NAME)
+            stem = self._strip_run_suffix(jid)
+            for key, suffix in ((QS_KEY_LAST_DIR, ""), (QS_KEY_LAST_EXPORT_DIR, "_rlpe_out")):
+                raw = str(qs.value(key, "") or "").strip()
+                if not raw:
+                    continue
+                name = f"{stem}{suffix}" if suffix else stem
+                candidate = Path(raw) / name
+                if self._is_safe_delete_root(candidate):
+                    return candidate
+        except Exception as exc:  # pragma: no cover - defensive
+            self._log.debug("resolve_job_disk_root: QSettings lookup failed: %s", exc)
         return None
+
+    @staticmethod
+    def _strip_run_suffix(jid: str) -> str:
+        """Strip the ``-HHMMSS`` suffix the Run tab appends to a job id.
+
+        ``RunTab._make_job_id`` builds ``<pdf-stem>-<HHMMSS>`` while the
+        on-disk directory is named after the plain PDF stem, so the
+        directory lookup has to drop the timestamp suffix.
+        """
+        head, sep, tail = jid.rpartition("-")
+        if sep and len(tail) == 6 and tail.isdigit():
+            return head
+        return jid
+
+    @staticmethod
+    def _is_safe_delete_root(path: Path) -> bool:
+        """Guard the destructive "Delete permanently" path.
+
+        The candidate must be an existing directory that is NOT a
+        filesystem / drive root — wiping ``C:\\`` because a job's
+        ``output_dir`` was empty would be catastrophic.
+        """
+        try:
+            if not path.exists() or not path.is_dir():
+                return False
+            resolved = path.resolve()
+        except OSError:
+            return False
+        anchor = Path(resolved.anchor) if resolved.anchor else None
+        if anchor is not None and resolved == anchor:
+            return False
+        # Also refuse the user's home directory itself.
+        try:
+            if resolved == Path.home().resolve():
+                return False
+        except OSError:
+            pass
+        return True
 
     def _refresh_texts(self) -> None:
         """Re-apply column headers and context-menu actions after language switch."""
@@ -1623,7 +1811,7 @@ class JobsTab(QWidget):
                 pass
 
     def shutdown(self) -> None:
-        """Interrupt and wait for the disk-scan worker (if any).
+        """Interrupt and wait for the background workers (if any).
 
         Phase F-1 (B-1): closing the GUI mid-scan used to leave the
         ``_DiskScanWorker`` QThread running; the Python interpreter
@@ -1636,18 +1824,38 @@ class JobsTab(QWidget):
            the pipeline-worker's shutdown budget in ``main_window``).
         3. Log a warning if the wait timed out — we deliberately
            do NOT ``terminate()`` because the worker only reads
-           files; letting the process exit reclaim it is fine.
+           files. Instead the thread is DETACHED from the widget
+           tree and drained at process exit: a QThread destroyed
+           while it is still running aborts the process with
+           0xC0000409, so it must outlive the widget teardown
+           (audit 2026-10-22 defect 2).
 
         The strong reference is then cleared so the worker can be
         collected normally. We never ``del`` a still-running QThread
         (a known PySide6 footgun), so we leave ``None``-ing it as
         the only safe disposal.
 
+        audit 2026-10-22 (defect 2): the ``_JobsExportWorker`` (the
+        right-click "Export XLSX / JSON" thread) was NOT covered by
+        this method at all — the source had no ``_export_worker``
+        mention — so a right-click export that was still writing when
+        the operator closed the GUI left a running QThread behind →
+        "QThread: Destroyed while thread is still running" → abort
+        (0xC0000409 / exit code -1073740791). It is now cancelled and
+        waited for as well, and — like the scan worker — the strong
+        reference is KEPT when the wait times out so the GC cannot
+        reap a running thread.
+
         Safe to call multiple times; safe to call when the worker
         has already finished and been ``deleteLater()``-d (a
         ``RuntimeError`` from the deleted C++ object is treated as
         "already gone" and the ref is dropped).
         """
+        self._shutdown_disk_scan_worker()
+        self._shutdown_export_worker()
+
+    def _shutdown_disk_scan_worker(self) -> None:
+        """Cancel + wait for the ``_DiskScanWorker`` (idempotent)."""
         worker = getattr(self, "_disk_scan_worker", None)
         if worker is None:
             return
@@ -1679,11 +1887,14 @@ class JobsTab(QWidget):
             self._disk_scan_worker = None
             return
         try:
-            if not worker.wait(30000):  # 30 s timeout (matches main_window)
+            if not wait_for_thread(worker, 30000, label="_DiskScanWorker"):
                 self._log.warning(
                     "shutdown: _DiskScanWorker did not exit within 30s; "
-                    "leaving thread alive (process exit will reclaim it)"
+                    "detaching it from the widget tree so its QThread "
+                    "destructor cannot run on a live thread (that aborts "
+                    "the process with 0xC0000409)"
                 )
+                detach_thread(worker, log=self._log, label="_DiskScanWorker")
             else:
                 self._log.debug("shutdown: disk scan worker stopped cleanly")
         except RuntimeError as exc:
@@ -1691,7 +1902,60 @@ class JobsTab(QWidget):
             self._log.debug("shutdown: worker.wait() raised: %s", exc)
         # Drop the strong reference so Qt can free it. Never call
         # ``del`` here — a still-running QThread raises on destruction.
+        # (``detach_thread`` holds its own module-level reference when
+        # the thread refused to stop, and drains it at process exit.)
         self._disk_scan_worker = None
+
+    def _shutdown_export_worker(self) -> None:
+        """Cancel + wait for the ``_JobsExportWorker`` (idempotent).
+
+        audit 2026-10-22 (defect 2) — see :meth:`shutdown`. The export
+        worker cannot be interrupted mid-write (the XLSX/JSON writer
+        owns the file), so the only lever is the cancellation flag
+        (checked before the write starts) plus the 30 s wait.
+        """
+        worker = getattr(self, "_export_worker", None)
+        if worker is None:
+            return
+        try:
+            running = worker.isRunning()
+        except RuntimeError as exc:
+            self._log.debug(
+                "shutdown: export worker C++ already deleted (%s); dropping ref",
+                exc,
+            )
+            self._export_worker = None
+            return
+        if not running:
+            self._export_worker = None
+            return
+        try:
+            worker.cancel()
+        except Exception as exc:
+            self._log.warning("shutdown: export worker cancel() raised: %s", exc)
+        try:
+            finished = wait_for_thread(worker, 30000, label="_JobsExportWorker")
+        except RuntimeError as exc:
+            self._log.debug("shutdown: export worker wait() raised: %s", exc)
+            self._export_worker = None
+            return
+        except Exception as exc:
+            self._log.warning("shutdown: export worker wait() raised: %s", exc)
+            self._export_worker = None
+            return
+        if not finished:
+            # Detach it: a QThread must never be destroyed while it is
+            # still running (that aborts the process with 0xC0000409).
+            # ``detach_thread`` keeps a module-level reference and
+            # drains the thread at process exit.
+            self._log.warning(
+                "shutdown: _JobsExportWorker did not exit within 30s; "
+                "detaching it from the widget tree and draining it at "
+                "process exit"
+            )
+            detach_thread(worker, log=self._log, label="_JobsExportWorker")
+            return
+        self._export_worker = None
 
     def closeEvent(self, event) -> None:  # noqa: N802
         """Phase 56 audit: remove i18n listener on widget destruction.

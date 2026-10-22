@@ -130,13 +130,20 @@ class BatchDialog(QDialog):
         self._out_dir_edit = QLineEdit(
             self._settings.get("last_export_dir", str(Path.home() / "rlpe_batch_out"))
         )
+        # audit 2026-10-22: the line edit used to be added to the form
+        # TWICE — once via ``addRow(label, edit)`` and once via
+        # ``out_row.addWidget(edit)``. Qt moves a widget to the layout
+        # that claims it last, so the "输出目录：" row ended up with an
+        # empty field column while the input sat in the row below.
+        # The edit is now added exactly once, as the field of the
+        # labelled row.
         og.addRow(tr_label("batch.outdir"), self._out_dir_edit)
 
         out_row = QHBoxLayout()
-        out_row.addWidget(self._out_dir_edit, 1)
         out_btn = tr_button("common.browse")
         out_btn.clicked.connect(self._on_pick_out)
         out_row.addWidget(out_btn)
+        out_row.addStretch(1)
         og.addRow("", _wrap(out_row))
 
         self._stop_on_error = tr_checkbox("batch.stop_on_error")
@@ -184,6 +191,11 @@ class BatchDialog(QDialog):
             event.ignore()
 
     def _drop_files(self, event) -> None:
+        # audit 2026-10-22: the drop event was never accepted, so the
+        # drag source received IgnoreAction and Windows showed the
+        # "no drop" feedback (and played the refusal sound) even
+        # though the PDFs were queued. ``dragEnterEvent`` already
+        # called acceptProposedAction() — the drop must as well.
         for url in event.mimeData().urls():
             if url.isLocalFile():
                 p = Path(url.toLocalFile())
@@ -192,6 +204,7 @@ class BatchDialog(QDialog):
                 elif p.is_dir():
                     for sub in sorted(p.glob("*.pdf")):
                         self._add_pdf(sub)
+        event.acceptProposedAction()
 
     # ------------------------------------------------------------------
     # File management

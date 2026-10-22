@@ -14,7 +14,7 @@ stored key".
 from __future__ import annotations
 
 import threading
-from typing import Any
+from typing import Any, NamedTuple
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
@@ -35,6 +35,20 @@ from .styles import SPACE_L, SPACE_M, SPACE_S
 from .utils import get_gui_logger
 
 
+class _TestTarget(NamedTuple):
+    """Which preset a connection test targets.
+
+    ``label`` is the already-translated line shown in the result
+    dialog ("Preset: <name>" / "Active preset: <name>" / ...) so the
+    user can see WHICH preset was actually pinged.
+    """
+
+    label: str
+    api_key: str
+    base_url: str
+    model: str
+
+
 class ApiTab(QWidget):
     """Provider preset management — the GUI half of the F18 feature."""
 
@@ -53,10 +67,24 @@ class ApiTab(QWidget):
     # thread so the QMessageBox calls stay on the main thread.
     _test_finished = Signal(dict, str)
 
+    # Legacy (pre-F18) QSettings keys. They are migrated into the
+    # presets file once and then deleted — see
+    # :meth:`_migrate_legacy_qsettings`.
+    LEGACY_QSETTINGS_KEYS = (
+        "MiniMax_api_key",
+        "llm_api_key",
+        "m3_model",
+        "llm_model",
+        "llm_base_url",
+    )
+
     def __init__(self, settings: dict[str, Any], parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._settings = settings
         self._editing_id: str | None = None  # None = form creates a new preset
+        # Label of the preset the running connection test targets
+        # (shown in the result dialog).
+        self._test_target_label: str = ""
         self._log = get_gui_logger()
         self._build_ui()
         self._migrate_legacy_qsettings()
@@ -67,7 +95,14 @@ class ApiTab(QWidget):
         key/model in QSettings ("MiniMax_api_key" / "llm_api_key" /
         "m3_model" / "llm_model"). If the presets file has no presets
         yet, promote those values into an initial preset so an upgrade
-        never strands the user's key (F18 review fix)."""
+        never strands the user's key (F18 review fix).
+
+        audit 2026-10-22: the legacy values used to be COPIED and
+        then left behind — on Windows the plaintext key stayed in
+        ``HKCU\\Software\\RLPE Contributors\\...`` forever, even
+        though the presets file is written with mode 0600. The legacy
+        keys are now REMOVED once the preset is safely persisted.
+        """
         from ..llm_settings import ProviderConfig, list_providers, upsert_provider
 
         try:
@@ -94,9 +129,14 @@ class ApiTab(QWidget):
                     model=model,
                 )
             )
-            self._log.info("api_tab: migrated legacy QSettings API config into presets file")
         except Exception:
             self._log.debug("legacy API-config migration failed", exc_info=True)
+            return
+        # The preset is persisted (0600 file) — drop the plaintext
+        # copies from QSettings so no clear-text key survives in the
+        # Windows registry.
+        self._qsettings_legacy_remove(self.LEGACY_QSETTINGS_KEYS)
+        self._log.info("api_tab: migrated legacy QSettings API config into presets file")
 
     @staticmethod
     def _qsettings_legacy_value(key: str) -> Any:
@@ -105,6 +145,30 @@ class ApiTab(QWidget):
         from .constants import APP_AUTHOR, APP_NAME
 
         return QSettings(APP_AUTHOR, APP_NAME).value(key, "") or ""
+
+    @staticmethod
+    def _qsettings_legacy_remove(keys: tuple[str, ...]) -> None:
+        """Delete the given legacy keys from QSettings.
+
+        audit 2026-10-22: the migration copied the plaintext API key
+        into the presets file but left the original in QSettings — on
+        Windows that is ``HKCU\\Software\\RLPE Contributors\\RLPE - ...
+        \\...`` and the key stayed there in clear text. Only keys that
+        actually exist are removed, so the registry is not touched
+        for stores that never held a legacy value.
+        """
+        from PySide6.QtCore import QSettings
+
+        from .constants import APP_AUTHOR, APP_NAME
+
+        settings = QSettings(APP_AUTHOR, APP_NAME)
+        removed = False
+        for key in keys:
+            if settings.contains(key):
+                settings.remove(key)
+                removed = True
+        if removed:
+            settings.sync()
 
     @staticmethod
     def _tr_default_name() -> str:
@@ -203,7 +267,10 @@ class ApiTab(QWidget):
     # ------------------------------------------------------------------
     def _update_button_states(self) -> None:
         """Row-scoped actions need a selected preset; the connection test
-        only needs a configured provider."""
+        does not — it targets the SELECTED preset and falls back to the
+        ACTIVE one (and finally to the environment) when nothing is
+        selected, so it always has something to ping. The dialog names
+        the preset it hit."""
         has_selection = self._selected_provider_id() is not None
         for btn in (self._activate_btn, self._edit_btn, self._delete_btn):
             btn.setEnabled(has_selection)
@@ -341,7 +408,7 @@ class ApiTab(QWidget):
         self._reload()
 
     def _on_test_connection(self) -> None:
-        """Ping the ACTIVE preset on a worker thread.
+        """Ping the SELECTED preset on a worker thread.
 
         The HTTP call must NOT run on the GUI thread — a slow or hung
         endpoint would freeze the whole window for up to the backend
@@ -349,28 +416,37 @@ class ApiTab(QWidget):
         local); the request runs in a daemon thread and reports back
         through a queued Qt signal so the dialogs stay on the main
         thread.
-        """
-        from ..llm_backends import (
-            AnthropicCompatBackend,
-            resolve_llm_api_key,
-            resolve_llm_base_url,
-            resolve_llm_model,
-        )
 
-        api_key = resolve_llm_api_key()
-        if not api_key:
-            QMessageBox.warning(self, _tr("apitab.test"), _tr("apitab.test.no_key"))
+        audit 2026-10-22: the request used to go to the ACTIVE preset
+        (``resolve_llm_api_key()`` / ``resolve_llm_base_url()`` /
+        ``resolve_llm_model()``) while the dialog reported "connection
+        OK" — a user who selected (or was editing) another preset was
+        told that the wrong preset worked. The test now targets the
+        SELECTED preset, falls back to the ACTIVE one when nothing is
+        selected, and always names the preset it actually hit.
+        """
+        from ..llm_backends import AnthropicCompatBackend
+
+        target = self._test_target()
+        if not target.api_key:
+            QMessageBox.warning(
+                self,
+                _tr("apitab.test"),
+                f"{target.label}\n\n{_tr('apitab.test.no_key')}",
+            )
             return
-        base_url = resolve_llm_base_url()
-        model = resolve_llm_model()
-        if not base_url or not model:
-            QMessageBox.warning(self, _tr("apitab.test"), _tr("apitab.test.no_config"))
+        if not target.base_url or not target.model:
+            QMessageBox.warning(
+                self,
+                _tr("apitab.test"),
+                f"{target.label}\n\n{_tr('apitab.test.no_config')}",
+            )
             return
         try:
             backend = AnthropicCompatBackend(
-                api_key=api_key,
-                base_url=base_url,
-                model=model,
+                api_key=target.api_key,
+                base_url=target.base_url,
+                model=target.model,
                 max_output_tokens=64,
                 thinking_budget_tokens=0,
                 enable_thinking=False,
@@ -379,16 +455,68 @@ class ApiTab(QWidget):
                 max_concurrent=1,
             )
         except Exception as exc:
-            QMessageBox.warning(self, _tr("apitab.test"), str(exc))
+            QMessageBox.warning(self, _tr("apitab.test"), f"{target.label}\n\n{exc}")
             return
 
+        # Remembered for the result dialog (rendered on the GUI thread
+        # when the queued signal arrives).
+        self._test_target_label = target.label
         self._test_btn.setEnabled(False)
         self._test_btn.setText(_tr("apitab.test.running"))
         threading.Thread(
             target=self._test_connection_worker,
-            args=(backend, model),
+            args=(backend, target.model),
             daemon=True,
         ).start()
+
+    def _test_target(self) -> _TestTarget:
+        """Resolve WHICH preset the connection test should hit.
+
+        The SELECTED preset wins — it is the one the user is looking
+        at in the list. With no selection the ACTIVE preset is tested.
+        Only when no preset is saved at all does the flat resolution
+        chain (environment variables) apply.
+        """
+        from ..llm_settings import current_provider_id, get_provider
+
+        pid = self._selected_provider_id()
+        provider = get_provider(pid) if pid else None
+        if provider is not None:
+            return _TestTarget(
+                label=_tr("apitab.test.target.selected", default="Preset: {name}").format(
+                    name=provider.name
+                ),
+                api_key=provider.api_key,
+                base_url=provider.base_url,
+                model=provider.model,
+            )
+        pid = current_provider_id()
+        provider = get_provider(pid) if pid else None
+        if provider is not None:
+            return _TestTarget(
+                label=_tr("apitab.test.target.active", default="Active preset: {name}").format(
+                    name=provider.name
+                ),
+                api_key=provider.api_key,
+                base_url=provider.base_url,
+                model=provider.model,
+            )
+        # No preset saved at all → environment / flat settings.
+        from ..llm_backends import (
+            resolve_llm_api_key,
+            resolve_llm_base_url,
+            resolve_llm_model,
+        )
+
+        return _TestTarget(
+            label=_tr(
+                "apitab.test.target.env",
+                default="Environment settings (no preset saved)",
+            ),
+            api_key=resolve_llm_api_key() or "",
+            base_url=resolve_llm_base_url(),
+            model=resolve_llm_model(),
+        )
 
     def _test_connection_worker(self, backend: Any, fallback_model: str) -> None:
         """Blocking ping; runs on a daemon thread. The result is
@@ -410,17 +538,30 @@ class ApiTab(QWidget):
         """Back on the GUI thread: render the ping outcome."""
         self._test_btn.setEnabled(True)
         self._test_btn.setText(_tr("apitab.test"))
+        # audit 2026-10-22: name the preset that was actually tested,
+        # otherwise "connection OK" is ambiguous (the user may have
+        # been looking at a different preset).
+        target = self._test_target_label
         if result.get("fallback_used") and result.get("error_type", "").lower() not in {
             "jsonparseerror",
             "valueerror",
         }:
-            QMessageBox.warning(self, _tr("apitab.test"), str(result.get("error") or "API error"))
+            error = str(result.get("error") or "API error")
+            QMessageBox.warning(
+                self,
+                _tr("apitab.test"),
+                f"{target}\n\n{error}" if target else error,
+            )
         else:
             usage = result.get("usage") or {}
             QMessageBox.information(
                 self,
                 _tr("apitab.test"),
-                _tr("apitab.test.ok").format(
+                _tr(
+                    "apitab.test.ok.named",
+                    default="✅ Connection OK\n\n{target}\nModel: {model}\nInput tokens: {tokens}",
+                ).format(
+                    target=target,
                     model=result.get("model_version") or fallback_model,
                     tokens=usage.get("input_tokens"),
                 ),

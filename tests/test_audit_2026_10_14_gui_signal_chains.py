@@ -199,6 +199,11 @@ def test_bbox_click_selects_matching_row():
         return MagicMock() if 0 <= row_idx < 3 else None
 
     table.item.side_effect = _item
+    # audit 2026-10-22 (defect 4): the handler now guards the looked-up
+    # index against the table's row count (a stale lookup must not
+    # select a row that is not there), so the stub has to model the
+    # table size.
+    table.rowCount.return_value = 3
     table.scrollToItem = MagicMock(side_effect=lambda _i, _p: None)
     table.selectRow = MagicMock(side_effect=lambda r: selected.append(r))
 

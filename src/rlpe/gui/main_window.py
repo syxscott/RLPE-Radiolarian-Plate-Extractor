@@ -106,6 +106,7 @@ from .jobs_tab import JobRecord, JobsTab
 from .results_tab import ResultsTab
 from .run_tab import RunTab
 from .settings_tab import SettingsTab
+from .thread_lifecycle import detach_thread, is_detached, wait_for_thread
 
 # ============================================================
 # Retry helper (B13)
@@ -226,6 +227,20 @@ class MainWindow(QMainWindow):
         self._batch_pdfs: list[Path] = []
         self._batch_index: int = 0
         self._batch_settings: dict[str, Any] = {}
+        # audit 2026-10-22 (defect 9): the job ids that belong to the
+        # CURRENT batch. The consolidated .xlsx used to be built from
+        # ``_jobs_tab._jobs`` — i.e. EVERY job the GUI ever knew about,
+        # including the historical ones the disk scan loaded at
+        # startup — so the workbook mixed old jobs into the batch.
+        self._batch_job_ids: list[str] = []
+        # audit 2026-10-22 (defect 15): EVERY export worker that was
+        # started, kept alive until it finished. A single attribute
+        # loses the last Python reference to a still-running worker as
+        # soon as a second export starts — the garbage collector then
+        # destroys the C++ QThread while its thread is alive →
+        # "QThread: Destroyed while thread is still running" → process
+        # abort (0xC0000409).
+        self._batch_export_workers: list[_BatchExportWorker] = []
         self._log = get_gui_logger()
         self._qsettings = QSettings(APP_AUTHOR, APP_NAME)
         self._settings = self._load_settings_cache()
@@ -582,14 +597,23 @@ class MainWindow(QMainWindow):
 
         toolbar.addSeparator()
 
-        for key, tab_idx, shortcut in (
-            ("toolbar.run", TAB_RUN, "Ctrl+1"),
-            ("toolbar.jobs", TAB_JOBS, "Ctrl+2"),
-            ("toolbar.results", TAB_RESULTS, "Ctrl+3"),
-            ("toolbar.settings", TAB_SETTINGS, "Ctrl+4"),
+        # audit 2026-10-22 (defect 3): the toolbar buttons used to
+        # register ``Ctrl+1``..``Ctrl+4`` as well — the SAME key
+        # sequences the View menu already owned (the menu generates
+        # ``Ctrl+{tab_idx + 1}`` for its five entries). Two QActions
+        # in the same window with the same shortcut make the shortcut
+        # AMBIGUOUS, and Qt then triggers NEITHER of them: ``Ctrl+1``
+        # .. ``Ctrl+4`` were completely dead, only ``Ctrl+5``
+        # (menu-only) worked. The toolbar is a *duplicate* of the
+        # menu, so it must not claim the same key sequences — the
+        # View menu owns ``Ctrl+1``..``Ctrl+5``.
+        for key, tab_idx in (
+            ("toolbar.run", TAB_RUN),
+            ("toolbar.jobs", TAB_JOBS),
+            ("toolbar.results", TAB_RESULTS),
+            ("toolbar.settings", TAB_SETTINGS),
         ):
             act = tr_action(key, parent=self)
-            act.setShortcut(QKeySequence(shortcut))
             act.triggered.connect(lambda _=False, i=tab_idx: self._tabs.setCurrentIndex(i))
             toolbar.addAction(act)
 
@@ -608,6 +632,9 @@ class MainWindow(QMainWindow):
         self._status_perm = QLabel()
         self._status_perm.setObjectName("statusBar.main")
         self._status_key = "main.idle"
+        # audit 2026-10-22: English fallback for the current key (used
+        # when the key is not in the string tables yet).
+        self._status_default: str | None = None
         self._status_kwargs: dict = {}
         self._status_perm.setText(i18n._tr(self._status_key))
         i18n.register_widget_text("statusBar.main", "text", "main.idle")
@@ -633,7 +660,9 @@ class MainWindow(QMainWindow):
     def _refresh_status_text(self, _lang: str) -> None:
         """Re-render the status bar with the current i18n key."""
         try:
-            self._status_perm.setText(i18n._tr(self._status_key).format(**self._status_kwargs))
+            self._status_perm.setText(
+                i18n._tr(self._status_key, self._status_default).format(**self._status_kwargs)
+            )
         except Exception:
             pass
 
@@ -641,15 +670,22 @@ class MainWindow(QMainWindow):
         """Rebuild menu/tab labels on language switch (i18n listener)."""
         self._refresh_texts()
 
-    def _set_status(self, key: str, **kwargs) -> None:
-        """Set the status bar text via an i18n key + kwargs."""
+    def _set_status(self, key: str, default: str | None = None, **kwargs) -> None:
+        """Set the status bar text via an i18n key + kwargs.
+
+        audit 2026-10-22: ``default`` is the English fallback used when
+        the key is not (yet) in the string tables — new keys can be
+        shipped without rendering the "⟦key⟧" sentinel. The fallback is
+        remembered so a language switch re-renders the same text.
+        """
         self._status_key = key
+        self._status_default = default
         self._status_kwargs = kwargs
         try:
-            self._status_perm.setText(i18n._tr(key).format(**kwargs))
+            self._status_perm.setText(i18n._tr(key, default).format(**kwargs))
         except Exception:
             # Fallback: set without format if template has unexpected keys
-            self._status_perm.setText(i18n._tr(key))
+            self._status_perm.setText(i18n._tr(key, default))
 
     def _wire_signals(self) -> None:
         # Run tab → Jobs tab + Results tab + status bar
@@ -658,6 +694,10 @@ class MainWindow(QMainWindow):
         self._run_tab.job_progress.connect(self._on_job_progress)
         self._run_tab.job_finished.connect(self._on_job_finished)
         self._run_tab.job_failed.connect(self._on_job_failed)
+        # audit 2026-10-22 (defect 4): the partial result of a
+        # cancelled job — the pipeline returns the rows it had already
+        # extracted, so they are shown instead of being dropped.
+        self._run_tab.job_cancelled.connect(self._on_job_cancelled)
 
         # Jobs tab → Results tab (open in results, retry, etc.)
         self._jobs_tab.open_results_requested.connect(self._open_results)
@@ -698,6 +738,24 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
         self._remove_i18n_listeners()
         self._save_window_state()
+        # audit 2026-10-22 (defect 2): Qt does NOT deliver a closeEvent
+        # to child widgets when the parent window closes — only the
+        # top-level window gets one. ``ResultsTab.shutdown()`` (which
+        # cancels + waits for its flip-verified / export workers) was
+        # therefore DEAD CODE on the real exit path: the workers were
+        # still running when the widget tree was destroyed, their QThread
+        # destructors ran while the threads were alive, and the process
+        # aborted with ``QThread: Destroyed while thread is still
+        # running`` (0xC0000409 / exit code -1073740791). Call it
+        # explicitly here.
+        try:
+            self._results_tab.shutdown()
+        except Exception as exc:  # pragma: no cover — defensive
+            self._log.warning("audit 2026-10-22: results_tab shutdown failed: %s", exc)
+        # audit 2026-10-22 (defect 2): the batch-export worker is a
+        # QThread parented to THIS window — it was never waited for at
+        # all, so a batch export in flight aborted the process on exit.
+        self._stop_batch_export_worker()
         # Phase F-1 (B-1): the Jobs tab's ``_DiskScanWorker`` is a
         # QThread that runs the async JSONL parse. Closing the GUI
         # mid-scan used to leave the thread running; when the Python
@@ -716,6 +774,13 @@ class MainWindow(QMainWindow):
         # in-flight pipeline via request_cancel) before stopping the
         # worker thread. RunTab.shutdown is a graceful no-op if there
         # is no active job.
+        #
+        # audit 2026-10-22 (defect 2): ``RunTab.shutdown()`` now waits
+        # in 100 ms slices (the event loop keeps running, so the window
+        # does not look frozen) and detaches a thread that refuses to
+        # stop from the widget tree. Without the detach the QThread
+        # destructor below could still run on a live thread → process
+        # abort.
         try:
             run_shutdown = getattr(self._run_tab, "shutdown", None)
             if run_shutdown:
@@ -726,6 +791,50 @@ class MainWindow(QMainWindow):
         self._flush_settings()
         event.accept()
         super().closeEvent(event)
+
+    def _stop_batch_export_worker(self) -> None:
+        """audit 2026-10-22 (defect 2): wait for the batch-export workers.
+
+        Every export worker is a :class:`QThread` parented to this
+        window. If one is still writing the .xlsx when the window is
+        destroyed, its C++ destructor runs while the thread is alive →
+        ``QThread: Destroyed while thread is still running`` → process
+        abort. Wait for them (in slices, so the GUI stays responsive)
+        and detach the ones that refuse to finish — never kill them
+        (audit 2026-08-01 D20): a killed thread orphans whatever
+        subprocess it had started.
+        """
+        workers = list(getattr(self, "_batch_export_workers", []) or [])
+        current = getattr(self, "_batch_export_worker", None)
+        if current is not None and current not in workers:
+            workers.append(current)
+        for worker in workers:
+            try:
+                if worker.isRunning():
+                    self._set_status(
+                        "main.closing", "Closing — waiting for the running jobs to stop…"
+                    )
+                    if not self._wait_thread(worker, 10000):
+                        self._log.critical(
+                            "Batch export worker did not exit within 10s; "
+                            "detaching it so the window can be destroyed safely."
+                        )
+                        detach_thread(worker, log=self._log, label="BatchExportWorker")
+            except Exception as exc:  # pragma: no cover — defensive
+                self._log.warning("audit 2026-10-22: batch export worker stop failed: %s", exc)
+        self._batch_export_workers = []
+        if hasattr(self, "_batch_export_worker"):
+            del self._batch_export_worker
+
+    def _wait_thread(self, thread: QThread, timeout_ms: int) -> bool:
+        """Wait for ``thread`` to finish, keeping the event loop alive.
+
+        audit 2026-10-22 (defect 2): a single blocking
+        ``thread.wait(timeout_ms)`` freezes the window for the whole
+        timeout with no feedback. Slicing the wait into 100 ms chunks
+        and pumping the event loop in between keeps the UI painting.
+        """
+        return wait_for_thread(thread, timeout_ms, label="QThread")
 
     def _remove_i18n_listeners(self) -> None:
         """Drop all i18n listeners registered on construction.
@@ -757,7 +866,9 @@ class MainWindow(QMainWindow):
         Phase 44: the worker's ``finished`` signal only fires when the
         thread exits normally; closing mid-job would leave it running
         with the parent widget destroyed → RuntimeError.  We request
-        cancel, wait up to 5 s, then terminate if needed.
+        cancel, wait up to 30 s, then detach the thread from the widget
+        tree if it still refuses to stop (never kill it — see
+        :mod:`rlpe.gui.thread_lifecycle`).
         Phase 55 audit B2: capture the job id before requesting cancel
         so the Jobs tab row can be stamped STATUS_CANCELLED and the
         disk-scan zombie-job problem (Phase 49) is avoided.
@@ -766,34 +877,59 @@ class MainWindow(QMainWindow):
         if worker is None or not worker.isRunning():
             return
         current_job_id = getattr(self._run_tab, "_current_job_id", None)
+        # audit 2026-10-22 (defect 2, follow-up): ask the worker to stop
+        # BEFORE the "already detached" short-circuit below. The
+        # short-circuit exists only to avoid a SECOND 30 s wait — but
+        # as written it also skipped the stop request, so a worker that
+        # ``RunTab.shutdown()`` had detached kept running until the
+        # process died. ``request_cancel()`` is idempotent and cheap, so
+        # it is always safe (and required) to issue it.
         try:
             worker.request_cancel()
         except RuntimeError:
             pass
-        # audit 2026-08-01 D20: replace ``worker.terminate()`` with a
-        # 30s bounded wait. ``terminate()`` forcibly kills the QThread
-        # mid-Python execution, which can orphan subprocesses
-        # (OpenDataLoader JVM, in-flight LLM HTTP requests) and leave
-        # partial temp dirs like ``od_output/<paper_id>/`` behind.
+        if is_detached(worker):
+            # ``RunTab.shutdown()`` already gave this thread its grace
+            # period and detached it; waiting another 30 s here would
+            # only double the time the window spends closing.
+            return
+        # audit 2026-08-01 D20: never kill the QThread mid-Python
+        # execution — that can orphan subprocesses (OpenDataLoader JVM,
+        # in-flight LLM HTTP requests) and leave partial temp dirs like
+        # ``od_output/<paper_id>/`` behind. Instead: ask it to stop,
+        # then wait; if it still will not stop, detach it from the
+        # widget tree and drain it at process exit.
         # ``request_cancel()`` above already called
         # ``requestInterruption()``; the 30s wait gives the pipeline
-        # time to finish its current stage and clean up. If the worker
-        # is still running after 30s, log a warning rather than killing
-        # it — forcibly killing a worker that owns a live JVM is worse
-        # than letting the parent process exit normally.
+        # time to finish its current stage and clean up.
         # Phase F-2 (M-9+M-27): the wait() call can raise RuntimeError
         # if the QThread C++ object was already destroyed by the time
         # we call wait() (e.g. the GUI is closing and the Qt event
         # loop has already cleaned up the thread). Catch it and proceed
         # gracefully — the process is exiting anyway.
+        #
+        # audit 2026-10-22 (defect 2): the old code merely LOGGED a
+        # warning and let the process exit with the thread still alive
+        # ("process exit will reclaim it" — that comment was wrong: the
+        # worker is parented to the RunTab widget, so its QThread
+        # destructor runs when the *widget tree* is destroyed, i.e.
+        # while the thread may still be running → ``QThread: Destroyed
+        # while thread is still running`` → abort 0xC0000409). The wait
+        # is now sliced (the event loop keeps running) and a thread
+        # that refuses to die is DETACHED from the widget tree and
+        # drained at process exit — never killed: killing it would
+        # orphan the OpenDataLoader JVM and any in-flight LLM request
+        # (audit 2026-08-01 D20).
         try:
-            if not worker.wait(30000):  # 30s timeout
-                self._log.warning(
+            if not self._wait_thread(worker, 30000):
+                self._log.critical(
                     "PipelineWorker did not exit within 30s after "
-                    "request_cancel; leaving thread alive (process exit "
-                    "will reclaim it). OpenDataLoader JVM may still be "
-                    "running."
+                    "request_cancel; detaching it so the widget tree can be "
+                    "destroyed safely (otherwise Qt aborts the process with "
+                    "0xC0000409). It keeps stopping cooperatively and is "
+                    "drained at process exit."
                 )
+                detach_thread(worker, log=self._log, label="PipelineWorker")
         except RuntimeError as exc:
             self._log.warning(
                 "Phase F-2 M-9: worker.wait() raised RuntimeError "
@@ -870,6 +1006,17 @@ class MainWindow(QMainWindow):
         )
         if path:
             self._settings["last_export_dir"] = path
+            # audit 2026-10-22 (defect 7): the pipeline does NOT read
+            # ``_settings["last_export_dir"]`` — ``RunTab._on_start``
+            # uses the ``_out_edit`` text field. The old code updated
+            # only the settings cache, so the menu action changed a
+            # global setting that nothing consumed while the field the
+            # pipeline actually uses kept its old value. Push the path
+            # into the Run tab as well (same as ``_on_pick_outdir``).
+            try:
+                self._run_tab._out_edit.setText(path)
+            except Exception as exc:  # pragma: no cover — defensive
+                self._log.warning("Could not sync the Run tab output dir: %s", exc)
             from PySide6.QtCore import QUrl
             from PySide6.QtGui import QDesktopServices
 
@@ -963,6 +1110,11 @@ class MainWindow(QMainWindow):
             settings=self._run_tab.collect_settings(),
         )
         self._jobs_tab.add_or_update_job(job)
+        # audit 2026-10-22 (defect 9): remember the real job id of
+        # every job started while a batch is in flight, so the
+        # consolidated .xlsx can be restricted to THIS batch.
+        if getattr(self, "_batch_pdfs", None) and job_id not in self._batch_job_ids:
+            self._batch_job_ids.append(job_id)
         self._set_status("main.running", id=job_id)
         self._mini_progress.setRange(0, 0)  # indeterminate
         self._mini_progress.setVisible(True)
@@ -1028,8 +1180,48 @@ class MainWindow(QMainWindow):
         # 10-PDF batch would actually only run the first one. We now
         # re-enter the helper here whenever a batch is in flight and
         # there are still PDFs to process.
-        if getattr(self, "_batch_pdfs", None) and self._batch_index < len(self._batch_pdfs):
+        #
+        # audit 2026-10-22 (defect 6): the "still PDFs to process"
+        # guard (``_batch_index < len(_batch_pdfs)``) was FALSE for the
+        # LAST job of the batch, so the batch-finished branch (the
+        # "Batch complete." status + the consolidated .xlsx) was never
+        # reached and ``_batch_pdfs`` was never cleared. Advance
+        # whenever a batch is in flight; the helper itself detects the
+        # end of the queue.
+        if getattr(self, "_batch_pdfs", None):
             self._start_next_batch_job()
+
+    def _on_job_cancelled(self, job_id: str, rows: list[dict[str, Any]]) -> None:
+        """audit 2026-10-22 (defect 4): show the rows a cancelled job produced.
+
+        The pipeline writes ``matches.jsonl`` *before* it returns on the
+        cancel path (``pipeline.run()``: ``write_jsonl(...)`` then
+        ``return rows``), so the rows the job had already extracted are
+        real data. They used to be dropped on the floor — the Results
+        table stayed empty after a cancellation and the operator had no
+        way to see what had been extracted before they hit Cancel.
+
+        ResultsTab API (verified against the current ``results_tab.py``):
+        ``load_job(job_id, rows, output_dir=None)`` — replaces the
+        displayed result set with ``rows``.
+        """
+        if not rows:
+            return
+        # Keep the partial rows on the job record as well, so the Jobs
+        # tab's "open in results" shows them too.
+        job_record = self._jobs_tab._jobs.get(job_id) if hasattr(self, "_jobs_tab") else None
+        if job_record is not None:
+            try:
+                job_record.rows = list(rows)
+            except Exception:  # pragma: no cover — defensive
+                pass
+        job_dir = getattr(job_record, "output_dir", None) or self._settings.get(
+            "last_export_dir", ""
+        )
+        self._results_tab.load_job(job_id, list(rows), job_dir)
+        # Don't steal the tab from the operator during a batch.
+        if not getattr(self, "_batch_pdfs", None):
+            self._tabs.setCurrentIndex(TAB_RESULTS)
 
     def _on_job_failed(self, job_id: str, error: str) -> None:
         # Phase F-2 (M-7): check the worker's was_cancelled() flag FIRST.
@@ -1065,7 +1257,8 @@ class MainWindow(QMainWindow):
         self._mini_progress.setVisible(False)
         # for "stop on first error", halt the batch here. The
         # _batch_pdfs list is reset so the next _start_next_batch_job
-        # call returns immediately. Cancellations never halt the batch.
+        # call returns immediately. A user cancellation halts the batch
+        # too (see below) — it is an explicit "stop", not a skip.
         if (
             not cancelled
             and getattr(self, "_batch_pdfs", None)
@@ -1079,20 +1272,30 @@ class MainWindow(QMainWindow):
         # batch — the previous code left every remaining PDF stuck in
         # "queued" after the first failure (only _on_job_finished
         # advanced the queue).
-        if (
+        #
+        # audit 2026-10-22 (defect 8): a user-initiated CANCEL now
+        # STOPS the whole batch. The old code deliberately advanced the
+        # queue ("cancellation skips the current PDF"), which is the
+        # exact opposite of what the operator expects when they press
+        # Cancel: the next PDF of the batch started running right away.
+        if cancelled and getattr(self, "_batch_pdfs", None):
+            remaining = len(self._batch_pdfs) - self._batch_index
+            self._batch_pdfs = []  # halt the batch
+            self._set_status(
+                "main.batch_cancelled",
+                "Batch stopped — job {id} was cancelled ({remaining} PDF(s) left).",
+                id=job_id,
+                remaining=remaining,
+            )
+            self._log.info(
+                "Batch stopped: job %s was cancelled by the user (%d PDF(s) left)",
+                job_id,
+                remaining,
+            )
+        elif (
             not cancelled
             and getattr(self, "_batch_pdfs", None)
-            and self._batch_index < len(self._batch_pdfs)
             and not self._batch_settings.get("_stop_on_error", False)
-        ):
-            self._start_next_batch_job()
-        # audit 2026-07-31: a CANCELLED job also advances the batch —
-        # cancellation skips the current PDF, it does not silently
-        # strand the remaining ones in "queued" forever.
-        if (
-            cancelled
-            and getattr(self, "_batch_pdfs", None)
-            and self._batch_index < len(self._batch_pdfs)
         ):
             self._start_next_batch_job()
         # Audit 2026-07-26 M9: do NOT raise a second QMessageBox here -
@@ -1187,6 +1390,10 @@ class MainWindow(QMainWindow):
         # with the real id appeared. Record the stem→placeholder map
         # so _on_job_started can promote the placeholder row instead.
         self._batch_placeholder_by_stem: dict[str, str] = {}
+        # audit 2026-10-22 (defect 9): a new batch starts with an
+        # empty job-id list — the consolidated .xlsx must only contain
+        # the jobs of THIS batch, never the historical ones.
+        self._batch_job_ids = []
         for i, p in enumerate(pdfs):
             jid = f"batch-{i:02d}-{p.stem}"
             self._batch_placeholder_by_stem[p.stem] = jid
@@ -1221,6 +1428,13 @@ class MainWindow(QMainWindow):
         self._start_next_batch_job()
 
     def _start_next_batch_job(self) -> None:
+        # audit 2026-10-22 (defect 6): an EMPTY ``_batch_pdfs`` means
+        # "no batch in flight" — the old code fell through into the
+        # "batch finished" branch and fired the batch-complete status
+        # + the consolidated .xlsx export even when no batch had ever
+        # been started. Guard on emptiness first.
+        if not self._batch_pdfs:
+            return
         if self._batch_index >= len(self._batch_pdfs):
             # Phase 55 audit M2 — honour the batch's "produce a
             # consolidated .xlsx at the end" checkbox. The previous
@@ -1235,6 +1449,14 @@ class MainWindow(QMainWindow):
                     self._export_batch_xlsx()
                 except Exception as exc:  # pragma: no cover
                     self._log.warning("batch xlsx_at_end export failed: %s", exc)
+            # audit 2026-10-22 (defect 6): the batch is over — clear the
+            # queue. The list used to stay populated forever, and
+            # ``_on_job_finished`` used ``if not self._batch_pdfs`` to
+            # decide "single-job mode" (auto-switch to the Results
+            # tab). With a stale non-empty list that test was
+            # permanently false, so a single extraction after a batch
+            # never jumped to the Results tab any more.
+            self._batch_pdfs = []
             return
         pdf = self._batch_pdfs[self._batch_index]
         self._batch_index += 1
@@ -1265,7 +1487,20 @@ class MainWindow(QMainWindow):
 
         from PySide6.QtWidgets import QFileDialog
 
-        jobs = list(getattr(self._jobs_tab, "_jobs", {}).values())
+        # audit 2026-10-22 (defect 9): restrict the workbook to the
+        # jobs of THIS batch. The old code took every job the Jobs tab
+        # knew about (``_jobs_tab._jobs``), and that dict also holds
+        # the historical jobs the startup disk scan loaded — so the
+        # "batch" workbook silently mixed old papers into the export.
+        batch_ids = set(getattr(self, "_batch_job_ids", []) or [])
+        all_jobs = list(getattr(self._jobs_tab, "_jobs", {}).values())
+        if batch_ids:
+            jobs = [j for j in all_jobs if getattr(j, "job_id", None) in batch_ids]
+        else:
+            # No batch bookkeeping (e.g. the export was triggered
+            # outside the batch flow) — fall back to every job rather
+            # than exporting an empty workbook.
+            jobs = all_jobs
         if not jobs:
             return
         default_dir = (self._batch_settings or {}).get("last_export_dir") or str(Path.home())
@@ -1280,13 +1515,18 @@ class MainWindow(QMainWindow):
             return
         self._set_status("main.batch_exporting")
         # Kick off background worker; terminal slots handle completion / error.
-        self._batch_export_worker = _BatchExportWorker(jobs, path, parent=self)
-        self._batch_export_worker.progress.connect(
-            lambda msg: self._set_status("main.batch_exporting", msg=msg)
-        )
-        self._batch_export_worker.finished_ok.connect(self._on_batch_export_ok)
-        self._batch_export_worker.failed.connect(self._on_batch_export_failed)
-        self._batch_export_worker.start()
+        worker = _BatchExportWorker(jobs, path, parent=self)
+        # audit 2026-10-22 (defect 15): keep a reference to EVERY export
+        # worker. The single ``_batch_export_worker`` attribute lost the
+        # last Python reference to a still-running worker as soon as a
+        # second export started — the GC then destroyed the C++ QThread
+        # while its thread was alive → process abort.
+        self._batch_export_workers.append(worker)
+        self._batch_export_worker = worker
+        worker.progress.connect(lambda msg: self._set_status("main.batch_exporting", msg=msg))
+        worker.finished_ok.connect(self._on_batch_export_ok)
+        worker.failed.connect(self._on_batch_export_failed)
+        worker.start()
 
     def _on_batch_export_ok(self, path: str) -> None:
         """Phase F-2 (M-25): called on GUI thread when the export succeeds."""
@@ -1297,9 +1537,20 @@ class MainWindow(QMainWindow):
             i18n._tr("jobstab.export.xlsx_title"),
             i18n._tr("jobstab.export.saved").format(count="?", path=path),
         )
-        if hasattr(self, "_batch_export_worker"):
-            self._batch_export_worker.deleteLater()
-            del self._batch_export_worker
+        # audit 2026-10-22 (defect 15): the old code deleted
+        # ``self._batch_export_worker`` — but that attribute may already
+        # point at ANOTHER export (a second batch started while the
+        # first was still writing), so finishing export A deleted the
+        # still-running worker B (abort risk) and left A itself
+        # dangling. Locate the sender instead: only THAT worker is
+        # cleaned up.
+        worker = self.sender()
+        if isinstance(worker, _BatchExportWorker):
+            worker.deleteLater()
+            if worker in self._batch_export_workers:
+                self._batch_export_workers.remove(worker)
+            if getattr(self, "_batch_export_worker", None) is worker:
+                del self._batch_export_worker
 
     def _on_batch_export_failed(self, error: str) -> None:
         """Phase F-2 (M-25): called on GUI thread when the export fails."""
@@ -1310,9 +1561,15 @@ class MainWindow(QMainWindow):
             i18n._tr("common.error"),
             i18n._tr("jobstab.export.failed").format(error=error),
         )
-        if hasattr(self, "_batch_export_worker"):
-            self._batch_export_worker.deleteLater()
-            del self._batch_export_worker
+        # audit 2026-10-22 (defect 15): same as in _on_batch_export_ok —
+        # only the worker that actually emitted the signal is cleaned up.
+        worker = self.sender()
+        if isinstance(worker, _BatchExportWorker):
+            worker.deleteLater()
+            if worker in self._batch_export_workers:
+                self._batch_export_workers.remove(worker)
+            if getattr(self, "_batch_export_worker", None) is worker:
+                del self._batch_export_worker
 
     # Patch into the run tab to advance the batch on each completion
     def _refresh_texts(self) -> None:

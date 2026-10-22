@@ -50,6 +50,12 @@ class PipelineWorker(QThread):
         completes (so the Results tab can stream updates).
     finished_ok(list) — list of result rows when pipeline completes
     failed(str) — error message when pipeline raises
+    cancelled_with_rows(str, list) — job_id + the rows that were
+        already extracted when the run was cancelled. The pipeline
+        returns the partial rows on the cancel path (``pipeline.run()``
+        writes the jsonl *before* returning), but the old code threw
+        them away (``return`` without emitting anything), so the
+        Results table stayed empty after a cancellation.
     """
 
     # progress(current, total, message)
@@ -88,6 +94,16 @@ class PipelineWorker(QThread):
     finished_ok = Signal(object)
     # failed(error_message)
     failed = Signal(str)
+    # cancelled_with_rows(job_id, rows)
+    #
+    # audit 2026-10-22: ``failed`` is a ``Signal(str)`` — structurally
+    # unable to carry the rows the pipeline already collected. The
+    # class docstring used to claim "rows collected so far are emitted
+    # via failed", which the signature could never honour. The cancel
+    # path therefore dropped every extracted row on the floor and the
+    # Results table stayed empty. This dedicated signal carries
+    # (job_id, rows) so the GUI can show the partial result.
+    cancelled_with_rows = Signal(str, list)
 
     def __init__(
         self,
@@ -95,6 +111,7 @@ class PipelineWorker(QThread):
         pdf_path: Path,
         work_dir: Path,
         parent: QObject | None = None,
+        job_id: str | None = None,
     ) -> None:
         super().__init__(parent)
         self._settings = settings
@@ -108,18 +125,43 @@ class PipelineWorker(QThread):
         # still wired for callers that check ``isInterruptionRequested``,
         # but the cancel_event is the primary mechanism.
         self._cancel_event = threading.Event()
+        # audit 2026-10-22: the GUI-side job id ("<stem>-HHMMSS"),
+        # carried by the ``cancelled_with_rows`` signal so the caller
+        # can attribute the partial rows to the right job.
+        self._job_id = job_id or ""
 
     # ------------------------------------------------------------------
     # Cancellation
     # ------------------------------------------------------------------
+    def requestInterruption(self) -> None:  # noqa: N802
+        """Ask the pipeline to stop — Qt-convention entry point.
+
+        audit 2026-10-22: the inherited ``QThread.requestInterruption()``
+        only sets Qt's interruption flag, and **nothing in the pipeline
+        reads ``isInterruptionRequested()``** — ``RadiolarianPipeline``
+        polls ``cancel_event`` exclusively (``pipeline.py`` checks it
+        between PDFs / stages). Every caller that followed the Qt
+        convention (``worker.requestInterruption()``) therefore
+        silently failed to stop the pipeline: the GUI burned the full
+        30 s shutdown timeout while the pipeline kept issuing GROBID /
+        LLM / OCR calls whose results were then discarded.
+
+        Overriding it to also set ``_cancel_event`` makes every
+        Qt-conventional caller actually stop the pipeline.
+        ``request_cancel()`` stays the explicit, self-documenting entry
+        point and remains equivalent.
+        """
+        self._cancel_event.set()
+        super().requestInterruption()
+
     def request_cancel(self) -> None:
         """Phase 42: cooperatively cancel the running pipeline.
 
         Sets the cancel event AND calls QThread.requestInterruption
         (for any code paths that still check the latter). The
         pipeline polls ``cancel_event`` between PDFs and short-
-        circuits the run; rows collected so far are emitted via
-        ``failed`` with a "cancelled" status."""
+        circuits the run; the rows collected so far are emitted via
+        ``cancelled_with_rows`` (job_id + rows)."""
         self._cancel_event.set()
         self.requestInterruption()
 
@@ -188,9 +230,20 @@ class PipelineWorker(QThread):
             # status message. If the cancel event is set, treat the
             # run as cancelled (not failed).
             if self._cancel_event.is_set():
-                self._emit_log(f"Pipeline cancelled; {len(results)} row(s) collected")
+                # audit 2026-10-22 (defect 4): the pipeline RETURNS the
+                # rows it already extracted on the cancel path — the
+                # cancel branch writes the jsonl *before* it returns
+                # (``pipeline.run()``: ``write_jsonl(...)`` then
+                # ``return rows``). The old code threw them away and
+                # emitted nothing, so cancelling a job after 30 min of
+                # OCR / LLM work left the Results table EMPTY. Emit the
+                # partial rows through the dedicated ``cancelled_with_rows``
+                # signal so the GUI can show what was already extracted.
+                out = [self._row_to_dict(r) for r in results]
+                self._emit_log(f"Pipeline cancelled; {len(out)} row(s) collected")
                 self.status_changed.emit("cancelled")
-                self.failed.emit(f"cancelled ({len(results)} rows collected so far)")
+                self.cancelled_with_rows.emit(self._job_id, out)
+                self.failed.emit(f"cancelled ({len(out)} rows collected so far)")
                 return
 
             # Convert each result row to a plain dict (QVariant friendly).
@@ -222,6 +275,11 @@ class PipelineWorker(QThread):
             if self._cancel_event.is_set():
                 self._emit_log("Pipeline cancelled (exception path)")
                 self.status_changed.emit("cancelled")
+                # audit 2026-10-22 (defect 4): keep the GUI's cancel
+                # contract single-sourced — the exception path has no
+                # rows to hand over (the pipeline raised before it could
+                # return them), so the list is empty.
+                self.cancelled_with_rows.emit(self._job_id, [])
                 self.failed.emit(f"cancelled ({type(exc).__name__}: {exc})")
                 return
             self.status_changed.emit("failed")
