@@ -70,12 +70,21 @@ def _make_worker(settings: dict, tmp_path: Path):
 
 
 class _StubWidget:
-    """Duck-typed stand-in for the Qt widgets ``collect_settings`` reads."""
+    """Duck-typed stand-in for the Qt widgets ``collect_settings`` reads.
 
-    def __init__(self, value=None, data=None, text=None):
+    Also emulates the editable-``QComboBox`` API that the OCR-language
+    field uses (audit 2026-10-22 defect 5): ``currentIndex()``,
+    ``itemText(i)`` and ``currentData()``. ``index=-1`` models "the
+    user typed a value that is not one of the offered items" — that is
+    what Qt reports in that case.
+    """
+
+    def __init__(self, value=None, data=None, text=None, items=None, index=0):
         self._value = value
         self._data = data
         self._text = text
+        self._items = list(items) if items else []
+        self._index = index
 
     def text(self):
         return self._text if self._text is not None else ""
@@ -92,6 +101,14 @@ class _StubWidget:
     def currentText(self):
         return self._text if self._text is not None else str(self._data)
 
+    def currentIndex(self):
+        return self._index
+
+    def itemText(self, i):
+        if 0 <= i < len(self._items):
+            return str(self._items[i])
+        return ""
+
 
 def _make_run_tab(settings: dict):
     """Build a RunTab-shaped stub with the widget attributes
@@ -102,7 +119,7 @@ def _make_run_tab(settings: dict):
     tab = RunTab.__new__(RunTab)
     tab._settings = settings
     tab._ocr_combo = _StubWidget(data="paddleocr")
-    tab._ocr_lang_edit = _StubWidget(data="en")
+    tab._ocr_lang_edit = _StubWidget(data="en", text="en", items=["en"], index=0)
     tab._grobid_edit = _StubWidget(text="http://localhost:8070")
     tab._grobid_retries = _StubWidget(value=3)
     tab._grobid_timeout = _StubWidget(value=300)

@@ -16,6 +16,7 @@ delete bbox) in Phase 33+.
 
 from __future__ import annotations
 
+import weakref
 from pathlib import Path
 from typing import Any
 
@@ -46,7 +47,6 @@ from PySide6.QtWidgets import (
 
 from . import i18n
 from .constants import BUTTON_MIN_WIDTH, IMAGE_PREVIEW_MIN_SIZE
-from .i18n_widgets import tr_label
 from .styles import SPACE_S
 from .utils import get_gui_logger
 
@@ -86,6 +86,38 @@ LARGE_FILE_WARN_BYTES = 200 * 1024 * 1024
 
 
 # ============================================================
+# Language switching
+# ============================================================
+# The toolbar path label and the hint bar both carry the objectName
+# "metricLabel" (the QSS id selector) — and that name is shared by
+# FOUR other widgets in the GUI (the jobs-tab summary, the results
+# status line and the main window's version label). The i18n registry
+# is keyed by objectName and applies a key to EVERY widget with that
+# name, so registering the preview labels would overwrite the other
+# four on every language switch, while a unique objectName would drop
+# the "QLabel#metricLabel" styling (styles.py is owned elsewhere).
+# The preview therefore re-texts itself through its own i18n listener.
+#
+# The widgets are held in a WeakSet: PySide6 6.11 does not deliver the
+# ``destroyed`` signal to Python slots, so a per-instance listener
+# could not be removed again and would keep the widget alive.
+_PREVIEW_WIDGETS: weakref.WeakSet[ImagePreviewWidget] = weakref.WeakSet()
+
+
+def _preview_language_listener(lang: str) -> None:
+    """Re-text every live preview widget when the language changes."""
+    for widget in list(_PREVIEW_WIDGETS):
+        try:
+            widget._on_language_changed(lang)
+        except RuntimeError:
+            # The widget is being destroyed — nothing to re-text.
+            pass
+
+
+i18n.add_listener(_preview_language_listener)
+
+
+# ============================================================
 # Image preview widget
 # ============================================================
 class ImagePreviewWidget(QWidget):
@@ -113,6 +145,11 @@ class ImagePreviewWidget(QWidget):
         # bboxes outside the image bounds. Initialized so attribute
         # access in __init__/early-returns is safe.
         self._pixmap: QPixmap | None = None
+        # audit 2026-10-22: the toolbar path label has three states
+        # ("no image" / "missing" / "failed") plus the raw image path.
+        # The state is remembered as (i18n_key, name_arg, tooltip) so a
+        # language switch can re-render it in the new language.
+        self._path_label_state: tuple[str, str, str] = ("preview.no_image", "", "")
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -125,7 +162,19 @@ class ImagePreviewWidget(QWidget):
         bar.setContentsMargins(SPACE_S, SPACE_S, SPACE_S, 0)
         bar.setSpacing(SPACE_S)
 
-        self._path_label = tr_label("preview.no_image", object_name="preview.path_label")
+        # audit 2026-10-22: the path label used to be registered with
+        # ``tr_label(..., object_name="preview.path_label")`` and then
+        # immediately re-named to "metricLabel" (for the QSS) — the
+        # i18n registry is keyed by objectName, so the entry was
+        # pruned on the next ``set_language()`` and the label kept
+        # the old language forever. The registry cannot be used here
+        # either: "metricLabel" is shared by FIVE widgets across the
+        # GUI (this label, the hint bar, the jobs-tab summary, the
+        # results status line and the main window's version label), so
+        # registering under that name would overwrite their text on
+        # every language switch. Both labels are therefore re-texted
+        # by the widget's own i18n listener (see _on_language_changed).
+        self._path_label = QLabel()
         self._path_label.setObjectName("metricLabel")
         # Audit 2026-09-05 (results-tab splitter collapse): cap the
         # label's minimum width. An explicit minimum overrides the
@@ -176,14 +225,60 @@ class ImagePreviewWidget(QWidget):
         # Phase 54 audit m4: hint was hardcoded English. Wrap with
         # i18n._tr("preview.hint") so the label translates on
         # language switch.
-        self._hint = QLabel(i18n._tr("preview.hint"))
+        # audit 2026-10-22: the hint was a BARE QLabel — it was never
+        # registered with the i18n registry, so it never re-translated.
+        # It is now re-texted by the widget's i18n listener (the
+        # "metricLabel" objectName is shared app-wide and must not be
+        # used as an i18n registry key).
+        self._hint = QLabel()
         self._hint.setObjectName("metricLabel")
         self._hint.setAlignment(Qt.AlignCenter)
         outer.addWidget(self._hint)
 
+        # Initial texts + language-switch subscription.
+        self._hint.setText(i18n._tr("preview.hint"))
+        self._render_path_label()
+        _PREVIEW_WIDGETS.add(self)
+
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
+    def _set_path_label_state(self, key: str, name: str = "", tooltip: str = "") -> None:
+        """Remember + render the toolbar path label's state.
+
+        ``key`` is an i18n key ("preview.no_image" / "preview.missing"
+        / "preview.failed") or "" for the plain image path (paths are
+        data, not chrome, and are never translated). The state is
+        remembered so a language switch can re-render the label.
+        """
+        self._path_label_state = (key, name, tooltip)
+        self._render_path_label()
+
+    def _render_path_label(self) -> None:
+        """Render the remembered path-label state in the current language."""
+        key, name, tooltip = self._path_label_state
+        if key:
+            text = i18n._tr(key).format(name=name) if name else i18n._tr(key)
+        else:
+            text = name
+        self._set_path_label_text(text, tooltip=tooltip)
+
+    def _on_language_changed(self, _lang: str) -> None:
+        """Re-translate the path label + the hint bar.
+
+        audit 2026-10-22: the i18n registry is keyed by objectName and
+        both labels carry the shared "metricLabel" objectName (the QSS
+        id selector), so they cannot be registered there — the module
+        level listener (see ``_preview_language_listener``) is what
+        makes them follow the language.
+        """
+        try:
+            self._hint.setText(i18n._tr("preview.hint"))
+            self._render_path_label()
+        except RuntimeError:
+            # The widget is being destroyed — nothing to re-text.
+            pass
+
     def _set_path_label_text(self, text: str, tooltip: str | None = None) -> None:
         """Set the toolbar path label with eliding + a tooltip.
 
@@ -219,30 +314,36 @@ class ImagePreviewWidget(QWidget):
             # pre-fix guard intentionally did for the "no image" case.
             self._pixmap = None
             self._scene.clear()
+            # audit 2026-10-22: the scene rect must be reset too —
+            # otherwise _fit_window / double-click still fits to the
+            # PREVIOUS image's bounds (same reason clear() does it).
+            self._scene.setSceneRect(QRectF())
             self._bbox_items.clear()  # Phase 41: clear bbox items too
             self._text_items.clear()  # Phase 55: also clear text items (bugfix)
-            self._set_path_label_text(i18n._tr("preview.no_image"), tooltip="")
+            self._set_path_label_state("preview.no_image")
             return
         path = Path(image_path)
         self._current_path = path
         if not path.exists():
             self._pixmap = None
             self._scene.clear()
+            # audit 2026-10-22: reset the scene rect on the failure
+            # paths as well — the old bounds stayed in the scene and
+            # "fit" / double-click fitted to the previous image.
+            self._scene.setSceneRect(QRectF())
             self._bbox_items.clear()  # Phase 41: clear bbox items too
             self._text_items.clear()  # Phase 55: also clear text items (bugfix)
-            self._set_path_label_text(
-                i18n._tr("preview.missing").format(name=path.name), tooltip=str(path)
-            )
+            self._set_path_label_state("preview.missing", path.name, str(path))
             return
         pix = self._load_pixmap(path)
         if pix is None:
             self._pixmap = None
             self._scene.clear()
+            # audit 2026-10-22: same scene-rect reset as above.
+            self._scene.setSceneRect(QRectF())
             self._bbox_items.clear()  # Phase 41: clear bbox items too
             self._text_items.clear()  # Phase 55: also clear text items (bugfix)
-            self._set_path_label_text(
-                i18n._tr("preview.failed").format(name=path.name), tooltip=str(path)
-            )
+            self._set_path_label_state("preview.failed", path.name, str(path))
             return
         # audit 2026-08-01 W1 (C1): _overlay_bboxes reads self._pixmap
         # to detect off-image bboxes; before this fix the field was
@@ -260,7 +361,7 @@ class ImagePreviewWidget(QWidget):
         self._scene.setSceneRect(QRectF(pix.rect()))
         # Reset zoom and fit
         self._zoom = 1.0
-        self._set_path_label_text(str(path), tooltip=str(path))
+        self._set_path_label_state("", str(path), str(path))
         self._view.fitInView(self._scene.sceneRect(), Qt.KeepAspectRatio)
         # Re-overlay bboxes
         self._overlay_bboxes()
@@ -310,7 +411,12 @@ class ImagePreviewWidget(QWidget):
         self._view._drag_mode = False
         self._view._drag_start = None
         self._view.setCursor(Qt.ArrowCursor)
-        self._path_label.setText(i18n._tr("preview.no_image"))
+        # audit 2026-10-22: this used to call ``setText`` directly and
+        # bypassed ``_set_path_label_text`` — the tooltip of the
+        # PREVIOUS image (its full path) stayed on the label while the
+        # text already showed the no-image placeholder. Going through
+        # the state helper resets the tooltip as well.
+        self._set_path_label_state("preview.no_image")
 
     # ------------------------------------------------------------------
     # Internal
@@ -321,6 +427,16 @@ class ImagePreviewWidget(QWidget):
         audit 2026-08-20 B-4: oversized SEM scans are downsampled to
         ``MAX_PREVIEW_LONG_EDGE`` before the QImage conversion so a
         single click can't OOM the GUI.
+
+        audit 2026-10-22: the size limit used to be applied AFTER the
+        full-resolution decode — a 10000x10000 plate allocated the
+        300 MB BGR frame, then another 300 MB for the BGR → RGB copy
+        and a third one for the downsample (peak ~600 MB, all on the
+        GUI thread, which froze the window for seconds). The limit is
+        now applied at DECODE time: the pixel size is read from the
+        file header and the image is decoded straight into the
+        reduced buffer, so the full-resolution frame is never copied
+        around (and, for JPEG, never even decoded).
         """
         try:
             import cv2
@@ -339,41 +455,182 @@ class ImagePreviewWidget(QWidget):
                 # stat() failure is non-fatal — imread below will report it
                 pass
 
-            arr = cv2.imread(str(path), cv2.IMREAD_COLOR)
-            if arr is None:
-                # Fallback: try PIL
-                from PIL import Image as PILImage
-
-                with PILImage.open(path) as im:
-                    # GUI-BUG-M1 fix: copy BEFORE passing to QImage — PIL's
-                    # with-block may close the image buffer before QImage
-                    # uses the array if we pass the array directly.
-                    arr = np.array(im.convert("RGB")).copy()
-            else:
-                arr = cv2.cvtColor(arr, cv2.COLOR_BGR2RGB)
-            h, w = arr.shape[:2]
-            if h * w > MAX_IMAGE_PIXELS:
+            # audit 2026-10-22: probe the pixel size from the file
+            # HEADER (no pixel decode) so the limit can be applied
+            # before the pixels are allocated.
+            full_w, full_h = self._probe_image_size(path)
+            max_w, max_h = self._preview_target_size(full_w, full_h)
+            if full_w > 0 and full_h > 0 and (full_w > max_w or full_h > max_h):
                 self._log.warning(
-                    "Image too large (%dx%d); downsampling to fit %d long edge",
-                    h,
-                    w,
+                    "Image too large (%dx%d); decoding reduced to fit %d long edge",
+                    full_w,
+                    full_h,
                     MAX_PREVIEW_LONG_EDGE,
                 )
-                scale = MAX_PREVIEW_LONG_EDGE / max(h, w)
-                new_w = max(1, int(w * scale))
-                new_h = max(1, int(h * scale))
+                arr = self._decode_reduced(path, max_w, max_h)
+                if arr is not None:
+                    return self._array_to_pixmap(arr)
+                # Reduced decoding unavailable → fall through to the
+                # full decode + downsample path below.
+
+            arr = self._decode_full(path)
+            if arr is None:
+                return None
+            h, w = arr.shape[:2]
+            # The header probe may have failed (unknown size) → derive
+            # the limit from the decoded frame instead.
+            tw, th = self._preview_target_size(w, h)
+            if w > tw or h > th:
+                scale = MAX_PREVIEW_LONG_EDGE / max(w, h)
                 # INTER_AREA is the correct interpolation for downsampling
                 # (it averages source pixels instead of point-sampling).
-                arr = cv2.resize(arr, (new_w, new_h), interpolation=cv2.INTER_AREA)
+                arr = cv2.resize(
+                    arr,
+                    (max(1, int(w * scale)), max(1, int(h * scale))),
+                    interpolation=cv2.INTER_AREA,
+                )
                 h, w = arr.shape[:2]
                 self._log.warning("Downsampled preview to %dx%d", h, w)
-            # Phase 56 audit: copy the numpy array first so QImage owns its buffer.
-            arr = np.ascontiguousarray(arr)
-            qimg = QImage(arr, w, h, w * 3, QImage.Format_RGB888)
-            return QPixmap.fromImage(qimg)
+            return self._array_to_pixmap(arr)
         except Exception as exc:
             self._log.warning("Failed to load image %s: %s", path, exc)
             return None
+
+    @staticmethod
+    def _probe_image_size(path: Path) -> tuple[int, int]:
+        """Read the pixel size from the file HEADER (no pixel decode).
+
+        PIL only parses the header at this point, so the probe stays
+        cheap even for a 300 MB SEM scan. Returns ``(0, 0)`` when the
+        size cannot be determined (unknown format / PIL missing) —
+        the caller then falls back to the plain full-size decode.
+        """
+        try:
+            from PIL import Image as PILImage
+
+            with PILImage.open(path) as im:
+                return int(im.size[0]), int(im.size[1])
+        except Exception:
+            return 0, 0
+
+    @staticmethod
+    def _preview_target_size(w: int, h: int) -> tuple[int, int]:
+        """The box an image of ``w`` x ``h`` is allowed to occupy.
+
+        Same rule as the old post-decode downsample: anything above
+        ``MAX_IMAGE_PIXELS`` is scaled down so that its long edge
+        becomes ``MAX_PREVIEW_LONG_EDGE``.
+        """
+        if w <= 0 or h <= 0:
+            return w, h
+        if w * h <= MAX_IMAGE_PIXELS:
+            return w, h
+        scale = MAX_PREVIEW_LONG_EDGE / max(w, h)
+        return max(1, int(w * scale)), max(1, int(h * scale))
+
+    @staticmethod
+    def _reduced_flag(src_w: int, src_h: int, max_w: int, max_h: int) -> int:
+        """Pick the OpenCV reduced-decode flag (1/2, 1/4 or 1/8 scale).
+
+        The rule: use the SMALLEST reduced frame that still covers the
+        preview box, so the preview keeps the same resolution as the
+        old (decode-then-resize) result while the decoder allocates as
+        little as possible. When even the 1/8 frame is smaller than
+        the box the 1/2 frame is used and NOT upscaled — the preview
+        is then slightly smaller than before, never larger.
+        """
+        import cv2
+
+        for flag, divisor in (
+            (cv2.IMREAD_REDUCED_COLOR_8, 8),
+            (cv2.IMREAD_REDUCED_COLOR_4, 4),
+            (cv2.IMREAD_REDUCED_COLOR_2, 2),
+        ):
+            if -(-src_w // divisor) >= max_w and -(-src_h // divisor) >= max_h:
+                return flag
+        # No reduced frame covers the box → take the largest one and
+        # let the caller skip the (up-)scaling.
+        return cv2.IMREAD_REDUCED_COLOR_2
+
+    def _decode_reduced(self, path: Path, max_w: int, max_h: int) -> np.ndarray | None:
+        """Decode ``path`` straight into a reduced RGB buffer.
+
+        OpenCV's ``IMREAD_REDUCED_*`` flags ask the decoder for a
+        1/2, 1/4 or 1/8 scale image. For JPEG this is a real SCALED
+        decode (libjpeg never materialises the full-size frame) and
+        OpenCV applies the same reduction to PNG — so the full-size
+        buffer is not copied around twice any more, which is what used
+        to push the peak memory to 2-3x the image size on the GUI
+        thread.
+
+        Returns ``None`` when the reduced decode fails; the caller
+        then falls back to the full decode + downsample path.
+        """
+        try:
+            import cv2
+
+            full_w, full_h = self._probe_image_size(path)
+            flag = self._reduced_flag(full_w, full_h, max_w, max_h)
+            arr = cv2.imread(str(path), flag)
+            if arr is None:
+                # cv2 cannot read this file → PIL (draft = scaled
+                # JPEG decode, thumbnail = the downsample).
+                from PIL import Image as PILImage
+
+                with PILImage.open(path) as im:
+                    try:
+                        im.draft("RGB", (max_w, max_h))
+                    except Exception:
+                        pass  # not a JPEG — draft is a no-op
+                    im.thumbnail((max_w, max_h), PILImage.LANCZOS)
+                    return np.array(im.convert("RGB"))
+            arr = cv2.cvtColor(arr, cv2.COLOR_BGR2RGB)
+            h, w = arr.shape[:2]
+            if w >= max_w and h >= max_h:
+                # The reduced frame still covers the preview box → snap
+                # it to the box, which is exactly the size the old
+                # (decode-then-resize) path produced.
+                arr = cv2.resize(arr, (max_w, max_h), interpolation=cv2.INTER_AREA)
+            elif w > max_w or h > max_h:
+                scale = min(max_w / w, max_h / h)
+                arr = cv2.resize(
+                    arr,
+                    (max(1, int(w * scale)), max(1, int(h * scale))),
+                    interpolation=cv2.INTER_AREA,
+                )
+            return arr
+        except Exception as exc:
+            self._log.warning("Reduced decode failed for %s: %s", path, exc)
+            return None
+
+    @staticmethod
+    def _decode_full(path: Path) -> np.ndarray | None:
+        """Full-resolution decode (cv2 first, PIL fallback) → RGB array."""
+        import cv2
+
+        arr = cv2.imread(str(path), cv2.IMREAD_COLOR)
+        if arr is None:
+            # Fallback: try PIL
+            from PIL import Image as PILImage
+
+            with PILImage.open(path) as im:
+                # GUI-BUG-M1 fix: copy BEFORE passing to QImage — PIL's
+                # with-block may close the image buffer before QImage
+                # uses the array if we pass the array directly.
+                arr = np.array(im.convert("RGB")).copy()
+        else:
+            arr = cv2.cvtColor(arr, cv2.COLOR_BGR2RGB)
+        return arr
+
+    @staticmethod
+    def _array_to_pixmap(arr: np.ndarray) -> QPixmap:
+        """RGB numpy array → QPixmap."""
+        h, w = arr.shape[:2]
+        # Phase 56 audit: copy the numpy array first so QImage owns its buffer.
+        arr = np.ascontiguousarray(arr)
+        # PySide6 has no numpy-buffer overload for the QImage constructor.
+        qimg = QImage(arr, w, h, w * 3, QImage.Format_RGB888)  # type: ignore[call-overload]
+        return QPixmap.fromImage(qimg)
 
     def _overlay_bboxes(self) -> None:
         """Draw bounding boxes as QGraphicsRectItem overlays."""

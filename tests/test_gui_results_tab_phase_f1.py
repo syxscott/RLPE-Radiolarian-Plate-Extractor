@@ -112,12 +112,27 @@ class TestShutdownSourceGuards:
         src = _read("src/rlpe/gui/results_tab.py")
         body = _body_before_next_def(src, "def shutdown(self) -> None:")
         assert "cancel()" in body, "B-2: shutdown() must call worker.cancel() on each worker"
-        assert ".wait(" in body, (
-            "B-2: shutdown() must call worker.wait(timeout) on each worker (with a finite timeout)"
+        # audit 2026-10-22 (defect 2): the wait moved into the shared
+        # ``wait_for_thread`` helper (it slices the wait and pumps the Qt
+        # event loop, so the window does not freeze for 30 s). The
+        # invariant is unchanged: a FINITE 30 s wait per worker.
+        assert ".wait(30000)" in body or "wait_for_thread(worker, 30000" in body, (
+            "B-2: shutdown() must wait 30s on each worker (with a finite timeout) — "
+            "either worker.wait(30000) or the shared wait_for_thread(worker, 30000)"
         )
         # 30s cap matches the rest of the GUI shutdown paths.
-        assert ".wait(30000)" in body, (
-            "B-2: shutdown() must use wait(30000) — the GUI shutdown timeout contract"
+        assert "30000" in body, (
+            "B-2: shutdown() must use a 30s timeout — the GUI shutdown timeout contract"
+        )
+        # audit 2026-10-22 (defect 2): a worker that does NOT stop within
+        # the grace period must be detached from the widget tree and
+        # drained at process exit. A QThread destroyed while it is still
+        # running aborts the process (0xC0000409), and killing it instead
+        # is forbidden by the 2026-08-01 D20 contract.
+        assert "detach_thread(" in body, (
+            "audit 2026-10-22 defect 2: a worker that refuses to stop must be "
+            "detached (detach_thread) so its QThread destructor cannot run on a "
+            "live thread — that aborts the process with 0xC0000409"
         )
 
     def test_shutdown_drains_both_workers(self):

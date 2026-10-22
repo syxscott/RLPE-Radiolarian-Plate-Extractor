@@ -55,7 +55,6 @@ from .constants import (
     DEFAULT_THEME,
     DEFAULT_YOLO_CONF,
     DEFAULT_YOLO_IOU,
-    DEFAULT_YOLO_MODEL_PATH,
     OCR_LANGUAGE_OPTIONS,
     QS_KEY_LAST_DIR,
     QS_KEY_LAST_EXPORT_DIR,
@@ -107,6 +106,22 @@ from .utils import get_gui_logger
 # is a portable ONNX model and ``.weights`` is the legacy Darknet
 # format used by YOLOv3 / YOLOv4 (also still loaded by ultralytics).
 _YOLO_ALLOWED_EXTS: tuple[str, ...] = (".pt", ".pth", ".onnx", ".weights")
+
+# audit 2026-10-22 (defect 1): ``gui/constants.py`` ships
+# ``DEFAULT_YOLO_MODEL_PATH = "models/yolo11x.pt"`` — but that file is
+# NOT part of the repository (``models/`` holds ``panel_detector_v1.pt``,
+# ``radiolarian_yolo_v1.pt`` and ``radiolarian_yolo_v1.onnx``). The
+# Settings tab used it as the pre-filled default, so the *default
+# state* of the page carried a path that can never validate, and
+# ``_save()`` validated it unconditionally — every save was rejected,
+# so NOT ONE setting (grobid timeout, OCR backend, LLM, DPI …) could
+# ever be persisted.
+#
+# The GUI default is therefore EMPTY ("no YOLO model configured") and
+# the path is only validated when the YOLO checkbox is ON. The
+# placeholder points at a model that really exists in the repo.
+_DEFAULT_YOLO_MODEL_PATH: str = ""
+_YOLO_MODEL_PLACEHOLDER: str = "models/radiolarian_yolo_v1.pt"
 
 
 def _validate_yolo_model_path(path: str) -> str | None:
@@ -197,6 +212,14 @@ class SettingsTab(QWidget):
         self._qsettings = QSettings(APP_AUTHOR, APP_NAME)
         self._settings = settings  # in-memory cache (Run tab reads/writes this)
         self._log = get_gui_logger()
+        # audit 2026-10-22 (defect 11): snapshot of the two "last used
+        # directory" fields as they were loaded. A field is written
+        # back only when it differs from the snapshot — i.e. when the
+        # operator actually changed it in THIS tab. Without this the
+        # Settings tab overwrote the Run tab's freshly remembered
+        # directories with its own start-up snapshot on every Save.
+        self._pdf_dir_snapshot: str = ""
+        self._out_dir_snapshot: str = ""
         self._build_ui()
         self._load()
 
@@ -540,8 +563,13 @@ class SettingsTab(QWidget):
         self._yolo_enable.toggled.connect(self._sync_yolo_children_enabled)
         ylayout.addRow("", self._yolo_enable)
 
-        self._yolo_model_path = QLineEdit(DEFAULT_YOLO_MODEL_PATH)
-        self._yolo_model_path.setPlaceholderText("models/yolo11x.pt")
+        # audit 2026-10-22 (defect 1): the default is EMPTY — the
+        # shipped constant pointed at a model file that is not in the
+        # repository, which made every save fail (see
+        # ``_DEFAULT_YOLO_MODEL_PATH``). The path is only validated
+        # when the YOLO checkbox is ON.
+        self._yolo_model_path = QLineEdit(_DEFAULT_YOLO_MODEL_PATH)
+        self._yolo_model_path.setPlaceholderText(_YOLO_MODEL_PLACEHOLDER)
         # Phase F-1 (audit 2026-08-20): live-validate the path on every
         # keystroke so the user sees a red border + warning tooltip when
         # they type a bad path. Save() also re-validates defensively.
@@ -700,14 +728,20 @@ class SettingsTab(QWidget):
         Audit 2026-07-26 M4: the previous ``setEnabled`` on ``_yolo_gb``
         disabled the checkbox too (it is a child of the groupbox),
         locking users out of re-enabling YOLO after unchecking it.
+
+        audit 2026-10-22 (defect 1): the model-path field and its
+        browse button used to be disabled together with the two
+        threshold spinboxes while YOLO was off. The path is a plain
+        *file* setting: the operator must be able to edit it — and to
+        CLEAR it (e.g. to get rid of a stale, non-existent path) —
+        without first enabling YOLO. A disabled field cannot be
+        cleared, so the stale value could never be removed. Both stay
+        editable now; only the numeric thresholds follow the checkbox.
         """
-        for w in (
-            self._yolo_model_path,
-            self._yolo_browse_btn,
-            self._yolo_conf,
-            self._yolo_iou,
-        ):
+        for w in (self._yolo_conf, self._yolo_iou):
             w.setEnabled(bool(checked))
+        self._yolo_model_path.setEnabled(True)
+        self._yolo_browse_btn.setEnabled(True)
 
     # ------------------------------------------------------------------
     # Phase F-1 (audit 2026-08-20): live field-level validation feedback
@@ -727,6 +761,38 @@ class SettingsTab(QWidget):
         f"QLineEdit {{ border: 2px solid {_INVALID_BORDER_COLOR}; border-radius: 3px; }}"
     )
     _VALID_BORDER_QSS = "QLineEdit {}"
+
+    # audit 2026-10-22 (defect 14): the QSettings keys this tab owns.
+    # "Restore defaults" resets exactly these — NOT the whole
+    # QSettings store, which also holds the window geometry/state, the
+    # hidden-job list, the API URL and the UI language (owned by other
+    # modules / by the language combo).
+    _OWNED_QSETTINGS_KEYS: tuple[str, ...] = (
+        QS_KEY_THEME,
+        "grobid_url",
+        "grobid_max_retries",
+        "grobid_timeout",
+        "ocr_backend",
+        "ocr_lang",
+        "caption_window",
+        "od_caption_window",
+        "llm_backend",
+        "data_outbound_policy",
+        "llm_prompt_lang",
+        "llm_thinking_budget",
+        "llm_max_output_tokens",
+        "llm_timeout_sec",
+        "llm_max_retries",
+        "use_paleodb",
+        "paleodb_max_occurrences",
+        "paleodb_endpoint",
+        "render_dpi",
+        "save_intermediate",
+        "use_yolo_figures",
+        "yolo_model_path",
+        "yolo_conf_threshold",
+        "yolo_iou_threshold",
+    )
 
     def _mark_lineedit_invalid(self, le: QLineEdit, message: str) -> None:
         """Apply the invalid-red QSS + tooltip to a QLineEdit."""
@@ -819,6 +885,10 @@ class SettingsTab(QWidget):
         # Default directories
         self._pdf_dir_edit.setText(self._qsettings.value(QS_KEY_LAST_DIR, ""))
         self._out_dir_edit.setText(self._qsettings.value(QS_KEY_LAST_EXPORT_DIR, ""))
+        # audit 2026-10-22 (defect 11): remember the loaded values —
+        # only a field the operator actually changes is written back.
+        self._pdf_dir_snapshot = self._pdf_dir_edit.text()
+        self._out_dir_snapshot = self._out_dir_edit.text()
 
         # Phase 55 audit M6 — wrap every ``int(qsettings.value(...))`` in
         # a helper that falls back to the supplied default on parse
@@ -915,7 +985,7 @@ class SettingsTab(QWidget):
         # YOLO
         self._yolo_enable.setChecked(self._qsettings.value("use_yolo_figures", False, type=bool))
         self._yolo_model_path.setText(
-            self._qsettings.value("yolo_model_path", DEFAULT_YOLO_MODEL_PATH)
+            self._qsettings.value("yolo_model_path", _DEFAULT_YOLO_MODEL_PATH)
         )
         self._yolo_conf.setValue(_qfloat("yolo_conf_threshold", DEFAULT_YOLO_CONF))
         self._yolo_iou.setValue(_qfloat("yolo_iou_threshold", DEFAULT_YOLO_IOU))
@@ -938,25 +1008,35 @@ class SettingsTab(QWidget):
         # every text-validated field here and refuse to persist on
         # failure (with a warning popup + a GUI logger entry so the
         # failure is diagnosable in the wild).
-        # YOLO: enable-without-path is the original pre-audit check.
-        if self._yolo_enable.isChecked() and not self._yolo_model_path.text().strip():
-            QMessageBox.warning(
-                self,
-                i18n._tr("settab.yolo.warn.title", "YOLO Model Required"),
-                i18n._tr(
-                    "settab.yolo.warn.body",
-                    "Please select a YOLO model file (.pt) before enabling YOLO detection.",
-                ),
-            )
-            return
-        # YOLO: if the user *does* supply a path, it must point at an
-        # existing file with a supported extension (.pt/.pth/.onnx/
-        # .weights). Saving ``/tmp/foo.abc`` would later trigger a
-        # ``torch.load`` on an attacker-controlled pickle (RCE risk).
+        # audit 2026-10-22 (defect 1): the YOLO model path is validated
+        # ONLY when the YOLO checkbox is ON. The old code validated it
+        # unconditionally, and the shipped default
+        # ("models/yolo11x.pt") does not exist in the repository — so
+        # the *default* state of the page could never be saved and
+        # EVERY setting on the page (grobid timeout, OCR backend, LLM
+        # keys, render DPI …) was silently dropped. With YOLO off the
+        # field is simply ignored.
+        use_yolo = self._yolo_enable.isChecked()
         yolo_text = self._yolo_model_path.text().strip()
-        if yolo_text:
-            yolo_validated = _validate_yolo_model_path(yolo_text)
-            if yolo_validated is None:
+        yolo_validated = ""
+        if use_yolo:
+            # YOLO: enable-without-path is the original pre-audit check.
+            if not yolo_text:
+                QMessageBox.warning(
+                    self,
+                    i18n._tr("settab.yolo.warn.title", "YOLO Model Required"),
+                    i18n._tr(
+                        "settab.yolo.warn.body",
+                        "Please select a YOLO model file (.pt) before enabling YOLO detection.",
+                    ),
+                )
+                return
+            # YOLO: if the user *does* supply a path, it must point at an
+            # existing file with a supported extension (.pt/.pth/.onnx/
+            # .weights). Saving ``/tmp/foo.abc`` would later trigger a
+            # ``torch.load`` on an attacker-controlled pickle (RCE risk).
+            yolo_validated = _validate_yolo_model_path(yolo_text) or ""
+            if not yolo_validated:
                 msg = (
                     "YOLO model path is invalid. The path must point to "
                     "an existing file with one of these extensions: "
@@ -1033,10 +1113,16 @@ class SettingsTab(QWidget):
         self._settings["theme"] = theme
 
         # Default directories
-        self._qsettings.setValue(QS_KEY_LAST_DIR, self._pdf_dir_edit.text())
-        self._qsettings.setValue(QS_KEY_LAST_EXPORT_DIR, self._out_dir_edit.text())
-        self._settings["last_pdf_dir"] = self._pdf_dir_edit.text()
-        self._settings["last_export_dir"] = self._out_dir_edit.text()
+        # audit 2026-10-22 (defect 11): the two "last used directory"
+        # fields are a SNAPSHOT taken when this tab was built. The Run
+        # tab keeps them up to date (browsing a PDF / starting a job
+        # writes ``io/last_pdf_dir`` / ``io/last_export_dir``), so
+        # writing the stale snapshot back on every Save wiped the
+        # directory the operator had just used — and, because the key
+        # then existed with an EMPTY value, the Run tab's default
+        # fallback no longer kicked in either. Only push a value the
+        # operator actually changed in THIS tab.
+        self._sync_last_dirs(persist=True)
 
         # GROBID
         self._qsettings.setValue("grobid_url", self._grobid_url.text())
@@ -1073,14 +1159,17 @@ class SettingsTab(QWidget):
         self._qsettings.setValue("save_intermediate", self._save_intermediate.isChecked())
 
         # YOLO (validation moved to the top of _save — see above).
-        # Persist the *validated absolute* path when one was supplied
-        # so the worker never sees the raw user-typed text (relative
-        # paths could resolve differently between GUI and CLI).
-        self._qsettings.setValue("use_yolo_figures", self._yolo_enable.isChecked())
-        if yolo_text:
+        # Persist the *validated absolute* path when YOLO is enabled so
+        # the worker never sees the raw user-typed text (relative paths
+        # could resolve differently between GUI and CLI). With YOLO
+        # OFF the field is not validated at all, but the operator's
+        # edit is still kept verbatim (they may be preparing a path for
+        # a later run) — an empty field clears the stored value.
+        self._qsettings.setValue("use_yolo_figures", use_yolo)
+        if use_yolo:
             self._qsettings.setValue("yolo_model_path", yolo_validated)
         else:
-            self._qsettings.setValue("yolo_model_path", "")
+            self._qsettings.setValue("yolo_model_path", yolo_text)
         self._qsettings.setValue("yolo_conf_threshold", self._yolo_conf.value())
         self._qsettings.setValue("yolo_iou_threshold", self._yolo_iou.value())
 
@@ -1119,7 +1208,17 @@ class SettingsTab(QWidget):
             != QMessageBox.Yes
         ):
             return
-        self._qsettings.clear()
+        # audit 2026-10-22 (defect 14): the old code called
+        # ``self._qsettings.clear()`` — that wiped EVERY key of the
+        # whole application, including the ones other modules own
+        # (``ui/main_window_geometry``, ``ui/main_window_state``,
+        # ``io/hidden_job_ids``, ``io/api_url``) and ``ui/language``.
+        # The language one was actively wrong: the key was deleted
+        # while the running session kept the old language, so the next
+        # start came up in a different language than the one on
+        # screen. Only the keys THIS tab owns are reset now.
+        for key in self._OWNED_QSETTINGS_KEYS:
+            self._qsettings.remove(key)
         # Phase 37 audit fix: block theme/lang combos from firing
         # _on_theme_change / _on_lang_change while we programmatically
         # load defaults — otherwise the user sees a "Settings reset"
@@ -1246,6 +1345,38 @@ class SettingsTab(QWidget):
                     )
                 )
 
+    def _sync_last_dirs(self, persist: bool) -> None:
+        """Push the two "last used directory" fields into the shared cache.
+
+        audit 2026-10-22 (defect 11): the Run tab owns these two keys.
+        Browsing a PDF writes ``io/last_pdf_dir``, starting a job writes
+        ``io/last_export_dir`` — and both update the shared in-memory
+        ``_settings`` dict. The Settings tab shows a *read-only
+        snapshot* of the same two fields, taken when the tab was built.
+        Writing that snapshot back on every Save therefore ERASED the
+        directory the operator had just used (and, because the key then
+        existed with an empty value, the Run tab's default fallback
+        stopped working too).
+
+        Only a field that differs from the loaded snapshot — i.e. one
+        the operator changed in THIS tab — is written back.
+
+        ``persist`` is False for the in-memory-only refresh path
+        (``apply_to_run_settings``); True when QSettings is written too.
+        """
+        pdf_dir = self._pdf_dir_edit.text()
+        if pdf_dir != self._pdf_dir_snapshot:
+            if persist:
+                self._qsettings.setValue(QS_KEY_LAST_DIR, pdf_dir)
+            self._settings["last_pdf_dir"] = pdf_dir
+            self._pdf_dir_snapshot = pdf_dir
+        out_dir = self._out_dir_edit.text()
+        if out_dir != self._out_dir_snapshot:
+            if persist:
+                self._qsettings.setValue(QS_KEY_LAST_EXPORT_DIR, out_dir)
+            self._settings["last_export_dir"] = out_dir
+            self._out_dir_snapshot = out_dir
+
     def apply_to_run_settings(self) -> None:
         """When the Run tab starts, push current Settings-tab values
         into the in-memory run defaults so new jobs use them.
@@ -1259,8 +1390,11 @@ class SettingsTab(QWidget):
             {
                 # (friendly name) so the Run tab receives the right value.
                 "theme": self._theme_combo.currentData() or self._theme_combo.currentText(),
-                "last_pdf_dir": self._pdf_dir_edit.text(),
-                "last_export_dir": self._out_dir_edit.text(),
+                # audit 2026-10-22 (defect 11): ``last_pdf_dir`` /
+                # ``last_export_dir`` are NOT overwritten here — they
+                # belong to the Run tab (it updates them while the
+                # operator works) and this tab only holds a start-up
+                # snapshot. See ``_sync_last_dirs``.
                 "grobid_url": self._grobid_url.text(),
                 "grobid_max_retries": self._grobid_retries.value(),
                 "grobid_timeout": self._grobid_timeout.value(),
@@ -1294,3 +1428,6 @@ class SettingsTab(QWidget):
                 "yolo_iou_threshold": self._yolo_iou.value(),
             }
         )
+        # audit 2026-10-22 (defect 11): the two "last used directory"
+        # keys are only refreshed when the operator changed them here.
+        self._sync_last_dirs(persist=False)

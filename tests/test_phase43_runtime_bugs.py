@@ -17,6 +17,7 @@ These tests pin the fixes.
 from __future__ import annotations
 
 import os
+import re
 import sys
 import time
 import unittest.mock as mock
@@ -81,9 +82,20 @@ def test_run_tab_on_thread_done_calls_quit_and_wait():
         "_on_thread_done must call worker.quit() OR "
         "worker.requestInterruption() to ask the thread to stop"
     )
-    assert "worker.wait(" in src, (
-        "_on_thread_done must call worker.wait() to block until the thread actually exits"
+    # audit 2026-10-22 (defect 2): the wait moved into the shared
+    # ``wait_for_thread`` helper, which slices it into 100 ms chunks and
+    # pumps the Qt event loop so the window does not freeze for 30 s.
+    # The invariant — "block until the thread actually exits, with a
+    # finite timeout" — is unchanged.
+    assert ("worker.wait(" in src) or ("wait_for_thread(worker," in src), (
+        "_on_thread_done must wait for the worker (worker.wait() or the shared "
+        "wait_for_thread(worker, ...) helper) to block until the thread actually exits"
     )
+    # The wait must be bounded — an unbounded wait hangs the GUI.
+    if "wait_for_thread(worker," in src and "worker.wait(" not in src:
+        assert re.search(r"wait_for_thread\(\s*worker\s*,\s*\d+", src), (
+            "_on_thread_done must use a FINITE timeout when waiting for the worker"
+        )
     # Also must guard with isRunning() to avoid draining a
     # not-yet-started thread.
     assert "isRunning" in src, (

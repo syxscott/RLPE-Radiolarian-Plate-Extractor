@@ -23,6 +23,7 @@ These tests pin the fixes.
 from __future__ import annotations
 
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -151,7 +152,13 @@ def test_main_window_close_event_stops_worker():
 
     src = inspect.getsource(MainWindow)
     assert "request_cancel" in src, "MainWindow must call worker.request_cancel() somewhere"
-    assert "worker.wait" in src, "MainWindow must call worker.wait() to block until thread exits"
+    # audit 2026-10-22 (defect 2): the wait moved into the shared
+    # ``wait_for_thread`` helper (sliced wait + event-loop pumping) and
+    # the per-file ``_wait_thread`` wrapper. The invariant — "block until
+    # the thread exits, with a finite timeout" — is unchanged.
+    assert "worker.wait" in src or "wait_for_thread" in src or "_wait_thread" in src, (
+        "MainWindow must wait for the worker (worker.wait() / wait_for_thread()) to block until thread exits"
+    )
     assert "QSettings" in src, "MainWindow must call QSettings().sync() to flush before exit"
 
 

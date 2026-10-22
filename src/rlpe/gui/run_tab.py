@@ -65,6 +65,7 @@ from .i18n_widgets import (
 )
 from .pipeline_worker import PipelineWorker
 from .styles import SPACE_L, SPACE_M, SPACE_S
+from .thread_lifecycle import detach_thread, wait_for_thread
 from .utils import (
     get_gui_logger,
 )
@@ -90,6 +91,12 @@ class RunTab(QWidget):
     job_progress = Signal(str, int, int, str)  # job_id, cur, total, msg
     job_finished = Signal(str, list)  # job_id, results
     job_failed = Signal(str, str)  # job_id, error
+    # audit 2026-10-22 (defect 4): a cancelled job still produced rows
+    # (the pipeline writes the jsonl before it returns on the cancel
+    # path). ``job_failed`` cannot carry them, so the partial result is
+    # forwarded on its own signal — MainWindow pushes them into the
+    # Results tab.
+    job_cancelled = Signal(str, list)  # job_id, rows collected so far
 
     def __init__(self, settings: dict[str, Any], parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -507,14 +514,30 @@ class RunTab(QWidget):
 
     def collect_settings(self) -> dict[str, Any]:
         """Return the current settings as a flat dict (worker-ready)."""
-        # but ISO codes in userData. Prefer currentData() (the ISO
-        # code the user selected). Fall back to currentText() if the
-        # user typed a custom comma-separated list (e.g. "en,ja").
-        ocr_lang_data = self._ocr_lang_edit.currentData()
-        if ocr_lang_data:
-            ocr_lang = ocr_lang_data
+        # audit 2026-10-22 (defect 5): Qt6's editable
+        # ``QComboBox.setCurrentText()`` writes ONLY the line edit —
+        # ``currentIndex()`` (and therefore ``currentData()``) keeps
+        # pointing at the previous item. Typing ``en,ja`` into the combo
+        # therefore left ``currentData() == "en"`` and
+        # ``currentIndex() == 0``, so the old ``currentData() or
+        # currentText()`` chain silently dropped the user's custom value
+        # and the run did ENGLISH-ONLY OCR on a Japanese plate — no
+        # error, no warning, just missing rows.
+        #
+        # The combo holds friendly names in ``itemText`` and the ISO
+        # codes in ``userData``. A selection therefore has
+        # ``currentText() == itemText(currentIndex())``; a hand-typed
+        # value does not. Comparing the two tells the cases apart.
+        ocr_combo = self._ocr_lang_edit
+        ocr_index = ocr_combo.currentIndex()
+        ocr_item_text = ocr_combo.itemText(ocr_index) if ocr_index >= 0 else ""
+        ocr_text = (ocr_combo.currentText() or "").strip()
+        if ocr_text and ocr_text != ocr_item_text:
+            # The user typed / pasted a value that is not one of the
+            # offered items (e.g. "en,ja") — honour it verbatim.
+            ocr_lang = ocr_text
         else:
-            ocr_lang = self._ocr_lang_edit.currentText().strip() or "en"
+            ocr_lang = str(ocr_combo.currentData() or ocr_text or DEFAULT_OCR_LANG)
         return {
             "ocr_backend": self._ocr_combo.currentData() or self._ocr_combo.currentText(),
             "ocr_lang": ocr_lang,
@@ -552,6 +575,13 @@ class RunTab(QWidget):
             "llm_max_retries": self._llm_max_retries.value(),
             "use_paleodb": self._paleodb_check.isChecked(),
             "paleodb_max_occurrences": self._paleodb_occ.value(),
+            # audit 2026-10-22 (defect 10): the Settings tab persists a
+            # custom PBDB endpoint (``paleodb_endpoint``) and echoes it
+            # back, but the key never reached the pipeline — the worker
+            # fell back to the built-in default and the user's endpoint
+            # was silently ignored. Forward it; the worker applies the
+            # default when the value is empty.
+            "paleodb_endpoint": str(self._settings.get("paleodb_endpoint", "") or ""),
             "use_geo_vision": self._geo_vision.isChecked(),
             "use_llm_stage3": self._llm_stage3.isChecked(),
             "llm_multi_plate_enrich": self._llm_multi_plate.isChecked(),
@@ -765,7 +795,17 @@ class RunTab(QWidget):
 
     # M-21: lock/unlock input widgets during pipeline execution
     def _set_inputs_locked(self, locked: bool) -> None:
-        """Disable (or re-enable) all input widgets while pipeline runs."""
+        """Disable (or re-enable) all input widgets while pipeline runs.
+
+        audit 2026-10-22 (defect 13): the lock used to cover only the
+        file pickers and the GROBID URL. Every parameter control
+        (OCR / LLM / PBDB / DPI / workers / GPU …) stayed editable,
+        which was actively misleading: ``collect_settings()`` snapshots
+        the values when the job STARTS, so a change made during the run
+        had no effect on the running job and no warning either — the
+        operator believed a new setting was applied. All parameter
+        controls are locked together with the file pickers now.
+        """
         state = not locked
         for w in (
             self._browse_pdf_btn,
@@ -784,6 +824,37 @@ class RunTab(QWidget):
                 w.setEnabled(state)
             except AttributeError:
                 pass  # not all callers have these spinboxes
+        # audit 2026-10-22 (defect 13): the remaining parameter
+        # controls — a change to any of them during a run is silently
+        # ignored (the settings were snapshotted at start), so they are
+        # locked for the duration of the job.
+        for w in (
+            self._ocr_combo,
+            self._ocr_lang_edit,
+            self._grobid_retries,
+            self._grobid_timeout,
+            self._workers,
+            self._panel_score,
+            self._gpu_check,
+            self._llm_combo,
+            self._llm_lang,
+            self._llm_budget,
+            self._llm_output,
+            self._llm_timeout,
+            self._llm_max_retries,
+            self._paleodb_check,
+            self._paleodb_occ,
+            self._geo_vision,
+            self._llm_stage3,
+            self._llm_multi_plate,
+            self._od_fallback,
+            self._save_intermediate,
+            self._dpi,
+        ):
+            try:
+                w.setEnabled(state)
+            except AttributeError:
+                pass  # not all callers have these widgets
         if locked:
             self.setStyleSheet("RunTab QWidget:disabled { background-color: #f0f0f0; }")
         else:
@@ -854,14 +925,28 @@ class RunTab(QWidget):
         _qs2.setValue(_KE, str(out_path))
 
         settings = self.collect_settings()
-        self._worker = PipelineWorker(settings, Path(pdf), work_dir, parent=self)
-        self._current_job_id = self._make_job_id(pdf)
+        # audit 2026-10-22 (defect 4): the job id must be known BEFORE
+        # the worker is constructed — the worker carries it so the
+        # ``cancelled_with_rows`` signal can attribute the partial rows
+        # to the right job.
+        current_job_id = self._make_job_id(pdf)
+        self._current_job_id = current_job_id
+        self._worker = PipelineWorker(
+            settings,
+            Path(pdf),
+            work_dir,
+            parent=self,
+            job_id=current_job_id,
+        )
         # Wire signals
         self._worker.progress.connect(self._on_progress)
         self._worker.log_line.connect(self._log_to_statusbar)
         self._worker.status_changed.connect(self._on_status)
         self._worker.finished_ok.connect(self._on_finished)
         self._worker.failed.connect(self._on_failed)
+        # audit 2026-10-22 (defect 4): carry the rows the pipeline had
+        # already extracted when the user cancelled the job.
+        self._worker.cancelled_with_rows.connect(self._on_worker_cancelled)
         # audit 2026-07-31: bind the worker instance into the slot.
         # The plain ``self._on_thread_done`` was connected WITHOUT the
         # worker reference; in batch mode MainWindow starts the next
@@ -914,6 +999,20 @@ class RunTab(QWidget):
         self._status_label.style().unpolish(self._status_label)
         self._status_label.style().polish(self._status_label)
 
+    def _wait_worker(self, worker: PipelineWorker, timeout_ms: int) -> bool:
+        """Wait for ``worker`` to finish while keeping the GUI responsive.
+
+        audit 2026-10-22 (defect 2): a single blocking
+        ``worker.wait(30000)`` froze the whole window for half a minute
+        with no feedback whatsoever. The wait is sliced into 100 ms
+        chunks and the event loop is pumped in between, so the status
+        bar keeps painting and the operator can see that the app is
+        waiting for the pipeline to stop.
+
+        Returns True when the thread is no longer running.
+        """
+        return wait_for_thread(worker, timeout_ms, label="PipelineWorker")
+
     def shutdown(self) -> None:
         """M-27: Clean shutdown of the pipeline worker.
 
@@ -922,22 +1021,46 @@ class RunTab(QWidget):
         internal _on_thread_done path this does NOT restore buttons or
         unlock inputs — that is the caller's responsibility after this
         returns.
+
+        audit 2026-10-22 (defect 2): the old code waited with a single
+        blocking ``wait(30000)`` and then gave up, logging "process
+        exit will reclaim it" — that comment was WRONG: the
+        PipelineWorker is parented to this widget, so the QThread's C++
+        destructor runs when the *widget tree* is destroyed, i.e. while
+        the thread may still be alive → ``QThread: Destroyed while
+        thread is still running`` → abort (0xC0000409 / exit code
+        -1073740791). Two changes fix that:
+
+          * ``requestInterruption()`` is now overridden by
+            ``PipelineWorker`` to ALSO set the pipeline's cancel_event,
+            so the cooperative stop actually works and the thread ends
+            by itself;
+          * a thread that STILL refuses to die after the grace period is
+            **detached** from the widget tree (and drained at process
+            exit) instead of being killed. Killing the thread would
+            orphan the OpenDataLoader JVM and any in-flight LLM
+            request — audit 2026-08-01 D20 forbids it. See
+            :mod:`rlpe.gui.thread_lifecycle` for the measurements
+            behind this.
         """
-        if self._worker is None:
+        worker = self._worker
+        if worker is None:
             return
-        if self._worker.isRunning():
-            self._worker.requestInterruption()
-            try:
-                if not self._worker.wait(30000):
+        try:
+            if worker.isRunning():
+                worker.requestInterruption()
+                if not self._wait_worker(worker, 30000):
                     self._log.critical(
                         "PipelineWorker did not exit within 30s after "
-                        "requestInterruption in shutdown(); thread will be "
-                        "reclaimed on process exit."
+                        "requestInterruption in shutdown(); detaching it so "
+                        "the widget tree can be destroyed safely (a QThread "
+                        "destroyed while running aborts the process with "
+                        "0xC0000409). It keeps stopping cooperatively and is "
+                        "drained at process exit."
                     )
-            except RuntimeError:
-                # wait() raises RuntimeError if the thread has already
-                # finished. Safe to ignore.
-                pass
+                    detach_thread(worker, log=self._log, label="PipelineWorker")
+        except Exception as exc:  # pragma: no cover — defensive
+            self._log.warning("RunTab.shutdown failed: %s", exc)
 
     @staticmethod
     def _make_job_id(pdf_path: str | Path) -> str:
@@ -1013,6 +1136,24 @@ class RunTab(QWidget):
         if self._current_job_id:
             self.job_finished.emit(self._current_job_id, results)
 
+    def _on_worker_cancelled(self, job_id: str, rows: list) -> None:
+        """audit 2026-10-22 (defect 4): forward the partial result of a
+        cancelled job.
+
+        The pipeline writes ``matches.jsonl`` *before* it returns on the
+        cancel path, so the rows the job had already extracted are real
+        data — dropping them (the old behaviour) showed the operator an
+        empty Results table after cancelling a long run. The rows are
+        handed to MainWindow, which loads them into the Results tab.
+        """
+        self._pending_outcome = "cancelled"
+        jid = job_id or self._current_job_id
+        if not jid:
+            return
+        payload = list(rows or [])
+        self._log.info("Job %s cancelled with %d partial row(s)", jid, len(payload))
+        self.job_cancelled.emit(jid, payload)
+
     def _on_failed(self, error: str) -> None:
         # M-22: mark terminal outcome so _on_thread_done knows this failed/cancelled
         cancelled = "cancelled" in (error or "").lower() or "取消" in (error or "")
@@ -1072,27 +1213,26 @@ class RunTab(QWidget):
         except (TypeError, RuntimeError):
             pass  # already disconnected or worker partially deleted
         if worker.isRunning():
-            # audit 2026-08-01 D20: replace ``worker.terminate()`` with
-            # ``requestInterruption()`` + a 30s bounded wait. ``terminate()``
-            # forcibly kills the QThread mid-Python execution, which can
-            # orphan subprocesses (OpenDataLoader JVM, in-flight LLM HTTP
-            # requests) and leave partial temp dirs like
-            # ``od_output/<paper_id>/`` behind. ``requestInterruption()``
-            # sets the interrupt flag the pipeline polls between stages;
-            # the 30s wait gives it time to flush and clean up. If the
-            # worker is still running after 30s, log a warning rather than
-            # forcibly killing it — the OS will reclaim the thread on
-            # process exit, and forcibly killing a worker that owns a
-            # live JVM is worse than letting the parent process exit normally.
+            # audit 2026-08-01 D20: never kill the QThread mid-Python
+            # execution — that can orphan subprocesses (OpenDataLoader
+            # JVM, in-flight LLM HTTP requests) and leave partial temp
+            # dirs like ``od_output/<paper_id>/`` behind. Instead ask it
+            # to stop and wait; the 30s wait gives it time to flush and
+            # clean up. If it is still running after that, detach it
+            # from the widget tree (audit 2026-10-22 defect 2) so its
+            # QThread destructor cannot run on a live thread — the
+            # widget teardown would abort the process with 0xC0000409.
             worker.requestInterruption()
             try:
-                if not worker.wait(30000):  # 30s timeout
+                if not wait_for_thread(worker, 30000, label="PipelineWorker"):
                     self._log.warning(
                         "PipelineWorker did not exit within 30s after "
-                        "requestInterruption; leaving thread alive (process "
-                        "exit will reclaim it). OpenDataLoader JVM or LLM "
-                        "HTTP request may still be in flight."
+                        "requestInterruption; detaching it from the widget "
+                        "tree so it cannot be destroyed while running. "
+                        "OpenDataLoader JVM or LLM HTTP request may still be "
+                        "in flight."
                     )
+                    detach_thread(worker, log=self._log, label="PipelineWorker")
             except RuntimeError:
                 # M-27: wait() raises RuntimeError if the thread has already
                 # finished or is being finished by another means. Ignore it.
@@ -1115,7 +1255,15 @@ class RunTab(QWidget):
                 self._status_label.style().unpolish(self._status_label)
                 self._status_label.style().polish(self._status_label)
                 self._status_label.setText(i18n._tr("runtab.status.done"))
+                # audit 2026-10-22 (defect 12): ``_on_finished`` calls
+                # ``_reset_to_idle()`` FIRST, which hides the live
+                # progress label — the "finished" message was written
+                # to a hidden widget and never reached the user. Show
+                # it again, and hide the "no PDF selected" hint, which
+                # is no longer true.
+                self._hint_label.hide()
                 self._progress_msg.setText(i18n._tr("runtab.progress.done"))
+                self._progress_msg.show()
             elif outcome == "cancelled":
                 self._progress.setRange(0, 1)
                 self._progress.setValue(0)
@@ -1123,9 +1271,20 @@ class RunTab(QWidget):
                 self._status_label.style().unpolish(self._status_label)
                 self._status_label.style().polish(self._status_label)
                 self._status_label.setText(i18n._tr("runtab.status.cancelled"))
-                self._progress_msg.clear()
+                self._hint_label.hide()
+                self._progress_msg.setText(i18n._tr("runtab.status.cancelled"))
+                self._progress_msg.show()
             else:  # "failed"
+                # audit 2026-10-22 (defect 12): the failure branch was
+                # missing ``setRange(0, 1)`` — the bar kept the
+                # indeterminate range set by ``_on_start``
+                # (``setRange(0, 0)``) and kept spinning forever after
+                # the job had already died.
+                self._progress.setRange(0, 1)
+                self._progress.setValue(0)
                 self._status_label.setProperty("status", "failed")
                 self._status_label.style().unpolish(self._status_label)
                 self._status_label.style().polish(self._status_label)
-                self._progress_msg.clear()
+                self._hint_label.hide()
+                self._progress_msg.setText(i18n._tr("runtab.status.failed"))
+                self._progress_msg.show()

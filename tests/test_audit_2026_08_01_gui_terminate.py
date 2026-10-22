@@ -65,6 +65,27 @@ def _slice_cleanup_block(source: str, anchor: str, window: int = 40) -> str:
     raise AssertionError(f"anchor {anchor!r} not found in source")
 
 
+# audit 2026-10-22 (defect 2): the shutdown paths now go through the
+# shared ``wait_for_thread`` helper (it slices the wait into 100 ms
+# chunks and pumps the Qt event loop, so the window does not freeze for
+# 30 s) instead of calling ``worker.wait(...)`` inline. The INVARIANT is
+# unchanged — "wait with a FINITE, non-zero timeout" — so the guard
+# looks for both spellings.
+_WAIT_CALL_RE = re.compile(
+    r"\.wait\(\s*(\d+|None)\s*\)"
+    r"|wait_for_thread\(\s*[^,]+,\s*(\d+|None)\s*[,)]"
+    r"|_wait_(?:worker|thread)\(\s*[^,]+,\s*(\d+|None)\s*[,)]"
+)
+
+
+def _wait_timeouts(source: str) -> list[str]:
+    """Every timeout (in ms) used by a wait call in ``source``."""
+    out: list[str] = []
+    for m in _WAIT_CALL_RE.finditer(source):
+        out.append(next(g for g in m.groups() if g is not None))
+    return out
+
+
 class TestGuiWorkerShutdown:
     """Source-level regression tests for audit 2026-08-01 D20."""
 
@@ -125,9 +146,9 @@ class TestGuiWorkerShutdown:
         main_src = _read(_MAIN_WINDOW)
 
         for label, src in (("run_tab.py", run_src), ("main_window.py", main_src)):
-            # Find every ``.wait(<timeout>)`` call. We want at least
-            # one in each cleanup block with a numeric timeout.
-            matches = re.findall(r"\.wait\(\s*(\d+|None)\s*\)", src)
+            # Find every wait call. We want at least one in each
+            # cleanup block with a numeric timeout.
+            matches = _wait_timeouts(src)
             assert matches, (
                 f"{label} has no ``.wait(timeout)`` call — the GUI shutdown would hang indefinitely"
             )
@@ -145,17 +166,17 @@ class TestGuiWorkerShutdown:
                 )
 
     def test_30s_timeout_in_both_cleanup_blocks(self):
-        """The new contract is ``wait(30000)`` in both files."""
+        """The new contract is a 30s wait in both files."""
         run_block = _slice_cleanup_block(_read(_RUN_TAB), "if worker.isRunning():", window=40)
         main_block = _slice_cleanup_block(
             _read(_MAIN_WINDOW), "def _stop_pipeline_worker", window=60
         )
-        assert ".wait(30000)" in run_block, (
-            "run_tab.py cleanup block must use ``wait(30000)`` (audit 2026-08-01 D20 contract)"
+        assert "30000" in _wait_timeouts(run_block), (
+            "run_tab.py cleanup block must use a 30s wait (audit 2026-08-01 D20 contract)"
         )
-        assert ".wait(30000)" in main_block, (
-            "main_window.py _stop_pipeline_worker must use "
-            "``wait(30000)`` (audit 2026-08-01 D20 contract)"
+        assert "30000" in _wait_timeouts(main_block), (
+            "main_window.py _stop_pipeline_worker must use a 30s wait "
+            "(audit 2026-08-01 D20 contract)"
         )
 
     def test_no_lingering_terminate_calls_in_worker_cleanup(self):
