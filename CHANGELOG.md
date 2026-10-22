@@ -203,7 +203,7 @@ The root causes were concentrated in four places:
   variable is now set at `tests/conftest.py` **module level**, which
   runs before any test module is imported. Three regression guards
   cover the isolation.
-- `tests/test_frontend_fixes_2026_10_22.py` (new, ~75 cases) pins
+- `tests/test_frontend_fixes_2026_10_22.py` (new, 71 cases) pins
   the root causes above: CSP, CORS preflight, the SSRF verdict for
   `paleodb_endpoint`, the preset `400`, the export search filter, the
   inline-handler ban, the API-base-URL default, the `X-API-Key`
