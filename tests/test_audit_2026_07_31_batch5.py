@@ -11,6 +11,8 @@ Covers:
 from __future__ import annotations
 
 import json
+import os
+import re
 import sys
 from pathlib import Path
 
@@ -105,6 +107,7 @@ class TestApiSandbox:
         # "<drive>:\tmp\..." on Windows, so a literal-prefix assert
         # only ever passed on Linux. Path() normalises both sides to
         # the platform rendering.
+        original = os.environ.get("RLPE_API_TEST_TMP")
         sandbox = str(Path("/tmp") / "rlpe_api_test_sandbox_x")
         monkeypatch.setenv("RLPE_API_TEST_TMP", sandbox)
         import importlib
@@ -114,9 +117,18 @@ class TestApiSandbox:
         importlib.reload(app_mod)
         assert str(app_mod.WORK_DIR).startswith(sandbox)
         assert str(app_mod.UPLOAD_DIR).startswith(sandbox)
-        # restore module state for other tests
-        monkeypatch.delenv("RLPE_API_TEST_TMP")
-        importlib.reload(app_mod)
+        # audit 2026-10-22: restore the module to the state the rest of
+        # the session expects. The old code did ``monkeypatch.delenv(...)``
+        # and then reloaded — which points WORK_DIR / UPLOAD_DIR back at
+        # the REAL project dirs, and the reload leaves the module in that
+        # state for the REST of the session. That is the mechanism that
+        # wiped the operator's service_work/ during the 2026-10-22 run.
+        # Restore the original sandbox value instead; if there was none,
+        # leave the sandbox in place rather than falling back to the real
+        # directories.
+        if original is not None:
+            monkeypatch.setenv("RLPE_API_TEST_TMP", original)
+            importlib.reload(app_mod)
 
 
 class TestGuiSourceGuards:
@@ -141,11 +153,22 @@ class TestGuiSourceGuards:
 
     def test_settings_validate_before_write(self):
         src = (_GUI / "settings_tab.py").read_text(encoding="utf-8")
-        # the YOLO validation must sit before the first setValue
-        save_start = src.index("def _save")
-        first_setvalue = src.index("setValue(QS_KEY_THEME")
-        yolo_check = src.index("yolo_enable.isChecked() and not", save_start)
-        assert yolo_check < first_setvalue, "YOLO validation must run before any settings write"
+        # The YOLO validation must sit before the first setValue.
+        #
+        # audit 2026-10-22: the old assertion probed for one exact
+        # source spelling ("yolo_enable.isChecked() and not"), so any
+        # harmless refactor of the validation block broke the test even
+        # though the invariant still held. This version asserts the
+        # ORDER of the validation constructs against the first write
+        # and tolerates renames of the widget / flag.
+        body = src[src.index("def _save") :]
+        first_write = body.index("self._qsettings.setValue(")
+        flag = re.search(r"(\w+)\s*=\s*self\.\w*yolo_enable\.isChecked\(\)", body)
+        assert flag, "the YOLO enable flag must be read in _save()"
+        guard = body.index(f"if {flag.group(1)}:")
+        assert guard < first_write, "YOLO validation must run before any settings write"
+        validator = body.index("_validate_yolo_model_path(")
+        assert validator < first_write, "YOLO path validation must run before any settings write"
 
     def test_disk_scan_skips_bad_lines(self):
         src = (_GUI / "jobs_tab.py").read_text(encoding="utf-8")
