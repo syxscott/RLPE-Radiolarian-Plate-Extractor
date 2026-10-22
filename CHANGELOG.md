@@ -219,6 +219,20 @@ The root causes were concentrated in four places:
   `X-API-Key` header, the 30 s shutdown timeout, and the
   `worker.wait()` calls that moved into the shared
   `wait_for_thread` helper.
+- **The CI type-check job now has a faithful local reproduction.**
+  `mypy` in CI runs against an environment that has Pillow / pydantic /
+  numpy installed but **not** PySide6, and `rlpe.gui.*` is *not* in the
+  project's `ignore_errors` list — so a new `PIL.Image.LANCZOS` call in
+  the image preview failed the type check
+  (`Module has no attribute "LANCZOS"`) even though the constant
+  exists at runtime: Pillow assigns that top-level alias dynamically,
+  so the type checker cannot see it. The call now uses
+  `Image.Resampling.LANCZOS` (the Pillow 9.1+ spelling, a real enum
+  member, and what Pillow documents for 10+; the desktop extra
+  requires Pillow ≥ 10). Reproducing CI's environment locally — same
+  packages, no PySide6 — now reports *“Success: no issues found in 81
+  source files”*, and it was verified to fail on the pre-fix code with
+  exactly CI's message.
 - **An offscreen end-to-end regression of the desktop app** was run
   against the real `MainWindow` (four scenarios, each in its own
   process, the process exit code being the verdict): cold start +

@@ -582,7 +582,7 @@ class ImagePreviewWidget(QWidget):
                         im.draft("RGB", (max_w, max_h))
                     except Exception:
                         pass  # not a JPEG — draft is a no-op
-                    im.thumbnail((max_w, max_h), PILImage.LANCZOS)
+                    im.thumbnail((max_w, max_h), PILImage.Resampling.LANCZOS)
                     return np.array(im.convert("RGB"))
             arr = cv2.cvtColor(arr, cv2.COLOR_BGR2RGB)
             h, w = arr.shape[:2]
