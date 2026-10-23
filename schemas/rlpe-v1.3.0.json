@@ -19,6 +19,7 @@
             }
           ],
           "default": null,
+          "description": "Panel bbox in corner form [x1, y1, x2, y2] (dataset standard since F4); legacy [x, y, w, h] tolerated on input.",
           "title": "Bbox"
         },
         "caption": {
@@ -1610,6 +1611,7 @@
             }
           ],
           "default": null,
+          "description": "Panel bbox in corner form [x1, y1, x2, y2] (dataset standard since F4); legacy [x, y, w, h] tolerated on input.",
           "title": "Bbox"
         },
         "canonical_panel_id": {

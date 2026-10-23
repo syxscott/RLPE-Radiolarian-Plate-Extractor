@@ -173,6 +173,17 @@ def test_bare_epithet_reattached_on_verbatim_caption_evidence():
     assert res.species == "Haliomma medusa"
 
 
+def test_bare_epithet_ambiguous_genera_flagged_not_guessed():
+    # 2026-10-23 (P3): TWO distinct genera directly precede the epithet
+    # in the caption. The old first-match reattachment silently picked
+    # "Haliomma"; the correct behaviour is to flag for review instead
+    # of guessing the genus.
+    cap = "Haliomma medusa and Praehaliomma medusa are compared here"
+    res = sanitize_species_value("medusa", caption=cap)
+    assert res.action == "flag"
+    assert res.reason == "reattachment_ambiguous"
+
+
 def test_bare_latin_epithet_flagged_not_dropped():
     # a lone Latin-looking epithet is recoverable from the caption —
     # flag (kept out of the clean export) rather than drop

@@ -3,10 +3,17 @@
 Phase 3E ships three biozone-related fixes:
 
 * M-8:  ``stratigraphy._BIOZONE_TO_MA`` now contains Cenozoic
-  Sanfilippo & Nigrini 1998 RP1-RP21 zones + Riedel & Sanfilippo
-  1978 RN1-RN17 zones. Before this fix, every RP/RN citation
-  resolved to ``None`` and was reported as ``biozone_unknown``,
-  silently dropping the biozone tag on every Cenozoic paper.
+  Sanfilippo & Nigrini 1998 RP (Radiolarian Paleogene, RP1-RP22,
+  66-23 Ma, old-to-young) + RN (Radiolarian Neogene, RN1-RN17,
+  23-0 Ma, old-to-young) zones. Before this fix, every RP/RN
+  citation resolved to ``None`` and was reported as
+  ``biozone_unknown``, silently dropping the biozone tag on every
+  Cenozoic paper.
+  2026-10-23 REBUILD (scientific review A1): the earlier values had
+  the numbering direction inverted and RP/RN spanning the wrong
+  intervals; the table now carries stage-bracket bounds at
+  confidence=0.35 (below the 0.7 "prefer section age" threshold)
+  pending the published S&N 1998 zone-level GPTS conversion tables.
 * M-10: ``BiozoneRecord.zone_type`` field now distinguishes taxon-
   range / concurrent-range / interval / assemblage zones (was a
   free-text-only name before; downstream consumers could not tell
@@ -49,16 +56,18 @@ from rlpe.stratigraphy import (  # noqa: E402
 
 
 def test_rp_zone_lookup():
-    """Every RP1-RP21 entry must resolve via lookup_biozone_ma with
-    the documented (ma_top, ma_base) pair."""
+    """Every RP entry must resolve via lookup_biozone_ma with the
+    documented stage-bracket (ma_top, ma_base) pair (2026-10-23
+    rebuild: old-to-young numbering, Paleogene-only coverage)."""
     cases = [
-        # (name, ma_top, ma_base)
-        ("RP1", 30.0, 34.0),
-        ("RP2", 24.0, 30.0),
-        ("RP6", 17.0, 18.5),  # Burdigalian
-        ("RP11", 8.5, 9.5),  # Tortonian
-        ("RP17", 2.5, 3.5),  # Piacenzian
-        ("RP21", 0.0, 0.5),  # Holocene
+        # (name, ma_top, ma_base) — stage brackets, confidence 0.35
+        ("RP1", 56.0, 66.0),  # Paleocene bracket
+        ("RP2", 56.0, 66.0),
+        ("RP6", 47.8, 56.0),  # early Eocene (Ypresian)
+        ("RP11", 33.9, 47.8),  # middle-late Eocene
+        ("RP17", 33.9, 47.8),  # Leg 199: RP17-RP19 middle-upper Eocene
+        ("RP21", 23.03, 33.9),  # Oligocene
+        ("RP22", 23.03, 33.9),
     ]
     for name, exp_top, exp_base in cases:
         out = lookup_biozone_ma(name)
@@ -66,6 +75,7 @@ def test_rp_zone_lookup():
         ma_top, ma_base = out.top_ma, out.base_ma
         assert ma_top == exp_top, f"{name!r}: ma_top={ma_top} != {exp_top}"
         assert ma_base == exp_base, f"{name!r}: ma_base={ma_base} != {exp_base}"
+        assert out.confidence == 0.35, f"{name!r}: stage-bracket confidence must be 0.35"
 
 
 def test_rp_zone_with_biozone_suffix():
@@ -89,12 +99,12 @@ def test_rp_zone_with_space():
 
 
 def test_rp21_zone():
-    """``RP 21`` (with space) must resolve to RP21."""
+    """``RP 21`` (with space) must resolve to RP21 (Oligocene bracket)."""
     out = lookup_biozone_ma("RP 21")
     assert out is not None
     ma_top, ma_base = out.top_ma, out.base_ma
-    assert ma_top == 0.0
-    assert ma_base == 0.5
+    assert ma_top == 23.03
+    assert ma_base == 33.9
 
 
 def test_rp6_rp7_range():
@@ -103,19 +113,21 @@ def test_rp6_rp7_range():
     out = lookup_biozone_ma("RP6-RP7")
     assert out is not None
     ma_top, ma_base = out.top_ma, out.base_ma
-    # RP6 = (17.0, 18.5); RP7 = (14.5, 17.0) → union (14.5, 18.5)
-    assert ma_top == 14.5
-    assert ma_base == 18.5
+    # RP6 = RP7 = (47.8, 56.0) early-Eocene bracket → union (47.8, 56.0)
+    assert ma_top == 47.8
+    assert ma_base == 56.0
 
 
 def test_rn_zone_lookup():
-    """Every RN1-RN17 entry must resolve via lookup_biozone_ma."""
+    """Every RN entry must resolve via lookup_biozone_ma (Neogene-only
+    coverage, old-to-young numbering — 2026-10-23 rebuild)."""
     cases = [
-        ("RN1", 0.0, 1.8),
-        ("RN4", 9.0, 15.0),  # commonly cited Tortonian zone
-        ("RN6", 22.0, 30.0),  # commonly cited Oligocene zone
-        ("RN9", 50.0, 56.0),  # Thanetian
-        ("RN17", 118.0, 127.0),  # Aptian
+        ("RN1", 15.97, 23.03),  # early Miocene bracket
+        ("RN4", 15.97, 23.03),
+        ("RN6", 11.63, 15.97),  # middle Miocene bracket
+        ("RN9", 5.333, 11.63),  # late Miocene bracket
+        ("RN13", 2.58, 5.333),  # Pliocene bracket
+        ("RN17", 0.0, 2.58),  # Pleistocene-Holocene bracket
     ]
     for name, exp_top, exp_base in cases:
         out = lookup_biozone_ma(name)
@@ -136,7 +148,7 @@ def test_rn_unknown_subrange_does_not_throw():
     # helper. We require NO exception; we do NOT require a value.
     # The lookup now returns a BiozoneMa NamedTuple carrying
     # (top_ma, base_ma, confidence); compare only the Ma fields.
-    assert out is None or (out.top_ma, out.base_ma) == (15.0, 22.0)
+    assert out is None or (out.top_ma, out.base_ma) == (11.63, 15.97)
 
 
 def test_biozone_re_matches_rp_rn_forms():
@@ -161,14 +173,14 @@ def test_biozone_re_matches_rp_rn_forms():
 def test_find_ages_in_text_finds_rp_zone():
     """find_ages_in_text must recognise RP6 / RP 6 / RP6 Biozone
     mentions in text and attach Ma bounds."""
-    text = "Sample taken from RP6 Biozone in the early Miocene."
+    text = "Sample taken from RP6 Biozone in the early Eocene."
     ags = find_ages_in_text(text)
     biozone_ags = [a for a in ags if a.rank == "biozone"]
     assert len(biozone_ags) >= 1, f"no biozone hits in {text!r}"
     rp6 = next((a for a in biozone_ags if "RP6" in a.age.upper()), None)
     assert rp6 is not None
-    assert rp6.ma_top == 17.0
-    assert rp6.ma_base == 18.5
+    assert rp6.ma_top == 47.8
+    assert rp6.ma_base == 56.0
     assert rp6.confidence > 0.0
 
 
@@ -180,8 +192,8 @@ def test_find_ages_in_text_finds_rn_zone():
     assert len(biozone_ags) >= 1
     rn4 = next((a for a in biozone_ags if "RN4" in a.age.upper()), None)
     assert rn4 is not None
-    assert rn4.ma_top == 9.0
-    assert rn4.ma_base == 15.0
+    assert rn4.ma_top == 15.97
+    assert rn4.ma_base == 23.03
 
 
 def test_rp_rn_table_size():

@@ -70,6 +70,14 @@ DWC_FIELDS: list[tuple[str, str]] = [
     ("decimalLongitude", "http://rs.tdwg.org/dwc/terms/decimalLongitude"),
     ("geologicalContextID", "http://rs.tdwg.org/dwc/terms/geologicalContextID"),
     ("formation", "http://rs.tdwg.org/dwc/terms/formation"),
+    # Audit 2026-10-23 (A2): geological age as numeric Ma bounds in the
+    # proper DwC geological-context terms. The free-text age string was
+    # previously stuffed into ``geologicalContextID`` — which is an
+    # IDENTIFIER term, not an age — and GBIF/IPT mapping treats the two
+    # differently. ``earliestAgeOrLowestAge`` carries the OLDER bound
+    # (ma_base), ``latestAgeOrHighestAge`` the YOUNGER bound (ma_top).
+    ("earliestAgeOrLowestAge", "http://rs.tdwg.org/dwc/terms/earliestAgeOrLowestAge"),
+    ("latestAgeOrHighestAge", "http://rs.tdwg.org/dwc/terms/latestAgeOrHighestAge"),
     ("identifiedBy", "http://rs.tdwg.org/dwc/terms/identifiedBy"),
     ("associatedReferences", "http://rs.tdwg.org/dwc/terms/associatedReferences"),
     ("associatedMedia", "http://rs.tdwg.org/dwc/terms/associatedMedia"),
@@ -143,6 +151,16 @@ def _occurrence_row(panel: PanelRecord) -> dict[str, str]:
     _pbdb_tax = panel.metadata.paleodb_taxonomy or {}
     # P3-2 fix: getattr guard for geology_context_id.
     _geo_ctx_id = getattr(panel, "geology_context_id", None)
+    # Audit 2026-10-23 (A2): ``eventDate``/``year`` are EVENT terms —
+    # the date a specimen was collected/observed. Fossil occurrences
+    # from literature have no such event; writing the PAPER's
+    # publication year here placed 1900s descriptions onto GBIF's
+    # modern time axis and corrupted downstream temporal analyses.
+    # The publication year remains visible via ``associatedReferences``
+    # and the EML provenance. Columns are kept (schema stability) but
+    # emit empty values.
+    _ma_top = geo.ma_top if geo is not None else None
+    _ma_base = geo.ma_base if geo is not None else None
     return {
         "occurrenceID": occ_id,
         "basisOfRecord": "FossilSpecimen" if panel.species else "",
@@ -155,8 +173,8 @@ def _occurrence_row(panel: PanelRecord) -> dict[str, str]:
         "genus": (taxon.get("genus") or ""),
         "specificEpithet": (taxon.get("specific_epithet") or ""),
         "scientificNameAuthorship": (_authorship or ""),
-        "eventDate": str(pm.year) if pm and pm.year else "",
-        "year": str(pm.year) if pm and pm.year else "",
+        "eventDate": "",
+        "year": "",
         "locality": (geo.locality if geo and geo.locality else ""),
         # Phase 38: read country from geo (set by paleodb's
         # _iso_to_country resolution) instead of hard-coded "".
@@ -165,10 +183,17 @@ def _occurrence_row(panel: PanelRecord) -> dict[str, str]:
         "country": (geo.country if geo and geo.country else ""),
         "decimalLatitude": (str(lat) if lat is not None else ""),
         "decimalLongitude": (str(lon) if lon is not None else ""),
-        "geologicalContextID": (
-            _geo_ctx_id if _geo_ctx_id else (geo.age if geo and geo.age else "")
-        ),
+        # Audit 2026-10-23 (A2): geologicalContextID is an identifier
+        # term (URI/ID of a geological context record). The free-text
+        # age string ("Early Jurassic") moved to the numeric
+        # earliest/latest-age terms below; the ID is emitted only when
+        # a real one exists.
+        "geologicalContextID": (_geo_ctx_id if _geo_ctx_id else ""),
         "formation": (geo.formation if geo and geo.formation else ""),
+        # Ma bounds: ma_base is the OLDER bound → earliestAgeOrLowestAge;
+        # ma_top is the YOUNGER bound → latestAgeOrHighestAge.
+        "earliestAgeOrLowestAge": (str(_ma_base) if _ma_base is not None else ""),
+        "latestAgeOrHighestAge": (str(_ma_top) if _ma_top is not None else ""),
         "identifiedBy": ("; ".join(pm.authors) if pm and pm.authors else ""),
         "associatedReferences": (pm.doi if pm and pm.doi else ""),
         "associatedMedia": media,
@@ -392,6 +417,11 @@ def _build_eml_xml(run: RunOutput) -> str:
                 f"    <creator><individualName><surName>{_xml_escape(author)}</surName>"
                 f"</individualName></creator>\n"
             )
+    # Audit 2026-10-23 (A2): EML 2.1.1 has NO <creatorList> element —
+    # <creator> elements repeat directly under <dataset>. The previous
+    # wrapper produced schema-invalid EML that GBIF/IPT validators
+    # reject. (Multiple <creator> elements are legal and are how EML
+    # expresses multi-authorship.)
     return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<eml:eml xmlns:eml="https://eml.ecoinformatics.org/eml-2.1.1"\n'
@@ -402,7 +432,7 @@ def _build_eml_xml(run: RunOutput) -> str:
         f"    <abstract><para>{abstract}</para></abstract>\n"
         "    <pubDate>" + (prov.timestamp_utc or "")[:10] + "</pubDate>\n"
         "    <language>eng</language>\n"
-        f"    <creatorList>\n{creators_xml}    </creatorList>\n"
+        f"{creators_xml}"
         "  </dataset>\n"
         "</eml:eml>\n"
     )

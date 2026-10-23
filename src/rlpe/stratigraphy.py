@@ -1875,120 +1875,96 @@ _BIOZONE_TO_MA: dict[str, BiozoneMa] = {
     "Buryella tetradica": BiozoneMa(83.6, 89.0, confidence=0.85),  # Coniacian–Santonian (corrected)
     "Triassocampe deweveri": BiozoneMa(208.5, 227.0, confidence=0.85),
     # ------------------------------------------------------------------
-    # RP zones (Radiolarian Paleogene — Sanfilippo & Nigrini 1998)
-    # Cenozoic low-latitude radiolarian biochronology, Paleocene
-    # through Pleistocene. Cited in essentially all modern Cenozoic
-    # radiolarian papers (e.g. Sanfilippo & Blome 2001; Nigrini 2008;
-    # Danelian 2006; Pouille 2018; Kamikuri 2010; Kamikuri et al. 2012).
-    # Ma bounds are the published Sanfilippo & Nigrini 1998 chart
-    # calibrated to the ICS 2023 stage boundaries (Danian 66.0,
-    # Thanetian 56.0, Ypresian 47.8, Lutetian 41.2, Bartonian 37.71,
-    # Priabonian 33.9, Rupelian 27.3, Chattian 23.04, Aquitanian
-    # 20.44, Burdigalian 15.97, Langhian 13.82, Serravallian 11.63,
-    # Tortonian 7.25, Messinian 5.33, Zanclean 4.66, Piacenzian 3.6,
-    # Gelasian 2.58, Calabrian 1.8, Middle Pleistocene 0.77,
-    # Late Pleistocene 0.13, Holocene 0.0).
+    # RP zones (Radiolarian Paleogene, Sanfilippo & Nigrini 1998,
+    # Marine Micropaleontology 33: 109-156) — 2026-10-23 REBUILD.
     #
-    # Phase 3E audit 2026-08-19 (Bug M-8): the previous table
-    # contained only UAZ + a handful of Cretaceous / Paleocene zones
-    # — RP1-RP21 (a 0-34 Ma standard zonation used in 90%+ of Cenozoic
-    # papers) was entirely missing, so every RP zone citation resolved
-    # to ``None`` and was reported as ``biozone_unknown``. Adding
-    # RP1-RP21 closes that 0-34 Ma gap.
+    # Audit 2026-10-23 (scientific review A1): the previous RP1-RP21
+    # table had the numbering DIRECTION inverted (RP1 = Early
+    # Oligocene, RP21 = Holocene) and spanned 0-34 Ma. The published
+    # code-number scheme runs OLD TO YOUNG and the RP series covers
+    # the PALEOGENE only: RP1 = base of the Cenozoic (Danian, 66 Ma)
+    # through RP22 = latest Oligocene (~23 Ma). Corroborated by ODP
+    # Leg 199 usage (RP17-RP19 = "middle-upper Eocene"; RP20 =
+    # Theocyrtis tuberosa Interval Zone = Oligocene) and the Leg 199
+    # datum table (RP2/RP3 boundary ~63.9 Ma; RP8 base ~52.9 Ma).
     #
-    # RP1 = Early Oligocene (Rupelian, upper part).
-    # RP21 = Holocene (cosmopolitan flourish).
-    # Ma bounds given as (ma_top, ma_base); ma_top is the younger,
-    # ma_base is the older boundary in Ma (smaller number = younger).
-    "RP1": BiozoneMa(30.0, 34.0, confidence=0.85),  # Early Oligocene
-    "RP2": BiozoneMa(24.0, 30.0, confidence=0.85),
-    "RP3": BiozoneMa(22.0, 24.0, confidence=0.85),
-    "RP4": BiozoneMa(21.0, 22.0, confidence=0.85),
-    "RP5": BiozoneMa(18.5, 21.0, confidence=0.85),
-    "RP6": BiozoneMa(17.0, 18.5, confidence=0.85),  # Burdigalian
-    "RP7": BiozoneMa(14.5, 17.0, confidence=0.85),  # latest Burdigalian–Langhian
-    "RP8": BiozoneMa(12.5, 14.5, confidence=0.85),  # Serravallian
-    "RP9": BiozoneMa(11.0, 12.5, confidence=0.85),
-    "RP10": BiozoneMa(9.5, 11.0, confidence=0.85),
-    "RP11": BiozoneMa(8.5, 9.5, confidence=0.85),  # Tortonian
-    "RP12": BiozoneMa(7.5, 8.5, confidence=0.85),
-    "RP13": BiozoneMa(6.5, 7.5, confidence=0.85),
-    "RP14": BiozoneMa(5.5, 6.5, confidence=0.85),  # Messinian/Zanclean
-    "RP15": BiozoneMa(4.5, 5.5, confidence=0.85),
-    "RP16": BiozoneMa(3.5, 4.5, confidence=0.85),
-    "RP17": BiozoneMa(2.5, 3.5, confidence=0.85),  # Piacenzian
-    "RP18": BiozoneMa(1.8, 2.5, confidence=0.85),  # Gelasian
-    "RP19": BiozoneMa(1.0, 1.8, confidence=0.85),  # Calabrian
-    "RP20": BiozoneMa(0.5, 1.0, confidence=0.85),  # Middle Pleistocene
-    "RP21": BiozoneMa(0.0, 0.5, confidence=0.85),  # Late Pleistocene–Holocene
-    # RP-zone "Biozone" trailing-word form (Sanfilippo & Nigrini 1998
-    # writes both "RP6" and "RP6 Biozone" interchangeably). Stored as
-    # plain aliases so we don't pay a per-lookup regex strip cost.
-    "RP1 Biozone": BiozoneMa(30.0, 34.0, confidence=0.85),
-    "RP2 Biozone": BiozoneMa(24.0, 30.0, confidence=0.85),
-    "RP3 Biozone": BiozoneMa(22.0, 24.0, confidence=0.85),
-    "RP4 Biozone": BiozoneMa(21.0, 22.0, confidence=0.85),
-    "RP5 Biozone": BiozoneMa(18.5, 21.0, confidence=0.85),
-    "RP6 Biozone": BiozoneMa(17.0, 18.5, confidence=0.85),
-    "RP7 Biozone": BiozoneMa(14.5, 17.0, confidence=0.85),
-    "RP8 Biozone": BiozoneMa(12.5, 14.5, confidence=0.85),
-    "RP9 Biozone": BiozoneMa(11.0, 12.5, confidence=0.85),
-    "RP10 Biozone": BiozoneMa(9.5, 11.0, confidence=0.85),
-    "RP11 Biozone": BiozoneMa(8.5, 9.5, confidence=0.85),
-    "RP12 Biozone": BiozoneMa(7.5, 8.5, confidence=0.85),
-    "RP13 Biozone": BiozoneMa(6.5, 7.5, confidence=0.85),
-    "RP14 Biozone": BiozoneMa(5.5, 6.5, confidence=0.85),
-    "RP15 Biozone": BiozoneMa(4.5, 5.5, confidence=0.85),
-    "RP16 Biozone": BiozoneMa(3.5, 4.5, confidence=0.85),
-    "RP17 Biozone": BiozoneMa(2.5, 3.5, confidence=0.85),
-    "RP18 Biozone": BiozoneMa(1.8, 2.5, confidence=0.85),
-    "RP19 Biozone": BiozoneMa(1.0, 1.8, confidence=0.85),
-    "RP20 Biozone": BiozoneMa(0.5, 1.0, confidence=0.85),
-    "RP21 Biozone": BiozoneMa(0.0, 0.5, confidence=0.85),
+    # The published zone-level GPTS conversion tables are NOT embedded
+    # (they live in the paywalled primary source), so each entry below
+    # carries the STAGE BRACKET of its stage assignment — the age span
+    # of the stage(s) the zone belongs to — not a zone boundary, at
+    # confidence=0.35, deliberately below the 0.7 threshold so
+    # downstream consumers (PBDB exporter) prefer a section-measured
+    # age over these bounds. Do NOT cite these numbers as zone ages;
+    # consult the Sanfilippo & Nigrini 1998 conversion tables for
+    # zone-level calibration. Coarse-but-honest beats fabricated
+    # precision (same principle as the Indo-Australian Euler-pole
+    # removal in paleo_reconstruction).
+    #
+    # Stage brackets reuse the ICS 2023 values in ``_ICS_ROWS`` above.
+    # "RPn Biozone" alias rows are intentionally absent:
+    # ``lookup_biozone_ma`` strips a trailing "Zone"/"Biozone"/
+    # "Subzone" before lookup, so both written forms resolve here.
+    "RP1": BiozoneMa(56.0, 66.0, confidence=0.35),  # RP1-RP5: Paleocene
+    "RP2": BiozoneMa(56.0, 66.0, confidence=0.35),
+    "RP3": BiozoneMa(56.0, 66.0, confidence=0.35),  # RP2/RP3 base ~63.9 Ma (Leg 199 datum)
+    "RP4": BiozoneMa(56.0, 66.0, confidence=0.35),
+    "RP5": BiozoneMa(56.0, 66.0, confidence=0.35),
+    "RP6": BiozoneMa(
+        47.8, 56.0, confidence=0.35
+    ),  # RP6-RP8: early Eocene (Ypresian); RP6 base ~55.6 (PETM)
+    "RP7": BiozoneMa(47.8, 56.0, confidence=0.35),
+    "RP8": BiozoneMa(47.8, 56.0, confidence=0.35),  # RP8 base ~52.9 Ma (S&N 1998 calibration)
+    "RP9": BiozoneMa(33.9, 47.8, confidence=0.35),  # RP9-RP19: middle-late Eocene
+    "RP10": BiozoneMa(33.9, 47.8, confidence=0.35),
+    "RP11": BiozoneMa(33.9, 47.8, confidence=0.35),
+    "RP12": BiozoneMa(33.9, 47.8, confidence=0.35),
+    "RP13": BiozoneMa(33.9, 47.8, confidence=0.35),
+    "RP14": BiozoneMa(33.9, 47.8, confidence=0.35),
+    "RP15": BiozoneMa(33.9, 47.8, confidence=0.35),
+    "RP16": BiozoneMa(33.9, 47.8, confidence=0.35),
+    "RP17": BiozoneMa(33.9, 47.8, confidence=0.35),  # Leg 199: RP17-RP19 middle-upper Eocene
+    "RP18": BiozoneMa(33.9, 47.8, confidence=0.35),
+    "RP19": BiozoneMa(33.9, 47.8, confidence=0.35),
+    "RP20": BiozoneMa(
+        23.03, 33.9, confidence=0.35
+    ),  # RP20-RP22: Oligocene (RP20 = T. tuberosa Zone)
+    "RP21": BiozoneMa(23.03, 33.9, confidence=0.35),
+    "RP22": BiozoneMa(23.03, 33.9, confidence=0.35),
     # ------------------------------------------------------------------
-    # RN zones (Riedel & Sanfilippo 1978) — older low-latitude
-    # Cenozoic radiolarian zonation, used in pre-1998 papers and still
-    # cited as a complementary scheme. RN1-RN17 spans Holocene
-    # (RN1) back to Aptian (RN17). Ma bounds are the published
-    # Riedel & Sanfilippo 1978 chart calibrated to ICS 2023.
+    # RN zones (Radiolarian Neogene, Sanfilippo & Nigrini 1998,
+    # Marine Micropaleontology 33: 109-156) — 2026-10-23 REBUILD.
     #
-    # RN1 = Holocene–Late Pleistocene; RN17 = Aptian (~118-127 Ma).
-    # RN4 = Tortonian (commonly cited in Mediterranean Miocene papers).
-    # RN6 = Chattian–Rupelian (commonly cited in Oligocene papers).
-    "RN1": BiozoneMa(0.0, 1.8, confidence=0.85),
-    "RN2": BiozoneMa(1.8, 5.0, confidence=0.85),
-    "RN3": BiozoneMa(5.0, 9.0, confidence=0.85),
-    "RN4": BiozoneMa(9.0, 15.0, confidence=0.85),
-    "RN5": BiozoneMa(15.0, 22.0, confidence=0.85),
-    "RN6": BiozoneMa(22.0, 30.0, confidence=0.85),
-    "RN7": BiozoneMa(30.0, 39.0, confidence=0.85),
-    "RN8": BiozoneMa(39.0, 50.0, confidence=0.85),
-    "RN9": BiozoneMa(50.0, 56.0, confidence=0.85),  # Thanetian
-    "RN10": BiozoneMa(56.0, 65.0, confidence=0.85),  # Selandian–Danian
-    "RN11": BiozoneMa(65.0, 74.0, confidence=0.85),  # Maastrichtian
-    "RN12": BiozoneMa(74.0, 84.0, confidence=0.85),  # Campanian
-    "RN13": BiozoneMa(84.0, 92.0, confidence=0.85),  # Santonian–Coniacian
-    "RN14": BiozoneMa(92.0, 100.0, confidence=0.85),  # Cenomanian–Turonian
-    "RN15": BiozoneMa(100.0, 110.0, confidence=0.85),  # Albian
-    "RN16": BiozoneMa(110.0, 118.0, confidence=0.85),  # Aptian
-    "RN17": BiozoneMa(118.0, 127.0, confidence=0.85),  # Aptian–Barremian
-    "RN1 Biozone": BiozoneMa(0.0, 1.8, confidence=0.85),
-    "RN2 Biozone": BiozoneMa(1.8, 5.0, confidence=0.85),
-    "RN3 Biozone": BiozoneMa(5.0, 9.0, confidence=0.85),
-    "RN4 Biozone": BiozoneMa(9.0, 15.0, confidence=0.85),
-    "RN5 Biozone": BiozoneMa(15.0, 22.0, confidence=0.85),
-    "RN6 Biozone": BiozoneMa(22.0, 30.0, confidence=0.85),
-    "RN7 Biozone": BiozoneMa(30.0, 39.0, confidence=0.85),
-    "RN8 Biozone": BiozoneMa(39.0, 50.0, confidence=0.85),
-    "RN9 Biozone": BiozoneMa(50.0, 56.0, confidence=0.85),
-    "RN10 Biozone": BiozoneMa(56.0, 65.0, confidence=0.85),
-    "RN11 Biozone": BiozoneMa(65.0, 74.0, confidence=0.85),
-    "RN12 Biozone": BiozoneMa(74.0, 84.0, confidence=0.85),
-    "RN13 Biozone": BiozoneMa(84.0, 92.0, confidence=0.85),
-    "RN14 Biozone": BiozoneMa(92.0, 100.0, confidence=0.85),
-    "RN15 Biozone": BiozoneMa(100.0, 110.0, confidence=0.85),
-    "RN16 Biozone": BiozoneMa(110.0, 118.0, confidence=0.85),
-    "RN17 Biozone": BiozoneMa(118.0, 127.0, confidence=0.85),
+    # Audit 2026-10-23 (scientific review A1): the previous RN1-RN17
+    # table ran YOUNG-TO-OLD (RN1 = Holocene) and extended into the
+    # Cretaceous (RN17 = Aptian, 118-127 Ma) — the low-latitude
+    # radiolarian code-number scheme does NOT cover the Cretaceous.
+    # The RN series covers the NEOGENE only and runs old to young:
+    # RN1 = base Neogene (~23 Ma) through RN17 = Pleistocene-Holocene.
+    # Same stage-bracket + confidence=0.35 contract as the RP block
+    # above (see that comment for the rationale and sources).
+    "RN1": BiozoneMa(
+        15.97, 23.03, confidence=0.35
+    ),  # RN1-RN4: early Miocene (Aquitanian-Burdigalian)
+    "RN2": BiozoneMa(15.97, 23.03, confidence=0.35),
+    "RN3": BiozoneMa(15.97, 23.03, confidence=0.35),
+    "RN4": BiozoneMa(15.97, 23.03, confidence=0.35),
+    "RN5": BiozoneMa(
+        11.63, 15.97, confidence=0.35
+    ),  # RN5-RN7: middle Miocene (Langhian-Serravallian)
+    "RN6": BiozoneMa(11.63, 15.97, confidence=0.35),
+    "RN7": BiozoneMa(11.63, 15.97, confidence=0.35),
+    "RN8": BiozoneMa(5.333, 11.63, confidence=0.35),  # RN8-RN10: late Miocene (Tortonian-Messinian)
+    "RN9": BiozoneMa(5.333, 11.63, confidence=0.35),
+    "RN10": BiozoneMa(5.333, 11.63, confidence=0.35),
+    "RN11": BiozoneMa(2.58, 5.333, confidence=0.35),  # RN11-RN13: Pliocene (Zanclean-Piacenzian)
+    "RN12": BiozoneMa(2.58, 5.333, confidence=0.35),
+    "RN13": BiozoneMa(2.58, 5.333, confidence=0.35),
+    "RN14": BiozoneMa(
+        0.0, 2.58, confidence=0.35
+    ),  # RN14-RN17: Pleistocene-Holocene (Gelasian-Recent)
+    "RN15": BiozoneMa(0.0, 2.58, confidence=0.35),
+    "RN16": BiozoneMa(0.0, 2.58, confidence=0.35),
+    "RN17": BiozoneMa(0.0, 2.58, confidence=0.35),
 }
 
 

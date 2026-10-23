@@ -5,11 +5,18 @@ The CSV columns map directly to Darwin Core terms where possible:
 - ``occurrenceID``     = unique row ID (paper_id + figure_id + panel_id)
 - ``scientificName``   = species
 - ``basisOfRecord``    = "FossilSpecimen"
-- ``eventDate``        = publication year from paper_metadata
+- ``eventDate``        = EMPTY (audit 2026-10-23 A2: eventDate is the
+  collection/observation event date; fossil occurrences from
+  literature have none, and the publication year must not be
+  written here — it stays traceable via associatedReferences)
 - ``locality``         = first geology link's locality
 - ``decimalLatitude``  = first geology link's latitude
 - ``decimalLongitude`` = first geology link's longitude
-- ``geologicalContextID`` = first geology link's age
+- ``geologicalContextID`` = EMPTY (identifier term; the free-text age
+  that used to be stuffed here now lives in the RLPE-specific
+  ``geology_age`` column and the numeric Ma bounds in
+  ``earliestAgeOrLowestAge`` / ``latestAgeOrHighestAge``)
+- ``geology_age``      = first geology link's age text (RLPE-specific)
 - ``identifiedBy``     = paper authors (joined with "; ")
 - ``associatedReferences`` = DOI
 
@@ -73,6 +80,12 @@ CSV_COLUMNS: list[str] = [
     "decimalLongitude",
     "geologicalContextID",
     "formation",
+    "earliestAgeOrLowestAge",
+    "latestAgeOrHighestAge",
+    # RLPE-specific: the free-text chronostratigraphic age. Audit
+    # 2026-10-23 (A2) — was previously mislabelled as DwC
+    # ``geologicalContextID`` (an identifier term).
+    "geology_age",
     "identifiedBy",
     "associatedReferences",
     "scale_bar_value",
@@ -132,12 +145,24 @@ def _to_analysis_row(panel: PanelRecord) -> dict[str, Any]:
         "scientificName": panel.species or "",
         "scientificNameAuthorship": _authorship,
         "basisOfRecord": "FossilSpecimen" if panel.species else "",
-        "eventDate": str(pm.year) if pm and pm.year else "",
+        # Audit 2026-10-23 (A2): fossils have no collection event; the
+        # publication year must not masquerade as one. It remains
+        # traceable via associatedReferences (DOI).
+        "eventDate": "",
         "locality": (geo.locality if geo and geo.locality else "") or "",
         "decimalLatitude": lat,
         "decimalLongitude": lon,
-        "geologicalContextID": (geo.age if geo and geo.age else "") or "",
+        # Identifier term — emit empty unless a real ID exists.
+        "geologicalContextID": "",
         "formation": (geo.formation if geo and geo.formation else "") or "",
+        # Ma bounds: ma_base older → earliest; ma_top younger → latest.
+        "earliestAgeOrLowestAge": (
+            str(geo.ma_base) if geo is not None and geo.ma_base is not None else ""
+        ),
+        "latestAgeOrHighestAge": (
+            str(geo.ma_top) if geo is not None and geo.ma_top is not None else ""
+        ),
+        "geology_age": (geo.age if geo and geo.age else "") or "",
         "identifiedBy": ("; ".join(pm.authors) if pm and pm.authors else ""),
         "associatedReferences": (pm.doi if pm and pm.doi else "") or "",
         "scale_bar_value": (sb.value if sb and sb.value is not None else None),

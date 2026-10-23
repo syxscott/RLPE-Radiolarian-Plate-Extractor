@@ -114,7 +114,11 @@ PLATE_OVERRIDES: dict[str, str] = {
     # GPlates plate name "Indo-Australian".
     "Australia": "Indo-Australian",
     # Iapetus margins
-    "Russia": "Siberia",
+    # 2026-10-23 (B4 fix): "Russia" is deliberately ABSENT here — the
+    # country spans two plates (European Russia on Eurasia; the
+    # Siberian craton on Siberia) and a blanket mapping rotated Volga
+    # basin / Urals localities to the wrong plate. See the
+    # Russia special case in ``infer_plate_id``.
     "Norway": "Eurasia",
     "Sweden": "Eurasia",
 }
@@ -159,8 +163,9 @@ COUNTRY_PLATE: dict[str, str] = {
     # (was "Mokoiwi" and "East Gondwana" — both informal).
     "new zealand": "New_Zealand",
     "australia": "Indo-Australian",
-    "russian": "Siberia",
-    "russia": "Siberia",
+    # 2026-10-23 (B4 fix): "russia"/"russian" removed — see the
+    # PLATE_OVERRIDES comment and the Russia special case in
+    # ``infer_plate_id``. Russia spans the Eurasia and Siberia plates.
     "norway": "Eurasia",
     "sweden": "Eurasia",
     "finland": "Eurasia",
@@ -570,6 +575,25 @@ def infer_plate_id(
         for k, v in PLATE_OVERRIDES.items():
             if k.lower() == c_norm.lower():
                 return v
+
+    # 0.5) Russia special case — 2026-10-23 (B4 fix). Russia spans two
+    # plates: European Russia (Volga basin, Urals — classic Jurassic
+    # radiolarian localities) sits on the EURASIA plate, while the
+    # Siberian craton localities (Nordvik, Omolon, Viluy, Verkhoyansk,
+    # Yakutia) sit on the SIBERIA plate. The old blanket
+    # "Russia → Siberia" country mapping rotated every European-Russian
+    # paper onto the wrong plate. Route by locality keywords; when no
+    # keyword matches, fall through to the coordinate heuristic (which
+    # resolves European Russia to the Eurasia bucket) or return None —
+    # unknown beats wrong.
+    if country and "russia" in country.lower():
+        loc_l = (locality or "").lower()
+        if re.search(
+            r"\b(siberia|siberian|nordvik|omolon|viluy|yakutia"
+            r"|verkhoyansk|koryak|kolyma|omulevka)\b",
+            loc_l,
+        ):
+            return "Siberia"
 
     # 1) Try country name directly (case-insensitive whole-word)
     if country:

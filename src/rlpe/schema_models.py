@@ -228,7 +228,23 @@ class FigureRecord(BaseModel):
     caption: str | None = None
     caption_source: str | None = None
     image_path: str | None = None
-    bbox: list[int] | None = Field(default=None, min_length=4, max_length=4)
+    # 2026-10-23 (B6, bbox-semantics audit): the dataset standard is
+    # CORNER coordinates [x1, y1, x2, y2] — pipeline.normalize_bbox
+    # (stage 3 / F4) canonicalizes every bbox to x2 >= x1 / y2 >= y1
+    # corner form before persisting, and MatchResult rows carry
+    # metadata["bbox_semantics"] = "corners" (see association.py
+    # _panel_metadata). Legacy [x, y, w, h] rows are converted at the
+    # export boundary (production/export_common.bbox_xyxy handles both
+    # with corner-form detection). The [x, y, w, h] tolerance in the
+    # validator exists only for legacy input — it is NOT the wire
+    # format.
+    bbox: list[int] | None = Field(
+        default=None,
+        min_length=4,
+        max_length=4,
+        description="Panel bbox in corner form [x1, y1, x2, y2] "
+        "(dataset standard since F4); legacy [x, y, w, h] tolerated on input.",
+    )
 
     # Audit 2026-09-01 CR-12: enforce non-negative, non-zero bbox.
     # The previous schema accepted ``[-5, -5, 0, 0]`` — negative
@@ -611,7 +627,18 @@ class PanelRecord(BaseModel):
     geology_context_id: str | None = None
     panel_path: str | None
     figure_image_path: str | None = None
-    bbox: list[int] | None = Field(default=None, min_length=4, max_length=4)
+    # 2026-10-23 (B6): corner form [x1, y1, x2, y2] — the dataset
+    # standard since F4 (pipeline.normalize_bbox). MatchResult rows
+    # carry metadata["bbox_semantics"] = "corners" from
+    # association._panel_metadata; see the matching comment on
+    # FigureRecord.bbox above.
+    bbox: list[int] | None = Field(
+        default=None,
+        min_length=4,
+        max_length=4,
+        description="Panel bbox in corner form [x1, y1, x2, y2] "
+        "(dataset standard since F4); legacy [x, y, w, h] tolerated on input.",
+    )
     confidence: float
     label_text: str | None = None
     caption_snippet: str | None = None

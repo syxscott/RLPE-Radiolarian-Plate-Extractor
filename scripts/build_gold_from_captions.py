@@ -5,11 +5,22 @@ OpenDataLoader or manifest output of the batch4_v2 run) and applies
 RLPE's three caption parsers (standard, Danelian, Pouille) to derive
 the canonical (panel_label, species) mapping.
 
-For papers where the parsers handle all clauses (danelian, hollis,
-bandini), the gold is the parser output. For pouille — where the
-caption is "figs N. Species; figs M. Species" rather than the Pouille
-"Species (Pl. N, fig M)" form that the current parser expects — the
-gold is hand-curated from the published caption text.
+PROVENANCE CONTRACT — 2026-10-23 (B5, evaluation-methodology audit)
+===================================================================
+The danelian and bandini builders derive their output by running the
+PRODUCTION caption parser (``semantic_engine._regex_parse_caption``)
+on the same captions the pipeline parses. Scoring the pipeline
+against that parser echo is CIRCULAR — the pipeline's fallback
+association path calls the very same function (association.py) — and
+inflates F1 for those papers. Their output is therefore emitted as
+PARSER SCAFFOLDS into ``data/gold_scaffolds/`` for manual review
+(same convention as scripts/build_gold_bandini2006.py), NOT as
+evaluation gold. See ``data/gold/README.md`` for the per-file
+provenance table.
+
+The hand-curated pouille gold and the independently-implemented
+hollis line-parser (a different regex/stopword implementation, not
+``_regex_parse_caption``) remain in ``data/gold/``.
 """
 from __future__ import annotations
 
@@ -23,7 +34,6 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 
 from rlpe.evaluation import GoldPanel, write_gold  # noqa: E402
 from rlpe.semantic_engine import _regex_parse_caption  # noqa: E402
-
 
 # Map paper_id (hash) → manifest directory
 PAPER_MANIFESTS = {
@@ -58,7 +68,14 @@ def _load_captions(paper_id: str) -> list[tuple[str, str]]:
         with open(manifest_path) as f:
             d = json.load(f)
         cap = (d.get("caption") or "").strip()
-        if cap and "Plate" in cap or "plate" in cap or "Fig" in cap or "fig" in cap:
+        # 2026-10-23 (B5): parenthesise — the old chain
+        # ``cap and "Plate" in cap or "plate" in cap or ...`` bound as
+        # ``(cap and "Plate" in cap) or "plate" in cap or ...`` and so
+        # matched caption-less manifests whenever any keyword appeared
+        # anywhere. The accident was benign here (an empty ``cap`` with
+        # a keyword elsewhere is still skipped by ``out.append``? no —
+        # it APPENDED an empty caption row). Explicit grouping now.
+        if cap and ("Plate" in cap or "plate" in cap or "Fig" in cap or "fig" in cap):
             out.append((d["figure_id"], cap))
     return out
 
@@ -164,6 +181,12 @@ def _build_gold_pouille(paper_id: str) -> list[GoldPanel]:
         # containing "biocculosa". We accept any figure on the first
         # plate-bearing page; for batch4_v2 pouille has 3 figure manifests
         # in the test set, all sharing the same caption.
+        # LIMITATION (documented 2026-10-23, B5): all rows bind to
+        # ``figure_ids[0]`` — the hand-curated species list is
+        # plate-level and this builder never disambiguated which
+        # manifest is the true plate-1 figure. Predictions emitted under
+        # a different figure_id will score as unmatched; check the
+        # manifest set before reading too much into pouille recall.
         figure_ids.append(d["figure_id"])
     if not figure_ids:
         return []
@@ -187,6 +210,11 @@ BUILDERS = {
 }
 
 
+# 2026-10-23 (B5): parser-echo builders — see the module docstring.
+_PARSER_ECHO_BUILDERS = {"900c13a3f2473740", "0af2fd3865413764"}
+_SCAFFOLD_DIR = REPO_ROOT / "data" / "gold_scaffolds"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build gold sets from full captions")
     parser.add_argument("--out-dir", type=Path,
@@ -196,7 +224,18 @@ def main() -> int:
     args.out_dir.mkdir(parents=True, exist_ok=True)
     for paper_id, builder in BUILDERS.items():
         short = PAPER_SHORT_NAMES[paper_id]
-        out_path = args.out_dir / f"{short}.jsonl"
+        if paper_id in _PARSER_ECHO_BUILDERS:
+            # B5: parser-echo output is a review scaffold, NOT gold.
+            _SCAFFOLD_DIR.mkdir(parents=True, exist_ok=True)
+            out_path = _SCAFFOLD_DIR / f"{short}.parser_scaffold.jsonl"
+            print(
+                f"WARNING: {short} builder echoes _regex_parse_caption output "
+                f"(circular with the pipeline fallback path in association.py); "
+                f"writing a review SCAFFOLD to {out_path}, not evaluation gold — "
+                f"see data/gold/README.md"
+            )
+        else:
+            out_path = args.out_dir / f"{short}.jsonl"
         gold = builder(paper_id)
         n = write_gold(gold, out_path)
         print(f"{short}: {n} gold panels → {out_path}")

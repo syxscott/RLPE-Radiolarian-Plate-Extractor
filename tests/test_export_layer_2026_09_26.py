@@ -115,7 +115,11 @@ class TestLoadJournalRows:
         _write_journal(src, blk + blk)
         out, stubs, stats = load_journal_rows(src)
         assert len(out) == 2
-        assert stats["replay_rows_dropped"] == 2
+        # 2026-10-23 (P3): back-to-back same-block appends are IN-BLOCK
+        # exact duplicates, not replay — the two categories get
+        # separate counters so the replay stat stays meaningful.
+        assert stats["inblock_dup_rows_dropped"] == 2
+        assert stats["replay_rows_dropped"] == 0
 
     def test_stub_rerun_does_not_erase_real_block(self, tmp_path):
         # crash on the 2nd attempt appended a stub-only block; the

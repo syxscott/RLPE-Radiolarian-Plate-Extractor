@@ -670,13 +670,21 @@ def sanitize_species_value(value: str | None, caption: str | None = None) -> Spe
     # recoverable from the caption (flag); a multi-word lowercase phrase
     # is descriptive prose and carries no recoverable taxon (drop).
     # Reattachment happens on verbatim caption evidence only.
+    # 2026-10-23 (P3): when the caption contains SEVERAL distinct
+    # genera directly followed by this epithet, reattachment would be
+    # a guess — flag instead of picking the first match.
     if tokens[0][:1].islower() and not tokens[0][:1].isdigit():
         first_tok = tokens[0].rstrip(".,;:?")
         reattached = None
         if caption and first_tok.isalpha():
-            m = re.search(r"\b([A-Z][a-z]{2,})\s+" + re.escape(first_tok) + r"\b", caption)
-            if m:
-                reattached = f"{m.group(1)} {s}" if len(tokens) > 1 else f"{m.group(1)} {first_tok}"
+            genera: list[str] = []
+            for m in re.finditer(r"\b([A-Z][a-z]{2,})\s+" + re.escape(first_tok) + r"\b", caption):
+                if m.group(1) not in genera:
+                    genera.append(m.group(1))
+            if len(genera) == 1:
+                reattached = f"{genera[0]} {s}" if len(tokens) > 1 else f"{genera[0]} {first_tok}"
+            elif len(genera) > 1:
+                return SpeciesSanitizeResult(s, "flag", "reattachment_ambiguous")
         if reattached:
             return SpeciesSanitizeResult(reattached, "keep", None)
         if len(tokens) == 1 and re.fullmatch(r"[a-z][a-z\-]{3,}", first_tok):
@@ -744,7 +752,12 @@ def sanitize_species_for_writer(
         # BugH2 fix (2026-09-28): keep + vision 不应改 needs_review,
         # 否则反过拟合契约破坏 (16 positive 走 vision 路径会被误标 True)。
         # 仅追加来源标签,下游按 reason 列表判来源即可。
+        # 2026-10-23 (P3): 记录重附着溯源 —— sanitize 改写了 species
+        # (如裸种加词从 caption 证据重挂属名) 时,下游应能看到这一事实,
+        # 而不是把重建出来的名字当成原文提取结果。
         row["species"] = _san.species
+        if str(sp_raw).strip() != str(_san.species).strip():
+            md["species_reattached_from_caption"] = True
     # BugH4 fix (2026-09-28): 仅当我们实际修改 reasons 时才写回,
     # 否则会把 keep() 路径的 review_reasons 清空 (原 metadata 可能已有 reasons)。
     if source == "vision":

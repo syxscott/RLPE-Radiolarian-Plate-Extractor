@@ -125,7 +125,17 @@ def load_journal_rows(src_path: Path):
             continue
         stub_rows.append(block[-1])
 
-    n_replay = n_lines - n_bad - len(rows) - sum(len(b) for b in stub_blocks.values())
+    # 2026-10-23 (P3): the replay stat must also subtract the in-block
+    # exact duplicates (n_indup) — they were counted as "replay" even
+    # though the row-key dedup inside each block dropped them, which
+    # inflated the replay figure.
+    n_replay = (
+        n_lines
+        - n_bad
+        - len(rows)
+        - n_indup
+        - sum(len(b) for b in stub_blocks.values())
+    )
     stats = {
         "journal_lines": n_lines,
         "bad_lines": n_bad,
@@ -133,6 +143,7 @@ def load_journal_rows(src_path: Path):
         "data_papers": len(blocks),
         "stub_papers": len(stub_blocks),
         "rows": len(rows),
+        "inblock_dup_rows_dropped": n_indup,
         "replay_rows_dropped": n_replay,
     }
     return rows, stub_rows, stats

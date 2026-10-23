@@ -707,8 +707,17 @@ def _panel_metadata(panel: PanelCandidate, **base_meta: Any) -> dict[str, Any]:
     before calling ``match_panels``. ``MatchResult`` is a separate dataclass,
     so those keys must be explicitly propagated here or exported
     ``PanelRecord.printed_panel_id`` will stay null.
+
+    2026-10-23 (B6): every row stamped ``bbox_semantics="corners"`` —
+    ``_panel_bbox_corners`` above converts the PanelCandidate's
+    (x, y, w, h) bbox to [x1, y1, x2, y2] before constructing the
+    MatchResult, so consumers no longer have to guess the coordinate
+    convention from the numbers (the xywh/xyxy mix-up that corrupted
+    the 09-26 export happened precisely because nothing declared the
+    semantics).
     """
     out = dict(base_meta)
+    out.setdefault("bbox_semantics", "corners")
     pmeta = panel.metadata or {}
     for key in _PANEL_METADATA_KEYS:
         if key in pmeta and key not in out:
@@ -1375,7 +1384,12 @@ def _panel_features(panel: PanelCandidate, img_w: int, img_h: int, idx: int) -> 
         cx / max(1, img_w),
         cy / max(1, img_h),
         area / max(1.0, img_w * img_h),
-        float(idx) / 100.0,
+        # 2026-10-23 (P3): the per-index feature used to carry idx/100,
+        # which let an untrained/under-trained matcher learn a
+        # "i-th panel ↔ i-th species" positional shortcut instead of
+        # geometric compatibility. Zeroed (slot kept so existing
+        # checkpoints keep their input shape).
+        0.0,
         float(panel.score),
         1.0,
         0.0,
@@ -1396,7 +1410,9 @@ def _label_features(token: OCRToken, img_w: int, img_h: int, idx: int) -> list[f
         cx / max(1, img_w),
         cy / max(1, img_h),
         area / max(1.0, img_w * img_h),
-        float(idx) / 100.0,
+        # 2026-10-23 (P3): positional feature zeroed — see
+        # _panel_features for the shortcut-learning rationale.
+        0.0,
         float(token.confidence),
         val,
         1.0,
@@ -1412,7 +1428,9 @@ def _species_features(name: str, idx: int) -> list[float]:
         float(genus_len) / 30.0,
         float(words) / 6.0,
         has_qual,
-        float(idx) / 100.0,
+        # 2026-10-23 (P3): positional feature zeroed — see
+        # _panel_features for the shortcut-learning rationale.
+        0.0,
         0.0,
         0.0,
         0.0,

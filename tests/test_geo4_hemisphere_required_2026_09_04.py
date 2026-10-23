@@ -30,7 +30,7 @@ if str(_SRC) not in sys.path:
 
 import pytest  # noqa: E402
 
-from rlpe.geo_coords import _DECIMAL_RE, parse_coordinate  # noqa: E402
+from rlpe.geo_coords import parse_coordinate  # noqa: E402
 
 
 class TestHemisphereRequired:
@@ -68,14 +68,55 @@ class TestHemisphereRequired:
 
 
 class TestRegexLookaheadEnforcesHemisphere:
-    def test_decimal_only_one_side_no_match(self):
-        assert _DECIMAL_RE.search("35, 110.5") is None
-        assert _DECIMAL_RE.search("35.5, 110") is None
+    # 2026-10-23 (A3 fix): the hemisphere requirement moved OUT of the
+    # regex (a document-wide ``(?=.*[NSEW])`` lookahead that leaked
+    # evidence from anywhere in the text) INTO parse-level validation
+    # (``_has_hemisphere_evidence``, evaluated within the matched pair).
+    # The regex now matches indicator-less pairs; parse_coordinate
+    # rejects them — so the assertions below run through
+    # ``parse_coordinate``, not the bare regex.
 
-    def test_both_decimals_no_hemisphere_no_match(self):
-        assert _DECIMAL_RE.search("35.5, 110.5") is None
+    def test_decimal_only_one_side_no_parse(self):
+        assert parse_coordinate("35, 110.5") is None
+        assert parse_coordinate("35.5, 110") is None
 
-    def test_hemisphere_present_matches(self):
-        assert _DECIMAL_RE.search("35.5N, 110.5E") is not None
-        assert _DECIMAL_RE.search("35.5, 110.5E") is not None
-        assert _DECIMAL_RE.search("35.5N, 110.5") is not None
+    def test_both_decimals_no_hemisphere_no_parse(self):
+        assert parse_coordinate("35.5, 110.5") is None
+
+    def test_compass_word_later_in_text_does_not_authorise_pair(self):
+        # A3 regression: the old lookahead scanned to END OF TEXT, so a
+        # capitalised compass word later in the sentence ("Northern")
+        # authorised the indicator-less "figures 5, 6" fragment as the
+        # coordinates (5.0, 6.0). Evidence must sit inside the pair.
+        assert parse_coordinate("figures 5, 6 are from the Northern locality") is None
+
+    def test_hemisphere_present_still_parses(self):
+        assert parse_coordinate("35.5N, 110.5E") is not None
+        assert parse_coordinate("35.5, 110.5E") is not None
+        assert parse_coordinate("35.5N, 110.5") is not None
+
+    def test_negative_sign_is_within_match_evidence(self):
+        # A leading minus inside the pair is unambiguous hemisphere
+        # evidence (cartographic convention) and must keep parsing.
+        c = parse_coordinate("-35.7, -110.3")
+        assert c is not None
+        assert c.latitude == pytest.approx(-35.7)
+        assert c.longitude == pytest.approx(-110.3)
+
+
+class TestDmsNegativeSignAppliesToWhole:
+    def test_negative_dms_sign_covers_minutes(self):
+        # 2026-10-23 (B1): "-35°42'" used to become -34.3° (the minus
+        # only cancelled the degrees while +42' pushed it back north);
+        # the sign must distribute over the whole DMS value → -35.7°.
+        c = parse_coordinate("-35°42'00\", -110°18'00\"")
+        assert c is not None
+        assert c.latitude == pytest.approx(-35.7, abs=0.001)
+        assert c.longitude == pytest.approx(-110.3, abs=0.001)
+
+    def test_southern_hemisphere_letter_unchanged(self):
+        # S-letter negation (the common literature form) must still work.
+        c = parse_coordinate("35°42'S, 110°18'E")
+        assert c is not None
+        assert c.latitude == pytest.approx(-35.7, abs=0.01)
+        assert c.longitude == pytest.approx(110.3, abs=0.01)

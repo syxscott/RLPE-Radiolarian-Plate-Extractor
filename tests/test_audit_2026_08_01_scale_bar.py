@@ -91,3 +91,66 @@ class TestScaleBarMultiCandidate:
         )
         assert isinstance(info, ScaleInfo)
         assert info.value is None
+
+
+class TestExplicitPrefixBeatsBareResidue:
+    """2026-10-23 (B2 self-review): a bare "number + unit" that passes
+    the context filter (e.g. "a 1 cm cube of rock" — the word "cube" is
+    not in the non-scale context list, and 1 cm sits exactly on the
+    sanity ceiling) must NOT outrank an explicit "scale bar N µm"
+    declaration. The µm-max comparison alone would pick the 1 cm
+    (10000 µm > 100 µm); the explicit-prefix class fixes the ranking.
+    """
+
+    def test_bare_cm_residue_loses_to_explicit_um_bar(self):
+        info = extract_scale_from_caption(
+            "Scale bar 100 um. Specimens were separated from a 1 cm cube of rock."
+        )
+        assert info is not None
+        assert info.value == 100
+        assert info.unit == "um"
+
+    def test_two_explicit_bars_pick_larger_in_um(self):
+        # both explicit → common-unit comparison inside the class
+        info = extract_scale_from_caption("scale bar = 200 um; scale bar = 1 cm")
+        assert info is not None
+        assert info.value == 1
+        assert info.unit == "cm"
+
+    def test_bare_only_fallback_keeps_um_comparison(self):
+        # no explicit mention at all → bare candidates compete in µm
+        info = extract_scale_from_caption("Fossils average 150 um across; lenses reach 2 mm.")
+        assert info is not None
+        # 2 mm = 2000 µm > 150 µm → the mm candidate wins in the bare class
+        assert info.value == 2
+        assert info.unit == "mm"
+
+
+class TestFrameLineExcluded2026_10_23:
+    """2026-10-23 (B3): the plate frame/border line is longer than any
+    scale bar and must not win the longest-line race; the legacy
+    (N,1,4) HoughLinesP shape must not drop candidates via
+    ``lines[0]`` either (verified via reshape)."""
+
+    def test_border_line_excluded_scale_bar_wins(self):
+        import numpy as np
+
+        from rlpe.scale_bar import detect_scale_bar_length_px
+
+        img = np.zeros((400, 600, 3), dtype=np.uint8)
+        img[10, 20:580] = 255  # full-width frame line (560 px)
+        img[350, 100:250] = 255  # 150 px scale bar
+        px = detect_scale_bar_length_px(img)
+        assert px is not None
+        assert 130 <= px <= 155, f"frame line won or bar lost: {px}"
+
+    def test_plain_bar_still_detected(self):
+        import numpy as np
+
+        from rlpe.scale_bar import detect_scale_bar_length_px
+
+        img = np.zeros((400, 600, 3), dtype=np.uint8)
+        img[200, 50:300] = 255
+        px = detect_scale_bar_length_px(img)
+        assert px is not None
+        assert 230 <= px <= 255, f"unexpected bar length: {px}"
