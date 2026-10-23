@@ -696,7 +696,33 @@ class JobsTab(QWidget):
         ``job_loaded`` signal. The GUI thread stays interactive.
 
         Returns the number of jobs scheduled for async load.
+
+        2026-10-24 (frontend audit F5): an in-flight guard. Three
+        callers reach this method (the startup scan, the Show-Hidden
+        toggle and "Delete permanently"), and the startup scan can run
+        for seconds with 150 cached jobs. Re-entering while a previous
+        ``_DiskScanWorker`` is still parsing overwrote
+        ``self._disk_scan_worker`` — the running QThread lost its only
+        Python reference, was destroyed mid-run, and aborted the
+        process (``QThread: Destroyed while thread is still running``,
+        0xC0000409 — the exact failure mode defects 2/15 of the
+        2026-10-22 round were about). A busy scan now short-circuits:
+        the caller's request is dropped with a log line rather than
+        racing the previous scan.
         """
+        existing = getattr(self, "_disk_scan_worker", None)
+        if existing is not None:
+            try:
+                if existing.isRunning():
+                    self._log.info(
+                        "load_recent_jobs: a disk scan is already running; "
+                        "skipping the re-scan request"
+                    )
+                    return 0
+            except RuntimeError:
+                # C++ object already deleted (finished + deleteLater
+                # processed) — safe to start a fresh scan below.
+                self._disk_scan_worker = None
         from .constants import PROJECT_ROOT
 
         # Candidate roots: <root>/service_work/<job_id>/output/manifests/matches.jsonl
@@ -1618,7 +1644,12 @@ class JobsTab(QWidget):
                 ", ".join(unresolved_jids),
             )
         # Refresh in-memory + re-scan
-        for jid in deleted_jids:
+        # audit 2026-10-24 (frontend audit F12): ``setRowCount(0)``
+        # below clears EVERY table row, so the jobs whose on-disk root
+        # could not be resolved must leave ``_jobs`` as well — leaving
+        # them behind broke the ``len(_jobs) == rowCount()`` invariant
+        # and the "N jobs" summary kept counting invisible rows.
+        for jid in (*deleted_jids, *unresolved_jids):
             self._jobs.pop(jid, None)
         self._ctx_actions.clear()
         self._table.setRowCount(0)

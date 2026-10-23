@@ -153,12 +153,15 @@ class _BatchExportWorker(QThread):
     Signals
     -------
     progress(str) — human-readable progress message
-    finished_ok(str) — absolute path of the written file on success
+    finished_ok(str, int) — absolute path of the written file + the
+        number of panel rows it contains (2026-10-24, frontend audit
+        F13: the success dialog used to show a literal "?" because the
+        count never left the worker) on success
     failed(str) — error message on failure
     """
 
     progress = Signal(str)
-    finished_ok = Signal(str)
+    finished_ok = Signal(str, int)
     failed = Signal(str)
 
     def __init__(
@@ -208,7 +211,7 @@ class _BatchExportWorker(QThread):
             from ..exporters.xlsx import write_xlsx
 
             write_xlsx(run_output, self._out_path)
-            self.finished_ok.emit(self._out_path)
+            self.finished_ok.emit(self._out_path, len(all_rows))
         except Exception as exc:
             self.failed.emit(f"{type(exc).__name__}: {exc}")
 
@@ -1528,14 +1531,19 @@ class MainWindow(QMainWindow):
         worker.failed.connect(self._on_batch_export_failed)
         worker.start()
 
-    def _on_batch_export_ok(self, path: str) -> None:
-        """Phase F-2 (M-25): called on GUI thread when the export succeeds."""
+    def _on_batch_export_ok(self, path: str, row_count: int = 0) -> None:
+        """Phase F-2 (M-25): called on GUI thread when the export succeeds.
+
+        2026-10-24 (frontend audit F13): the dialog used to format the
+        i18n template with ``count="?"`` because the row count never
+        left the worker; ``finished_ok`` now carries it.
+        """
         self._log.info("Batch export succeeded: %s", path)
         self._set_status("main.batch_complete")
         QMessageBox.information(
             self,
             i18n._tr("jobstab.export.xlsx_title"),
-            i18n._tr("jobstab.export.saved").format(count="?", path=path),
+            i18n._tr("jobstab.export.saved").format(count=f"{row_count:,}", path=path),
         )
         # audit 2026-10-22 (defect 15): the old code deleted
         # ``self._batch_export_worker`` — but that attribute may already

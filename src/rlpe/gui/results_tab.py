@@ -1855,7 +1855,14 @@ class ResultsTab(QWidget):
                 if plat_fmt is not None and plon_fmt is not None:
                     paleo_bits = [f"<span style='color:#e67e22'>@ {plat_fmt}, {plon_fmt}</span>"]
                     if plate_id:
-                        paleo_bits.append(f"<span style='color:#e67e22'>plate={plate_id}</span>")
+                        # audit 2026-10-24 (frontend audit F14): every
+                        # other field in this block goes through
+                        # html_escape — plate_id came from the geology
+                        # extractor and a value containing '<' would
+                        # break the QTextBrowser layout.
+                        paleo_bits.append(
+                            f"<span style='color:#e67e22'>plate={html_escape(str(plate_id))}</span>"
+                        )
                     recon_fmt = _fmt_float(recon_age, "{:.1f}")
                     if recon_fmt is not None:
                         paleo_bits.append(f"<span style='color:#e67e22'>{recon_fmt} Ma</span>")
@@ -2471,7 +2478,15 @@ class ResultsTab(QWidget):
                 ),
             )
             return
-        row = items[0].data(Qt.UserRole) or {}
+        # audit 2026-10-24 (frontend audit F4): the row dict is stored
+        # via setData(Qt.UserRole, row) ONLY on the column-0 item (see
+        # ``_do_refresh_view``), and ``selectedItems()`` does not
+        # guarantee column order — the same defect class the
+        # 2026-10-22 defect-4 fix addressed in ``_on_row_selected``.
+        # Pick the column-0 item explicitly so a reordered items list
+        # cannot turn the flip into a spurious "missing paper_id".
+        item = next((i for i in items if i.column() == 0), items[0])
+        row = item.data(Qt.UserRole) or {}
         paper_id = row.get("paper_id")
         figure_id = row.get("figure_id")
         # The API matches on the trailing path component of
@@ -2629,7 +2644,12 @@ class ResultsTab(QWidget):
 
 
 def _format_bbox(bbox) -> str:
-    """Format a bounding box ``[x, y, w, h]`` for the detail pane.
+    """Format a bounding box ``[x1, y1, x2, y2]`` for the detail pane.
+
+    2026-10-24 (frontend audit F2): the value is CORNER form (the
+    dataset standard since F4 — same fix as
+    ``image_preview._overlay_bboxes``); the width/height shown are
+    derived as x2-x1 / y2-y1.
 
     Phase F-3 MINOR: this helper is currently dead code — the bbox
     rendering in ``_render_detail`` builds HTML directly and never
@@ -2639,5 +2659,10 @@ def _format_bbox(bbox) -> str:
     """
     if not bbox or len(bbox) != 4:
         return "—"
-    x, y, w, h = bbox
-    return f"x={x:.0f}, y={y:.0f}, w={w:.0f}, h={h:.0f}"
+    x1, y1, x2, y2 = bbox
+    try:
+        w = float(x2) - float(x1)
+        h = float(y2) - float(y1)
+    except (TypeError, ValueError):
+        return "—"
+    return f"x={x1:.0f}, y={y1:.0f}, w={w:.0f}, h={h:.0f}"

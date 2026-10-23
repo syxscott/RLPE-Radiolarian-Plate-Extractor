@@ -72,6 +72,10 @@ class TestFlipImageVerifiedInCache:
         from rlpe.api import app as _app
 
         _app.RESULT_CACHE.clear()
+        # Legacy dict shape ({"panels": [...]}) — no production writer
+        # emits it any more, but the helper still accepts it. The
+        # production LIST shape is covered by
+        # ``test_flips_list_shaped_result`` below.
         _app.RESULT_CACHE["job1"] = {
             "result": {"panels": panels, "schema_version": "1.2.0"},
         }
@@ -186,6 +190,59 @@ class TestFlipImageVerifiedInCache:
             image_verified=True,
         )
         assert _flip_image_verified_in_cache(payload) == 0
+
+    def test_flips_list_shaped_result(self, monkeypatch):
+        """2026-10-24 (frontend audit F1) regression.
+
+        Every production writer (``_run_job`` → ``normalized_rows``,
+        the disk loader → ``rows``) stores ``entry["result"]`` as a
+        LIST of panel rows. The helper used to accept only
+        ``{"panels": [...]}`` dicts, so on real jobs the flip matched
+        nothing and /results never reflected a verification. Pin the
+        production shape.
+        """
+
+        def _populate_list_cache():
+            from rlpe.api import app as _app
+
+            _app.RESULT_CACHE.clear()
+            _app.RESULT_CACHE["job_upload_1"] = {
+                "status": "done",
+                # production shape: bare list of rows (see
+                # api/app.py::_run_job — entry["result"] = normalized_rows)
+                "result": [
+                    {
+                        "paper_id": "p1",
+                        "figure_id": "f1",
+                        "panel_id": "1",
+                        "panel_path": "/jobs/j1/files/work/panels/panel_01.png",
+                        "metadata": {"image_verified": False},
+                    },
+                    {
+                        "paper_id": "p1",
+                        "figure_id": "f1",
+                        "panel_id": "2",
+                        "panel_path": "/jobs/j1/files/work/panels/panel_02.png",
+                        "metadata": {"image_verified": False},
+                    },
+                ],
+            }
+            return _app.RESULT_CACHE
+
+        from rlpe.api.app import ReviewCorrection, _flip_image_verified_in_cache
+
+        cache = _populate_list_cache()
+        payload = ReviewCorrection(
+            paper_id="p1",
+            figure_id="f1",
+            panel_path="/jobs/j1/files/work/panels/panel_01.png",
+            image_verified=True,
+        )
+        flipped = _flip_image_verified_in_cache(payload)
+        assert flipped == 1
+        rows = cache["job_upload_1"]["result"]
+        assert rows[0]["metadata"]["image_verified"] is True
+        assert rows[1]["metadata"]["image_verified"] is False
 
 
 class TestReviewCorrectionSourceGuard:
