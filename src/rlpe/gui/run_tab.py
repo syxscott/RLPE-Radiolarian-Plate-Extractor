@@ -1288,3 +1288,17 @@ class RunTab(QWidget):
                 self._hint_label.hide()
                 self._progress_msg.setText(i18n._tr("runtab.status.failed"))
                 self._progress_msg.show()
+        # audit 2026-10-24 (frontend audit F11): release the finished
+        # worker. Every other worker in the GUI (jobs/results export,
+        # flip-verified, disk scan) connects ``finished → deleteLater``;
+        # the PipelineWorker never did, so each run left one more
+        # QThread child parked under this widget for the rest of the
+        # session. deleteLater only ever runs on a thread that has
+        # actually stopped — a still-running (detached) worker must
+        # keep its wrapper alive or Qt aborts the process.
+        try:
+            if not worker.isRunning():
+                worker.deleteLater()
+        except RuntimeError:
+            # C++ object already gone — nothing to release.
+            pass

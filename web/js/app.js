@@ -615,12 +615,16 @@ document.getElementById('process-btn').addEventListener('click', async () => {
             jobsTab.click();
         } else {
             // Fall back to a direct tab-pane show so the user still sees
-            // the new jobs in the list.
+            // the new jobs in the list. F10 (2026-10-24): pane visibility
+            // is governed by the ``active`` class (see .tab-pane /
+            // .tab-pane.active in style.css) — the old code juggled the
+            // ``hidden`` class instead, which left EVERY pane invisible
+            // (blank content area) had this branch ever run.
             const jobsPane = document.getElementById('jobs-tab');
             if (jobsPane) {
-                document.querySelectorAll('.tab-pane').forEach(p => p.classList.add('hidden'));
                 document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-                jobsPane.classList.remove('hidden');
+                document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+                jobsPane.classList.add('active');
             }
         }
 
@@ -1106,7 +1110,7 @@ function renderJobsList() {
                     详情
                 </button>
                 ${job.status === 'done' ? `<button type="button" class="btn btn-small btn-primary" data-action="results" data-job-id="${escapeHtml(job.job_id)}">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="LLM 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
                     查看结果 →
                 </button>` : ''}
                 ${(job.status === 'queued' || job.status === 'running' || job.status === 'awaiting_user_decision') ? `
@@ -1115,7 +1119,8 @@ function renderJobsList() {
                     取消
                 </button>
                 ` : ''}
-                ${(job.status === 'done' || job.status === 'failed' || job.status === 'cancelled') ? `
+                ${(job.status === 'done' || job.status === 'failed' || job.status === 'cancelled'
+                    || job.status === 'queued_timeout') ? `
                 <button type="button" class="btn btn-small btn-danger" data-action="delete" data-job-id="${escapeHtml(job.job_id)}" title="删除任务及文件">
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
                     删除
@@ -1160,7 +1165,12 @@ function getStatusLabel(status) {
         'awaiting_user_decision': '等待用户决策',
         'done': '已完成',
         'failed': '失败',
-        'cancelled': '已取消'
+        'cancelled': '已取消',
+        // 2026-10-24 (F3): the server sets this when the concurrency
+        // semaphore times out (_run_job_with_concurrency) — the job
+        // never started and will not transition on its own. The card
+        // used to render the raw English token with no action buttons.
+        'queued_timeout': '排队超时'
     };
     return labels[status] || status;
 }
@@ -2164,6 +2174,11 @@ function renderResults() {
         caption: 0,
         positional: 0,
         no_image: 0,
+        // 2026-10-24 (F6): getRecordStatus can also classify rows as
+        // 'legacy' / 'unknown' — without these buckets the rows were
+        // counted in 「全部」 but could never be listed on their own.
+        legacy: 0,
+        unknown: 0,
     };
     for (const r of statusRows) {
         const st = getRecordStatus(r);
@@ -2535,6 +2550,10 @@ function renderResultsStatusFilterCounts(counts) {
         ['caption', '✓ 图注解析', counts.caption || 0],
         ['positional', '⚠ 位置回退', counts.positional || 0],
         ['no_image', '— 无图', counts.no_image || 0],
+        // F6 (2026-10-24): the two remaining getRecordStatus buckets —
+        // pre-source-tag rows and unrecognized source values.
+        ['legacy', '📚 旧数据', counts.legacy || 0],
+        ['unknown', '？ 未知来源', counts.unknown || 0],
     ];
     container.innerHTML = buttons.map(([k, label, n]) =>
         `<button type="button" role="tab" class="status-filter-btn ${k === cur ? 'active' : ''}" data-status="${escapeHtml(k)}" aria-selected="${k === cur ? 'true' : 'false'}">${label} <span class="status-filter-count">${n}</span></button>`
@@ -2715,30 +2734,48 @@ function updateStats(rows) {
 // 从 updateStats 里拆出来：统计卡现在每次筛选/搜索变化都会重绘，
 // 而这里每次都要发一次网络请求 —— 留在 updateStats 里会变成「每敲
 // 一个字符发一次 run_output.json」。
+//
+// F8 (2026-10-24): the card used to read the job from
+// ``resultsTableState.job_id`` (never assigned anywhere) falling back
+// to ``resultsData[0].job_id`` — with results spanning several jobs it
+// displayed an ARBITRARY job's paper-level views. The job set is now
+// derived from the rows the operator is actually looking at (the
+// current filter), and the counts are merged across those jobs.
 function updatePaperViews() {
-    const currentJobId = resultsTableState.job_id || (resultsData[0] && resultsData[0].job_id);
-    if (!currentJobId) return;
     const paperViewsContainer = document.getElementById('paper-views');
     if (!paperViewsContainer) return;
-    fetchWithTimeout(resolveAssetUrl(`output/manifests/run_output.json`, currentJobId))
-        .then(r => r.ok ? r.json() : null)
-        .then(ro => {
-            if (!ro) { paperViewsContainer.innerHTML = ''; return; }
-            const kg = ro.knowledge_graphs || [];
-            const rc = ro.range_charts || [];
-            if (!kg.length && !rc.length) { paperViewsContainer.innerHTML = ''; return; }
-            let html = '<div class="card paper-views-card"><h2>论文级数据</h2>';
-            if (kg.length) {
-                html += `<div class="paper-view-item"><strong>知识图谱</strong>：${kg.length} 篇论文的物种–样品–地质关系图（详见 run_output.json）</div>`;
-            }
-            if (rc.length) {
-                const totalRanges = rc.reduce((s, c) => s + (c.species_ranges || []).length, 0);
-                html += `<div class="paper-view-item"><strong>分布表</strong>：${rc.length} 个图版，共 ${totalRanges} 条物种延限记录（详见 run_output.json）</div>`;
-            }
-            html += '</div>';
-            paperViewsContainer.innerHTML = html;
-        })
-        .catch(() => { paperViewsContainer.innerHTML = ''; });
+    const visible = getFilteredResults();
+    const jobIds = [...new Set(visible.map(r => r.job_id).filter(Boolean))];
+    if (jobIds.length === 0) {
+        paperViewsContainer.innerHTML = '';
+        return;
+    }
+    Promise.all(jobIds.map(jobId =>
+        fetchWithTimeout(resolveAssetUrl(`output/manifests/run_output.json`, jobId))
+            .then(r => (r.ok ? r.json() : null))
+            .catch(() => null)
+    )).then(outputs => {
+        const runs = outputs.filter(ro => ro);
+        if (!runs.length) { paperViewsContainer.innerHTML = ''; return; }
+        const kg = runs.reduce((s, ro) => s + (ro.knowledge_graphs || []).length, 0);
+        const rc = runs.reduce((s, ro) => s + (ro.range_charts || []).length, 0);
+        if (!kg && !rc) { paperViewsContainer.innerHTML = ''; return; }
+        const jobNote = runs.length > 1 ? `（合并 ${runs.length} 个任务）` : '';
+        let html = '<div class="card paper-views-card"><h2>论文级数据</h2>';
+        if (kg) {
+            html += `<div class="paper-view-item"><strong>知识图谱</strong>：${kg} 篇论文的物种–样品–地质关系图（详见 run_output.json）${jobNote}</div>`;
+        }
+        if (rc) {
+            const totalRanges = runs.reduce(
+                (s, ro) => s + (ro.range_charts || []).reduce(
+                    (s2, c) => s2 + (c.species_ranges || []).length, 0
+                ), 0
+            );
+            html += `<div class="paper-view-item"><strong>分布表</strong>：${rc} 个图版，共 ${totalRanges} 条物种延限记录（详见 run_output.json）${jobNote}</div>`;
+        }
+        html += '</div>';
+        paperViewsContainer.innerHTML = html;
+    });
 }
 
 document.getElementById('result-search')?.addEventListener('input', () => { resultsTableState.page = 1; renderResults(); });
@@ -2817,6 +2854,41 @@ document.getElementById('export-btn')?.addEventListener('click', async () => {
         if (r.job_id) jobIds.add(r.job_id);
     }
     const searchTerm = document.getElementById('result-search')?.value || '';
+    // ── F7 (2026-10-24): the server parses species/panel_ids with a
+    // plain comma split (_split_csv), so a filter value that itself
+    // contains a comma (an LLM species like "Genus sp., cf. …") would
+    // be cut into meaningless tokens and silently DROP rows from the
+    // export. Values containing a comma are now omitted from that
+    // filter dimension (the export may then contain a few extra rows
+    // of the same paper — strictly better than silently missing
+    // visible ones), and every list is capped at the server's
+    // max_items=1000. Both conditions, plus an active 来源筛选 (which
+    // has no server-side parameter), degrade the export to
+    // "approximate" and the user is told so.
+    const _MAX_EXPORT_FILTER_ITEMS = 1000;
+    let exportApproximate = false;
+    const approxReasons = [];
+    const _safeFilterList = (values, dimLabel) => {
+        const vals = values.map(String);
+        const noComma = vals.filter(v => !v.includes(','));
+        if (noComma.length !== vals.length) {
+            exportApproximate = true;
+            approxReasons.push(`${dimLabel}含逗号被忽略`);
+        }
+        if (noComma.length > _MAX_EXPORT_FILTER_ITEMS) {
+            exportApproximate = true;
+            approxReasons.push(`${dimLabel}超过 ${_MAX_EXPORT_FILTER_ITEMS} 项被截断`);
+            return noComma.slice(0, _MAX_EXPORT_FILTER_ITEMS);
+        }
+        return noComma;
+    };
+    if (resultsTableState.statusFilter !== 'all') {
+        exportApproximate = true;
+        approxReasons.push('来源筛选不参与导出');
+    }
+    if (exportApproximate) {
+        showNotification(`注意：导出为近似结果（${approxReasons.join('；')}）`, 'warning');
+    }
     showNotification(`正在导出 ${rows.length} 条结果 (${jobIds.size} 个 job) ...`);
     for (const jobId of jobIds) {
         try {
@@ -2827,11 +2899,11 @@ document.getElementById('export-btn')?.addEventListener('click', async () => {
             const jobRows = rows.filter(r => r.job_id === jobId);
             const qs = new URLSearchParams();
             const paperIds = [...new Set(jobRows.map(r => r.paper_id).filter(Boolean))];
-            const speciesList = [...new Set(jobRows.map(r => r.species).filter(Boolean))];
-            const panelIds = [...new Set(jobRows.map(r => r.panel_id).filter(p => p != null && p !== ''))];
+            const speciesList = _safeFilterList([...new Set(jobRows.map(r => r.species).filter(Boolean))], '物种名');
+            const panelIds = _safeFilterList([...new Set(jobRows.map(r => r.panel_id).filter(p => p != null && p !== ''))], '子图标签');
             if (paperIds.length) qs.set('paper_ids', paperIds.join(','));
             if (speciesList.length) qs.set('species', speciesList.join(','));
-            if (panelIds.length) qs.set('panel_ids', panelIds.map(String).join(','));
+            if (panelIds.length) qs.set('panel_ids', panelIds.join(','));
             if (searchTerm) qs.set('search', searchTerm);
             const url = `${CONFIG.apiBaseUrl}/jobs/${jobId}/export.xlsx${qs.toString() ? '?' + qs.toString() : ''}`;
             // audit 2026-07-31: the URL was hard-coded relative while every

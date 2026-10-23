@@ -5,6 +5,111 @@ All notable changes to RLPE are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased 25] - 2026-10-24 — frontend audit round 3: 15 defects across the web SPA, the PySide6 desktop app and the SPA↔API contract
+
+A read-only review of `web/` + `src/rlpe/gui/` plus the API surface
+the SPA depends on found 15 defects (P2×5, P3×10); **all 15 are
+fixed** with regression tests. Two of the P2s silently broke the
+human-verification workflow scientists rely on.
+
+### P2 — functional failures
+- `api/app.py` — **the `image_verified` flip was a production no-op.**
+  `_flip_image_verified_in_cache` expected `job["result"]` to be a
+  `{"panels": [...]}` dict, but every real writer (`_run_job` and the
+  disk loader) stores a **list of rows** — the `isinstance(result,
+  dict)` guard skipped every job, so POST `/review/correction` never
+  mutated the cache and `/results` kept returning the old flag until
+  the next pipeline run replayed corrections.jsonl. The web SPA's
+  tri-state prefill (contract §6) therefore always showed "unknown".
+  The 2026-08-05 test fixture happened to use the dict shape, so the
+  suite stayed green while the feature was dead. The list is now the
+  primary shape (dict kept for compatibility) and a list-shaped
+  regression test pins it end to end through the endpoint.
+- `gui/image_preview.py` — **bbox overlays unpacked corner-form data
+  as `[x, y, w, h]`.** The dataset standard is corners
+  `[x1, y1, x2, y2]` (`pipeline.normalize_bbox` since F4, declared in
+  the schema, stamped `bbox_semantics="corners"` on every row), so
+  every overlay rect in the Results-tab preview was drawn at (x1, y1)
+  with size (x2, y2) — misplaced and oversized on the exact view used
+  to verify extractions. Width/height are now derived (x2−x1 / y2−y1)
+  in both `_overlay_bboxes` and the bbox tooltip; the dead
+  `_format_bbox` helper was aligned too.
+- `web/js/app.js` + `web/index.html` — the server's `queued_timeout`
+  status (concurrency-slot timeout) had zero frontend coverage: the
+  label map, the status filter and the delete-button condition all
+  missed it, leaving an unlabelled ghost card with no actions. It now
+  has a Chinese label ("排队超时"), a filter option and a working
+  delete button.
+- `gui/results_tab.py` — "Mark verified" read the row dict from
+  `items[0]` of `selectedItems()`, but the dict is only stored on the
+  column-0 item and the list order is not guaranteed — the same
+  defect class the 2026-10-22 round fixed in `_on_row_selected`. The
+  column-0 item is now picked explicitly.
+- `gui/jobs_tab.py` — `load_recent_jobs_from_disk` had no in-flight
+  guard: a second call (Show-Hidden toggle / permanent delete) during
+  the startup scan overwrote `self._disk_scan_worker`, dropping the
+  only Python reference to a running QThread → GC destroys it →
+  process abort 0xC0000409 (the failure mode defects 2/15 of the
+  previous round were about). A busy scan now short-circuits.
+
+### P3 — minor defects
+- `web/js/app.js` — the status-filter bar gained the missing
+  `legacy` / `unknown` buckets (`getRecordStatus` can return them;
+  they were counted in "全部" but could never be listed).
+- `web/js/app.js` — the .xlsx export no longer feeds comma-containing
+  species / panel values into the server's comma-split filters (an
+  LLM species like "Genus sp., cf. …" used to be cut into meaningless
+  tokens and silently DROP visible rows); lists are capped at the
+  server's `max_items=1000`; and when the export is approximate
+  (comma-stripped values, truncated lists, or an active 来源筛选 that
+  has no server-side parameter) the user is now told so.
+- `web/js/app.js` — the "论文级数据" card no longer reads the job
+  from `resultsTableState.job_id` (never assigned anywhere — it
+  always fell back to `resultsData[0]`'s arbitrary job); it now
+  derives the job set from the visible (filtered) rows and merges the
+  counts across them.
+- `web/js/app.js` + `web/index.html` — the "查看结果" bar-chart icon
+  carried corrupted SVG path data (`d="LLM 3v18h18"` — "LLM" is not a
+  path command, the axis never drew; the tab icon's `M21 3v18h18`
+  also drew outside its 24×24 viewBox). Both are the correct lucide
+  `M3 3v18h18` now.
+- `web/js/app.js` — the process-button's missing-jobs-tab fallback
+  switched panes with the `hidden` class while pane visibility is
+  governed by `.active`; had it ever run it would have blanked the
+  whole content area. It now uses the same `active` mechanics as the
+  real tab handler.
+- `gui/run_tab.py` — every finished `PipelineWorker` now gets
+  `deleteLater()` (guarded by `isRunning()`); previously each run
+  left one more QThread child parked under the Run tab for the rest
+  of the session.
+- `gui/jobs_tab.py` — "Delete permanently" also drops the jobs whose
+  on-disk root could not be resolved from `_jobs` (it clears every
+  table row), restoring the `len(_jobs) == rowCount()` invariant and
+  stopping the summary from counting invisible rows.
+- `gui/main_window.py` — the batch-export success dialog shows the
+  real row count: `finished_ok` now carries `(path, row_count)`
+  instead of formatting the template with a literal `count="?"`.
+- `gui/results_tab.py` — `plate_id` in the geology-links block goes
+  through `html_escape` like every other field in the block.
+- `api/app.py` — `/results` docstring no longer claims a
+  `(job_id, paper_id, figure_id, panel_id)` sort the implementation
+  never performed; it now states the actual insertion-order iteration
+  and its pagination-stability caveat.
+
+### Tests
+- New `tests/test_frontend_fixes_2026_10_24.py` (32 cases): the F1
+  fix is pinned **behaviourally** (POST /review/correction against a
+  list-shaped cache → GET /results reflects the flip), the bbox
+  corner semantics are pinned via the pure `_bbox_tooltip` function,
+  and the browser-only / Qt-only changes carry source guards
+  (queued_timeout coverage, column-0 pick, scan re-entry guard,
+  filter buckets, export filter safety, paper-views job set, SVG
+  paths, fallback mechanics, deleteLater, permanent-delete invariant,
+  export count, plate_id escape, docstring honesty).
+- `tests/test_audit_2026_08_05_image_verified_api.py` — the legacy
+  dict-shaped fixture is documented as such and a production-shaped
+  (list) flip test was added.
+
 ## [Unreleased 24] - 2026-10-23 — scientific audit round: 13 defects across biochronology, DwC export, georeferencing and evaluation methodology
 
 A cross-discipline review (palaeontology + software) of the core

@@ -370,7 +370,10 @@ class ImagePreviewWidget(QWidget):
         """Replace the list of bbox overlays.
 
         Each bbox is a dict with keys:
-          - bbox: (x, y, w, h) in image pixel coords
+          - bbox: (x1, y1, x2, y2) CORNER coordinates in image pixels
+            (the dataset standard since F4 — see
+            ``pipeline.normalize_bbox`` and the PanelRecord.bbox schema
+            description). The overlay derives width/height internally.
           - species: optional str label
           - confidence: optional float
         """
@@ -676,12 +679,24 @@ class ImagePreviewWidget(QWidget):
             coords = bbox.get("bbox") or bbox.get("bounding_box")
             if not coords or len(coords) != 4:
                 continue
-            x, y, w, h = coords
-            if img_w > 0 and img_h > 0 and (x >= img_w or y >= img_h):
+            # 2026-10-24 (frontend audit F2): the dataset standard is
+            # CORNER form [x1, y1, x2, y2] — ``pipeline.normalize_bbox``
+            # has emitted it since F4, the schema (PanelRecord.bbox /
+            # FigureRecord.bbox) declares it, and every MatchResult row
+            # carries metadata["bbox_semantics"] = "corners". The old
+            # ``x, y, w, h = coords`` unpack read the second corner as a
+            # WIDTH/HEIGHT, so every overlay rect was drawn at (x1, y1)
+            # with size (x2, y2) — misplaced and oversized on the exact
+            # view (Results → image preview) a scientist uses to verify
+            # the extraction.
+            x1, y1, x2, y2 = coords
+            w = max(0.0, float(x2) - float(x1))
+            h = max(0.0, float(y2) - float(y1))
+            if img_w > 0 and img_h > 0 and (x1 >= img_w or y1 >= img_h):
                 continue
             colour = palette[i % len(palette)]
             pen = QPen(colour, 3)
-            rect_item = QGraphicsRectItem(x, y, w, h)
+            rect_item = QGraphicsRectItem(x1, y1, w, h)
             rect_item.setPen(pen)
             # Phase F-3 NIT: build the fill QColor by copying the
             # stroke colour and setting alpha — cheaper and clearer
@@ -701,7 +716,7 @@ class ImagePreviewWidget(QWidget):
                 label_text = f"{label_text}  ({confidence:.2f})"
             text_item = self._scene.addText(label_text, font)
             text_item.setDefaultTextColor(colour)
-            text_item.setPos(x + 4, y + 4)
+            text_item.setPos(x1 + 4, y1 + 4)
             text_item.setData(0, bbox)
             text_item.setToolTip(_bbox_tooltip(bbox))
             # Phase 44: track the text item so _overlay_bboxes can
@@ -896,8 +911,16 @@ def _bbox_tooltip(bbox: dict[str, Any]) -> str:
         parts.append(i18n._tr("preview.tooltip.confidence").format(value=f"{confidence:.2f}"))
     coords = bbox.get("bbox") or bbox.get("bounding_box")
     if coords and len(coords) == 4:
-        x, y, w, h = coords
-        parts.append(i18n._tr("preview.tooltip.coords_xy").format(x=f"{x:.0f}", y=f"{y:.0f}"))
+        # 2026-10-24 (frontend audit F2): corner form [x1, y1, x2, y2]
+        # (same fix as _overlay_bboxes) — the derived width/height is
+        # x2-x1 / y2-y1, not the raw third/fourth element.
+        x1, y1, x2, y2 = coords
+        try:
+            w = float(x2) - float(x1)
+            h = float(y2) - float(y1)
+        except (TypeError, ValueError):
+            w = h = 0.0
+        parts.append(i18n._tr("preview.tooltip.coords_xy").format(x=f"{float(x1):.0f}", y=f"{float(y1):.0f}"))
         parts.append(i18n._tr("preview.tooltip.coords_wh").format(w=f"{w:.0f}", h=f"{h:.0f}"))
     family = (
         (((bbox.get("metadata") or {}).get("paleodb") or {}).get("taxonomy") or {}).get("family")

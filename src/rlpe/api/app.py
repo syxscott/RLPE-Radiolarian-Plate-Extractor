@@ -2687,14 +2687,27 @@ def _flip_image_verified_in_cache(payload: ReviewCorrection) -> int:
     ``PanelRecord.image_verified`` is HUMAN-controlled; this helper
     is the single point where human review actions land on the
     cache.
+
+    2026-10-24 (frontend audit F1): every production writer stores
+    ``entry["result"]`` as a LIST of panel rows — ``_run_job`` assigns
+    ``normalized_rows`` and the disk loader assigns ``rows``. The old
+    code only accepted ``{"panels": [...]}`` dicts, so the isinstance
+    guard skipped every real job and the flip silently matched
+    NOTHING: /results never reflected a verification until the next
+    pipeline run replayed corrections.jsonl. The list is now the
+    primary shape; the dict-with-"panels" form is still accepted
+    (legacy callers / the original 2026-08-05 fixtures used it).
     """
     flipped = 0
     target_panel = (payload.panel_path or "").rstrip("/").split("/")[-1]
     for job_id, entry in RESULT_CACHE.items():
         result = entry.get("result") if isinstance(entry, dict) else None
-        if not isinstance(result, dict):
+        if isinstance(result, dict):
+            panels = result.get("panels") or []
+        elif isinstance(result, list):
+            panels = result
+        else:
             continue
-        panels = result.get("panels") or []
         for panel in panels:
             if not isinstance(panel, dict):
                 continue
@@ -2726,12 +2739,22 @@ def get_results(
     timeouts). The new ``?limit=N&offset=M`` query params enable
     pagination. ``limit`` is capped at 5000 to prevent abuse.
 
-    The response is ordered by ``(job_id, paper_id, figure_id,
-    panel_id)`` so pagination is stable across requests. The
-    response headers are NOT extended with a total-count link
-    because computing it would require walking all rows anyway;
-    the frontend asks for the next page until an empty page is
-    returned (length 0) — implicit pagination.
+    2026-10-24 (frontend audit F15): the rows are iterated in
+    RESULT_CACHE INSERTION order (jobs in the order the cache learned
+    them; rows in the order the pipeline produced them). That order
+    is stable within a request sequence as long as no job is added
+    or deleted BETWEEN two page fetches — an interleaved job
+    deletion shifts later pages and can duplicate or skip rows at a
+    page boundary. The previous docstring claimed a
+    (job_id, paper_id, figure_id, panel_id) sort that the
+    implementation never performed; if global-sort stability ever
+    becomes a contract, sort the collected rows before paginating
+    (materialising every row per request) — not done today because
+    the common case (frontend pulling pages back-to-back) is already
+    consistent. The response headers are NOT extended with a
+    total-count link because computing it would require walking all
+    rows anyway; the frontend asks for the next page until an empty
+    page is returned (length 0) — implicit pagination.
     """
     # Round 23 audit: clamp limit/offset to safe ranges.
     # Phase 6b NIT-2: replaced silent clamp with strict validation —
