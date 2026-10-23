@@ -48,6 +48,27 @@ LIVE_RUN_DIRS = [
 
 WORK_BASE = _REPO_ROOT / "work"
 
+# 2026-10-23 (B5, evaluation-methodology audit): per-file gold
+# provenance. Papers whose gold was produced (directly or via minor
+# post-fixes) by the PRODUCTION caption parser score circularly — the
+# pipeline's fallback association path calls the same
+# ``semantic_engine._regex_parse_caption`` — so their F1 is a parser
+# self-consistency ceiling, NOT an independent accuracy measurement.
+# Hand-curated files are the only independent measurements. See
+# data/gold/README.md; parser-echo output now goes to
+# data/gold_scaffolds/ instead of data/gold/.
+GOLD_PROVENANCE: dict[str, str] = {
+    "Danelian_2006": "parser-derived + manual fix-ups (build_gold_danelian2006.py) — PARTIALLY CIRCULAR",
+    "bandini2011": "hand-verified caption text → parser pairing (build_gold_bandini_pl070809.py)",
+    "Hollis_2006": "independent bespoke line-parser (build_gold_from_captions._build_gold_hollis)",
+    "Pouille_2014": "hand-curated species list (build_gold_from_captions._POUILLE_GOLD_RAW)",
+    "baumgartner2008": "hand-curated (scripts/build_gold_baumgartner2008.py)",
+    "bragin2025": "hand-curated (scripts/build_gold_bragin2025.py)",
+    "beccaro2006": "caption-derived builder (scripts/build_gold_beccaro2006.py)",
+    "boughdiri2007": "caption-derived builder (scripts/build_gold_boughdiri2007.py)",
+    "Feng_2007": "caption-derived builder (scripts/build_gold_feng2007.py)",
+}
+
 
 def load_gold(gold_path: Path) -> dict[str, set[str]]:
     """Return figure_id -> set of normalized (panel_id|species)."""
@@ -257,6 +278,14 @@ def main() -> int:
         f"{total_tp:>4} {total_fp:>4} {total_fn:>4} "
         f"{micro_p:>6.3f} {micro_r:>6.3f} {micro_f1:>6.3f}"
     )
+    # 2026-10-23 (B5): surface gold provenance so a reader of this
+    # report cannot mistake parser self-consistency for accuracy.
+    print()
+    print("Gold provenance notes (see data/gold/README.md):")
+    for r in summary_rows:
+        note = GOLD_PROVENANCE.get(r["paper"])
+        if note:
+            print(f"  {r['paper']:<22} {note}")
     return 0
 
 

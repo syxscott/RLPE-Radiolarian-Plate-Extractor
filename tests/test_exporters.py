@@ -112,10 +112,16 @@ class TestAnalysisCsv:
             row = next(reader)
         assert row["scientificName"] == "Genus species_0"
         assert row["basisOfRecord"] == "FossilSpecimen"
-        assert row["eventDate"] == "2020"
+        # Audit 2026-10-23 (A2): eventDate is an EVENT term — fossils
+        # carry no collection event; the publication year must not be
+        # emitted as one.
+        assert row["eventDate"] == ""
         assert row["decimalLatitude"] == "46.5"
         assert row["decimalLongitude"] == "11.5"
-        assert row["geologicalContextID"] == "Late Jurassic"
+        # geologicalContextID is an identifier term; the free-text age
+        # moved to the RLPE ``geology_age`` column.
+        assert row["geologicalContextID"] == ""
+        assert row["geology_age"] == "Late Jurassic"
         assert row["identifiedBy"] == "Author 0"
         assert row["associatedReferences"] == "10.1000/test-0"
         assert row["occurrenceID"] == "paper_0:figure_0:1"
@@ -275,10 +281,33 @@ class TestDwcArchive:
         assert d["occurrenceID"] == "paper_0:figure_0:1"
         assert d["scientificName"] == "Genus species_0"
         assert d["basisOfRecord"] == "FossilSpecimen"
-        assert d["eventDate"] == "2020"
+        # Audit 2026-10-23 (A2): no eventDate for fossil occurrences;
+        # the free-text age is not an identifier.
+        assert d["eventDate"] == ""
         assert d["decimalLatitude"] == "46.5"
         assert d["decimalLongitude"] == "11.5"
-        assert d["geologicalContextID"] == "Late Jurassic"
+        assert d["geologicalContextID"] == ""
         assert d["identifiedBy"] == "Author 0"
         assert d["genus"] == "Genus"
         assert d["specificEpithet"] == "species_0"
+
+    def test_dwca_ma_bounds_exported(self, tmp_path):
+        """2026-10-23 (A2 self-review): when the geology link carries
+        numeric Ma bounds they must land in the earliest/latest-age
+        columns (ma_base older → earliest, ma_top younger → latest)."""
+        run = _make_run(1)
+        geo = run.panels[0].metadata.geology_links[0]
+        geo.ma_top = 174.7
+        geo.ma_base = 182.7
+        target = tmp_path / "dwca.zip"
+        write_dwca_zip(run, target, options=DwCAOptions(include_unmatched=True))
+        with zipfile.ZipFile(target) as zf:
+            occ = zf.read("occurrence.txt").decode()
+        header = occ.split("\n")[0].split("\t")
+        d = dict(zip(header, occ.split("\n")[1].split("\t")))
+        assert d["earliestAgeOrLowestAge"] == "182.7"
+        assert d["latestAgeOrHighestAge"] == "174.7"
+        # meta.xml column count must stay in lockstep with the header
+        with zipfile.ZipFile(target) as zf:
+            meta = zf.read("meta.xml").decode()
+        assert meta.count("<field index=") == len(header)

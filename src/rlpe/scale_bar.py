@@ -164,26 +164,33 @@ def extract_scale_from_caption(caption_text: str) -> ScaleInfo:
     #      (the specimen-size context filter).
     #   2. Among those, keep only the ones whose value+unit pass the
     #      sanity range (drops catastrophic OCR misreads).
-    #   3. Pick the sanity-passing candidate with the largest raw
-    #      ``value``. Caption authors typically write the most
-    #      precise scale last ("scale bar 100 µm" beats
-    #      "scale bar 5 cm" for a microfossil plate because the µm
-    #      reading has a larger numeric magnitude and is what the
-    #      downstream µm/px calculation actually needs); if a future
-    #      maintainer prefers a unit-normalised selection (compare
-    #      in µm) the call site can change this to ``to_um(val, unit)``.
-    #   4. If NO candidate passes sanity, return an empty ScaleInfo
-    #      as before.
-    candidates: list[tuple[float, str, re.Match[str]]] = []
+    #   3. Pick the best sanity-passing candidate (2026-10-23 B2,
+    #      revised after self-review):
+    #      a. An EXPLICIT "scale bar" / "bar =" / "bars are" prefix
+    #         beats a bare "number + unit" match — body-text residue
+    #         ("sedimentation rate 5 cm", "core interval 30 cm") passes
+    #         the context filter yet is never the figure scale. When
+    #         any explicit candidate exists, only explicit candidates
+    #         compete.
+    #      b. Within a class, compare in a COMMON UNIT (µm) — the
+    #         original raw-magnitude comparison let "1 cm" beat
+    #         "200 µm" (both explicit) purely on digit count.
+    #      c. Tie-break by the later regex occurrence (preserves the
+    #         "later candidate wins" behaviour for the audit fixtures).
+    #      NOTE: a figure-level single scale remains an approximation
+    #      when a plate mixes magnifications per panel; merge_scale_info's
+    #      disagreement detector flags contradictory sources.
+    candidates: list[tuple[float, str, re.Match[str], bool]] = []
     for cand in SCALE_PATTERN.finditer(caption_text):
         if _is_real_scale_match(caption_text, cand):
             cand_val = float(cand.group(1))
             cand_unit = normalize_unit(cand.group(3))
-            candidates.append((cand_val, cand_unit, cand))
+            explicit = "scale" in cand.group(0).lower() or "bar" in cand.group(0).lower()
+            candidates.append((cand_val, cand_unit, cand, explicit))
     if not candidates:
         return ScaleInfo()
     sane: list[tuple[float, int]] = []
-    for idx, (cand_val, cand_unit, _cand) in enumerate(candidates):
+    for idx, (cand_val, cand_unit, _cand, _explicit) in enumerate(candidates):
         if _value_in_sanity_range(cand_val, cand_unit):
             sane.append((cand_val, idx))
     if not sane:
@@ -198,11 +205,18 @@ def extract_scale_from_caption(caption_text: str) -> ScaleInfo:
             _SANITY_VALUE_MAX_UM,
         )
         return ScaleInfo()
-    # Pick the candidate with the largest raw value. Ties broken by
-    # the later regex occurrence (preserves "later candidate wins"
-    # behaviour for the audit test fixtures).
-    chosen_idx = max(sane, key=lambda item: (item[0], item[1]))[1]
-    val, unit, m = candidates[chosen_idx]
+
+    def _um_key(item: tuple[float, int]) -> float:
+        _cand_val, cand_idx = item
+        _val, _unit, _m, _explicit = candidates[cand_idx]
+        um = to_um(_val, _unit)
+        return um if um is not None else _val
+
+    # B2a: restrict to explicit-prefix candidates when any exist.
+    explicit_idxs = {idx for _v, idx in sane if candidates[idx][3]}
+    pool = [(_v, idx) for _v, idx in sane if idx in explicit_idxs] if explicit_idxs else sane
+    chosen_idx = max(pool, key=lambda item: (_um_key(item), item[1]))[1]
+    val, unit, m, _explicit = candidates[chosen_idx]
     # Sanity already enforced above when building ``sane``; the chosen
     # candidate is guaranteed to be in range. The downstream ScaleInfo
     # builder uses ``val`` / ``unit`` directly.
@@ -326,17 +340,35 @@ def detect_scale_bar_length_px(image: np.ndarray) -> float | None:
     # (squeeze axis 0) or ``reshape(-1, 4)`` so both shapes yield a flat
     # ``(N, 4)`` array we can iterate.
     if lines.ndim == 3:
-        lines = lines[0]
+        # 2026-10-23 (B3 self-review): the old ``lines[0]`` kept ONLY
+        # the first row — with the legacy (N, 1, 4) shape that is ONE
+        # line out of N, so whenever the first line was the frame
+        # border (or tilted) every remaining scale-bar candidate was
+        # silently discarded. The audit comment always said "use
+        # lines[0] (squeeze axis 0) OR reshape(-1, 4)" — reshape is
+        # the correct half of that disjunction.
+        lines = lines.reshape(-1, 4)
     elif lines.ndim == 1:
-        # Defensive: some OpenCV forks return a flat ``(4,)`` if N=1.
+        # Defensive: some OpenCV forks return a flat (4,) if N=1.
         lines = lines.reshape(1, 4)
     if lines.ndim != 2 or lines.shape[-1] != 4:
         return None
     best = 0.0
+    # 2026-10-23 (B3 fix): plate grid / border lines span (nearly) the
+    # full image width and are usually longer than any scale bar. The
+    # old "longest horizontal line wins" rule regularly locked onto a
+    # frame line, making um_per_px far too small and corrupting the
+    # PBDB coordinate-radius arithmetic. A horizontal segment wider
+    # than 85% of the image is treated as a frame/grid line and
+    # excluded from the scale-bar candidates.
+    img_w = int(image.shape[1])
     for x1, y1, x2, y2 in lines:
         dx = abs(x2 - x1)
         dy = abs(y2 - y1)
         if dy > 6:  # 倾斜较大的线段过滤
+            continue
+        if img_w > 0 and dx > 0.85 * img_w:
+            # 全宽框线/网格线,不是比例尺 (B3 fix)
             continue
         length = float(np.hypot(dx, dy))
         if length > best:

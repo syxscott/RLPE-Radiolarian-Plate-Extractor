@@ -5,6 +5,106 @@ All notable changes to RLPE are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased 24] - 2026-10-23 — scientific audit round: 13 defects across biochronology, DwC export, georeferencing and evaluation methodology
+
+A cross-discipline review (palaeontology + software) of the core
+scientific modules found 13 defects; **all 13 are fixed**. Three of
+them (RP/RN biochronology, DwC event semantics, the coordinate
+hemisphere lookahead) corrupted research data silently, and DwC-A /
+coordinate / RP-RN-age outputs produced before this round should be
+re-exported before GBIF/PBDB submission.
+
+### Scientific correctness
+- `stratigraphy.py` — the RP/RN biozone tables had the numbering
+  DIRECTION inverted and the wrong coverage: the old table placed
+  RP1 in the Early Oligocene and RP21 in the Holocene, and extended
+  RN17 into the Aptian (118–127 Ma), while the published Sanfilippo
+  & Nigrini (1998) code-number scheme runs OLD-TO-YOUNG with RP =
+  Paleogene only (RP1–RP22, 66–23 Ma) and RN = Neogene only
+  (RN1–RN17, 23–0 Ma) — corroborated against ODP Leg 199 usage
+  (RP17–RP19 "middle–upper Eocene", RP20 = *Theocyrtis tuberosa* =
+  Oligocene). The published zone-level GPTS conversion tables are not
+  embeddable from memory, so the rebuilt table carries STAGE-BRACKET
+  bounds at `confidence=0.35` — deliberately below the 0.7 threshold
+  so the PBDB exporter prefers a section-measured age. Coarse-but-
+  honest beats fabricated precision (same principle as the
+  Indo-Australian Euler-pole removal).
+- `exporters/archive.py` + `exporters/analysis.py` — DwC semantic
+  fixes: `eventDate`/`year` no longer carry the PAPER's publication
+  year (fossil occurrences have no collection event; the old values
+  placed 1900s descriptions onto GBIF's modern time axis);
+  `geologicalContextID` no longer receives the free-text age string
+  (it is an identifier term) — the age now rides in new
+  `earliestAgeOrLowestAge` / `latestAgeOrHighestAge` Ma columns
+  (analysis view additionally exposes RLPE-specific `geology_age`),
+  and the EML `creatorList` wrapper (not part of EML 2.1.1) is gone —
+  `<creator>` elements repeat directly under `<dataset>`.
+- `geo_coords.py` — the decimal-coordinates hemisphere check no
+  longer uses a document-wide `(?=.*[NSEW])` lookahead that scanned
+  to END OF TEXT: a capitalised compass word later in the sentence
+  ("…are from the Northern locality") used to authorise the
+  indicator-less fragment "figures 5, 6" as coordinates (5.0, 6.0).
+  Evidence (hemisphere letter or leading minus) must now sit INSIDE
+  the matched pair (`_has_hemisphere_evidence`), evaluated per match
+  in both `parse_coordinate` and `parse_all_coordinates`.
+- `geo_coords.py` — a negative DMS coordinate applies its sign to the
+  WHOLE value: "-35°42'00\"" used to become -34.3° (the minus only
+  cancelled the degrees) — an ~80 km error that passed every validity
+  check (`_dms_to_decimal`).
+- `paleo_reconstruction.py` — removed the blanket
+  `"Russia" → "Siberia"` plate mapping: Russia spans two plates, and
+  every European-Russian (Volga basin, Urals) locality was rotated on
+  the Siberia pole. Locality keywords (Nordvik, Yakutia, Verkhoyansk,
+  …) now route to Siberia in `infer_plate_id`; everything else falls
+  through to the coordinate heuristic or returns None — unknown
+  beats wrong.
+- `scripts/build_gold_from_captions.py` — the danelian/bandini
+  builders echoed the PRODUCTION caption parser
+  (`_regex_parse_caption`, the same function the pipeline fallback
+  calls in `association.py`) into `data/gold/` — a circular
+  evaluation that inflated F1. Parser-echo output now goes to
+  `data/gold_scaffolds/*.parser_scaffold.jsonl` for manual review;
+  `data/gold/README.md` documents the per-file provenance, and
+  `scripts/eval_all_gold.py` prints a provenance note per paper.
+  Also fixed an `and/or` precedence accident in the caption filter.
+
+### Correctness
+- `scale_bar.py` — multi-scale captions now rank candidates by CLASS
+  first: an explicit "scale bar" / "bar =" / "bars are" mention always
+  beats a bare "number + unit" match (body-text residue like
+  "a 1 cm cube of rock" passes the context filter and sits inside the
+  sanity range, and under the old raw-magnitude — or any unit-blind —
+  comparison could outrank the real "scale bar 100 µm"); within a
+  class, candidates compare in a common unit (µm).
+- `scale_bar.py` — `detect_scale_bar_length_px` no longer accepts
+  horizontal segments wider than 85% of the image: plate grid/border
+  lines are longer than any scale bar and used to win the "longest
+  line" rule, driving `um_per_px` far too small. Self-review also
+  found that the legacy `(N, 1, 4)` `HoughLinesP` shape was handled
+  with `lines[0]` — which keeps only ONE line out of N, so once the
+  frame line was filtered every remaining scale-bar candidate was
+  silently discarded (a `None` pixel length); the reshape(-1, 4) half
+  of the original audit comment is now actually implemented.
+- `taxon.py` — bare-epithet reattachment flags instead of guessing
+  when the caption contains SEVERAL distinct genera directly
+  preceding the epithet (`reattachment_ambiguous`); unambiguous
+  reattachment is recorded as
+  `metadata.species_reattached_from_caption` so reconstructed names
+  stay traceable.
+- `association.py` — the neural matcher's positional features
+  (`idx/100`) are zeroed: an under-trained matcher could learn an
+  "i-th panel ↔ i-th species" shortcut instead of geometric
+  compatibility (slot kept for checkpoint shape compatibility).
+- `schema_models.py` + `association.py` — bbox semantics are now
+  declared, not guessed: `PanelRecord.bbox` **and** `FigureRecord.bbox`
+  document the corner-form `[x1, y1, x2, y2]` standard and every
+  MatchResult row carries `metadata["bbox_semantics"] = "corners"`.
+- `production/export_common.py` — the journal stats separate
+  `inblock_dup_rows_dropped` from `replay_rows_dropped` (back-to-back
+  identical blocks were counted as replay), and
+  `production/dedup_panels.py` honours `RLPE_PRODUCTION_ROOT` instead
+  of a hard-coded server path.
+
 ## [Unreleased 23] - 2026-10-22 — frontend bug audit round 2: 40 defects across the web SPA, the PySide6 desktop app and the API
 
 A read-only review of `web/` (the three-file SPA) and `src/rlpe/gui/`

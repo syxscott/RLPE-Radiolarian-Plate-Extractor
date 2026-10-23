@@ -71,11 +71,15 @@ _DECIMAL_RE = re.compile(
     # cannot tell whether 35 is N or S — the previous code accepted
     # "35, 110.5" as (lat=35, lon=110.5) regardless of hemisphere,
     # silently flipping a Southern or Western Hemisphere site to the
-    # wrong sign. The lookahead permits the hemisphere letter glued
-    # to the numeric token (e.g. "35N" — the standard cartographic
-    # form) AND a leading minus ("-35" — also an unambiguous
-    # hemisphere indicator per cartographic convention).
-    (?=.*(?:[NSEW]|-\d))
+    # wrong sign.
+    # 2026-10-23 (A3 fix): the indicator is validated WITHIN the
+    # matched pair by ``_has_hemisphere_evidence`` (hemisphere letters
+    # captured in the match, or a leading minus inside the lat/lon
+    # group). The former document-wide ``(?=.*(?:[NSEW]|-\d))``
+    # lookahead scanned to END OF TEXT, so a capitalised compass word
+    # later in the sentence ("…are from the Northern locality")
+    # silently authorised an indicator-less pair like "figures 5, 6"
+    # as the coordinates (5.0, 6.0).
     (?<!\w)
     [\(（]?\s*
     (?P<lat>-?\d{1,3}(?:\.\d{1,10})?)\s*°?\s*(?P<lat_h>[NSns])?
@@ -157,7 +161,9 @@ def parse_coordinate(text: str) -> Coordinate | None:
             # already uses for an unparseable DMS match.
             if not _dms_parts_in_range(lat_m, lat_s):
                 raise ValueError(f"DMS minutes/seconds out of range: {m.group(0)!r}")
-            lat = lat_d + lat_m / 60.0 + lat_s / 3600.0
+            # 2026-10-23 (B1): sign-aware conversion — see
+            # ``_dms_to_decimal``. "-35°42'" is -35.7, not -34.3.
+            lat = _dms_to_decimal(lat_d, lat_m, lat_s)
             # Audit 2026-08-01 (Bug C6): only flip S when the parsed
             # numeric value is positive — guards against double-
             # negation when both a leading '-' AND an 'S' letter are
@@ -176,7 +182,9 @@ def parse_coordinate(text: str) -> Coordinate | None:
             # otherwise become 111.2°E.
             if not _dms_parts_in_range(lon_m, lon_s):
                 raise ValueError(f"DMS minutes/seconds out of range: {m.group(0)!r}")
-            lon = lon_d + lon_m / 60.0 + lon_s / 3600.0
+            # 2026-10-23 (B1): sign-aware conversion — see
+            # ``_dms_to_decimal``.
+            lon = _dms_to_decimal(lon_d, lon_m, lon_s)
             # Longitude hemisphere: W → negate, E → keep positive (correct),
             # N/S → don't negate (those are latitude markers).
             # Audit 2026-08-01 (Bug C6): same double-negation guard for W.
@@ -205,10 +213,14 @@ def parse_coordinate(text: str) -> Coordinate | None:
                 "geo_coords: DMS regex matched but conversion failed: %s",
                 exc,
             )
-    # 2. Decimal
-    m = _DECIMAL_RE.search(text)
-    if m:
+    # 2. Decimal. 2026-10-23 (A3): iterate ALL matches and require the
+    # hemisphere indicator to sit inside the matched pair — the first
+    # regex hit may be an indicator-less "figures 5, 6" fragment while
+    # a real "35.7N, 110.3E" appears later in the same text.
+    for m in _DECIMAL_RE.finditer(text):
         try:
+            if not _has_hemisphere_evidence(m):
+                continue
             lat = float(m.group("lat"))
             lon = float(m.group("lon"))
             # Audit 2026-08-01 (Bug C6): only flip S/W when the parsed
@@ -279,8 +291,9 @@ def parse_all_coordinates(text: str) -> list[Coordinate]:
             # same ~180 km off position as ``parse_coordinate``.
             if not _dms_parts_in_range(int(m.group("lat_m")), lat_s, int(m.group("lon_m")), lon_s):
                 raise ValueError(f"DMS minutes/seconds out of range: {m.group(0)!r}")
-            lat = int(m.group("lat_d")) + int(m.group("lat_m")) / 60.0 + lat_s / 3600.0
-            lon = int(m.group("lon_d")) + int(m.group("lon_m")) / 60.0 + lon_s / 3600.0
+            # 2026-10-23 (B1): sign-aware DMS conversion.
+            lat = _dms_to_decimal(int(m.group("lat_d")), int(m.group("lat_m")), lat_s)
+            lon = _dms_to_decimal(int(m.group("lon_d")), int(m.group("lon_m")), lon_s)
             # Audit 2026-08-01 (Bug C6): same double-negation guard.
             if m.group("lat_h"):
                 h = m.group("lat_h").upper()
@@ -298,6 +311,10 @@ def parse_all_coordinates(text: str) -> list[Coordinate]:
             pass
     for m in _DECIMAL_RE.finditer(text):
         try:
+            # 2026-10-23 (A3): same within-match hemisphere-evidence
+            # requirement as ``parse_coordinate``.
+            if not _has_hemisphere_evidence(m):
+                continue
             lat = float(m.group("lat"))
             lon = float(m.group("lon"))
             # Audit 2026-08-01 (Bug C6): same double-negation guard.
@@ -320,6 +337,37 @@ def parse_all_coordinates(text: str) -> list[Coordinate]:
 
 def _valid(lat: float, lon: float) -> bool:
     return -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0
+
+
+def _has_hemisphere_evidence(m: re.Match[str]) -> bool:
+    """2026-10-23 (A3 fix): an indicator-less decimal pair like
+    "figures 5, 6" is hemisphere-ambiguous and must be rejected.
+
+    Evidence counts only when it sits INSIDE the matched pair: a
+    hemisphere letter captured in ``lat_h`` / ``lon_h``, or an explicit
+    leading minus inside the lat / lon group ("-35.7" is unambiguously
+    southern/western by cartographic convention). The former
+    document-wide lookahead also accepted compass evidence from
+    anywhere later in the text ("…are from the Northern locality"),
+    which authorised arbitrary "N, M" number pairs as coordinates.
+    """
+    if m.group("lat_h") or m.group("lon_h"):
+        return True
+    lat_s = m.group("lat") or ""
+    lon_s = m.group("lon") or ""
+    return lat_s.startswith("-") or lon_s.startswith("-")
+
+
+def _dms_to_decimal(deg: float, minutes: float, seconds: float) -> float:
+    """2026-10-23 (B1 fix): the sign of a negative DMS coordinate sits
+    on the DEGREES; minutes and seconds are unsigned magnitudes.
+
+    The naive sum turned "-35°42'00\"" into -(35 - 42/60) = -34.3°
+    instead of -35.7° — an ~80 km error that passed every validity
+    check because the result is a perfectly legal coordinate.
+    """
+    mag = abs(deg) + minutes / 60.0 + seconds / 3600.0
+    return -mag if deg < 0 else mag
 
 
 # Phase 62 Plan 5 (Bug 5.4): same keyword heuristic as

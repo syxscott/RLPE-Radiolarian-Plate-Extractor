@@ -21,11 +21,13 @@
 """
 import json
 import os
-from collections import defaultdict, Counter
+from collections import Counter, defaultdict
 from pathlib import Path
-from typing import Iterable
 
-ROOT = Path("/home/user/shenyaxuan/Radiolaria_Production")
+# 2026-10-23 (P3): the production root is now overridable so the
+# script runs on any machine; the default preserves the original
+# server path for the 09-26 production run.
+ROOT = Path(os.environ.get("RLPE_PRODUCTION_ROOT", "/home/user/shenyaxuan/Radiolaria_Production"))
 SRC = ROOT / "work" / "manifests" / "matches.jsonl"
 OUT = ROOT / "work" / "manifests" / "matches_deduped.jsonl"
 REPORT = ROOT / "work" / "manifests" / "dedup_report.json"
