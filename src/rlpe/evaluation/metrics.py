@@ -295,6 +295,16 @@ def _norm_species(s: str | None) -> str:
     # parser captures it; treating it as a non-significant token makes
     # the eval robust to that asymmetry.
     s = " ".join(s.split()).lstrip("?").rstrip(".,;").lstrip()
+    # 2026-10-24 (audit self-review): fold the italic-boundary period
+    # artifact "Genusname. sp." → "Genusname sp.". PDF text extraction
+    # inserts a stray period when an italic genus word meets upright
+    # text ("Polyentactinia. sp. cf. P. spinulenta", Pouille 2014 pl. 2
+    # fig. 9). The rule is deliberately narrow: ONLY a period directly
+    # after a multi-letter word and directly before "sp."/"spp." is
+    # folded. Single-letter genus abbreviations ("P. spinulenta",
+    # "S. sp. A") are legitimate taxonomy and must NOT be touched —
+    # the {2,} lookbehind guarantees that.
+    s = re.sub(r"(?<=[A-Za-z]{2})\.(?=\s+spp?\.\s|\s+spp?\.$|\s+spp?\b)", "", s)
     # Strip bare "(?)" uncertainty markers inside the species string.
     # This is a gold/prediction asymmetry on captions like
     # "Stichomitra (?) sp." vs "Stichomitra sp."; it does NOT touch

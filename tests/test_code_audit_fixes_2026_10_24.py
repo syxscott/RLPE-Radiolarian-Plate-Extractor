@@ -308,6 +308,30 @@ def test_biozone_numbered_core_matches_stratigraphy_use():
 
 
 # ---------------------------------------------------------------------------
+# A11 follow-up — italic-boundary period artifact in species normalization
+# ---------------------------------------------------------------------------
+
+
+def test_italic_boundary_period_folded_but_abbreviations_kept():
+    """The eval must fold the PDF italic-boundary artifact
+    'Genusname. sp.' → 'Genusname sp.' (Pouille 2014 pl. 2 fig. 9:
+    gold 'Polyentactinia sp. cf. P. spinulenta' vs predicted
+    'Polyentactinia. sp. cf P. spinulenta') WITHOUT touching
+    legitimate single-letter genus abbreviations."""
+    from rlpe.evaluation.metrics import _norm_species, _species_compatible
+
+    gold = "Polyentactinia sp. cf. P. spinulenta"
+    pred = "Polyentactinia. sp. cf. P. spinulenta"
+    assert _norm_species(gold) == _norm_species(pred)
+    # single-letter abbreviations are real taxonomy — untouched
+    assert _norm_species("S. sp. A") == "S. sp. A"
+    assert _norm_species("P. spinulenta") == "P. spinulenta"
+    # the eval's comparison path feeds NORMALIZED strings to
+    # _species_compatible — with the fold, the artifact pair matches
+    assert _species_compatible(_norm_species(gold), _norm_species(pred))
+
+
+# ---------------------------------------------------------------------------
 # B5 — caption parser cache returns caller-isolated copies
 # ---------------------------------------------------------------------------
 
