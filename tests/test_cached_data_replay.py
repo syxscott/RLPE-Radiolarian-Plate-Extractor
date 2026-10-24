@@ -177,9 +177,17 @@ class TestP1PouilleReplayedOnV18Cached:
 
     def test_gold_panel_ids_remain_in_replay(self, cached_pouille, gold_pouille):
         """The fix must NOT reject gold panel_ids. Even if the
-        pred set is smaller after the fix, the 6 gold panel_ids
-        should still appear among the accepted pred set so
-        string-match F1 has something to compare against.
+        pred set is smaller after the fix, the gold panel_ids
+        should survive so string-match F1 has something to compare
+        against.
+
+        2026-10-24 self-review fix: the gold was extended with
+        letter-suffixed printed figures (10a/10b/11a-c/14a) that the
+        v18 predictions never carried — demanding every gold id be
+        present in the cached pred set would fail spuriously once the
+        corpus is regenerated. The contract is now two-fold: (a) the
+        validator must ACCEPT every gold label, and (b) gold labels
+        that DO appear in the cached pred set must survive the filter.
         """
         from rlpe.association import is_valid_panel_label
 
@@ -187,8 +195,13 @@ class TestP1PouilleReplayedOnV18Cached:
             r.get("panel_id") for r in cached_pouille if is_valid_panel_label(r.get("panel_id"))
         }
         gold_pids = {g.get("panel_id") for g in gold_pouille}
-        # All 6 gold panel_ids should be in the accepted set.
-        missing = gold_pids - accepted_pids
+        for gpid in sorted(gold_pids):
+            assert is_valid_panel_label(gpid), (
+                f"gold panel_id {gpid!r} is rejected by is_valid_panel_label — "
+                f"the fix over-rejects a legitimate printed label."
+            )
+        pred_pids = {r.get("panel_id") for r in cached_pouille}
+        missing = (gold_pids & pred_pids) - accepted_pids
         assert not missing, (
             f"After fix, these gold panel_ids disappeared from the "
             f"pred set: {missing}. The fix is over-rejecting valid "

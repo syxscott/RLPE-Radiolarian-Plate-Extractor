@@ -101,6 +101,31 @@ finding is fixed** with regression tests
 - Root-level `Xiao Yifan et al 2017a micro-XCT.pdf`: referenced by two
   e2e tests — a committed fixture, not stray junk.
 
+### Self-review pass (defects in the round-5 fixes themselves)
+- **Replay gold contract would have broken on a regenerated corpus**
+  (`test_cached_data_replay.py`): `test_gold_panel_ids_remain_in_replay`
+  demanded every gold panel_id exist in the v18 prediction set — the
+  extended pouille gold records letter-suffixed printed figures
+  (10a/10b/11a-c/14a) that v18 never carried, so the test would have
+  failed spuriously the next time the v18 corpus is generated (it is
+  skipped on CI, which is why the full suite stayed green). The
+  contract is now: the validator must accept every gold label, and
+  gold labels present in the pred set must survive the filter.
+  Verified both directions on real-shape synthetic data.
+- **Italic-boundary period artifact in eval normalization**
+  (`evaluation/metrics.py`): extending the pouille gold exposed one
+  real mismatch — the PDF italic/upright boundary inserts a stray
+  period into the text layer ("Polyentactinia. sp. cf. P.
+  spinulenta"), so the pred differed from gold by one punctuation
+  mark. `_norm_species` now folds a period after a MULTI-letter word
+  when directly followed by "sp."/"spp."; single-letter genus
+  abbreviations ("P. spinulenta", "S. sp. A") are untouched. pouille
+  F1 0.871 → **0.903** (precision 1.0 on the string layer), 9-paper
+  aggregate F1 0.8871.
+- Dead test helpers removed (`test_phase62_formation_stopwords.py`):
+  the vacuous-loop fix left `_assert_no_stopword_prefix` /
+  `_first_word_of_prefix` / the stopword frozenset with zero callers.
+
 ## [Unreleased 26] - 2026-10-24 — scientific review round 4: all findings from the code audit + live sampling fixed
 
 A full scientific review (chronostratigraphy, taxonomy gating, export

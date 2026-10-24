@@ -27,36 +27,10 @@ from __future__ import annotations
 
 from rlpe.geology_extraction import extract_geology_from_sections
 
-_FORMATION_STOPWORD_PREFIXES = frozenset(
-    {
-        "the",
-        "a",
-        "an",
-        "of",
-        "in",
-        "and",
-        "from",
-        "near",
-        "by",
-    }
-)
-
-
-def _first_word_of_prefix(name: str, keyword: str) -> str:
-    for kw in (keyword, keyword.rstrip(".")):
-        if name.endswith(kw):
-            stripped = name[: -len(kw)].rstrip()
-            return stripped.split(" ", 1)[0].lower() if stripped else ""
-    return name.split(" ", 1)[0].lower()
-
-
-def _assert_no_stopword_prefix(record_value, keyword):
-    if not record_value:
-        return
-    first_word = _first_word_of_prefix(record_value, keyword)
-    assert first_word not in _FORMATION_STOPWORD_PREFIXES, (
-        f"{keyword} {record_value!r} starts with stopword {first_word!r}"
-    )
+# 2026-10-24 self-review: the _first_word_of_prefix /
+# _assert_no_stopword_prefix helpers and the stopword frozenset were
+# removed — the vacuous loop fix below replaced them with direct
+# `groups == []` pins, leaving zero callers (dead code).
 
 
 def test_group_rejects_in_prefix():
