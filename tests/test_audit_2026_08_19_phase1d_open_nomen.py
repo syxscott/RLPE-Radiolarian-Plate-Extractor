@@ -194,8 +194,11 @@ class TestB8ParseCaptionNormalizes:
 
     def test_llm_question_marker_stripped(self):
         """LLM emits ``Archaeodictyomitra (?) sp.``; the LLM path
-        must strip the ``(?)`` uncertainty marker, matching the
-        regex fallback (which always normalised this)."""
+        must NORMALISE it consistently with the regex fallback.
+        2026-10-24 (audit): the marker is now PRESERVED (it is an
+        ICZN-grade uncertainty statement — stripping it upgraded a
+        tentative genus assignment to a firm one); the evaluation
+        layer folds it independently (gold.normalize_species)."""
         payload = json.dumps(
             [
                 {
@@ -209,8 +212,9 @@ class TestB8ParseCaptionNormalizes:
         engine = self._engine_with_llm(payload)
         pairs = engine.parse_caption("Fig. 1. Archaeodictyomitra caption text")
         assert len(pairs) == 1
-        # "(?)" is stripped, leaving the gold-form species.
-        assert "(?)" not in pairs[0].species
+        # 2026-10-24: "(?)" is preserved on the row-facing species.
+        assert "(?)" in pairs[0].species
+        assert pairs[0].species == "Archaeodictyomitra (?) sp."
         assert "Archaeodictyomitra" in pairs[0].species
         assert "sp." in pairs[0].species
 
@@ -231,8 +235,8 @@ class TestB8ParseCaptionNormalizes:
         engine = self._engine_with_llm(payload)
         pairs = engine.parse_caption("Fig. 1. Foo caption text")
         assert len(pairs) == 1
-        # "(?)" in modifier is also stripped.
-        assert "(?)" not in pairs[0].modifier
+        # 2026-10-24: "(?)" in the modifier is preserved verbatim too.
+        assert "(?)" in pairs[0].modifier
 
     def test_llm_species_no_op_when_normalizer_returns_none(self):
         """Edge case: if ``_normalize_species`` returns ``None``

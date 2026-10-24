@@ -251,7 +251,8 @@ class TestConfigKnobs:
             thinking_budget_tokens = 1024
 
         eng = SemanticEngine(FakeBackend(), {})
-        assert eng.backend.temperature == 0.1
+        # 2026-10-24: deterministic-by-default — temperature 0.0.
+        assert eng.backend.temperature == 0.0
         assert eng.backend.thinking_budget_tokens == 1024
 
 

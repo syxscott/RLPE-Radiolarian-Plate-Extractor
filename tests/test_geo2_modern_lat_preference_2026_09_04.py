@@ -74,6 +74,8 @@ class TestPrefersClassifiedModernCoordinate:
         # are the only available modern anchors — must still work.
         import rlpe.paleo_reconstruction as pr
 
+        # 2026-10-24: embedded reconstruction is opt-in by default now.
+        monkeypatch.setenv("RLPE_PALEO_RECONSTRUCTION", "1")
         monkeypatch.setattr(pr, "infer_plate_id", lambda **kwargs: "Africa")
         monkeypatch.setattr(
             pr,
@@ -96,6 +98,8 @@ class TestPrefersClassifiedModernCoordinate:
         # it AGAIN to compute paleo_latitude.
         import rlpe.paleo_reconstruction as pr
 
+        # 2026-10-24: embedded reconstruction is opt-in by default now.
+        monkeypatch.setenv("RLPE_PALEO_RECONSTRUCTION", "1")
         monkeypatch.setattr(pr, "infer_plate_id", lambda **kwargs: "Africa")
 
         # Capture the (lat, lon) that reconstruct_paleo_position is

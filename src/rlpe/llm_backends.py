@@ -985,7 +985,7 @@ class TransformersGemmaBackend(BaseLLMBackend):
     is_multimodal: bool
     backend_name: str = "transformers"
     max_new_tokens: int = 220
-    temperature: float = 0.1
+    temperature: float = 0.0  # 2026-10-24: deterministic-by-default (see SemanticEngine llm_temperature)
     top_p: float = 0.9
 
     def infer_panel(
@@ -1079,7 +1079,7 @@ class OllamaGemmaBackend(BaseLLMBackend):
     model: str
     host: str = "http://127.0.0.1:11434"
     timeout_sec: int = 120
-    temperature: float = 0.1
+    temperature: float = 0.0  # 2026-10-24: deterministic-by-default (see SemanticEngine llm_temperature)
     top_p: float = 0.9
     backend_name: str = "ollama"
 
@@ -1179,7 +1179,7 @@ class LlamaCppGemmaBackend(BaseLLMBackend):
     host: str = "http://127.0.0.1:8080"
     model: str | None = None
     timeout_sec: int = 120
-    temperature: float = 0.1
+    temperature: float = 0.0  # 2026-10-24: deterministic-by-default (see SemanticEngine llm_temperature)
     top_p: float = 0.9
     backend_name: str = "llamacpp"
 
@@ -1637,7 +1637,7 @@ class AnthropicCompatBackend(BaseLLMBackend):
     thinking_budget_tokens: int = 1024
     enable_thinking: bool = False  # default OFF to avoid surprise API cost; opt-in via CLI/UI
     timeout_sec: int = 120
-    temperature: float = 0.1
+    temperature: float = 0.0  # 2026-10-24: deterministic-by-default (see SemanticEngine llm_temperature)
     top_p: float = 0.9
     max_retries: int = 3
     max_concurrent: int = 8
@@ -2472,7 +2472,7 @@ class AnthropicCompatBackend(BaseLLMBackend):
         }
 
     def _redact_image(self, panel_image) -> Any:
-        """Replace a panel image with a 256-px thumbnail.
+        """Replace a panel image with a 768-px thumbnail.
 
         Preserves enough visual context for species cues (shape,
         symmetry) while discarding enough pixel detail to make the
@@ -2481,6 +2481,14 @@ class AnthropicCompatBackend(BaseLLMBackend):
         ``_encode_image_anthropic_block`` can reliably call
         ``Image.fromarray`` / ``image.save(format='PNG')`` without
         a type error.
+
+        2026-10-24 (live validation, Afanasieva 2021): the previous
+        256-px cap made printed plate labels UNREADABLE, which pushed
+        the model toward world-knowledge guessing (the exact hallucination
+        vector the prompts forbid) and collapsed extraction yield
+        (58 panels -> 1 species row on the sampled paper). 768 px keeps
+        printed labels legible while still downsampling full plates;
+        ``api_full`` remains the option for maximum fidelity.
         """
         if panel_image is None:
             return None
@@ -2490,7 +2498,7 @@ class AnthropicCompatBackend(BaseLLMBackend):
             # may not have PIL in the path.
             if isinstance(panel_image, Image.Image):
                 img = panel_image.copy()
-                img.thumbnail((256, 256), Image.LANCZOS)
+                img.thumbnail((768, 768), Image.LANCZOS)
                 return img
         except Exception:
             pass
@@ -2509,7 +2517,7 @@ class AnthropicCompatBackend(BaseLLMBackend):
                 img = Image.fromarray(arr[..., ::-1])  # BGR -> RGB
             else:
                 img = Image.fromarray(arr)
-            img.thumbnail((256, 256), Image.LANCZOS)
+            img.thumbnail((768, 768), Image.LANCZOS)
             return img
         except Exception:
             return None
@@ -2567,11 +2575,16 @@ class AnthropicCompatBackend(BaseLLMBackend):
         # pairs on the default policy. Cap at 20000 (still bounded) so
         # captions survive; secrets were never part of prompts, and the
         # caption field stays dropped.
+        # 2026-10-24 (live validation): ocr_labels are the OCR OF THE SAME
+        # panel image this policy already transmits — passing their text
+        # leaks nothing the image does not, but they arrive machine-readable
+        # instead of being lost to thumbnail blur. Bounded to 20 labels ×
+        # 60 chars so the payload stays small.
         return (
             self._redact_image(panel_image),
             self._redact_text(user_prompt, limit=20000),
             "",  # caption dropped — paper-private caption text
-            [],  # ocr_labels dropped — could be inferred from image
+            [str(l)[:60] for l in (ocr_labels or [])[:20]],
         )
 
     def infer_panel(

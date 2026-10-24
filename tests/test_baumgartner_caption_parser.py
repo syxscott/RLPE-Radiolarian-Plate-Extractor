@@ -141,16 +141,18 @@ def test_baumgartner_uncertainty_marker_after_genus():
     """Species with a "(?)" uncertainty marker between genus and
     epithet — "Stichomitra (?) sp.", "Acaeniotyle (?) sp.",
     "Hiscocapsa (?) sp." — must be captured. The "(?)" is a
-    genus-level marker; the post-parse _normalize_species pass
-    strips it so the captured species matches the gold convention
-    (which omits the uncertainty marker)."""
+    genus-level marker. 2026-10-24 (audit): _normalize_species now
+    PRESERVES the marker (an ICZN-grade uncertainty statement must
+    survive to the exported species); the evaluation layer folds it
+    independently (gold.normalize_species step 4), so gold equality
+    is unaffected."""
     pairs = _regex_parse_caption(
         "1- Stichomitra (?) sp. cf. S. (?) acuta; 2- Acaeniotyle (?) sp.; 3- Hiscocapsa (?) sp."
     )
     by_label = {lbl: p.species for p in pairs for lbl in p.labels}
-    assert by_label.get("1") == "Stichomitra sp. cf. S. acuta"
-    assert by_label.get("2") == "Acaeniotyle sp."
-    assert by_label.get("3") == "Hiscocapsa sp."
+    assert by_label.get("1") == "Stichomitra (?) sp. cf. S. (?) acuta"
+    assert by_label.get("2") == "Acaeniotyle (?) sp."
+    assert by_label.get("3") == "Hiscocapsa (?) sp."
 
 
 def test_baumgartner_trailing_single_letter_species_identifier():

@@ -102,12 +102,18 @@ class TestApplyOutboundPolicyRedactsCaption:
             user_prompt="prompt",
         )
         redacted_ocr = result[3]
-        # ocr_labels under api_redacted: either empty or heavily
-        # reduced (the printed panel IDs alone aren't sensitive, but
-        # they could be — the safe default is to drop them too).
-        assert redacted_ocr == [] or redacted_ocr is None, (
-            f"audit 2026-09-04 llm-2: api_redacted must strip ocr_labels, got {redacted_ocr}"
+        # 2026-10-24 (live validation, REVERSAL of the llm-2 default):
+        # ocr_labels are the OCR of the SAME panel image this policy
+        # already transmits — passing their text leaks nothing the image
+        # does not, but they arrive machine-readable instead of being
+        # lost to thumbnail blur (256px thumbnails made printed labels
+        # unreadable, pushing the model toward world-knowledge guessing
+        # and collapsing extraction yield 58 panels -> 1 row on the
+        # sampled paper). Bounded: 20 labels x 60 chars.
+        assert redacted_ocr == ["1", "2", "3"], (
+            f"api_redacted must pass bounded ocr_labels, got {redacted_ocr}"
         )
+        assert all(len(l) <= 60 for l in redacted_ocr)
 
     def test_api_full_passes_caption_through(self):
         """Under api_full (opt-in), caption and ocr_labels pass

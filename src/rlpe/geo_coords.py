@@ -35,6 +35,12 @@ class Coordinate:
     # via the same 120-char-prefix keyword heuristic that
     # ``geology_extraction._classify_coordinate_age`` uses.
     is_paleo: bool = False
+    # 2026-10-24 (scientific review): True when the sign of at least one
+    # component was ASSUMED rather than stated — no hemisphere letter and
+    # no explicit minus on that component. A southern-hemisphere site
+    # written without "S" silently lands in the northern ocean; this flag
+    # is the only way a downstream consumer can catch it.
+    hemisphere_assumed: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -130,6 +136,23 @@ def _dms_parts_in_range(*parts: float) -> bool:
     return all(0.0 <= p < 60.0 for p in parts)
 
 
+def _hemisphere_assumed(
+    lat_h: str | None, lat_raw: str, lon_h: str | None, lon_raw: str
+) -> bool:
+    """2026-10-24: True when any component's sign was defaulted.
+
+    ``_has_hemisphere_evidence`` accepts a pair when AT LEAST ONE
+    component carries evidence (a hemisphere letter or an explicit
+    minus). The other component's sign is then silently assumed
+    ("35°42'12\", 110°18'00\"E" → the latitude is assumed NORTH). Downstream
+    records stamp this flag so consumers can treat assumed-sign
+    coordinates as provisional.
+    """
+    lat_ok = bool(lat_h) or (lat_raw or "").startswith("-")
+    lon_ok = bool(lon_h) or (lon_raw or "").startswith("-")
+    return not (lat_ok and lon_ok)
+
+
 def parse_coordinate(text: str) -> Coordinate | None:
     """Return the first parseable coordinate in ``text`` or ``None``.
 
@@ -201,6 +224,12 @@ def parse_coordinate(text: str) -> Coordinate | None:
                     source=text[:200],
                     raw=m.group(0),
                     is_paleo=_is_paleo_text(text, m.start()),
+                    hemisphere_assumed=_hemisphere_assumed(
+                        m.group("lat_h"),
+                        m.group("lat_d"),
+                        m.group("lon_h"),
+                        m.group("lon_d"),
+                    ),
                 )
         except (TypeError, ValueError) as exc:
             # Regex matched a DMS shape but the groups aren't valid
@@ -244,6 +273,12 @@ def parse_coordinate(text: str) -> Coordinate | None:
                     source=text[:200],
                     raw=m.group(0),
                     is_paleo=_is_paleo_text(text, m.start()),
+                    hemisphere_assumed=_hemisphere_assumed(
+                        m.group("lat_h"),
+                        m.group("lat"),
+                        m.group("lon_h"),
+                        m.group("lon"),
+                    ),
                 )
         except (TypeError, ValueError) as exc:
             import logging
@@ -262,7 +297,15 @@ def parse_all_coordinates(text: str) -> list[Coordinate]:
     out: list[Coordinate] = []
     seen: list[tuple[float, float]] = []  # deduplication helper
 
-    def _add_unique(lat: float, lon: float, raw: str, source: str, text: str, start: int) -> bool:
+    def _add_unique(
+        lat: float,
+        lon: float,
+        raw: str,
+        source: str,
+        text: str,
+        start: int,
+        hemisphere_assumed: bool = False,
+    ) -> bool:
         """Add coord if no prior entry is within 0.01° (avoids DMS+Decimal dupes)."""
         for s_lat, s_lon in seen:
             if abs(lat - s_lat) < 0.01 and abs(lon - s_lon) < 0.01:
@@ -275,6 +318,7 @@ def parse_all_coordinates(text: str) -> list[Coordinate]:
                 source=source,
                 raw=raw,
                 is_paleo=_is_paleo_text(text, start),
+                hemisphere_assumed=hemisphere_assumed,
             )
         )
         return True
@@ -306,7 +350,20 @@ def parse_all_coordinates(text: str) -> list[Coordinate]:
             if m.group("lon_h") and m.group("lon_h").upper() == "W" and lon > 0:
                 lon = -lon
             if _valid(lat, lon):
-                _add_unique(lat, lon, m.group(0), text[:200], text, m.start())
+                _add_unique(
+                    lat,
+                    lon,
+                    m.group(0),
+                    text[:200],
+                    text,
+                    m.start(),
+                    hemisphere_assumed=_hemisphere_assumed(
+                        m.group("lat_h"),
+                        m.group("lat_d"),
+                        m.group("lon_h"),
+                        m.group("lon_d"),
+                    ),
+                )
         except Exception:
             pass
     for m in _DECIMAL_RE.finditer(text):
@@ -329,7 +386,20 @@ def parse_all_coordinates(text: str) -> list[Coordinate]:
             if m.group("lon_h") and m.group("lon_h").upper() == "W" and lon > 0:
                 lon = -lon
             if _valid(lat, lon):
-                _add_unique(lat, lon, m.group(0), text[:200], text, m.start())
+                _add_unique(
+                    lat,
+                    lon,
+                    m.group(0),
+                    text[:200],
+                    text,
+                    m.start(),
+                    hemisphere_assumed=_hemisphere_assumed(
+                        m.group("lat_h"),
+                        m.group("lat"),
+                        m.group("lon_h"),
+                        m.group("lon"),
+                    ),
+                )
         except Exception:
             pass
     return out

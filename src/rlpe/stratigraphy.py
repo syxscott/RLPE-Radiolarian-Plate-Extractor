@@ -1987,8 +1987,14 @@ _BIOZONE_TO_MA: dict[str, BiozoneMa] = {
 # range-check the right-hand number) — the lookup helper returns
 # ``None`` for genuinely unknown right-hand members, which is the
 # correct conservative behaviour.
+#
+# Audit 2026-10-24 (live validation): whitespace joins are same-line
+# only ([ \t]) — the geology layer fabricated a phantom "Zone 40" when
+# ``\s+`` spanned a layout-element newline ("...Zone" | "40 ..."); the
+# same class applies here ("RP" ending one element, "6" starting the
+# next). See geology_extraction._BIOZONE_RE for the full rationale.
 _BIOZONE_RE = re.compile(
-    r"\b(?:UAZ|RP|RN)\s*\d+(?:\s*[-–—]\s*\d+)?\s*"
+    r"\b(?:UAZ|RP|RN)[ \t]*\d+(?:[ \t]*[-–—][ \t]*\d+)?[ \t]*"
     r"(?:Biozone|Zone|Subzone|Sub-biozone)?\b",
     re.IGNORECASE,
 )
