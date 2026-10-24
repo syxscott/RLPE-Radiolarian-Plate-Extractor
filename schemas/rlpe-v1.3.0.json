@@ -1403,6 +1403,14 @@
       "additionalProperties": false,
       "description": "Per-panel diagnostic metadata (no business data here).",
       "properties": {
+        "age_conflicts_dropped": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Age Conflicts Dropped",
+          "type": "array"
+        },
         "caption_pairs_used": {
           "default": false,
           "title": "Caption Pairs Used",
@@ -1499,6 +1507,18 @@
           "title": "Llm Diagnostic",
           "type": "object"
         },
+        "llm_model_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Llm Model Version"
+        },
         "matched_location": {
           "items": {
             "additionalProperties": true,
@@ -1531,6 +1551,18 @@
           "default": 0,
           "title": "Ocr Count",
           "type": "integer"
+        },
+        "open_nomenclature_strength": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Open Nomenclature Strength"
         },
         "page_index": {
           "anyOf": [

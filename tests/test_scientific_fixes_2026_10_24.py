@@ -326,6 +326,62 @@ def test_geology_link_schema_accepts_new_fields():
     assert rec.pbdb_filled_fields == ["locality"]
 
 
+def test_panel_record_roundtrip_carries_new_provenance():
+    """Self-review finding: the new provenance signals lived only on the
+    matches.jsonl journal — panel_metadata_from_match / _geology_links_from_meta
+    map EXPLICIT keys, so everything not forwarded was silently dropped from
+    the PanelRecord-based exports (JSONL / xlsx / DwC-A)."""
+    from rlpe.converters import panel_record_from_match
+    from rlpe.types import MatchResult
+
+    m = MatchResult(
+        paper_id="p1",
+        figure_id="f1",
+        panel_id="1",
+        species="Pessagnoa sp.",
+        panel_path=None,
+        bbox=None,
+        confidence=0.55,
+        caption_snippet="",
+        metadata={
+            "open_nomenclature_strength": "cf.",
+            "llm_model_version": "MiniMax-M3",
+            "age_conflicts_dropped": [{"age": "Albian", "locality": "Spain"}],
+            "geology_links": [
+                {
+                    "hemisphere_assumed": True,
+                    "localities_all": ["Orbuklukeli", "Sugozu"],
+                    "pbdb_filled_fields": ["locality"],
+                    "confidence": 0.7,
+                }
+            ],
+        },
+    )
+    md = panel_record_from_match(m).metadata
+    assert md.open_nomenclature_strength == "cf."
+    assert md.llm_model_version == "MiniMax-M3"
+    assert md.age_conflicts_dropped == [{"age": "Albian", "locality": "Spain"}]
+    gl = md.geology_links[0]
+    assert gl.hemisphere_assumed is True
+    assert gl.localities_all == ["Orbuklukeli", "Sugozu"]
+    assert gl.pbdb_filled_fields == ["locality"]
+
+
+def test_sample_stopwords_reject_verb_after_keyword():
+    """Self-review finding: the letter branch of _SAMPLE_RE captured the
+    VERB after the keyword — "Samples were taken at Site U1417" produced
+    sample "were". The stopword sets (both forms) now carry the common
+    English verbs."""
+    from rlpe.sample_id_extractor import extract_sample_code_ids, extract_sample_ids
+
+    vals = [s.value for s in extract_sample_ids("Samples were taken at Site U1417.")]
+    assert "were" not in vals
+    assert "taken" not in vals
+    assert "U1417" in vals
+    code_vals = [s.value for s in extract_sample_code_ids("Sample was collected; specimen is figured.")]
+    assert "was" not in code_vals and "is" not in code_vals
+
+
 # ---------------------------------------------------------------------------
 # P2: coordinate hemisphere-assumed flag.
 # ---------------------------------------------------------------------------
@@ -379,6 +435,32 @@ def test_locality_rejects_author_year_tail():
     )
     for r in recs:
         assert r.locality != "Carter"
+
+
+def test_locality_author_year_guard_covers_20xx():
+    """Self-review hardening: "Nestell and Nestell, 2010"-style modern
+    citations are authorship too — the guard must cover 20xx years."""
+    from rlpe.geology_extraction import extract_geology_from_sections
+
+    recs = extract_geology_from_sections(
+        [{"title": "Geo", "text": "Similar specimens from Nestell, 2010 were described.", "section_type": "geological_setting"}]
+    )
+    for r in recs:
+        assert r.locality != "Nestell"
+
+
+def test_locality_guard_requires_punctuation_before_year():
+    """Self-review hardening: the authorship guard only fires on a
+    PUNCTUATED year tail (ICZN authorship is always punctuated). A year
+    reached through a stop-word boundary ("...from Tunisia were
+    collected in 1900") is not adjacent to the candidate, so the
+    locality survives with its real year in the sentence."""
+    from rlpe.geology_extraction import extract_geology_from_sections
+
+    recs = extract_geology_from_sections(
+        [{"title": "Geo", "text": "Samples from Tunisia were collected in 1900 and studied.", "section_type": "geological_setting"}]
+    )
+    assert any(r.locality == "Tunisia" for r in recs)
 
 
 def test_locality_still_extracts_place_names():

@@ -168,7 +168,40 @@ _LOCALITY_PHRASE_RE = re.compile(
 # Sample values that are grammatically attached to the ``Sample`` keyword but
 # are not identifiers (e.g. ``Samples from Tunisia``). Lowercase comparison.
 _SAMPLE_STOPWORDS: frozenset[str] = frozenset(
-    {"from", "at", "in", "of", "near", "the", "and", "to", "for", "with"}
+    {
+        "from",
+        "at",
+        "in",
+        "of",
+        "near",
+        "the",
+        "and",
+        "to",
+        "for",
+        "with",
+        # 2026-10-24 (self-review): the letter branch of _SAMPLE_RE (≤6
+        # chars) also captures the VERB after the keyword — "Samples were
+        # taken at Site U1417" produced sample "were" (and would produce
+        # "taken"). Common English verbs following "Sample(s)" are grammar,
+        # not identifiers; real sample codes that collide with these are
+        # ambiguous anyway.
+        "were",
+        "was",
+        "are",
+        "is",
+        "be",
+        "been",
+        "have",
+        "has",
+        "had",
+        "taken",
+        "given",
+        "yield",
+        "yields",
+        "listed",
+        "shown",
+        "occur",
+    }
 )
 
 # Reject common false-positive locality phrases (chronostratigraphy terms,
@@ -533,7 +566,35 @@ _SAMPLE_CODE_RE = re.compile(
     r"\b(?:sample|specimen)\s+([A-Za-z0-9][A-Za-z0-9_\-]*)",
     re.IGNORECASE,
 )
-_SAMPLE_CODE_STOPWORDS = frozenset({"ids", "id", "numbers", "number", "list", "preparation"})
+_SAMPLE_CODE_STOPWORDS = frozenset(
+    {
+        "ids",
+        "id",
+        "numbers",
+        "number",
+        "list",
+        "preparation",
+        # 2026-10-24 (self-review): same verb class as _SAMPLE_STOPWORDS —
+        # "Sample was collected" / "specimen is figured" must not yield a
+        # code.
+        "were",
+        "was",
+        "are",
+        "is",
+        "be",
+        "been",
+        "have",
+        "has",
+        "had",
+        "taken",
+        "given",
+        "yield",
+        "yields",
+        "listed",
+        "shown",
+        "occur",
+    }
+)
 
 
 def extract_sample_code_ids(caption: str) -> list[SampleID]:

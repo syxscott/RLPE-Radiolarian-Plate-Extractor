@@ -607,6 +607,21 @@ class PanelMetadata(BaseModel):
     #   source: str — always "llm_visual" for Phase C entries
     # Default empty list so legacy Phase A records remain valid.
     cross_figure_visual_links: list[dict[str, Any]] = Field(default_factory=list)
+    # 2026-10-24 (scientific review round 4): the model's open-nomenclature
+    # verdict ("cf." / "aff." / "ex gr." / "?" ...), stamped by the stage-4
+    # merge when not "none". A cf. determination must be distinguishable
+    # from a firm binomial on the published record without reading the
+    # reasoning text. None = no verdict carried.
+    open_nomenclature_strength: str | None = None
+    # 2026-10-24: which LLM model produced the read (fallback stamp from
+    # the configured model when backend telemetry didn't land on the row).
+    # Post-hoc adjudication of a suspected hallucination needs this.
+    llm_model_version: str | None = None
+    # 2026-10-24: geology links whose age contradicted the row's anchor age
+    # and were therefore SUPPRESSED by the consistency filter. Bounded to
+    # the first 3 entries. Conflict handling must be operator-visible, not
+    # silent.
+    age_conflicts_dropped: list[dict[str, Any]] = Field(default_factory=list)
     # Audit 2026-09-05 (tier3-B6): export channel for the revived
     # map→range-chart bridge (``_cross_link_map_and_range_chart``).
     # Each entry has keys: section (range-chart section code),
