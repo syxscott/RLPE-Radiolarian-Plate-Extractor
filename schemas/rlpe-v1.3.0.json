@@ -497,6 +497,11 @@
           "default": null,
           "title": "Group"
         },
+        "hemisphere_assumed": {
+          "default": false,
+          "title": "Hemisphere Assumed",
+          "type": "boolean"
+        },
         "latitude": {
           "anyOf": [
             {
@@ -534,6 +539,21 @@
           ],
           "default": null,
           "title": "Lithology"
+        },
+        "localities_all": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Localities All"
         },
         "locality": {
           "anyOf": [
@@ -676,6 +696,14 @@
           ],
           "default": null,
           "title": "Paleoenvironment"
+        },
+        "pbdb_filled_fields": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Pbdb Filled Fields",
+          "type": "array"
         },
         "plate_id": {
           "anyOf": [

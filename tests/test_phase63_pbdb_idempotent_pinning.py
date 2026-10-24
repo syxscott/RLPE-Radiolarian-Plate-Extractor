@@ -99,8 +99,12 @@ def test_run_output_from_provenance_idempotent_on_pbdb():
     state_after_pass_2 = dict(m.metadata["geology_links"][0])
 
     # The same RunOutput shape (no second suffix appended).
+    # 2026-10-24: PBDB early_interval is chronostratigraphic — it lands
+    # in ``chronostratigraphy`` now, NOT in ``biozone`` (discipline
+    # conflation fix in _pbdb_enrich_geology).
     assert state_after_pass_1.get("formation") == "Ford Creek"
-    assert state_after_pass_1.get("biozone") == "Changhsingian"
+    assert state_after_pass_1.get("chronostratigraphy") == "Changhsingian"
+    assert state_after_pass_1.get("biozone") is None
     assert state_after_pass_1.get("evidence_text") == evidence_after_pass_1
     assert state_after_pass_1 == state_after_pass_2
     # The provenance flag is the contract — other consumers can

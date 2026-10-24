@@ -53,6 +53,10 @@ def test_successful_call_stamps_llm_telemetry(monkeypatch, tmp_path):
         "fallback_used": False,
         "label": "3",
         "species": "Actinomma leptodermum",
+        # 2026-10-24: the prompt contract includes the verdict; a MISSING
+        # verdict is stamped gemma_verdict_missing and skips the species
+        # write, so the fixture must carry it like a real payload does.
+        "is_radiolarian": True,
         "confidence": 0.92,
         "reasoning": "ok",
         "request_id": "req-success-1",

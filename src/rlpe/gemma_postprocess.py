@@ -545,7 +545,13 @@ def apply_gemma_to_matches(
             # model's verdict text ("not a radiolarian", ...) verbatim
             # into the species field.  Honor the verdict here too, but
             # keep the panel geometry updates.
-            if not _safe_bool(out.get("is_radiolarian"), default=True):
+            # 2026-10-24 (audit): a MISSING verdict is not an acceptance.
+            # Schema drift (an older local prompt without the field)
+            # silently disabled the refusal contract and let the species
+            # write through — stamp the absence and skip the overwrite.
+            if "is_radiolarian" not in out:
+                match.metadata["gemma_verdict_missing"] = True
+            elif not _safe_bool(out.get("is_radiolarian"), default=True):
                 match.metadata["llm_rejected_non_radiolarian"] = True
                 match.metadata["gemma_reasoning"] = (
                     out.get("reasoning") or "LLM: not a radiolarian specimen"

@@ -348,24 +348,33 @@ FACIES_PATTERN = re.compile(
 #   - "Pessagno Zone A" / "Pessagno Zone 1" — Pessagno's
 #     Jurassic-Cretaceous zonation (Pessagno 1977).
 #   - "Pessagno Zones A-B" — range form of Pessagno zones.
+# Audit 2026-10-24 (live validation, Tekin 2020 phantom "Zone 40"): every
+# whitespace join inside this pattern is restricted to SAME-LINE blanks
+# ([ \t], never \n). The section text is assembled from PDF layout
+# elements joined with newlines, so ``\s+`` let a block ENDING in "Zone"
+# (e.g. "...Zone of Carter et al.") meet the next block STARTING with a
+# number ("40 ..." / a page number / a range-chart column), fabricating a
+# biozone that does not exist in the paper. A real "Zone 5" whose number
+# sits on the next layout line is rare and is safely lost; a fabricated
+# zone poisons downstream biozone analyses.
 _BIOZONE_RE = re.compile(
     r"\b(?:"
     # First-letter abbrev.: "N. optima Zone", "P. uvus Zone"
-    r"[A-Z]\.\s*[a-z]+\s+Zone"
+    r"[A-Z]\.[ \t]*[a-z]+[ \t]+Zone"
     r"|"
     # Numbered zone: "Zone 5", "Subzone 5a", "Zone 5a". The trailing
     # [a-z]? is OPTIONAL — "Zone 5" must match.
-    r"(?:Sub)?[Zz]one\s+\d+[a-z]?"
+    r"(?:Sub)?[Zz]one[ \t]+\d+[a-z]?"
     r"|"
     # Full taxon-named zone: "Morozovella aragonensis Zone"
-    r"[A-Z][a-z]+\s+[a-z]+\s+Zone"
+    r"[A-Z][a-z]+[ \t]+[a-z]+[ \t]+Zone"
     r"|"
     # UAZ-numbered zones: "UAZ 1", "UAZ 12", "UAZ 1-7".
-    r"UAZ\s+\d+(?:-\d+)?"
+    r"UAZ[ \t]+\d+(?:-\d+)?"
     r"|"
     # Pessagno zones: "Pessagno Zone A", "Pessagno Zone 1",
     # "Pessagno Zones A-B".
-    r"Pessagno\s+[Zz]ones?\s+[A-Z\d](?:-\d|[a-z])?"
+    r"Pessagno[ \t]+[Zz]ones?[ \t]+[A-Z\d](?:-\d|[a-z])?"
     r")\b"
 )
 
@@ -774,6 +783,19 @@ class GeologyRecord:
     redox: str | None = None
     chemostrat: str | None = None
     facies: str | None = None
+    # 2026-10-24 (scientific review): a coordinate accepted with a
+    # hemisphere letter on only ONE component (or an explicit minus on
+    # one) silently defaults the other component to N/E. True means the
+    # sign of at least one component was ASSUMED, not stated — southern-
+    # hemisphere sites written without "S" land in the northern ocean
+    # and the flag is the only way a consumer can catch it.
+    hemisphere_assumed: bool = False
+    # 2026-10-24 (scientific review): the scalar ``locality`` keeps the
+    # FIRST match (contract unchanged); ``localities_all`` carries every
+    # locality keyword match in the section so secondary localities are
+    # no longer silently dropped (a section naming three localities
+    # previously lost two with no diagnostic).
+    localities_all: list[str] | None = None
 
     def has_geology_content(self) -> bool:
         """True if the record carries at least one substantive geology
@@ -930,9 +952,9 @@ def extract_geology_from_sections(sections: list[dict[str, str]]) -> list[Geolog
         # even though it's a stratigraphic age, not a place. We
         # reject any locality that the ICS lexicon recognises as a
         # real period / epoch / age.
-        raw_locs = [m.group(1).strip(" .,;") for m in LOCALITY_PATTERN.finditer(text)]
         locs: list[str] = []
-        for loc in raw_locs:
+        for _loc_m in LOCALITY_PATTERN.finditer(text):
+            loc = _loc_m.group(1).strip(" .,;")
             if classify_age_string is not None:
                 cls = classify_age_string(loc)
                 if cls.confidence > 0 and (cls.period or cls.epoch or cls.age):
@@ -944,6 +966,20 @@ def extract_geology_from_sections(sections: list[dict[str, str]]) -> list[Geolog
                         cls.rank,
                     )
                     continue
+            # 2026-10-24 (live validation, Tekin 2020): a locality
+            # candidate immediately followed by an author-year citation
+            # ("… kennecottense Carter, 1993, …") is an AUTHOR NAME, not
+            # a place — the ICZN authorship tail is unambiguous evidence.
+            # Same false-positive class as the "Isakova" byline case
+            # (audit 2026-07-31) but inside running text.
+            _tail = text[_loc_m.end() : _loc_m.end() + 16]
+            if re.match(r"\s*[,.;:]?\s*\(?1[89]\d{2}\b", _tail):
+                logger.debug(
+                    "LOCALITY_PATTERN matched %r but it is followed by an "
+                    "author-year citation; rejecting as author name",
+                    loc,
+                )
+                continue
             locs.append(loc)
 
         # Round 18: split the formation regex into rank-specific
@@ -1111,7 +1147,7 @@ def extract_geology_from_sections(sections: list[dict[str, str]]) -> list[Geolog
         # regex and overwrote lat/lon with values that BYPASSED the
         # range check, which let invalid coordinates leak into
         # GeologyRecord.latitude/longitude.
-        lat, lon, coord_start, coord_end = _extract_first_coord(text)
+        lat, lon, coord_start, coord_end, coord_hemisphere_assumed = _extract_first_coord(text)
         # 2026-09-15 (honest coordinates): the country-centroid fallback
         # (Russia → 60,100; Cyprus → 35,33) emitted national centre points as
         # if they were section coordinates — unusable and misleading for
@@ -1180,10 +1216,17 @@ def extract_geology_from_sections(sections: list[dict[str, str]]) -> list[Geolog
                 chemostrat=chemostrat,
                 facies=facies,
                 locality=locs[0] if locs else None,
+                # 2026-10-24: every locality keyword match, not just the
+                # first — a section naming three localities previously
+                # lost two with no diagnostic.
+                localities_all=list(locs) if len(locs or []) > 1 else None,
                 country=country,
                 biozone=biozone,
                 latitude=lat,
                 longitude=lon,
+                # 2026-10-24: sign-assumed coordinate flag (see
+                # geo_coords._hemisphere_assumed).
+                hemisphere_assumed=bool(coord_hemisphere_assumed),
                 modern_latitude=lat if coord_age == "modern" else None,
                 modern_longitude=lon if coord_age == "modern" else None,
                 paleo_latitude=lat if coord_age == "paleo" else None,
@@ -1193,9 +1236,12 @@ def extract_geology_from_sections(sections: list[dict[str, str]]) -> list[Geolog
                 # Round 25: append the captured isotope value to
                 # the evidence text so the operator can see
                 # "δ13C = -3.2 ‰" without re-parsing the paper.
-                # Truncated to 300 chars to keep the cell small.
+                # Truncated to 600 chars (2026-10-24 audit: the
+                # previous 300-char cap often cut the verbatim
+                # locality/age sentence off before it started,
+                # defeating the evidence purpose).
                 evidence_text=(
-                    (text + (f"  [isotope: {isotope_value}]" if isotope_value else ""))[:300]
+                    (text + (f"  [isotope: {isotope_value}]" if isotope_value else ""))[:600]
                 ),
                 # Round 21: country-centroid fallback coords are
                 # tagged with lower confidence (0.3) so the
@@ -1290,10 +1336,10 @@ def _extract_first_coord(
     coordinates almost always include ``°`` in radiolarian papers.
     """
     if not text:
-        return None, None, None, None
+        return None, None, None, None, False
     coord = parse_coordinate(text)
     if coord is None:
-        return None, None, None, None
+        return None, None, None, None, False
     # Hemisphere/degree-symbol guard: bare decimal pairs without
     # either signal get rejected to avoid mis-parsing page numbers,
     # specimen dimensions, or figure counts. ``parse_coordinate``
@@ -1314,15 +1360,20 @@ def _extract_first_coord(
     has_hemisphere = bool(re.search(r"(?<![A-Za-z])[NSEWnsew](?![A-Za-z])", raw))
     has_degree = "°" in raw
     if not has_hemisphere and not has_degree:
-        return None, None, None, None
+        return None, None, None, None, False
     # Locate the match in the source text so callers can pass
     # ``start`` to ``_classify_coordinate_age`` for the keyword
     # look-back scan. ``text.find`` returns the first occurrence,
     # which matches the "first parseable coordinate" contract.
     start = text.find(raw)
     if start < 0:
-        return None, None, None, None
-    return coord.latitude, coord.longitude, start, start + len(raw)
+        return None, None, None, None, False
+    # 2026-10-24: 5th element — whether any component's sign was
+    # assumed (no hemisphere letter / no explicit minus). See
+    # ``geo_coords.Coordinate.hemisphere_assumed``.
+    return coord.latitude, coord.longitude, start, start + len(raw), bool(
+        getattr(coord, "hemisphere_assumed", False)
+    )
 
 
 def ages_consistent(age_a: str | None, age_b: str | None, tol_ma: float = 1.0) -> bool:
@@ -1359,6 +1410,7 @@ def ages_consistent(age_a: str | None, age_b: str | None, tol_ma: float = 1.0) -
 def filter_links_consistent_with_anchor(
     links: list[dict[str, Any]] | None,
     anchor_age: str | None,
+    dropped_out: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Drop geology links whose age contradicts the anchor age.
 
@@ -1366,10 +1418,18 @@ def filter_links_consistent_with_anchor(
     the Perapedhi Formation (Upper Triassic, Cyprus)"``) out of rows whose
     own plate caption states a different period. Links without an age are
     kept — only age-bearing links can contradict.
+
+    2026-10-24 (scientific review): every conflict resolution in this
+    layer used to be SILENT — a scientist reading the CSV could not see
+    that a contradiction was suppressed. Pass ``dropped_out`` (a list) to
+    collect the rejected links; the caller stamps them onto row metadata
+    (``age_conflicts_dropped``) so the suppression is operator-visible.
     """
     out: list[dict[str, Any]] = []
     for gl in links or []:
         if isinstance(gl, dict) and not ages_consistent(gl.get("age"), anchor_age):
+            if dropped_out is not None:
+                dropped_out.append(gl)
             continue
         out.append(gl)
     return out
@@ -1728,6 +1788,16 @@ from .text_filters import (
 # ---------------------------------------------------------------------------
 
 _ITEM_SAMPLE_RE = re.compile(r"\b([A-Z]{1,3})\s?(\d+(?:\.\d+)?)\b")
+# 2026-10-24 (live validation, Tekin 2020 "… Orbuk-15"): caption items
+# often cite hyphenated field-sample codes ("A, Betraccium kennecottense
+# Carter, 1993, Orbuk-15") and deep-sea "Site NNNN[H]" codes that the
+# letter+digit pattern cannot see — the caption-item context then
+# reported "sample None" while the sample code sat inside the item text.
+# The hyphenated form requires a capitalised word (2+ letters); within a
+# caption-item context the sample reading is the overwhelmingly probable
+# one, and candidates stay visible to operators via sample_ids.
+_ITEM_HYPHEN_SAMPLE_RE = re.compile(r"\b([A-Z][A-Za-z]{2,7})-(\d{1,3})\b")
+_ITEM_SITE_SAMPLE_RE = re.compile(r"\bSite\s+(U?\d{2,4})([A-Z]?)", re.IGNORECASE)
 _ITEM_UNIT_RE = re.compile(
     r"\b(UAZ|Subzone|Zone|Unit|Assemblage|Bed)\s+([A-Z]|\d+|[IVX]+)\b",
     re.IGNORECASE,
@@ -1740,7 +1810,14 @@ _ITEM_UNIT_RE = re.compile(
 # (genus) so prose like "in Fig. 3) rare" or "550 µm; 7 of these"
 # cannot split.
 _ITEM_SPLIT_RE = re.compile(
-    r"(?:^|[\n;]|\.\s)\s*(\d{1,3})\s*(?:[-–—)]|\.\s)\s*(?=[A-Z])",
+    # 2026-10-24 (live validation, Tekin 2020): letter item labels split
+    # too — Geodiversitas-style plate captions label specimens
+    # "A, <Species> …; B, …" rather than "1 – <Species> …". Adds (a) the
+    # single capital letter as a label, (b) the comma as a separator,
+    # (c) ": " as an item-start anchor (captions run "…section: A, …").
+    # The "(?=[A-Z])" lookahead still requires a capital after the
+    # separator, so prose like "7 of these" or "12, 550 µm" cannot split.
+    r"(?:^|[\n;]|\.\s|:\s)\s*(\d{1,3}|[A-Z])\s*(?:[-–—),]|\.\s)\s*(?=[A-Z])",
     re.MULTILINE,
 )
 
@@ -1886,6 +1963,16 @@ def extract_caption_item_context(
     if sm:
         out["sample_code"] = f"{sm.group(1)} {sm.group(2)}"
         out["section_code"] = sm.group(1)
+    if not out["sample_code"]:
+        hm = _ITEM_HYPHEN_SAMPLE_RE.search(item_text)
+        if hm:
+            out["sample_code"] = f"{hm.group(1)}-{hm.group(2)}"
+            out["section_code"] = hm.group(1)
+    if not out["sample_code"]:
+        sm_site = _ITEM_SITE_SAMPLE_RE.search(item_text)
+        if sm_site:
+            out["sample_code"] = f"{sm_site.group(1)}{sm_site.group(2)}"
+            out["section_code"] = "Site"
     um = _ITEM_UNIT_RE.search(item_text)
     if um:
         out["unit_token"] = f"{um.group(1).upper()} {um.group(2).upper()}"

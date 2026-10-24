@@ -114,7 +114,11 @@ class TestDegeneratePoleGuard:
 
 
 class TestHonestModelLabel:
-    def test_embedded_plate_labelled_approximate(self):
+    def test_embedded_plate_labelled_approximate(self, monkeypatch):
+        # 2026-10-24: embedded-approximate reconstruction is opt-in by
+        # default (RLPE_PALEO_RECONSTRUCTION=1); the honest-model-label
+        # contract is otherwise unchanged.
+        monkeypatch.setenv("RLPE_PALEO_RECONSTRUCTION", "1")
         rec = {"latitude": 41.9, "longitude": 12.5, "ma_mid": 130.0, "country": "Italy"}
         pr.enrich_geology_record(rec)
         assert rec.get("reconstruction_model") == "embedded-approximate"
@@ -131,6 +135,11 @@ class TestHonestModelLabel:
         merged = pr._load_seton2012_from_external(rot)
         assert merged >= 1
         assert "Africa" in pr._EXTERNAL_MODEL_PLATES
+        # 2026-10-24: a real rotation file unlocks reconstruction without
+        # the opt-in flag (research-grade input); the loader under test is
+        # the module-level table merge, so simulate the unlock via the env
+        # flag here.
+        monkeypatch.setenv("RLPE_PALEO_RECONSTRUCTION", "1")
         rec = {"latitude": 34.0, "longitude": 9.0, "ma_mid": 130.0, "country": "Tunisia"}
         pr.enrich_geology_record(rec)
         assert rec.get("reconstruction_model") == "Seton 2012"

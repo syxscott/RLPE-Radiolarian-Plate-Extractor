@@ -127,6 +127,23 @@ class GeologyLinkRecord(BaseModel):
     # The frontend / downstream consumers can use this to badge
     # centroid-derived coords.
     coord_source: str = ""
+    # 2026-10-24 (scientific review): True when the sign of at least one
+    # coordinate component was ASSUMED (no hemisphere letter / no explicit
+    # minus on that component). Southern-hemisphere sites written without
+    # "S" silently land in the northern ocean; the flag lets consumers
+    # treat such coordinates as provisional.
+    hemisphere_assumed: bool = False
+    # 2026-10-24 (scientific review): every locality keyword match in the
+    # source section, not just the first (the scalar ``locality`` keeps
+    # the first match — contract unchanged). Secondary localities were
+    # previously dropped with no diagnostic.
+    localities_all: list[str] | None = None
+    # 2026-10-24 (scientific review): which fields were backfilled from
+    # PBDB's GLOBAL taxon distribution (chronostratigraphy/formation/
+    # locality/country). A filled locality is the species' most-common
+    # PBDB value — this specimen may never have come from there — so
+    # consumers can exclude PBDB-derived facts from site-level analyses.
+    pbdb_filled_fields: list[str] = []
 
 
 class PaperMetadataRecord(BaseModel):

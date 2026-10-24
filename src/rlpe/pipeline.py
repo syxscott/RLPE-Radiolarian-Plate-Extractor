@@ -7572,6 +7572,32 @@ class RadiolarianPipeline:
                 if _title_bad[pidx]:
                     pm["title"] = None
             sp_raw = r.get("species")
+            # 2026-10-24 (live validation, Afanasieva 2021): rows whose
+            # caption was SYNTHESIZED from systematic-section mentions
+            # carry an in-band marker emitted by the caption collector.
+            # The synthesized "Plate N" caption is paired by plate
+            # NUMBER, and Russian-journal papers number their in-text
+            # plate references independently of the journal's figure
+            # numbering, so the pairing can attach the wrong species
+            # list to a real plate (observed: a Fig. 4 Nazarovispongus
+            # plate attributed "Kozurispongus rotundatus", conf 0.99,
+            # from the synthesized Plate 4 caption). Synthesized- and
+            # backfilled-caption rows are reviewable, never silent.
+            _cap_text = f"{r.get('caption_text') or ''}\n{r.get('caption_snippet') or ''}"
+            if "(Reconstructed from systematic descriptions)" in _cap_text:
+                _syn_md = r.setdefault("metadata", {})
+                _syn_md.setdefault("needs_review", True)
+                _syn_reasons = list(_syn_md.get("review_reasons") or [])
+                if "synthesized_caption" not in _syn_reasons:
+                    _syn_reasons.append("synthesized_caption")
+                _syn_md["review_reasons"] = _syn_reasons
+            elif "(systematic backfill)" in _cap_text:
+                _syn_md = r.setdefault("metadata", {})
+                _syn_md.setdefault("needs_review", True)
+                _syn_reasons = list(_syn_md.get("review_reasons") or [])
+                if "backfilled_caption_items" not in _syn_reasons:
+                    _syn_reasons.append("backfilled_caption_items")
+                _syn_md["review_reasons"] = _syn_reasons
             if sp_raw:
                 _san = sanitize_species_value(str(sp_raw), caption=r.get("caption_snippet") or "")
                 if _san.action == "drop":
@@ -7589,6 +7615,22 @@ class RadiolarianPipeline:
                     md["review_reasons"] = reasons
                 else:
                     r["species"] = _san.species
+            # 2026-10-24 (audit): every LLM-sourced row must carry the model
+            # identity even when backend telemetry didn't land on the row
+            # (vote paths, quota errors, older backends) — post-hoc
+            # adjudication of a suspected hallucination needs to know WHICH
+            # model produced the read. Fill from the configured model name.
+            _fm_md = r.get("metadata") or {}
+            if (
+                str(_fm_md.get("extraction_method") or "").startswith("llm")
+                and not _fm_md.get("llm_model_version")
+            ):
+                _cfg_model = None
+                if getattr(self, "config", None) is not None:
+                    _cfg_model = (getattr(self.config, "extra", {}) or {}).get("llm_model")
+                if _cfg_model:
+                    _fm_md2 = r.setdefault("metadata", {})
+                    _fm_md2.setdefault("llm_model_version", str(_cfg_model))
             pid = r.get("panel_id")
             # Phase 59: only drop rows whose panel_id is a malformed
             # STRING (not a None — None is now allowed through).
@@ -7694,8 +7736,19 @@ class RadiolarianPipeline:
                     # sample_ids for operator review.
                     import re as _re_code
 
-                    for _cm in _re_code.finditer(r"\b([A-Z]{1,3})(\d{1,4}(?:\.\d+)?)\b", snippet):
-                        _cand = _cm.group(1) + _cm.group(2)
+                    # 2026-10-24 (live validation): allow a second "-<digits>"
+                    # block so hyphenated field samples ("KR01-06") keep
+                    # their hole/subsample level — the previous pattern
+                    # truncated them to "KR01", silently merging distinct
+                    # samples. The converter-level prefix-list pattern
+                    # already accepted the second block; this generic scan
+                    # now agrees with it.
+                    for _cm in _re_code.finditer(
+                        r"\b([A-Z]{1,3})(\d{1,4}(?:\.\d+)?)(?:-(\d{1,4}))?\b", snippet
+                    ):
+                        _cand = _cm.group(1) + _cm.group(2) + (
+                            f"-{_cm.group(3)}" if _cm.group(3) else ""
+                        )
                         if (
                             _cand not in {v.split("_", 1)[-1] for v in code_vals if "_" in v}
                             and _cand not in code_vals
@@ -10230,7 +10283,15 @@ Rules:
                 None,
             )
             if cap_links:
-                geo_list = cap_links + filter_links_consistent_with_anchor(sec_links, cap_age)
+                # 2026-10-24: collect age-contradicting links instead of
+                # silently dropping them — stamp onto row metadata so the
+                # suppression is operator-visible.
+                _dropped_conflicts: list[dict[str, Any]] = []
+                geo_list = cap_links + filter_links_consistent_with_anchor(
+                    sec_links, cap_age, dropped_out=_dropped_conflicts
+                )
+                if _dropped_conflicts:
+                    m.metadata["age_conflicts_dropped"] = _dropped_conflicts[:3]
                 m.metadata["geology_scope"] = "panel_caption"
             elif sec_links:
                 geo_list = sec_links
@@ -10358,7 +10419,12 @@ Rules:
                 None,
             )
             if cap_links:
-                geo_list = cap_links + filter_links_consistent_with_anchor(sec_links, cap_age)
+                _dropped_conflicts: list[dict[str, Any]] = []
+                geo_list = cap_links + filter_links_consistent_with_anchor(
+                    sec_links, cap_age, dropped_out=_dropped_conflicts
+                )
+                if _dropped_conflicts:
+                    md["age_conflicts_dropped"] = _dropped_conflicts[:3]
                 md["geology_scope"] = "panel_caption"
             elif sec_links:
                 geo_list = sec_links
@@ -10562,8 +10628,18 @@ Rules:
                 for tk, tv in (panel_match.raw or {}).items():
                     if tk.startswith("llm_") and tk not in md:
                         md[tk] = tv
+                # 2026-10-24 (audit): a missing is_radiolarian verdict is
+                # NOT an acceptance. The engine stamps the absence into
+                # PanelMatch.raw; refuse to promote an unattested LLM
+                # species (fall back to the rule-based read) and surface
+                # the gap in metadata.
+                _verdict_missing = bool(
+                    (panel_match.raw or {}).get("is_radiolarian_verdict_missing")
+                )
+                if _verdict_missing:
+                    md["is_radiolarian_verdict_missing"] = True
                 use_m3 = False
-                if panel_match.is_radiolarian and panel_match.species:
+                if panel_match.is_radiolarian and panel_match.species and not _verdict_missing:
                     # Use LLM if it's at least moderately confident AND
                     # either it has higher confidence than rules OR it disagrees
                     # (LLM has the visual signal that rules don't).
@@ -10575,6 +10651,18 @@ Rules:
                         use_m3 = True
                 if use_m3:
                     m.panel_id = panel_match.label or m.panel_id
+                    # 2026-10-24 (audit): persist the model's
+                    # open-nomenclature verdict — an exported "cf./aff./?"
+                    # determination must be distinguishable from a firm
+                    # binomial by data consumers who never read the
+                    # reasoning text.
+                    if (panel_match.open_nomenclature_strength or "none") not in (
+                        "",
+                        "none",
+                    ):
+                        md["open_nomenclature_strength"] = (
+                            panel_match.open_nomenclature_strength
+                        )
                     # 2026-09-12: LLM output is not trusted verbatim — run
                     # the same binomial validation the caption paths use.
                     # "After"/"Dimensions"/section-word strings landed in
@@ -10590,6 +10678,40 @@ Rules:
                                     _llm_species,
                                 )
                                 _llm_species = None
+                        except Exception:
+                            pass
+                    if _llm_species:
+                        # 2026-10-24 (audit): the stage-4 path skipped the
+                        # genus-in-context attestation the LLM-first path
+                        # applies (species_supported_by_text) — a plausible
+                        # but fabricated binomial passed every shape gate.
+                        # Require the genus to be attested by the caption /
+                        # page text, and flag (keep-but-review) when the
+                        # EPITHET is unattested — an invented epithet on a
+                        # real genus is the most common hallucination shape.
+                        try:
+                            from .semantic_engine import (
+                                epithet_supported_by_text as _epithet_supported,
+                            )
+                            from .semantic_engine import (
+                                species_supported_by_text as _genus_supported,
+                            )
+
+                            _ctx4 = self._support_context(
+                                str(getattr(m, "paper_id", "") or ""), caption_text or ""
+                            )
+                            if not _genus_supported(_llm_species, _ctx4):
+                                logger.debug(
+                                    "Stage 4: LLM species rejected (genus unsupported by caption/page text): %r",
+                                    _llm_species,
+                                )
+                                _llm_species = None
+                            elif _epithet_supported(_llm_species, _ctx4) is False:
+                                md.setdefault("needs_review", True)
+                                _ep_reasons = list(md.get("review_reasons") or [])
+                                if "epithet_not_in_text" not in _ep_reasons:
+                                    _ep_reasons.append("epithet_not_in_text")
+                                md["review_reasons"] = _ep_reasons
                         except Exception:
                             pass
                     m.species = _llm_species or m.species

@@ -128,6 +128,26 @@ _LOC_RE = re.compile(
 # We intentionally exclude the ``Sample ID-`` prefix so we don't double-count.
 _ID_RE = re.compile(r"(?<![Ss]ample\s)\bID[-:]\s*([A-Z0-9][A-Za-z0-9\-]{0,15})\b")
 
+# 2026-10-24 (scientific review): deep-sea drilling sample identity.
+# A large share of Cenozoic radiolarian literature is DSDP/ODP/IODP-based;
+# the previous patterns had NO "Site 1209, Hole A" / "1209A" / "U1417"
+# support, so sample↔locality↔age joins silently failed on exactly the
+# papers the biostratigraphy community relies on. Anchored on the
+# Site/Hole keywords (or the distinctive IODP "U1xxx" hole code); bare
+# site numbers without a keyword stay UNMATCHED on purpose — "1209" alone
+# in prose is ambiguous.
+#
+#   "Site 1209"        → 1209     "Site U1417"    → U1417
+#   "Site 1209A"       → 1209A    "U1417A"        → U1417A
+#   "Site 1209 Hole A" → 1209A    "Hole 1209A"    → 1209A
+#   "DSDP Site 214"    → 214      "ODP Hole 1219A"→ 1219A
+_SITE_KEYWORD_RE = re.compile(
+    r"\b(?:DSDP|ODP|IODP)?\s*[Ss]ites?\s+(U\d{3,4}|\d{2,4})([A-Z])?"
+    r"(?:\s*[,;]?\s*[Hh]ole\s+([A-Z]\d?))?",
+)
+_BARE_HOLE_RE = re.compile(r"\b(U1\d{3}[A-Z]?)\b")
+_HOLE_KEYWORD_RE = re.compile(r"\b[Hh]ole\s+(\d{2,4}[A-Z])\b")
+
 
 # ---------------------------------------------------------------------------
 # Locality phrase patterns (separate from Sample/Loc)
@@ -477,6 +497,29 @@ def extract_sample_ids(caption: str) -> list[SampleID]:
             continue
         seen.add(key)
         out.append(SampleID(kind="id", value=value, confidence=0.9))
+
+    # 2026-10-24: deep-sea Site/Hole identity (kind="sample" so the value
+    # joins the same downstream channel as other sample tokens).
+    for m in _SITE_KEYWORD_RE.finditer(caption):
+        site, hole_letter, hole = m.group(1), m.group(2), m.group(3)
+        value = f"{site}{hole_letter or ''}{hole or ''}".strip()
+        if not value:
+            continue
+        key = ("sample", value.casefold())
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(SampleID(kind="sample", value=value, confidence=0.9))
+    for pattern in (_HOLE_KEYWORD_RE, _BARE_HOLE_RE):
+        for m in pattern.finditer(caption):
+            value = m.group(1).strip()
+            if not value:
+                continue
+            key = ("sample", value.casefold())
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(SampleID(kind="sample", value=value, confidence=0.85))
 
     return out
 

@@ -101,7 +101,10 @@ PLATE_OVERRIDES: dict[str, str] = {
     "Algeria": "Africa",
     "South Africa": "Africa",
     # Pacific / Panthalassa margins
-    "Japan": "North China",
+    # 2026-10-24 (scientific review): "Japan": "North China" removed —
+    # Japanese radiolarian localities are accreted Panthalassa terranes
+    # (Mesozoic) or Japan-arc (Cenozoic), never "North China". See the
+    # Japan special case in ``infer_plate_id``.
     "China": "South China",
     "Philippines": "South China",
     "Indonesia": "Sundaland",
@@ -153,12 +156,12 @@ COUNTRY_PLATE: dict[str, str] = {
     "morocco": "Africa",
     "algeria": "Africa",
     "south africa": "Africa",
-    "japan": "North China",
+    # 2026-10-24 (scientific review): "japan"/"japanese": "North China"
+    # removed — see the Japan special case in ``infer_plate_id``.
     "chinese": "South China",
     "philippines": "South China",
     "indonesia": "Sundaland",
     "indonesian": "Sundaland",
-    "japanese": "North China",
     # Phase 3C (audit 2026-08-19) B-12 fix: standard plate names
     # (was "Mokoiwi" and "East Gondwana" — both informal).
     "new zealand": "New_Zealand",
@@ -594,6 +597,20 @@ def infer_plate_id(
             loc_l,
         ):
             return "Siberia"
+
+    # 0.6) Japan special case — 2026-10-24 (scientific review). The old
+    # "Japan → North China" bucket routing was geologically wrong: most
+    # Mesozoic Japanese radiolarian localities are accreted Panthalassa
+    # terranes (Mino, Chichibu, Shimanto belts) that were mid-ocean at
+    # deposition time, and Cenozoic localities sit on the Japan arc —
+    # neither is "North China", and no single embedded-table plate fits
+    # both. Like the Russia case: unknown beats wrong — return None so
+    # the reconstruction is skipped (modern coordinates are preserved on
+    # the record either way). Operators with a real rotation model can
+    # still map Japan explicitly via PLATE_OVERRIDES, which is consulted
+    # above.
+    if country and country.strip().lower() in {"japan", "japanese"}:
+        return None
 
     # 1) Try country name directly (case-insensitive whole-word)
     if country:
@@ -1038,6 +1055,26 @@ def enrich_geology_record(record: dict[str, Any]) -> None:
         # already carrying a paleo position must not be re-anchored and
         # double-rotated.
         if record.get("paleo_latitude") is not None:
+            return
+        # 2026-10-24 (scientific review): embedded-approximate
+        # reconstruction is now OPT-IN. The embedded Euler tables mix
+        # RELATIVE frames (Adria/Iberia/Anatolia/... are documented
+        # "relative to Eurasia/Africa") with absolute ones, route plates
+        # by coarse country buckets, and step 10-70 Ma in age — the
+        # "embedded-approximate" model label cannot warn a downstream
+        # consumer who never reads it. Default OFF: rows keep their
+        # modern coordinates (always preserved) and carry NO paleo
+        # position, unless the operator supplies a real rotation file
+        # (RLPE_SETON2012_ROT — research-grade input) or explicitly
+        # opts in (RLPE_PALEO_RECONSTRUCTION=1 — screening-level use).
+        _has_real_rot = bool(os.environ.get("RLPE_SETON2012_ROT"))
+        _opt_in = os.environ.get("RLPE_PALEO_RECONSTRUCTION", "").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+        if not _has_real_rot and not _opt_in:
             return
         # Audit 2026-09-04 geo-2: prefer the producer-classified
         # ``modern_latitude`` / ``modern_longitude`` when present.

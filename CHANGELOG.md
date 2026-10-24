@@ -5,6 +5,150 @@ All notable changes to RLPE are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased 26] - 2026-10-24 — scientific review round 4: all findings from the code audit + live sampling fixed
+
+A full scientific review (chronostratigraphy, taxonomy gating, export
+compliance, LLM identification, geology layer) plus a seeded
+real-machine validation run (5 papers randomly drawn from the 2021
+radiolarian corpus, `random.seed(20261023)`) surfaced a defect list;
+**every finding is fixed** with regression tests
+(`tests/test_scientific_fixes_2026_10_24.py`, 35 cases). Two defects
+were directly demonstrated on the live run and are the headline fixes.
+
+### P0 — demonstrated on the live run
+- **Cross-plate species misattribution via reconstructed captions**
+  (`opendataloader_extractor.py` + `pipeline.py`): Russian-journal
+  papers put plate explanations in the running text, so the caption
+  collector synthesizes `"Plate N. (Reconstructed from systematic
+  descriptions)"` captions from in-text mentions. The synthesized
+  caption is paired by plate NUMBER, and in-text plate numbering is
+  independent of the journal's figure numbering — on the sampled
+  Afanasieva 2021 paper the synthesized "Plate 4" caption (species
+  list from the Kozurispongus rotundatus description) attached to the
+  real Fig. 4 plate (Nazarovispongus pavlovi), exporting a wrong
+  species at confidence 0.99 with no review flag. Rows whose caption
+  carries the in-band `(Reconstructed from systematic descriptions)`
+  / `(systematic backfill)` markers are now stamped
+  `needs_review=True` with reasons `synthesized_caption` /
+  `backfilled_caption_items` at finalize — synthesized-caption rows
+  are reviewable, never silent.
+- **Phantom biozone fabrication** (`geology_extraction.py`,
+  `stratigraphy.py`): every whitespace join inside `_BIOZONE_RE` could
+  span a PDF layout-element newline, so a block ending in "Zone"
+  meeting a block starting with a number fabricated a zone that does
+  not exist (live evidence: `biozone="ZONE 40"` with confidence 0.75
+  on Tekin 2020 rows — the paper contains no "Zone 40"; it leaked into
+  caption-item context too and caused spurious `unresolved_unit_age`
+  flags on two otherwise-correct rows). All joins are now same-line
+  (`[ \t]`) in both the geology and stratigraphy patterns; a real
+  "Zone 5" split across a layout break is safely lost, a fabricated
+  zone poisons downstream analyses.
+- **Stage-4 species attestation** (`pipeline.py`,
+  `semantic_engine.py`): the interactive stage-4 merge accepted LLM
+  species on shape validity alone — the genus-in-context gate
+  (`species_supported_by_text`) guarded only the LLM-first path, and
+  it never checked the EPITHET, the most common hallucination shape
+  (right genus + invented epithet). Stage-4 now requires the genus to
+  be attested by the caption/page text (unsupported → reject) and
+  flags (keep-but-review, `epithet_not_in_text`) when the epithet
+  appears nowhere in the source text. A missing `is_radiolarian`
+  verdict is no longer read as acceptance: the vote aggregator stamps
+  `is_radiolarian_verdict_missing` into raw, and stage-4 refuses to
+  promote an unattested species (the local gemma path likewise skips
+  the species overwrite and stamps `gemma_verdict_missing`).
+
+### P1 — audit findings with material scientific impact
+- **Deep-sea sample identity** (`sample_id_extractor.py`,
+  `geology_extraction.py`, `pipeline.py`): DSDP/ODP/IODP Site/Hole
+  codes were never extracted ("Site 1209, Hole A" / "1209A" / "U1417"
+  → nothing) and the generic scan truncated hyphenated field samples
+  ("KR01-06" → "KR01"), silently merging distinct samples and breaking
+  the sample↔locality↔age joins on the papers Cenozoic radiolarian
+  biostratigraphy is built on. Added Site/Hole keyword patterns,
+  bare-`U1xxx` hole codes, a second `-<digits>` block in the generic
+  scan, and caption-item capture for hyphenated codes (live evidence:
+  Tekin 2020's "Orbuk-15" sat inside the item text while the context
+  reported `sample None`).
+- **`api_redacted` degraded label reading** (`llm_backends.py`): the
+  outbound default downsampled panels to 256 px and dropped the OCR
+  label list — printed plate labels became unreadable, pushing the
+  model toward the world-knowledge guessing the prompts forbid (live
+  evidence: 58 cut panels yielded 1 species row on Afanasieva 2021).
+  Thumbnails now cap at 768 px and the OCR label text is passed
+  bounded (20 × 60 chars) — the labels are the OCR of the SAME image
+  already being transmitted, so no additional information leaves the
+  machine.
+- **Paleo-reconstruction made opt-in + Japan routing fixed**
+  (`paleo_reconstruction.py`): the embedded Euler tables mix relative
+  frames with absolute ones and route plates by coarse country
+  buckets; the previous `"Japan": "North China"` routing is
+  geologically wrong for Japanese radiolarian localities (Mesozoic
+  ones are accreted Panthalassa terranes, Cenozoic ones the Japan
+  arc). Embedded-approximate reconstruction now runs only when a real
+  rotation file (`RLPE_SETON2012_ROT`) is supplied or the operator
+  opts in (`RLPE_PALEO_RECONSTRUCTION=1`); Japan returns no plate
+  (unknown beats wrong — same principle as the Russia special case),
+  with `PLATE_OVERRIDES` still available.
+- **PBDB enrichment provenance + discipline fix** (`converters.py`,
+  `schema_models.py`): backfilled `locality`/`formation`/`country`
+  are the species' GLOBAL most-common PBDB values — the specimen may
+  never have come from there; each fill is now stamped into
+  `pbdb_filled_fields`. PBDB's `early_interval` (a chronostratigraphic
+  interval) no longer masquerades as `biozone` — it lands in
+  `chronostratigraphy` with a provenance tag.
+
+### P2 — audit findings, all fixed
+- **Uncertainty markers preserved** (`semantic_engine.py`): the
+  row-facing species no longer strips the ICZN `(?)` marker
+  ("Ferresium (?) sp." stays tentative); the evaluation layer folds
+  parens/`?` independently so gold equality is unaffected. The LLM's
+  `open_nomenclature_strength` verdict is parsed onto `PanelMatch`
+  and stamped into row metadata — a cf./aff. determination is
+  distinguishable from a firm binomial without reading the reasoning.
+- **Coordinate hemisphere-assumed flag** (`geo_coords.py`,
+  `geology_extraction.py`, `schema_models.py`): a coordinate accepted
+  on ONE component's hemisphere evidence silently defaulted the other
+  to N/E; `hemisphere_assumed` now travels from the parser through
+  `GeologyRecord` to the exported `GeologyLinkRecord` so assumed-sign
+  coordinates are provisional by construction.
+- **Author-name-as-locality guard** (`geology_extraction.py`): a
+  locality candidate immediately followed by an author-year citation
+  ("… kennecottense Carter, 1993, …") is an author name, not a place
+  (live evidence: `locality="Carter"` on Tekin rows).
+- **Age-conflict suppression made visible** (`geology_extraction.py`,
+  `pipeline.py`): `filter_links_consistent_with_anchor` optionally
+  collects rejected links; the call sites stamp
+  `age_conflicts_dropped` onto row metadata — contradiction handling
+  is no longer silent.
+- **Deterministic-by-default decoding + response archive**
+  (`semantic_engine.py`, `llm_backends.py`): default LLM temperature
+  0.1 → 0.0 across the engine and all four backends (taxon
+  transcription is verbatim reading, not creative generation), and
+  the winning sample's verbatim text is archived (bounded 2000 chars)
+  in `PanelMatch.raw["llm_response_text"]` so a suspected
+  hallucination can be adjudicated post hoc.
+- **Provenance and evidence widening**: rows from LLM paths missing
+  telemetry get `llm_model_version` from the configured model at
+  finalize; caption-item `evidence_text` cap raised 300 → 600 chars
+  (the verbatim locality/age sentence usually started beyond 300).
+- **Letter-item caption labels** (`geology_extraction.py`):
+  `_ITEM_SPLIT_RE` splits "A, …; B, …" captions (Geodiversitas-style)
+  in addition to "1 – …" — the sampled Tekin paper's flagship plate
+  used letter labels, which the digit-only splitter never separated.
+
+### Test contract updates (behavior changes by design)
+- `test_phase63_pbdb_idempotent_pinning`, `test_round25_pbdb_integration`:
+  early_interval → `chronostratigraphy` (not `biozone`).
+- `test_audit_2026_08_19_phase1d_open_nomen`, `test_baumgartner_caption_parser`:
+  `(?)` preserved on row-facing species.
+- `test_llm2_api_redacted_does_not_leak_caption`: labels now pass
+  bounded under `api_redacted` (reversal documented inline).
+- `test_geo_coords_wired`, `test_geo2_modern_lat_preference`,
+  `test_round21_coord_extraction`: `_extract_first_coord` returns a
+  5th element (`hemisphere_assumed`); paleo tests opt in explicitly.
+- `schemas/rlpe-v1.3.0.json` regenerated (3 new `GeologyLinkRecord`
+  fields).
+
 ## [Unreleased 25] - 2026-10-24 — frontend audit round 3: 15 defects across the web SPA, the PySide6 desktop app and the SPA↔API contract
 
 A read-only review of `web/` + `src/rlpe/gui/` plus the API surface

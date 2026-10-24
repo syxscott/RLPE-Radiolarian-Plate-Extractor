@@ -100,7 +100,10 @@ def test_api_redacted_thumbnail_and_truncate(monkeypatch: pytest.MonkeyPatch) ->
     img = Image.new("RGB", (2048, 2048), color=(128, 128, 128))
     redacted = b._redact_image(img)
     assert isinstance(redacted, Image.Image)
-    assert redacted.size[0] <= 256 and redacted.size[1] <= 256
+    # 2026-10-24: api_redacted thumbnail cap raised 256 -> 768 so printed
+    # plate labels stay legible (256px made labels unreadable and pushed
+    # the model toward world-knowledge guessing).
+    assert redacted.size[0] <= 768 and redacted.size[1] <= 768
 
     long_text = "Thecopsammatium sp. " * 200
     redacted_text = b._redact_text(long_text, limit=200)

@@ -2004,6 +2004,12 @@ def _pbdb_enrich_geology(
         species_top[sp] = top
 
     # Fill missing fields on each geology link.
+    # 2026-10-24 (scientific review): every PBDB-sourced fill is now
+    # stamped into ``pbdb_filled_fields`` so a downstream reader can
+    # tell paper-extracted facts from global-taxon-distribution
+    # proxies (the filled locality/formation/country are the
+    # species' most-common values across ALL PBDB occurrences —
+    # this specimen may never have come from there).
     for m in matches:
         sp = (m.species or "").strip()
         if not sp or sp not in species_top:
@@ -2012,23 +2018,31 @@ def _pbdb_enrich_geology(
         for g in (m.metadata or {}).get("geology_links") or []:
             if not isinstance(g, dict):
                 continue
-            if not g.get("biozone") and top.get("early_interval"):
-                # Round 25: cross-dating — PBDB's first-occurrence
-                # interval becomes a biozone proxy. Tagged with
-                # ``_paleodb_biozone`` so the operator can tell
-                # the source.
-                g["biozone"] = top["early_interval"]
+            _pbdb_filled = g.setdefault("pbdb_filled_fields", [])
+            if not g.get("chronostratigraphy") and top.get("early_interval"):
+                # 2026-10-24 (scientific review): PBDB's early_interval
+                # is a CHRONOSTRATIGRAPHIC interval — the previous
+                # "cross-dating" write into ``biozone`` conflated the
+                # two stratigraphic disciplines (a biozone is defined
+                # by taxon ranges, not by an interval name). Write it
+                # to the chronostratigraphy field it belongs to, with
+                # the provenance tag.
+                g["chronostratigraphy"] = top["early_interval"]
+                _pbdb_filled.append("chronostratigraphy")
                 g.setdefault("evidence_text", "")
                 g["evidence_text"] = (
                     (g.get("evidence_text") or "")[:120]
-                    + f" [PBDB first-occurrence: {top['early_interval']}]"
+                    + f" [PBDB early_interval: {top['early_interval']}]"
                 )[:300]
             if not g.get("formation") and top.get("formation"):
                 g["formation"] = top["formation"]
+                _pbdb_filled.append("formation")
             if not g.get("locality") and top.get("locality"):
                 g["locality"] = top["locality"]
+                _pbdb_filled.append("locality")
             if not g.get("country") and top.get("country"):
                 g["country"] = top["country"]
+                _pbdb_filled.append("country")
             # Modern coords: only fill if BOTH lat AND lon missing.
             if (
                 g.get("latitude") is None

@@ -85,10 +85,13 @@ def test_taxon_records_use_paleodb_taxonomy():
 
 
 def test_pbdb_enrich_fills_missing_biozone():
-    """When a panel's first geology link has no biozone but the
-    species has PBDB occurrences, the most-common early_interval
-    is used as a biozone proxy. The operator can verify the
-    source in the evidence_text annotation."""
+    """When a panel's first geology link has no age context but the
+    species has PBDB occurrences, the most-common early_interval is
+    written to the CHRONOSTRATIGRAPHY field. 2026-10-24 (audit): the
+    previous "biozone proxy" write conflated chronostratigraphy with
+    biostratigraphy — a biozone is defined by taxon ranges, not by an
+    interval name. The operator verifies the source in evidence_text,
+    and ``pbdb_filled_fields`` records which fields were backfilled."""
     from rlpe.converters import _pbdb_enrich_geology
     from rlpe.types import MatchResult
 
@@ -127,9 +130,11 @@ def test_pbdb_enrich_fills_missing_biozone():
     _pbdb_enrich_geology(matches)
     g = matches[0].metadata["geology_links"][0]
     # Most common early_interval is Changhsingian (2/3)
-    assert g["biozone"] == "Changhsingian", (
-        f"PBDB biozone fallback failed; got {g.get('biozone')!r}"
+    assert g["chronostratigraphy"] == "Changhsingian", (
+        f"PBDB chronostratigraphy fill failed; got {g.get('chronostratigraphy')!r}"
     )
+    assert g.get("biozone") is None, "chrono interval must NOT masquerade as biozone"
+    assert "chronostratigraphy" in (g.get("pbdb_filled_fields") or [])
     # The source annotation is added to evidence_text
     assert "PBDB" in g.get("evidence_text", ""), (
         f"Evidence text should annotate the source; got {g.get('evidence_text')!r}"
@@ -537,7 +542,9 @@ def test_pbdb_enrich_geology_consumes_decoded_occurrences():
     g = matches[0].metadata["geology_links"][0]
     # Without the fix, every field below would be None because the
     # underlying occurrence dicts were empty.
-    assert g["biozone"] == "Tithonian", f"biozone fallback did not fire; got {g.get('biozone')!r}"
+    assert g["chronostratigraphy"] == "Tithonian", (
+        f"chronostratigraphy fill did not fire; got {g.get('chronostratigraphy')!r}"
+    )
     assert g["country"] == "Mexico"
     assert g["formation"] == "Almoloya Phyllite"
     assert g["locality"] == "Almoloya"

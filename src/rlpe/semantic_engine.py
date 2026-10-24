@@ -1433,9 +1433,11 @@ _POUILE_CLAUSE_RE = re.compile(
 def _normalize_species(species: str) -> str | None:
     """Canonicalize a species string to the form expected by gold annotations.
 
-    - Strip the "(?)" uncertainty marker (gold omits it):
-        "Ferresium (?) sp." -> "Ferresium sp."
-        "Canutus (?) beehivensis" -> "Canutus beehivensis"
+    - PRESERVE the "(?)" uncertainty marker (2026-10-24 audit — the
+      previous behaviour stripped it, upgrading a tentative genus
+      assignment to a firm one; the eval layer folds it independently):
+        "Ferresium (?) sp." -> "Ferresium (?) sp." (unchanged)
+        "Canutus (?) beehivensis" -> "Canutus (?) beehivensis" (unchanged)
     - Strip "sensu <Author> ..." tails:
         "Tetraporobracchia sp. C sensu" -> "Tetraporobracchia sp. C"
         "Globolaxtorum sp. B (?) sensu Tekin 1999" -> "Globolaxtorum sp. B"
@@ -1520,8 +1522,14 @@ def _normalize_species(species: str) -> str | None:
         s,
         flags=re.IGNORECASE,
     )
-    # Strip "(?)" uncertainty marker (anywhere in the string).
-    s = re.sub(r"\s*\(\?\)", "", s)
+    # 2026-10-24 (audit): the "(?)" uncertainty marker is NO LONGER
+    # stripped here. It is an ICZN-grade uncertainty statement
+    # ("Ferresium (?) sp." claims the genus only tentatively) — deleting
+    # it from the row-facing species upgraded a tentative determination
+    # to a firm one. The evaluation layer independently folds parens and
+    # "?" markers (evaluation.gold.normalize_species step 4 +
+    # metrics._norm_species), so gold equality is unaffected; the
+    # exporter now sees the marker the paper actually carried.
     # Strip "sensu <Author> [<year>]" tail. The tail may be empty
     # (e.g. "Tetraporobracchia sp. C sensu" with no author) or contain
     # an author/year citation. Stop at the next semicolon which begins
@@ -2015,6 +2023,51 @@ def species_supported_by_text(species: str | None, context_text: str | None) -> 
 
         ctx_words = re.findall(r"[A-Za-z]{4,}", context_text or "")
         if get_close_matches(genus, [w.lower() for w in ctx_words], n=1, cutoff=0.9):
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def epithet_supported_by_text(species: str | None, context_text: str | None) -> bool | None:
+    """Trinary epithet attestation: ``None`` when there is no epithet to check.
+
+    Audit 2026-10-24 (live validation): ``species_supported_by_text`` only
+    ever checked the GENUS, so the most common LLM hallucination shape —
+    a correct genus paired with a wrong or invented epithet — passed every
+    gate. This helper checks the EPITHET of a binomial against the context
+    (same normalisation + 0.9 fuzzy cutoff as the genus gate).
+
+    Returns:
+        ``None`` — nothing to attest (open nomenclature, genus-only,
+        indet.); the caller must not treat this as a failure.
+        ``True``  — the epithet (or a near-identical word) occurs in the
+        context text.
+        ``False`` — the genus was attested but the epithet appears
+        nowhere in the source text: a world-knowledge completion, kept
+        for recall but flagged for review by the caller.
+    """
+    words = re.findall(r"[A-Za-z][A-Za-z-]*", species or "")
+    if len(words) < 2:
+        return None
+    low = [w.lower().strip("-") for w in words]
+    skip = {"sp", "spp", "cf", "aff", "nov", "gr", "gen", "et", "juv", "subgen"}
+    content = [w for w in low if w not in skip]
+    if len(content) < 2 or "indet" in low:
+        return None
+    epithet = content[-1]
+    if epithet in {g.lower() for g in content[:-1]}:
+        return None  # malformed repeat, nothing extra to attest
+    n_ctx = _norm_for_support(context_text)
+    if not n_ctx:
+        return None  # no context available → other layers must judge
+    if _norm_for_support(epithet) in n_ctx:
+        return True
+    try:
+        from difflib import get_close_matches
+
+        ctx_words = re.findall(r"[A-Za-z]{4,}", context_text or "")
+        if get_close_matches(epithet, [w.lower() for w in ctx_words], n=1, cutoff=0.9):
             return True
     except Exception:
         pass
@@ -2804,6 +2857,12 @@ class PanelMatch:
     reasoning: str
     alternative: str | None = None
     is_radiolarian: bool = True
+    # 2026-10-24 (audit): the match-panel prompt asks the model for
+    # open_nomenclature_strength ("none" | "cf." | "aff." | "ex gr." |
+    # "subgen." | "?") but the field was dropped at parse time — an
+    # open-nomenclature determination was exported as a plain binomial.
+    # Persisted onto row metadata by the stage-4 merge.
+    open_nomenclature_strength: str = "none"
     raw: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -3502,7 +3561,13 @@ class SemanticEngine:
         for i in range(1, 6):
             self.config.setdefault(f"llm_stage_{i}", True)
         # Temperature overrides for stages that need more creative reasoning.
-        self.config.setdefault("llm_temperature", 0.1)
+        # 2026-10-24 (audit): default 0.1 → 0.0. Taxon transcription is a
+        # verbatim-reading task, not a creative one; sampling at 0.1 made
+        # rows unreproducible (self-consistency voting papers over drift,
+        # but two runs could still disagree on a label). Greedy decoding
+        # by default; operators who want creative behaviour can still set
+        # llm_temperature explicitly.
+        self.config.setdefault("llm_temperature", 0.0)
         # Self-consistency: re-sample stage 4 N times and majority-vote.
         self.config.setdefault("llm_match_samples", 1)
         # Thinking budget for vision stages (more thinking for harder visual reasoning).
@@ -4261,6 +4326,22 @@ class SemanticEngine:
                 ru_sp = str(ru.get("species") or "").strip() or None
                 if ru_sp and ru_sp != best.get("species"):
                     runner_up = ru_sp
+        # 2026-10-24 (audit): a MISSING is_radiolarian verdict must not be
+        # silently read as "is a radiolarian" (_safe_bool default). Absence
+        # = no verdict = unattested; the flag travels to the stage-4 merge
+        # site, which then refuses to promote the LLM species.
+        _verdict_missing = "is_radiolarian" not in (best or {})
+        _raw_extra: dict[str, Any] = (
+            {"is_radiolarian_verdict_missing": True} if _verdict_missing else {}
+        )
+        # 2026-10-24 (audit): archive the winning sample verbatim (bounded)
+        # so a suspected hallucination can be adjudicated post hoc — the
+        # previous raw carried only votes/agreement and discarded the
+        # model's actual text.
+        try:
+            _raw_extra["llm_response_text"] = json.dumps(best, ensure_ascii=False)[:2000]
+        except Exception:
+            pass
         return PanelMatch(
             panel_id="?",
             label=(str(best.get("label") or "").strip() or None),
@@ -4269,9 +4350,13 @@ class SemanticEngine:
             reasoning=str(best.get("reasoning") or "").strip(),
             alternative=runner_up,
             is_radiolarian=_safe_bool(best.get("is_radiolarian"), default=True),
+            open_nomenclature_strength=str(
+                best.get("open_nomenclature_strength") or "none"
+            ),
             raw={
                 "votes": len(results),
                 "agreement": len(best_group) / max(1, len(results)),
+                **_raw_extra,
                 **_telemetry_subset(last_raw_kept),
             },
         )
