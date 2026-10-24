@@ -83,7 +83,10 @@ def test_review_correction_accepts_minimal_payload(client: TestClient) -> None:
             "corrected_species": "Genus species",
         },
     )
-    assert r.status_code in (200, 202, 404), f"unexpected status {r.status_code}: {r.text}"
+    # 2026-10-24 (audit C4): the endpoint appends to corrections.jsonl and
+    # returns the default 200 unconditionally — the old (200, 202, 404)
+    # range accepted any outcome and locked no contract.
+    assert r.status_code == 200, f"unexpected status {r.status_code}: {r.text}"
 
 
 def test_job_options_rejects_invalid_fallback(client: TestClient) -> None:
@@ -120,7 +123,9 @@ def test_review_correction_model_validates_reviewer_field() -> None:
 def test_missing_job_status_returns_404(client: TestClient) -> None:
     """A job_id that doesn't exist should 404, not 500."""
     r = client.get("/jobs/nonexistent-id-xyz/status")
-    assert r.status_code in (404, 400)
+    # 2026-10-24 (audit C4): the handler raises HTTPException(404) for any
+    # unknown id with no format gate before the lookup — pin the exact code.
+    assert r.status_code == 404
 
 
 class TestUploadJobLifecycle:

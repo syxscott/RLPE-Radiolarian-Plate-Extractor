@@ -129,3 +129,9 @@ production/gbdb_prep/*.log
 # good state" insurance, refreshed before each backend change). It contains
 # the live service_work/ output tree, so it must never enter git.
 backups/
+
+# Local JVM crash / replay logs and stray shell leftovers (never commit).
+hs_err_pid*.log
+replay_pid*.log
+/--tb=no
+/~

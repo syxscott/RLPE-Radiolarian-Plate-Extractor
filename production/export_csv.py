@@ -25,6 +25,7 @@ from export_common import (
     bbox_xyxy,
     clean_abstract_cell,
     clean_title_cell,
+    failure_class,
     load_journal_rows,
     needs_review_flag,
 )
@@ -258,7 +259,7 @@ COLUMNS = [
 
 IMG_COL = next(i for i, (h, _) in enumerate(COLUMNS) if h == "图像文件(image文件夹)")
 
-FAILURE_COLUMNS = ["论文编号", "图版ID", "提取源", "警告", "论文标题"]
+FAILURE_COLUMNS = ["论文编号", "图版ID", "提取源", "警告", "论文标题", "失败类别"]
 
 
 def main():
@@ -304,6 +305,7 @@ def main():
                     s(g(r, "metadata", "extraction_source")),
                     s(g(r, "metadata", "ingestion_error")),
                     s(g(r, "paper_metadata", "title")),
+                    failure_class(r),
                 ]
             )
             n_fail += 1

@@ -1231,7 +1231,14 @@ def run_output_from_provenance(
             basename = _Path(filepath).name
             pdf_info[_pid] = (basename, sha256)
     except Exception:
-        pass
+        # 2026-10-24 (code audit): a crash here silently dropped
+        # source_pdf / pdf_sha256 from PaperRecord exports — the
+        # provenance trail vanished with no signal. Surface it.
+        logger.warning(
+            "pdf_info mapping from provenance.input_sha256 failed; "
+            "source_pdf/pdf_sha256 will be missing from paper records",
+            exc_info=True,
+        )
     paper_dump, paper_warns = paper_records_from_matches(matches, pdf_info=pdf_info)
     if paper_warns:
         warnings_dump = warnings_dump + paper_warns

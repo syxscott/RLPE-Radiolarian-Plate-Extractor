@@ -53,6 +53,42 @@ bugs that were uncovered while building this report.
 
 ## Audit 2026-08-02 baseline (current)
 
+## Audit 2026-10-24 baseline (current)
+
+Re-run of `scripts/evaluate.py` on the frozen v17 prediction snapshot
+(`work/combined_9_v17_FINAL.jsonl`) against the current gold set with
+the current eval code, during the 2026-10-24 code audit:
+
+| Metric | Value |
+| --- | ---: |
+| Species F1 (micro) | **88.55%** |
+| Panel match rate | **90.00%** |
+
+Three findings from this re-run, each verified against the source PDF:
+
+1. **bragin2025 is fully fixed** (panel match 100%, F1 100%). The
+   0% row in the 2026-08-02 table below is stale — commits `f97f33a`
+   (plate schema) and the `_PAPER_ID_ALIASES` hash↔slug mapping closed
+   both sides of the mismatch after that table was written.
+2. **pouille2014's low F1 was a gold-coverage artifact, not an
+   extraction error.** The old gold had 6 hand-curated entries for a
+   19-figure plate; every pipeline "false positive" was a panel the
+   gold simply didn't record. The gold was extended with 28 entries
+   independently verified against the paper's systematic-palaeontology
+   figure ranges and the printed plate captions (Pl. 1 figs 1–4/5–7/
+   8–11/12–14b/15–18/19; Pl. 2 fig. 1/2–8/9/10a–b/11a–c). Result:
+   F1 0.353 → **0.871** (precision 0.964; the recall gap is the six
+   panels — 14a, 10a–b, 11a–c — the pipeline genuinely left without a
+   species).
+3. **bandini2011's remaining gap (panel match 78.8%) is snapshot
+   staleness, not an eval bug.** All 47 unmatched gold panels are
+   pl07/pl08/pl09 (`od_plate_..._p024/25/26`), which the frozen v17
+   predictions (2026-06-27) never extracted; the gold rows were added
+   later (v20). Regenerating predictions requires a live pipeline run
+   (see the pinned-threshold note in `ci.yml`).
+
+## Audit 2026-08-02 baseline (historical)
+
 Following the 2026-08-02 audit fix wave (8 commits, 57/58 audit bugs
 fixed; full commit list in `CHANGELOG.md` § Unreleased 11), the
 9-paper gold set aggregate metrics on a fresh `reproduce_eval.sh`

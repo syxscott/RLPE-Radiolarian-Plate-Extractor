@@ -255,11 +255,7 @@ class TestMutationObserverDisconnect:
         )
 
 
-# -----------------------------------------------------------------------
-# Sanity: no Python files were modified (we only touch web/ + app.py)
-# -----------------------------------------------------------------------
-class TestNoPythonModifications:
-    def test_no_python_files_modified(self):
-        # This is informational — we intentionally did NOT touch Python files
-        # beyond the existing CSP middleware already in app.py
-        pass
+# 2026-10-24: removed TestNoPythonModifications.test_no_python_files_modified
+# — it was a literal ``pass`` placeholder that could never fail and tested
+# nothing (its own comment admitted it was informational). Dead-weight tests
+# inflate the suite's apparent coverage without any behavioral content.

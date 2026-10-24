@@ -902,7 +902,13 @@ class TaxonRecognizer:
                         )
                     )
             except Exception:
-                pass
+                # 2026-10-24 (code audit): an engine crash here silently
+                # produced an empty entity list — indistinguishable from
+                # "no taxa in this text". Surface it.
+                logger.warning(
+                    "TaxoNERD predict failed; taxon entities from this text are missing",
+                    exc_info=True,
+                )
 
         # B) 可选垂类HF NER模型（建议后续用古生物语料微调）
         if self._hf_ner is not None:

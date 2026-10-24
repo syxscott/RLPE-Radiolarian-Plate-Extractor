@@ -180,5 +180,8 @@ def test_smoke_output_per_paper_species_rate(smoke_rows):
         print(f"  {p[:20]}: {n_species}/{n} = {rate:.1%} species")
     # Aggregate rate
     n_total = len(smoke_rows)
+    # 2026-10-24: the fixture silently yielding zero rows would void the
+    # whole observational report — pin the precondition.
+    assert n_total > 0, "smoke fixture produced no rows; report is vacuous"
     n_species = sum(1 for r in smoke_rows if r.get("species"))
     print(f"  TOTAL: {n_species}/{n_total} = {n_species / n_total:.1%} species")

@@ -33,7 +33,9 @@ import unicodedata
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
+from dataclasses import replace as _dc_replace
 from datetime import UTC, datetime
+from functools import lru_cache
 from threading import Condition, RLock, get_ident
 from typing import Any
 
@@ -2352,6 +2354,23 @@ def _clean_llm_species(value: Any) -> str | None:
 
 
 def _regex_parse_caption(caption_text: str) -> list[CaptionPair]:
+    """Regex-only caption parser (cached; see _regex_parse_caption_cached).
+
+    2026-10-24 (code audit B5): this parser was invoked at 4+ separate
+    call sites per region with no memoisation, re-running the full
+    clause regex pass over the same caption text. The parse is a pure
+    function of the string, so results are cached on the string and
+    returned as FRESH CaptionPair copies — callers may freely mutate
+    the returned list and pairs without contaminating the cache.
+    """
+    return [
+        _dc_replace(cp, labels=list(cp.labels))
+        for cp in _regex_parse_caption_cached(caption_text)
+    ]
+
+
+@lru_cache(maxsize=512)
+def _regex_parse_caption_cached(caption_text: str) -> tuple[CaptionPair, ...]:
     """Regex-only caption parser used as a fallback when the LLM is unavailable.
 
     Returns ``CaptionPair`` objects with ``confidence=0.7`` (lower than the
@@ -2789,7 +2808,7 @@ def _regex_parse_caption(caption_text: str) -> list[CaptionPair]:
     # 2026-09-11 caption-quality gate: drop regex pairs whose "species"
     # is prose (stopword tokens) or a geologic time term mis-read as a
     # genus — see _species_candidate_rejected.
-    return _reject_non_taxon_pairs(normalized)
+    return tuple(_reject_non_taxon_pairs(normalized))
 
 
 # ---------------------------------------------------------------------------

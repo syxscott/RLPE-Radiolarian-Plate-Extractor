@@ -62,7 +62,9 @@ class TestYoloWebSurface:
             {"use_yolo_figures": True, "yolo_model_path": "/tmp/fake.pt"},
         )
 
-        assert response.status_code in (200, 202), response.text
+        # 2026-10-24 (audit C4): /jobs/upload returns the default 200 with
+        # a queued JobStatus — the old (200, 202) range locked no contract.
+        assert response.status_code == 200, response.text
         assert received and received[0]["use_yolo_figures"] is True
         assert received[0]["yolo_model_path"] == "/tmp/fake.pt"
 
@@ -95,7 +97,8 @@ class TestYoloWebSurface:
             },
         )
 
-        assert response.status_code in (200, 202), response.text
+        # 2026-10-24 (audit C4): deterministic 200 (see the sibling test).
+        assert response.status_code == 200, response.text
         assert captured["use_yolo_figures"] is True
         assert captured["yolo_model_path"] == "/tmp/fake.pt"
         assert captured["yolo_conf_threshold"] == 0.31

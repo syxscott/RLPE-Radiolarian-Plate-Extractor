@@ -145,7 +145,12 @@ class TestSanityCounts:
         # 3 plates × ~20 species each
         assert len(gold) >= 50
 
-    def test_pouille_has_6_species_clauses(self):
+    def test_pouille_has_34_verified_entries(self):
         gold = load_gold(GOLD_DIR / "pouille2014.jsonl")
-        # Pouille Plate 1 has 6 species (figs 1-4, 5-7, 8-11, 12-14b, 15-18, 19)
-        assert len(gold) == 6
+        # 2026-10-24: the original 6 hand-curated Plate 1 entries were
+        # extended with 28 entries independently verified against the
+        # paper's systematic-palaeontology figure ranges and the printed
+        # plate captions (Pl. 1: figs 1-4 / 5-7 / 8-11 / 12-14b / 15-18 /
+        # 19; Pl. 2: fig. 1 / 2-8 / 9 / 10a-b / 11a-c). The verified
+        # per-figure content is 34 rows total.
+        assert len(gold) == 34

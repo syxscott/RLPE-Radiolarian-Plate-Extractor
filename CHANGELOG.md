@@ -5,6 +5,102 @@ All notable changes to RLPE are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased 27] - 2026-10-24 — code audit round 5: all findings from the adversarial source-code review fixed
+
+A follow-up audit of the codebase itself (test-suite quality sampling
+across ~300 test functions, AST scan of all 1,263 source functions,
+CI/workflow read-through, per-site verification of every flagged
+`except: pass`) produced the defect list below; **every actionable
+finding is fixed** with regression tests
+(`tests/test_code_audit_fixes_2026_10_24.py`, 12 cases).
+
+### Fixed — data correctness
+- **Stage-4 scientific gates were fail-open on their own exceptions**
+  (`pipeline.py`, 2 sites): both the species-plausibility gate and the
+  genus/epithet attestation gate sat inside `except Exception: pass` —
+  a bug inside a gate let an unvalidated LLM binomial reach exports
+  with NO review flag. A gate error now logs a warning and stamps
+  `needs_review=True` + `attestation_gate_error` (species kept — no
+  data loss, but never unmarked).
+- **Four silent data-drop sites now log** (`geology_extraction.py`,
+  `converters.py`, `taxon.py`, `pipeline.py`): a chrono-resolver crash
+  silently dropped the `ma_top/ma_base/ma_mid` triple, a
+  `stable_id` crash silently dropped the `source_pdf`/`pdf_sha256`
+  provenance trail, a TaxoNERD engine crash masqueraded as "no taxa
+  in text", and a caption-parser crash silently emptied the
+  hallucination filter's label set. All four now emit warnings so
+  consumers can distinguish "the paper gives no value" from "the
+  resolver died".
+
+### Fixed — evaluation honesty
+- **pouille2014's low F1 (0.353) was a gold-coverage artifact, not an
+  extraction error.** Every pipeline "false positive" was a panel the
+  6-row gold simply didn't record. The gold gained 28 entries
+  independently verified against the paper's systematic-palaeontology
+  figure ranges and printed plate captions (Pl. 1 figs 1–4/5–7/8–11/
+  12–14b/15–18/19; Pl. 2 fig. 1/2–8/9/10a–b/11a–c) — the pipeline's
+  predictions were verified CORRECT against the paper on every
+  disputed panel. New baseline: pouille F1 **0.871** (precision
+  0.964), 9-paper aggregate F1 0.8855 / panel match 0.90 (CI gates
+  ≥0.85/≥0.88 still pass). `EVALUATION.md` gained a 2026-10-24
+  baseline section documenting that bragin2025's "0%" row was stale
+  (fixed by earlier commits) and that bandini2011's remaining gap is
+  frozen-snapshot staleness, not an eval bug.
+- `tests/test_gold.py` pouille count contract updated (6 → 34).
+
+### Fixed — structure & hygiene
+- **`_BIOZONE_RE` double maintenance removed** (new
+  `biozone_patterns.py`): both biozone regexes now compose from ONE
+  set of same-line whitespace-join constants — the phantom-Zone-40 bug
+  class can never diverge between the two files again. Compiled
+  patterns verified behavior-identical (0 mismatches across 19 probe
+  strings, including the newline-join rejection invariant).
+- **`_regex_parse_caption` memoised** (`semantic_engine.py`): the
+  parser ran at 4+ call sites per region with no caching; results are
+  now `lru_cache`d on the caption string and returned as fresh
+  `CaptionPair` copies so caller mutations can't contaminate the cache
+  (verified by test).
+- **Failed PDFs are retried once** (`pipeline.py` run loop): a failed
+  paper used to be log-and-skip with `--resume` as the only recovery;
+  transient failures (LLM blip, GROBID warm-up OOM) now get one
+  synchronous retry per paper, skipped when a cancel is pending.
+- **failures.csv gains `失败类别` (failure_class)** (`export_common.py`,
+  `export_csv.py`): zero-yield papers are bucketed into
+  `worker_crash` / `grobid_failed` / `od_failed` / `zero_rows` /
+  `other` so the 23%-zero-yield question ("crashed vs. genuinely no
+  plates?") is answerable without re-parsing free text.
+- **CITATION.cff corrected**: URL/repository pointed at the wrong
+  GitHub org; fake placeholder ORCID removed; version aligned to the
+  published schema (1.3.0) with the current reference entry.
+- **.gitignore**: JVM crash/replay logs and stray shell leftovers
+  (`hs_err_pid*.log`, `replay_pid*.log`, `--tb=no`, `~`) can no longer
+  be committed.
+
+### Fixed — test suite quality (audit findings applied to the suite itself)
+- 11 zero-assertion or vacuous tests strengthened with behavioral
+  assertions (gate-reentrancy sentinel, i18n duplicate-listener count,
+  smoke-fixture non-empty precondition, prompt-registry populated,
+  caption-provenance prompt pinning, stopword-gate full-suppression
+  pins); 1 self-admitted no-op test removed; 22 further candidates
+  inspected and confirmed intentional (delegation wrappers,
+  `raise AssertionError` patterns the AST scan missed, documented
+  observational tests).
+- 3 wide HTTP status assertions tightened to the deterministic codes
+  (`/jobs/{id}/status` → 404, `/review/correction` → 200, `/jobs/upload`
+  → 200); the remaining wide sets are deliberate, documented contracts
+  (security tests assert `!= 200` + no-leak separately).
+
+### Audited and intentionally unchanged
+- `evaluation/metrics.py` stdout print: a documented dual-channel
+  emission (CLI scripts grep stdout, library callers get the logger) —
+  the audit flagged it; the in-file comment shows both consumers are
+  load-bearing.
+- `semantic_engine.py` fuzzy-gate `except: pass` sites: verified to be
+  fail-CLOSED (the exception path returns False = reject/flag), not
+  fail-open as first reported.
+- Root-level `Xiao Yifan et al 2017a micro-XCT.pdf`: referenced by two
+  e2e tests — a committed fixture, not stray junk.
+
 ## [Unreleased 26] - 2026-10-24 — scientific review round 4: all findings from the code audit + live sampling fixed
 
 A full scientific review (chronostratigraphy, taxonomy gating, export

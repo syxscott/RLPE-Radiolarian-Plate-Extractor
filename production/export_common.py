@@ -158,6 +158,40 @@ def is_stub_row(r: dict) -> bool:
     return bool(isinstance(md, dict) and md.get("ingestion_warning"))
 
 
+def failure_class(r: dict) -> str:
+    """Bucket a stub paper's zero-yield cause for failures.csv.
+
+    2026-10-24 (code audit A8): 23% of the 8144-paper production run
+    was zero-yield, but failures.csv recorded only the raw warning
+    label — there was no way to answer "how many papers crashed vs.
+    genuinely have no extractable plates" without re-parsing free
+    text. Derive the class from the stub label AND the ingestion
+    error text (crash stubs carry the exception, od/grobid cycle
+    stubs carry the extractor name).
+
+    Buckets (precedence high→low):
+      worker_crash  — native crash / exception in the ingestion worker
+      grobid_failed — GROBID cycle / timeout / OOM
+      od_failed     — OpenDataLoader parse/cycle failure
+      zero_rows     — extraction ran to completion, zero rows survived
+      other         — unrecognised label (kept visible, never dropped)
+    """
+    fid = r.get("figure_id") if isinstance(r.get("figure_id"), str) else ""
+    md = r.get("metadata") if isinstance(r.get("metadata"), dict) else {}
+    label = fid or str(md.get("extraction_source") or "")
+    err = str(md.get("ingestion_error") or "").lower()
+    blob = f"{label} {err}".lower()
+    if "crash" in blob or "0xc0000005" in blob or "sigsegv" in blob or "exception" in blob:
+        return "worker_crash"
+    if "grobid" in blob:
+        return "grobid_failed"
+    if "od_failed" in blob or "od_cycle" in blob or "opendataloader" in blob:
+        return "od_failed"
+    if "zero_rows" in blob:
+        return "zero_rows"
+    return "other"
+
+
 def _hashable(v, seq: bool = False):
     """Coerce a dedup-key component to something hashable.
 
