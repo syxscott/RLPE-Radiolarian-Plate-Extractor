@@ -66,8 +66,9 @@ def test_group_rejects_in_prefix():
         [{"text": text, "title": "t", "section_type": "geological_setting"}]
     )
     groups = [r.group for r in records if r.group]
-    for gname in groups:
-        _assert_no_stopword_prefix(gname, "Group")
+    # 2026-10-24: the gate must suppress the bogus "In/Of/By Group" match
+    # entirely — a vacuous loop over an empty list passed silently before.
+    assert groups == [], f"stopword-prefixed group leaked: {groups}"
 
 
 def test_group_rejects_of_prefix():
@@ -77,8 +78,9 @@ def test_group_rejects_of_prefix():
         [{"text": text, "title": "t", "section_type": "geological_setting"}]
     )
     groups = [r.group for r in records if r.group]
-    for gname in groups:
-        _assert_no_stopword_prefix(gname, "Group")
+    # 2026-10-24: the gate must suppress the bogus "In/Of/By Group" match
+    # entirely — a vacuous loop over an empty list passed silently before.
+    assert groups == [], f"stopword-prefixed group leaked: {groups}"
 
 
 def test_group_rejects_by_prefix():
@@ -88,8 +90,9 @@ def test_group_rejects_by_prefix():
         [{"text": text, "title": "t", "section_type": "geological_setting"}]
     )
     groups = [r.group for r in records if r.group]
-    for gname in groups:
-        _assert_no_stopword_prefix(gname, "Group")
+    # 2026-10-24: the gate must suppress the bogus "In/Of/By Group" match
+    # entirely — a vacuous loop over an empty list passed silently before.
+    assert groups == [], f"stopword-prefixed group leaked: {groups}"
 
 
 def test_member_rejects_from_prefix():
@@ -99,8 +102,8 @@ def test_member_rejects_from_prefix():
         [{"text": text, "title": "t", "section_type": "geological_setting"}]
     )
     members = [r.member for r in records if r.member]
-    for mname in members:
-        _assert_no_stopword_prefix(mname, "Member")
+    # 2026-10-24: same vacuous-pass fix as the group tests above.
+    assert members == [], f"stopword-prefixed member leaked: {members}"
 
 
 def test_formation_rejects_of_prefix():
@@ -110,8 +113,8 @@ def test_formation_rejects_of_prefix():
         [{"text": text, "title": "t", "section_type": "geological_setting"}]
     )
     formations = [r.formation for r in records if r.formation]
-    for fname in formations:
-        _assert_no_stopword_prefix(fname, "Formation")
+    # 2026-10-24: same vacuous-pass fix as the group tests above.
+    assert formations == [], f"stopword-prefixed formation leaked: {formations}"
 
 
 def test_real_formation_name_passes():

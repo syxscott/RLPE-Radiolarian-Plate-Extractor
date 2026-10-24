@@ -294,10 +294,17 @@ class TestEnableThinkingThreadSafety:
         """A backend that re-enters the engine from inside its own retry
         handler must not deadlock (same rationale as the RLock choice)."""
         engine = SemanticEngine(backend=None)
+        # 2026-10-24: this test previously had zero assertions — a gate
+        # whose contexts silently no-op'ed would still pass. A sentinel
+        # counter proves all three nested acquisitions actually entered.
+        entered = 0
         with engine._thinking_gate.write():
+            entered += 1
             with engine._thinking_gate.write():
+                entered += 1
                 with engine._thinking_gate.read():
-                    pass
+                    entered += 1
+        assert entered == 3, "nested write→write→read acquisition must all succeed"
 
     def test_concurrent_reads_are_not_serialised(self):
         """The gate must keep worker concurrency: many first calls at once."""

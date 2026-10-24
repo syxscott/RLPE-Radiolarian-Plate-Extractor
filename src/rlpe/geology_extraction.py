@@ -5,6 +5,7 @@ import re
 from dataclasses import asdict, dataclass, replace
 from typing import Any
 
+from .biozone_patterns import SAME_LINE_JOIN, SAME_LINE_WORD_GAP
 from .geo_coords import parse_coordinate
 
 logger = logging.getLogger(__name__)
@@ -349,32 +350,31 @@ FACIES_PATTERN = re.compile(
 #     Jurassic-Cretaceous zonation (Pessagno 1977).
 #   - "Pessagno Zones A-B" — range form of Pessagno zones.
 # Audit 2026-10-24 (live validation, Tekin 2020 phantom "Zone 40"): every
-# whitespace join inside this pattern is restricted to SAME-LINE blanks
-# ([ \t], never \n). The section text is assembled from PDF layout
-# elements joined with newlines, so ``\s+`` let a block ENDING in "Zone"
-# (e.g. "...Zone of Carter et al.") meet the next block STARTING with a
-# number ("40 ..." / a page number / a range-chart column), fabricating a
-# biozone that does not exist in the paper. A real "Zone 5" whose number
-# sits on the next layout line is rare and is safely lost; a fabricated
-# zone poisons downstream biozone analyses.
+# whitespace join inside this pattern is restricted to SAME-LINE blanks.
+# The join constants live in biozone_patterns (shared with
+# stratigraphy._BIOZONE_RE) so the convention cannot diverge between the
+# two files again — the full rationale for same-line-only joins is there.
 _BIOZONE_RE = re.compile(
     r"\b(?:"
     # First-letter abbrev.: "N. optima Zone", "P. uvus Zone"
-    r"[A-Z]\.[ \t]*[a-z]+[ \t]+Zone"
+    rf"[A-Z]\.{SAME_LINE_JOIN}[a-z]+{SAME_LINE_WORD_GAP}Zone"
     r"|"
     # Numbered zone: "Zone 5", "Subzone 5a", "Zone 5a". The trailing
     # [a-z]? is OPTIONAL — "Zone 5" must match.
-    r"(?:Sub)?[Zz]one[ \t]+\d+[a-z]?"
+    rf"(?:Sub)?[Zz]one{SAME_LINE_WORD_GAP}\d+[a-z]?"
     r"|"
     # Full taxon-named zone: "Morozovella aragonensis Zone"
-    r"[A-Z][a-z]+[ \t]+[a-z]+[ \t]+Zone"
+    rf"[A-Z][a-z]+{SAME_LINE_WORD_GAP}[a-z]+{SAME_LINE_WORD_GAP}Zone"
     r"|"
-    # UAZ-numbered zones: "UAZ 1", "UAZ 12", "UAZ 1-7".
-    r"UAZ[ \t]+\d+(?:-\d+)?"
+    # UAZ-numbered zones: "UAZ 1", "UAZ 12", "UAZ 1-7". (ASCII-hyphen
+    # range and mandatory blank after "UAZ" — this branch's behaviour
+    # is pinned; do not swap in biozone_patterns.NUMBERED_ZONE_CORE,
+    # which is deliberately looser.)
+    rf"UAZ{SAME_LINE_WORD_GAP}\d+(?:-\d+)?"
     r"|"
     # Pessagno zones: "Pessagno Zone A", "Pessagno Zone 1",
     # "Pessagno Zones A-B".
-    r"Pessagno[ \t]+[Zz]ones?[ \t]+[A-Z\d](?:-\d|[a-z])?"
+    rf"Pessagno{SAME_LINE_WORD_GAP}[Zz]ones?{SAME_LINE_WORD_GAP}[A-Z\d](?:-\d|[a-z])?"
     r")\b"
 )
 
@@ -1146,7 +1146,16 @@ def extract_geology_from_sections(sections: list[dict[str, str]]) -> list[Geolog
                     ma_base = best.ma_base
                     ma_mid = best.ma_mid
             except Exception:
-                pass
+                # 2026-10-24 (code audit): a resolver crash here silently
+                # dropped ma_top/ma_base/ma_mid from published
+                # GeologyLinkRecord rows — consumers cannot distinguish
+                # "the paper gives no numeric ages" from "the resolver
+                # died". Surface it.
+                logger.warning(
+                    "Chrono rank resolution failed; ma_top/ma_base/ma_mid will be missing for text: %r",
+                    (text or "")[:120],
+                    exc_info=True,
+                )
         # Coordinate parsing. ``_extract_first_coord`` already validates
         # the latitude/longitude ranges (rejects e.g. lat=200, lon=400)
         # and applies hemisphere flips. The previous code re-ran the

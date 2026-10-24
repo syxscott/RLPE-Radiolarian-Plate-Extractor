@@ -206,6 +206,10 @@ def test_i18n_set_language_calls_listeners_only_once():
     # Note: this test asserts the duplicate still fires (the dedupe
     # only prevents NEW duplicates). It's a regression guard against
     # accidentally allowing duplicates via the public API.
+    # 2026-10-24: the docstring/comment describe the contract but the
+    # test never asserted it. Pin it: the listener registered twice
+    # fires exactly twice per set_language call.
+    assert calls.count("en") == 2, f"duplicate listener must fire twice, got {calls}"
     i18n._LISTENERS.clear()
 
 

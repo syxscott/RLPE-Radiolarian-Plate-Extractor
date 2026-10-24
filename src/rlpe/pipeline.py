@@ -1278,6 +1278,24 @@ class RadiolarianPipeline:
                         raise
                     except Exception:
                         logger.exception("PDF processing failed; continuing with remaining PDFs")
+                        # 2026-10-24 (code audit D1): a failed PDF used to be
+                        # log-and-skip — the only recovery was a manual
+                        # --resume. Transient failures (LLM network blip,
+                        # GROBID warm-up OOM) are the common case, so retry
+                        # each failed paper exactly once, synchronously, and
+                        # only while the run is not being cancelled. A
+                        # deterministic failure (corrupt PDF) just pays one
+                        # extra attempt before the stub/`--resume` path.
+                        if not (cancel_event is not None and cancel_event.is_set()):
+                            try:
+                                retry_rows = submit_fn(pdf)
+                            except Exception:
+                                logger.exception(
+                                    "retry also failed for %s; giving up (use --resume)",
+                                    pdf.name,
+                                )
+                            else:
+                                rows.extend(retry_rows)
                     else:
                         rows.extend(result_rows)
                     completed += 1
@@ -1431,7 +1449,13 @@ class RadiolarianPipeline:
                         )
                     logger.warning(_w_msg)
                 except Exception:
-                    pass
+                    # 2026-10-24 (code audit): failing to RECORD a warning
+                    # must not itself be silent — the run would otherwise
+                    # look clean while a diagnostic was lost.
+                    logger.warning(
+                        "Failed to append pipeline_finished_zero_rows warning to the run journal",
+                        exc_info=True,
+                    )
 
             from .utils import drain_warnings as _drain_warnings
 
@@ -7329,7 +7353,15 @@ class RadiolarianPipeline:
                 for lbl in cp.labels or []:
                     pair_lookup.setdefault(lbl.strip(), cp.species)
         except Exception:
-            pass
+            # 2026-10-24 (code audit): a caption-parser crash silently
+            # emptied the label set — the hallucination filter then ran
+            # with no ground truth and could not reject phantom panel
+            # ids. Surface it (the range-expansion fallback below still
+            # applies).
+            logger.warning(
+                "Caption pair regex parse failed; hallucination filter falls back to range expansion",
+                exc_info=True,
+            )
 
         if not pair_lookup:
             # 2026-09-14 (CI round12 regression): range-only captions
@@ -10679,7 +10711,21 @@ Rules:
                                 )
                                 _llm_species = None
                         except Exception:
-                            pass
+                            # 2026-10-24 (code audit): a scientific gate that
+                            # itself errors must not fail open — an unflagged
+                            # pass here lets an unvalidated binomial reach
+                            # exports with no trace. Keep the species (no
+                            # data loss) but flag the row.
+                            logger.warning(
+                                "Stage 4: species plausibility gate errored; %r kept but flagged",
+                                _llm_species,
+                                exc_info=True,
+                            )
+                            md.setdefault("needs_review", True)
+                            _gate_reasons = list(md.get("review_reasons") or [])
+                            if "attestation_gate_error" not in _gate_reasons:
+                                _gate_reasons.append("attestation_gate_error")
+                            md["review_reasons"] = _gate_reasons
                     if _llm_species:
                         # 2026-10-24 (audit): the stage-4 path skipped the
                         # genus-in-context attestation the LLM-first path
@@ -10713,7 +10759,20 @@ Rules:
                                     _ep_reasons.append("epithet_not_in_text")
                                 md["review_reasons"] = _ep_reasons
                         except Exception:
-                            pass
+                            # 2026-10-24 (code audit): same fail-open hazard
+                            # as the plausibility gate above — the genus /
+                            # epithet attestation must degrade to a flagged
+                            # row, never to a silently unattested pass.
+                            logger.warning(
+                                "Stage 4: genus/epithet attestation gate errored; %r kept but flagged",
+                                _llm_species,
+                                exc_info=True,
+                            )
+                            md.setdefault("needs_review", True)
+                            _gate_reasons = list(md.get("review_reasons") or [])
+                            if "attestation_gate_error" not in _gate_reasons:
+                                _gate_reasons.append("attestation_gate_error")
+                            md["review_reasons"] = _gate_reasons
                     m.species = _llm_species or m.species
                     m.label_text = panel_match.label or m.label_text
                     # Use llm_conf directly, not max(rule_conf, llm_conf). The

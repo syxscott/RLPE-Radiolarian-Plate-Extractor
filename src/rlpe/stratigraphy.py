@@ -26,6 +26,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from .biozone_patterns import NUMBERED_ZONE_CORE, SAME_LINE_JOIN
+
 # ---------------------------------------------------------------------------
 # Local ICS chart (subset).  Each row has:
 #   - name:  English name (also the canonical key)
@@ -1989,13 +1991,15 @@ _BIOZONE_TO_MA: dict[str, BiozoneMa] = {
 # correct conservative behaviour.
 #
 # Audit 2026-10-24 (live validation): whitespace joins are same-line
-# only ([ \t]) — the geology layer fabricated a phantom "Zone 40" when
-# ``\s+`` spanned a layout-element newline ("...Zone" | "40 ..."); the
-# same class applies here ("RP" ending one element, "6" starting the
-# next). See geology_extraction._BIOZONE_RE for the full rationale.
+# only — the geology layer fabricated a phantom "Zone 40" when ``\s+``
+# spanned a layout-element newline ("...Zone" | "40 ..."); the same
+# class applies here ("RP" ending one element, "6" starting the next).
+# The join constants and the numbered-zone core live in
+# biozone_patterns (shared with geology_extraction._BIOZONE_RE) so the
+# convention cannot diverge between the two files again.
 _BIOZONE_RE = re.compile(
-    r"\b(?:UAZ|RP|RN)[ \t]*\d+(?:[ \t]*[-–—][ \t]*\d+)?[ \t]*"
-    r"(?:Biozone|Zone|Subzone|Sub-biozone)?\b",
+    rf"\b{NUMBERED_ZONE_CORE}{SAME_LINE_JOIN}"
+    rf"(?:Biozone|Zone|Subzone|Sub-biozone)?\b",
     re.IGNORECASE,
 )
 

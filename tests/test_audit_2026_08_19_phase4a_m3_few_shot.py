@@ -576,3 +576,7 @@ class TestSourceGuards:
         import alone is sufficient to surface syntax / NameErrors.
         """
         from rlpe import semantic_engine  # noqa: F401  (import-side-effect check)
+
+        # 2026-10-24: an import succeeds even with a truncated string
+        # constant — pin the registry so an emptied/wiped registry fails.
+        assert semantic_engine.PROMPT_REGISTRY, "prompt registry must be populated"

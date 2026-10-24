@@ -396,7 +396,14 @@ class TestExtractGeology:
             paper_id="Feng_2007",
             figure_id="fig3",
         )
-        # paper_id / figure_id flow into evidence_text or section_title
+        # 2026-10-24: this test had zero assertions (body was a comment
+        # only). Provenance flows through the PROMPT: paper_id / figure_id
+        # are stamped into the user prompt so the vision model echoes them
+        # into evidence_text — pin the prompt plumbing, not the model.
+        assert fake_backend.calls, "extract_geology must invoke the backend"
+        user_prompt = fake_backend.calls[-1].user_prompt
+        assert "Feng_2007" in user_prompt
+        assert "fig3" in user_prompt
 
     # ---- Phase X: localities / layers array parsing --------------------------
 
