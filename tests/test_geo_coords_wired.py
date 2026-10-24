@@ -86,7 +86,13 @@ def test_empty_text_returns_none():
 
 def test_no_coordinate_returns_none():
     """No numeric pair at all → None tuple."""
-    assert _extract_first_coord("Random text without coordinates.") == (None, None, None, None, False)
+    assert _extract_first_coord("Random text without coordinates.") == (
+        None,
+        None,
+        None,
+        None,
+        False,
+    )
 
 
 def test_offsets_match_source_text():

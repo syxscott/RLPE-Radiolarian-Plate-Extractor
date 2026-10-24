@@ -180,13 +180,9 @@ class TestQueuedTimeoutCoverage:
 
     def test_delete_button_offered_for_queued_timeout_source_guard(self) -> None:
         js = _read(WEB_JS)
-        m = re.search(
-            r"job\.status === 'done'.*?data-action=\"delete\"", js, re.DOTALL
-        )
+        m = re.search(r"job\.status === 'done'.*?data-action=\"delete\"", js, re.DOTALL)
         assert m is not None, "任务卡必须保留删除按钮分支"
-        assert "queued_timeout" in m.group(0), (
-            "queued_timeout 是终态任务，删除按钮条件必须包含它"
-        )
+        assert "queued_timeout" in m.group(0), "queued_timeout 是终态任务，删除按钮条件必须包含它"
 
     def test_job_filter_has_queued_timeout_option_source_guard(self) -> None:
         html = _read(WEB_HTML)
@@ -199,9 +195,7 @@ class TestQueuedTimeoutCoverage:
 class TestFlipVerifiedColumnZero:
     def test_flip_reads_column_zero_item_source_guard(self) -> None:
         src = _read(GUI_RESULTS)
-        m = re.search(
-            r"def _flip_image_verified.*?row = ", src, re.DOTALL
-        )
+        m = re.search(r"def _flip_image_verified.*?row = ", src, re.DOTALL)
         assert m is not None
         body = m.group(0)
         assert "next((i for i in items if i.column() == 0), items[0])" in body, (
@@ -216,9 +210,7 @@ class TestFlipVerifiedColumnZero:
 class TestDiskScanInFlightGuard:
     def test_scan_reentry_guard_source_guard(self) -> None:
         src = _read(GUI_JOBS)
-        m = re.search(
-            r"def load_recent_jobs_from_disk.*?pending: list", src, re.DOTALL
-        )
+        m = re.search(r"def load_recent_jobs_from_disk.*?pending: list", src, re.DOTALL)
         assert m is not None
         guard = m.group(0)
         assert "existing.isRunning()" in guard, (
@@ -288,9 +280,7 @@ class TestPaperViewsJobSet:
 # F9 — SVG path 数据修复
 # ======================================================================
 class TestSvgPathData:
-    @pytest.mark.parametrize(
-        ("path", "label"), [(WEB_JS, "app.js"), (WEB_HTML, "index.html")]
-    )
+    @pytest.mark.parametrize(("path", "label"), [(WEB_JS, "app.js"), (WEB_HTML, "index.html")])
     def test_no_corrupted_bar_chart_axis_source_guard(self, path: Path, label: str) -> None:
         src = _read(path)
         assert 'd="LLM 3v18h18"' not in src, f"{label}: 非法 SVG 命令 'LLM'"
@@ -326,9 +316,7 @@ class TestProcessBtnFallback:
 class TestPipelineWorkerRelease:
     def test_thread_done_deleteLaters_stopped_worker_source_guard(self) -> None:
         src = _read(GUI_RUN)
-        m = re.search(
-            r"def _on_thread_done.*?(?=\n    def |\n    # ---|\Z)", src, re.DOTALL
-        )
+        m = re.search(r"def _on_thread_done.*?(?=\n    def |\n    # ---|\Z)", src, re.DOTALL)
         assert m is not None
         body = m.group(0)
         assert "worker.deleteLater()" in body, (
@@ -336,8 +324,7 @@ class TestPipelineWorkerRelease:
             "N 个任务就在 RunTab 下积累 N 个 QThread 子对象"
         )
         assert "if not worker.isRunning():" in body, (
-            "deleteLater 只允许作用在已停止的线程上（对运行中的线程调用"
-            "正是 0xC0000409 abort 场景）"
+            "deleteLater 只允许作用在已停止的线程上（对运行中的线程调用正是 0xC0000409 abort 场景）"
         )
 
 
@@ -360,9 +347,7 @@ class TestDeletePermanentlyInvariant:
 class TestBatchExportCount:
     def test_finished_ok_carries_row_count_source_guard(self) -> None:
         src = _read(GUI_MAIN)
-        assert "finished_ok = Signal(str, int)" in src, (
-            "finished_ok 必须携带 (path, row_count)"
-        )
+        assert "finished_ok = Signal(str, int)" in src, "finished_ok 必须携带 (path, row_count)"
         assert "self.finished_ok.emit(self._out_path, len(all_rows))" in src
         # 禁的是 format 调用里的 '?' 占位（注释里引用旧代码不受限）。
         assert 'format(count="?"' not in src, "不得再用 '?' 占位符格式化"
@@ -397,6 +382,4 @@ class TestResultsDocstringHonesty:
         assert "ordered by ``(job_id, paper_id, figure_id, panel_id)``" not in docstring, (
             "实现按 RESULT_CACHE 插入序遍历 —— docstring 不得声称不存在的排序"
         )
-        assert "INSERTION order" in docstring, (
-            "docstring 必须如实描述插入序及其分页稳定性前提"
-        )
+        assert "INSERTION order" in docstring, "docstring 必须如实描述插入序及其分页稳定性前提"

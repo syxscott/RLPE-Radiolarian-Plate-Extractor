@@ -88,9 +88,7 @@ def test_synthesized_caption_row_is_flagged():
 
 
 def test_backfilled_caption_row_is_flagged():
-    row = _row_from_caption(
-        "Plate 1. Real header\n(systematic backfill)\n1. Some genus species"
-    )
+    row = _row_from_caption("Plate 1. Real header\n(systematic backfill)\n1. Some genus species")
     md = row["metadata"]
     assert md.get("needs_review") is True
     assert "backfilled_caption_items" in (md.get("review_reasons") or [])
@@ -171,9 +169,9 @@ def test_stage4_source_guards():
 def test_site_keyword_patterns():
     from rlpe.sample_id_extractor import extract_sample_ids
 
-    vals = [s.value for s in extract_sample_ids(
-        "Photomicrographs from Site 1209 Hole A, ODP Leg 199."
-    )]
+    vals = [
+        s.value for s in extract_sample_ids("Photomicrographs from Site 1209 Hole A, ODP Leg 199.")
+    ]
     assert "1209A" in vals
     vals2 = [s.value for s in extract_sample_ids("Samples were taken at Site U1417.")]
     assert "U1417" in vals2
@@ -248,14 +246,16 @@ def test_japan_not_routed_to_a_plate(monkeypatch):
     from rlpe import paleo_reconstruction as pr
 
     monkeypatch.setenv("RLPE_PALEO_RECONSTRUCTION", "1")
-    assert pr.infer_plate_id(country="Japan", locality="Mino Belt", modern_lat=36.0, modern_lon=137.0) is None
+    assert (
+        pr.infer_plate_id(country="Japan", locality="Mino Belt", modern_lat=36.0, modern_lon=137.0)
+        is None
+    )
     assert pr.infer_plate_id(country="japanese", modern_lat=36.0, modern_lon=137.0) is None
     # operator override still wins
     pr.PLATE_OVERRIDES["Japan"] = "North China"
     try:
         assert (
-            pr.infer_plate_id(country="Japan", modern_lat=36.0, modern_lon=137.0)
-            == "North China"
+            pr.infer_plate_id(country="Japan", modern_lat=36.0, modern_lon=137.0) == "North China"
         )
     finally:
         del pr.PLATE_OVERRIDES["Japan"]
@@ -378,7 +378,9 @@ def test_sample_stopwords_reject_verb_after_keyword():
     assert "were" not in vals
     assert "taken" not in vals
     assert "U1417" in vals
-    code_vals = [s.value for s in extract_sample_code_ids("Sample was collected; specimen is figured.")]
+    code_vals = [
+        s.value for s in extract_sample_code_ids("Sample was collected; specimen is figured.")
+    ]
     assert "was" not in code_vals and "is" not in code_vals
 
 
@@ -390,7 +392,7 @@ def test_sample_stopwords_reject_verb_after_keyword():
 def test_hemisphere_assumed_single_letter():
     from rlpe.geo_coords import parse_coordinate
 
-    c = parse_coordinate('35°42\'12", 110°18\'00"E')
+    c = parse_coordinate("35°42'12\", 110°18'00\"E")
     assert c is not None
     assert c.hemisphere_assumed is True  # latitude sign defaulted
 
@@ -415,7 +417,13 @@ def test_geology_record_carries_assumed_flag():
     from rlpe.geology_extraction import extract_geology_from_sections
 
     recs = extract_geology_from_sections(
-        [{"title": "Geo", "text": "The section at 35°42'12\", 110°18'00\"E yields radiolarians.", "section_type": "geological_setting"}]
+        [
+            {
+                "title": "Geo",
+                "text": "The section at 35°42'12\", 110°18'00\"E yields radiolarians.",
+                "section_type": "geological_setting",
+            }
+        ]
     )
     assert recs, "expected at least one record"
     assert all(getattr(r, "hemisphere_assumed", False) for r in recs if r.latitude is not None)
@@ -431,7 +439,13 @@ def test_locality_rejects_author_year_tail():
     from rlpe.geology_extraction import extract_geology_from_sections
 
     recs = extract_geology_from_sections(
-        [{"title": "Geo", "text": "Specimens from Carter, 1993 include the new species.", "section_type": "geological_setting"}]
+        [
+            {
+                "title": "Geo",
+                "text": "Specimens from Carter, 1993 include the new species.",
+                "section_type": "geological_setting",
+            }
+        ]
     )
     for r in recs:
         assert r.locality != "Carter"
@@ -443,7 +457,13 @@ def test_locality_author_year_guard_covers_20xx():
     from rlpe.geology_extraction import extract_geology_from_sections
 
     recs = extract_geology_from_sections(
-        [{"title": "Geo", "text": "Similar specimens from Nestell, 2010 were described.", "section_type": "geological_setting"}]
+        [
+            {
+                "title": "Geo",
+                "text": "Similar specimens from Nestell, 2010 were described.",
+                "section_type": "geological_setting",
+            }
+        ]
     )
     for r in recs:
         assert r.locality != "Nestell"
@@ -458,7 +478,13 @@ def test_locality_guard_requires_punctuation_before_year():
     from rlpe.geology_extraction import extract_geology_from_sections
 
     recs = extract_geology_from_sections(
-        [{"title": "Geo", "text": "Samples from Tunisia were collected in 1900 and studied.", "section_type": "geological_setting"}]
+        [
+            {
+                "title": "Geo",
+                "text": "Samples from Tunisia were collected in 1900 and studied.",
+                "section_type": "geological_setting",
+            }
+        ]
     )
     assert any(r.locality == "Tunisia" for r in recs)
 
@@ -467,7 +493,13 @@ def test_locality_still_extracts_place_names():
     from rlpe.geology_extraction import extract_geology_from_sections
 
     recs = extract_geology_from_sections(
-        [{"title": "Geo", "text": "Samples from Turkey were rich in radiolarians.", "section_type": "geological_setting"}]
+        [
+            {
+                "title": "Geo",
+                "text": "Samples from Turkey were rich in radiolarians.",
+                "section_type": "geological_setting",
+            }
+        ]
     )
     assert any(r.locality == "Turkey" for r in recs)
 
@@ -534,7 +566,10 @@ def test_eval_layer_still_folds_parenthesised_marker():
     a = gold_norm("Ferresium (?) sp.")
     b = gold_norm("Ferresium sp.")
     # after gold normalization both reduce to the same comparable shape
-    assert a.replace("(?)", "").replace("  ", " ").strip() == b.replace("(?)", "").replace("  ", " ").strip()
+    assert (
+        a.replace("(?)", "").replace("  ", " ").strip()
+        == b.replace("(?)", "").replace("  ", " ").strip()
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -565,7 +600,7 @@ def test_backend_temperature_defaults_are_zero():
 
 def test_model_version_fallback_source_guard():
     src = Path("src/rlpe/pipeline.py").read_text(encoding="utf-8")
-    assert 'llm_model_version' in src
+    assert "llm_model_version" in src
     assert 'get("llm_model")' in src
 
 

@@ -920,7 +920,9 @@ def _bbox_tooltip(bbox: dict[str, Any]) -> str:
             h = float(y2) - float(y1)
         except (TypeError, ValueError):
             w = h = 0.0
-        parts.append(i18n._tr("preview.tooltip.coords_xy").format(x=f"{float(x1):.0f}", y=f"{float(y1):.0f}"))
+        parts.append(
+            i18n._tr("preview.tooltip.coords_xy").format(x=f"{float(x1):.0f}", y=f"{float(y1):.0f}")
+        )
         parts.append(i18n._tr("preview.tooltip.coords_wh").format(w=f"{w:.0f}", h=f"{h:.0f}"))
     family = (
         (((bbox.get("metadata") or {}).get("paleodb") or {}).get("taxonomy") or {}).get("family")

@@ -2364,8 +2364,7 @@ def _regex_parse_caption(caption_text: str) -> list[CaptionPair]:
     the returned list and pairs without contaminating the cache.
     """
     return [
-        _dc_replace(cp, labels=list(cp.labels))
-        for cp in _regex_parse_caption_cached(caption_text)
+        _dc_replace(cp, labels=list(cp.labels)) for cp in _regex_parse_caption_cached(caption_text)
     ]
 
 
@@ -2385,7 +2384,7 @@ def _regex_parse_caption_cached(caption_text: str) -> tuple[CaptionPair, ...]:
          "1. Introduction" doesn't match as a panel label)
     """
     if not caption_text:
-        return []
+        return ()
     # Normalise ligatures ("ﬁgs" → "figs") and curly punctuation first;
     # otherwise the U+FB01 ligature in OpenDataLoader output makes
     # _CAPTION_CLAUSE_RE miss every clause and return zero pairs.
@@ -2402,17 +2401,17 @@ def _regex_parse_caption_cached(caption_text: str) -> tuple[CaptionPair, ...]:
     # yields >= 2 groups it IS the correct parse — return it directly.
     composite = _parse_composite_caption(text)
     if composite:
-        return _reject_non_taxon_pairs(composite)
+        return tuple(_reject_non_taxon_pairs(composite))
     # 2026-09-12: paren-letter composite captions ("(A) Species ...
     # (B, C) Species ...") — SEM-plate style, letter label family.
     paren_letter = _parse_paren_letter_caption(text)
     if paren_letter:
-        return _reject_non_taxon_pairs(paren_letter)
+        return tuple(_reject_non_taxon_pairs(paren_letter))
     # 2026-09-12: paren-digit composite captions ("(1) Genus sp. cf.
     # G. epithet ...; (2) ...") — Brežđe/Palaeoworld style.
     paren_digit = _parse_paren_digit_caption(text)
     if paren_digit:
-        return _reject_non_taxon_pairs(paren_digit)
+        return tuple(_reject_non_taxon_pairs(paren_digit))
     # audit 2026-07-31: period-separated DISCRETE labels —
     # "Figs 1-3. 5. 8. 10. 12: Archaespongoprunum sp." — are a real
     # caption convention that the clause regex cannot parse (it stops
@@ -4369,9 +4368,7 @@ class SemanticEngine:
             reasoning=str(best.get("reasoning") or "").strip(),
             alternative=runner_up,
             is_radiolarian=_safe_bool(best.get("is_radiolarian"), default=True),
-            open_nomenclature_strength=str(
-                best.get("open_nomenclature_strength") or "none"
-            ),
+            open_nomenclature_strength=str(best.get("open_nomenclature_strength") or "none"),
             raw={
                 "votes": len(results),
                 "agreement": len(best_group) / max(1, len(results)),
