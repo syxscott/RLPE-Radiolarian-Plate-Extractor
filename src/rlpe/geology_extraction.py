@@ -1332,13 +1332,16 @@ def extract_geology_from_sections(sections: list[dict[str, str]]) -> list[Geolog
 
 def _extract_first_coord(
     text: str,
-) -> tuple[float | None, float | None, int | None, int | None]:
+) -> tuple[float | None, float | None, int | None, int | None, bool]:
     """Best-effort coordinate extraction.
 
-    Returns ``(lat, lon, start, end)`` or ``(None, None, None, None)``.
-    ``start`` and ``end`` are the character offsets of the matched
-    coordinate in ``text`` so callers can pass them directly to
-    ``_classify_coordinate_age`` without re-searching.
+    Returns ``(lat, lon, start, end, hemisphere_assumed)`` or
+    ``(None, None, None, None, False)``.  ``start`` and ``end`` are the
+    character offsets of the matched coordinate in ``text`` so callers
+    can pass them directly to ``_classify_coordinate_age`` without
+    re-searching.  ``hemisphere_assumed`` is True when the hemisphere
+    was inferred from context rather than an explicit N/S/E/W letter or
+    sign (audit 2026-10-24).
 
     Audit 2026-08-16 (Plan B): previously this function held its own
     ``COORDINATE_PATTERN`` regex inline (lines 39-41) that duplicated
@@ -1393,8 +1396,12 @@ def _extract_first_coord(
     # 2026-10-24: 5th element — whether any component's sign was
     # assumed (no hemisphere letter / no explicit minus). See
     # ``geo_coords.Coordinate.hemisphere_assumed``.
-    return coord.latitude, coord.longitude, start, start + len(raw), bool(
-        getattr(coord, "hemisphere_assumed", False)
+    return (
+        coord.latitude,
+        coord.longitude,
+        start,
+        start + len(raw),
+        bool(getattr(coord, "hemisphere_assumed", False)),
     )
 
 

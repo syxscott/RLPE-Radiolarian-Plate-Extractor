@@ -284,9 +284,7 @@ def panel_metadata_from_match(match: MatchResult) -> PanelMetadata:
             str(meta["llm_model_version"]) if meta.get("llm_model_version") else None
         ),
         age_conflicts_dropped=[
-            dict(d)
-            for d in (meta.get("age_conflicts_dropped") or [])
-            if isinstance(d, dict)
+            dict(d) for d in (meta.get("age_conflicts_dropped") or []) if isinstance(d, dict)
         ],
     )
 

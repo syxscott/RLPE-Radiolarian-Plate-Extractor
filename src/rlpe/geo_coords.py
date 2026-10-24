@@ -136,9 +136,7 @@ def _dms_parts_in_range(*parts: float) -> bool:
     return all(0.0 <= p < 60.0 for p in parts)
 
 
-def _hemisphere_assumed(
-    lat_h: str | None, lat_raw: str, lon_h: str | None, lon_raw: str
-) -> bool:
+def _hemisphere_assumed(lat_h: str | None, lat_raw: str, lon_h: str | None, lon_raw: str) -> bool:
     """2026-10-24: True when any component's sign was defaulted.
 
     ``_has_hemisphere_evidence`` accepts a pair when AT LEAST ONE

@@ -7653,9 +7653,8 @@ class RadiolarianPipeline:
             # adjudication of a suspected hallucination needs to know WHICH
             # model produced the read. Fill from the configured model name.
             _fm_md = r.get("metadata") or {}
-            if (
-                str(_fm_md.get("extraction_method") or "").startswith("llm")
-                and not _fm_md.get("llm_model_version")
+            if str(_fm_md.get("extraction_method") or "").startswith("llm") and not _fm_md.get(
+                "llm_model_version"
             ):
                 _cfg_model = None
                 if getattr(self, "config", None) is not None:
@@ -7778,8 +7777,10 @@ class RadiolarianPipeline:
                     for _cm in _re_code.finditer(
                         r"\b([A-Z]{1,3})(\d{1,4}(?:\.\d+)?)(?:-(\d{1,4}))?\b", snippet
                     ):
-                        _cand = _cm.group(1) + _cm.group(2) + (
-                            f"-{_cm.group(3)}" if _cm.group(3) else ""
+                        _cand = (
+                            _cm.group(1)
+                            + _cm.group(2)
+                            + (f"-{_cm.group(3)}" if _cm.group(3) else "")
                         )
                         if (
                             _cand not in {v.split("_", 1)[-1] for v in code_vals if "_" in v}
@@ -10692,9 +10693,7 @@ Rules:
                         "",
                         "none",
                     ):
-                        md["open_nomenclature_strength"] = (
-                            panel_match.open_nomenclature_strength
-                        )
+                        md["open_nomenclature_strength"] = panel_match.open_nomenclature_strength
                     # 2026-09-12: LLM output is not trusted verbatim — run
                     # the same binomial validation the caption paths use.
                     # "After"/"Dimensions"/section-word strings landed in

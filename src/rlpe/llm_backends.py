@@ -985,7 +985,9 @@ class TransformersGemmaBackend(BaseLLMBackend):
     is_multimodal: bool
     backend_name: str = "transformers"
     max_new_tokens: int = 220
-    temperature: float = 0.0  # 2026-10-24: deterministic-by-default (see SemanticEngine llm_temperature)
+    temperature: float = (
+        0.0  # 2026-10-24: deterministic-by-default (see SemanticEngine llm_temperature)
+    )
     top_p: float = 0.9
 
     def infer_panel(
@@ -1079,7 +1081,9 @@ class OllamaGemmaBackend(BaseLLMBackend):
     model: str
     host: str = "http://127.0.0.1:11434"
     timeout_sec: int = 120
-    temperature: float = 0.0  # 2026-10-24: deterministic-by-default (see SemanticEngine llm_temperature)
+    temperature: float = (
+        0.0  # 2026-10-24: deterministic-by-default (see SemanticEngine llm_temperature)
+    )
     top_p: float = 0.9
     backend_name: str = "ollama"
 
@@ -1179,7 +1183,9 @@ class LlamaCppGemmaBackend(BaseLLMBackend):
     host: str = "http://127.0.0.1:8080"
     model: str | None = None
     timeout_sec: int = 120
-    temperature: float = 0.0  # 2026-10-24: deterministic-by-default (see SemanticEngine llm_temperature)
+    temperature: float = (
+        0.0  # 2026-10-24: deterministic-by-default (see SemanticEngine llm_temperature)
+    )
     top_p: float = 0.9
     backend_name: str = "llamacpp"
 
@@ -1637,7 +1643,9 @@ class AnthropicCompatBackend(BaseLLMBackend):
     thinking_budget_tokens: int = 1024
     enable_thinking: bool = False  # default OFF to avoid surprise API cost; opt-in via CLI/UI
     timeout_sec: int = 120
-    temperature: float = 0.0  # 2026-10-24: deterministic-by-default (see SemanticEngine llm_temperature)
+    temperature: float = (
+        0.0  # 2026-10-24: deterministic-by-default (see SemanticEngine llm_temperature)
+    )
     top_p: float = 0.9
     max_retries: int = 3
     max_concurrent: int = 8
