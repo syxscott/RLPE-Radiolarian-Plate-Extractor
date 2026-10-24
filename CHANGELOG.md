@@ -136,6 +136,37 @@ were directly demonstrated on the live run and are the headline fixes.
   in addition to "1 – …" — the sampled Tekin paper's flagship plate
   used letter labels, which the digit-only splitter never separated.
 
+### Self-review pass (same day) — defects found re-reading the fixes above
+- **New provenance signals never reached PanelRecord exports**
+  (`converters.py`, `schema_models.py`): `panel_metadata_from_match` and
+  `_geology_links_from_meta` map EXPLICIT keys, so
+  `open_nomenclature_strength` / `llm_model_version` /
+  `age_conflicts_dropped` and the new GeologyLinkRecord fields
+  (`hemisphere_assumed` / `localities_all` / `pbdb_filled_fields`)
+  lived only on the matches.jsonl journal — silently dropped from the
+  JSONL / xlsx / DwC-A exports. All six are now declared on the models
+  and forwarded (behavioral round-trip test pins it);
+  `schemas/rlpe-v1.3.0.json` regenerated again.
+- **Author-year locality guard hardened** (`geology_extraction.py`):
+  the year must be introduced by PUNCTUATION (ICZN authorship is
+  always "Author, YEAR" / "Author (YEAR)") and the span extends to
+  20xx — the first cut would have missed "…, Nestell and Nestell,
+  2010" and a bare-space form could have misfired on numbers.
+- **Verb capture after "Sample(s)"** (`sample_id_extractor.py`): the
+  ≤6-char letter branch of `_SAMPLE_RE` captured the following verb —
+  "Samples were taken at Site U1417" produced sample `"were"`. Both
+  stopword sets now carry the common verbs (were/was/are/is/taken/…).
+- **Twin record constructor kept in sync** (`geology_extraction.py`):
+  the no-ages chrono path still had the 300-char evidence cap and
+  lacked `localities_all` / `hemisphere_assumed` — the with-ages path
+  had been fixed but this twin construction site was missed.
+- Verified safe: the preserved `(?)` marker passes every downstream
+  gate (sanitize=keep, `_is_valid_species=True`,
+  `_species_candidate_rejected=None`); `_ITEM_SPLIT_RE` has no
+  consumers outside `extract_caption_item_context`; stage-4's
+  `_support_context` use matches the LLM-first convention (paper
+  support text appended identically).
+
 ### Test contract updates (behavior changes by design)
 - `test_phase63_pbdb_idempotent_pinning`, `test_round25_pbdb_integration`:
   early_interval → `chronostratigraphy` (not `biozone`).

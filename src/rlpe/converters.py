@@ -145,6 +145,14 @@ def _geology_links_from_meta(meta: dict[str, Any]) -> list[GeologyLinkRecord]:
                 evidence_text=g.get("evidence_text"),
                 confidence=g.get("confidence", 0.0) or 0.0,
                 biozone=g.get("biozone"),
+                # 2026-10-24 (scientific review round 4): forward the new
+                # provenance fields — assumed-sign coordinates, every
+                # locality keyword match, and the PBDB backfill provenance
+                # must survive into the published record, not just the
+                # matches.jsonl journal.
+                hemisphere_assumed=bool(g.get("hemisphere_assumed", False)),
+                localities_all=list(g["localities_all"]) if g.get("localities_all") else None,
+                pbdb_filled_fields=list(g.get("pbdb_filled_fields") or []),
                 # Round 22 audit: forward the coord_source marker
                 # so the frontend can distinguish regex-extracted
                 # coords from country-centroid fallbacks.
@@ -264,6 +272,22 @@ def panel_metadata_from_match(match: MatchResult) -> PanelMetadata:
         link_figure_id=link_figure_id_val,
         cross_figure_visual_links=visual_links,
         matched_location=matched_location,
+        # 2026-10-24 (scientific review round 4): forward the new
+        # identification/age provenance signals so the PanelRecord-based
+        # exports (JSONL / xlsx / DwC-A) carry what matches.jsonl carries.
+        open_nomenclature_strength=(
+            str(meta["open_nomenclature_strength"])
+            if meta.get("open_nomenclature_strength")
+            else None
+        ),
+        llm_model_version=(
+            str(meta["llm_model_version"]) if meta.get("llm_model_version") else None
+        ),
+        age_conflicts_dropped=[
+            dict(d)
+            for d in (meta.get("age_conflicts_dropped") or [])
+            if isinstance(d, dict)
+        ],
     )
 
 

@@ -973,7 +973,13 @@ def extract_geology_from_sections(sections: list[dict[str, str]]) -> list[Geolog
             # Same false-positive class as the "Isakova" byline case
             # (audit 2026-07-31) but inside running text.
             _tail = text[_loc_m.end() : _loc_m.end() + 16]
-            if re.match(r"\s*[,.;:]?\s*\(?1[89]\d{2}\b", _tail):
+            # 2026-10-24 (self-review hardening): the year must be
+            # introduced by punctuation (comma / semicolon / colon /
+            # opening paren) — an ICZN authorship tail is always
+            # punctuated ("Carter, 1993", "Carter (1993)"). A bare
+            # space means the number is something else and must NOT
+            # reject the locality. Year span 1800-2049.
+            if re.match(r"\s*(?:[,;:]|\()\s*\(?(?:1[89]\d{2}|20[0-4]\d)\b", _tail):
                 logger.debug(
                     "LOCALITY_PATTERN matched %r but it is followed by an "
                     "author-year citation; rejecting as author name",
@@ -1284,10 +1290,15 @@ def extract_geology_from_sections(sections: list[dict[str, str]]) -> list[Geolog
                     chemostrat=chemostrat,
                     facies=facies,
                     locality=locs[0] if locs else None,
+                    # 2026-10-24: keep in sync with the with-ages record
+                    # construction above (secondary localities + the
+                    # assumed-sign coordinate flag).
+                    localities_all=list(locs) if len(locs or []) > 1 else None,
                     country=country,
                     biozone=biozone,
                     latitude=lat,
                     longitude=lon,
+                    hemisphere_assumed=bool(coord_hemisphere_assumed),
                     modern_latitude=lat if coord_age == "modern" else None,
                     modern_longitude=lon if coord_age == "modern" else None,
                     paleo_latitude=lat if coord_age == "paleo" else None,
@@ -1297,9 +1308,11 @@ def extract_geology_from_sections(sections: list[dict[str, str]]) -> list[Geolog
                     # Round 25: append the captured isotope value to
                     # the evidence text so the operator can see
                     # "δ13C = -3.2 ‰" without re-parsing the paper.
-                    # Truncated to 300 chars to keep the cell small.
+                    # Truncated to 600 chars (2026-10-24 audit: the
+                    # previous 300-char cap often cut the verbatim
+                    # locality/age sentence off before it started).
                     evidence_text=(
-                        (text + (f"  [isotope: {isotope_value}]" if isotope_value else ""))[:300]
+                        (text + (f"  [isotope: {isotope_value}]" if isotope_value else ""))[:600]
                     ),
                     confidence=0.3 if centroid_source else 0.7,
                     coord_source=centroid_source,
