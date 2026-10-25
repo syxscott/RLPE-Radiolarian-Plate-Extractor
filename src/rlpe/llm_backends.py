@@ -5,6 +5,7 @@ import io
 import ipaddress
 import json
 import logging
+import math
 import os
 import random
 import re
@@ -682,6 +683,15 @@ def _normalize_panel_dict(obj: dict[str, Any]) -> dict[str, Any]:
         # None, list, dict, object — none are sensible confidence
         # values, so default to 0.0 instead of crashing.
         conf_value = 0.0
+    # 2026-10-25 (round-6 P1): Python's json accepts the bare NaN /
+    # Infinity literals and CPython's min(1.0, nan) returns 1.0 (the
+    # comparison is False, so the FIRST argument survives) — the clamp
+    # below upgraded a garbage verdict to PERFECT confidence, sailing
+    # through every downstream threshold gate. Non-finite values are
+    # meaningless as confidences: zero them here, the clamp stays
+    # behaviour-preserving for finite inputs.
+    if not math.isfinite(conf_value):
+        conf_value = 0.0
     # 2026-09-15 (batch_2020 audit): str(None) minted the literal string
     # "None" when the model returned JSON null — a truthy value that
     # slipped past the ``or None`` fallback and reached matches.jsonl as
@@ -1024,7 +1034,12 @@ class TransformersGemmaBackend(BaseLLMBackend):
                     output = self.model.generate(
                         **inputs,
                         max_new_tokens=self.max_new_tokens,
-                        do_sample=True,
+                        # 2026-10-25 (round-6 P1): greedy decode when
+                        # temperature is 0 — transformers >= 4.45 raises
+                        # for do_sample=True with a non-positive
+                        # temperature, which the except below swallowed
+                        # into fallback_used (silent full-run degrade).
+                        do_sample=self.temperature > 0,
                         temperature=self.temperature,
                         top_p=self.top_p,
                     )
@@ -1041,7 +1056,7 @@ class TransformersGemmaBackend(BaseLLMBackend):
                     output = self.model.generate(
                         **tokens,
                         max_new_tokens=self.max_new_tokens,
-                        do_sample=True,
+                        do_sample=self.temperature > 0,
                         temperature=self.temperature,
                         top_p=self.top_p,
                     )

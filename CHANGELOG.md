@@ -5,6 +5,126 @@ All notable changes to RLPE are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased 30] - 2026-10-25 — round-6 audit P1 fixes (all ten findings)
+
+Every P1 from the 2026-10-25 round-6 audit is fixed with regression
+tests (`tests/test_round6_p1_fixes_2026_10_25.py`, 24 cases).
+
+### Fixed — scientific correctness
+- **Lower Cretaceous excluded its own Berriasian stage** — the
+  stratigraphy table's epoch row was 100.5–139.8 Ma (the Berriasian
+  TOP) while its own Berriasian row is 139.8–145.0; every "Lower/Early
+  Cretaceous"/下白垩统 row was bound 5.2 Myr too young. Now 100.5–145.0
+  with a series-contains-stages consistency test.
+- **Geology records shared the FIRST age mention's chronostratigraphy
+  + Ma**: "Triassic and Jurassic" emitted a row with age='Jurassic' +
+  chrono='Triassic' + ma 201.4–251.9, internally contradictory and
+  unflagged. Each record now classifies its own age; unclassifiable
+  ages get honest blanks instead of a sibling's values.
+- **Japan rotated onto North China through the coordinate bucket** —
+  the 2026-10-24 Japan→None guarantee only guarded the `country` field;
+  coordinate-only records (Mino/Chichibu belt sections) still produced
+  fabricated North-China paleo-coordinates. The Japanese-arc lon/lat
+  range now returns None (unknown beats wrong), and
+  `reconstruct_paleo_position` honours its documented plate-inference
+  contract when `plate_id` is None.
+- **A journal running header shadowed the real plate caption into
+  oblivion**: the "Plate 4 … Vol. 54 No. 12" header claimed the plate
+  number in the dedup pass, the real caption was skipped as a
+  duplicate, and the header itself was dropped at the end — the plate
+  lost its caption entirely. Running-header rejection now runs BEFORE
+  the dedup insert (plus a post-expansion guard that un-claims the
+  plate when the expansion drags boilerplate in).
+
+### Fixed — LLM integrity
+- **`confidence: NaN` clamped to 1.0 (perfect confidence)**: Python's
+  json accepts the bare NaN/Infinity literals and
+  `min(1.0, nan) == 1.0` in CPython, so the "clamp" upgraded garbage
+  verdicts through every downstream threshold gate. All 8 clamp sites
+  (llm_backends parse, semantic_engine parse_caption/panels/match/
+  critique/morphology/geology, the enrich path in pipeline) now reject
+  non-finite values via a shared `_safe_conf` helper.
+- **Local transformers backend silently degraded to rules**: the
+  2026-10-24 `temperature=0.0` default was paired with hard-coded
+  `do_sample=True`; transformers ≥ 4.45 raises on that combination,
+  the exception was swallowed, and every panel fell back. Both
+  generate() sites now pass `do_sample=self.temperature > 0`.
+- **The epithet hallucination gate covered 1 of 5 species-writing
+  paths**: a shared `stamp_epithet_attestation` helper now flags
+  `epithet_not_in_text` on the default LLM-first row builder, the
+  multi-plate vision enricher, and both gemma fallback writers (the
+  batch gemma writer also now refuses `fallback_used` verdicts, matching
+  the per-match writer's contract).
+- **The hallucination filters deleted rows the matcher deliberately
+  rescued**: association's sub-figure base-alias (panel label "14" ↔
+  caption key "14b") was missing from `_filter_classical_hallucinations`
+  and the LLM-first pair_lookup builds — the alias is now applied at
+  all four pair_lookup construction sites.
+
+### Fixed — pipeline / export
+- **The same species figured on two plates was merged into one
+  occurrence** (`_dedup_species_panels`): the grouping key
+  (paper, species, geology) lacked figure_id, so a Pl. 3 fig. 19
+  occurrence collapsed into Pl. 1's row and its figure/plate
+  attribution was lost — exported occurrence tables showed one
+  figured specimen where the paper shows two. figure_id is now in the
+  key (both passes); the intended "one plate, many specimens" collapse
+  (same figure) is unchanged.
+- **A crash-stub could erase a paper's real rows from the canonical
+  aggregate** (`_merge_resume_rows`): the export layer had stub-vs-real
+  precedence but matches.jsonl/run_output.json (web UI, DwC-A, ML
+  exporters) did not. Stub rows no longer survive next to real rows,
+  an all-stub block never replaces a stored real block, and a paper
+  whose current reprocess crashed keeps its prior real rows.
+- **The production XLSX deliverable had drifted 31 columns behind the
+  CSV** (54 vs 83 — no geology split, no QC tristates, no species_raw)
+  despite its docstring claiming sync. The column list is now imported
+  from export_csv.py (one definition, both writers); the 32K cell cap
+  is enforced centrally; export_csv's module-level mkdir moved into
+  main() so the import has no side effects.
+
+## [Unreleased 29] - 2026-10-25 — data-source fix round: GBDB self-review fixes + the round-6 PBDB P0
+
+### Fixed — GBDB index (from the post-integration adversarial self-review)
+- **P1: leading open-nomenclature markers were parsed as the genus.**
+  `normalize_species_key("cf. Canoptum")` yielded genus `"cf"`. The GBDB
+  snapshot itself carries 1,044 such rows (mostly foraminifera), which
+  ingested under a garbage genus — and a query like "cf. Albaillella
+  sp." then returned that 1,044-row foraminifer aggregate as a wrong
+  match (12 leading-cf./aff. species strings measured in the production
+  export). Leading cf./aff./sp./gen. tokens are now skipped; verified on
+  the rebuilt index: genus="cf" rows 1,044 → 0, and "cf. Albaillella
+  sp." resolves to *Albaillella* (Radiolaria, 17 rows).
+- **P2: province case variants surfaced as duplicate list entries**
+  ("Jiangxi"/"jiangxi"/"JiangXi"). The builder now canonicalises every
+  variant spelling to the most frequent form of its case-folded key
+  (1,884 rows remapped in the real snapshot).
+- **P3: "Xxx Formation" suffix did not fold** ("Brae Formation" vs
+  "Brae", 7+364 rows — now merged); bare "Formation" header artefacts
+  are treated as unknown; genus-rank display names keep the original
+  capitalisation ("Entactinia", not "entactinia").
+
+### Fixed — PBDB client (round-6 audit P0 + P3-14)
+- **`rel=children` excluded the queried taxon from every lookup**
+  (`paleodb.py`, both `lookup_species` and `lookup_genus`).
+  Live-verified: `name=Collosphaera&rel=children` returns
+  `records:[]`, so every species lookup returned None and the genus
+  fallback served an arbitrary child species as the match — the opt-in
+  PBDB enrichment was functionally dead. `rel` is now omitted (default
+  exact+synonym relation); live check: genus lookup returns
+  *Collosphaera*/Collodaria/Collosphaeridae with full classification.
+- **Nonexistent response fields were read** — PBDB's pbdb-vocab keys
+  are `taxon_name`/`accepted_name`/`taxon_rank`/`accepted_rank`; the
+  code read `name`/`rank`/`status`/`match_score` (never present), so
+  rank was always None and a synonym query echoed the queried string
+  back as the "accepted" name. The client now reads the real keys and
+  reports the ACCEPTED name (synonym resolution); stub tests updated
+  from the fictional field shape to the real one.
+- **IHO ocean codes ("O4"/"O5") were written into the `country` column**
+  (DSDP/ODP/IODP sites — the bulk of marine radiolarian records).
+  Unmapped codes now keep the 2-letter-ISO-shape fallback only; ocean
+  codes stay reachable via `country_code` alone.
+
 ## [Unreleased 28] - 2026-10-25 — GBDB (Geobiodiversity Database) offline reference index integrated
 
 New optional data source complementing PBDB: GBDB is section-based and

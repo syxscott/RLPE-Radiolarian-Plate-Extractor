@@ -1214,13 +1214,34 @@ def extract_geology_from_sections(sections: list[dict[str, str]]) -> list[Geolog
         # If we have chrono from stratigraphy, use that as age.
         primary_age = chrono if chrono else (ages[0] if ages else None)
         for age in ages or [None]:
+            # 2026-10-25 (round-6 P1): every record used to share the
+            # FIRST age mention's chronostratigraphy + Ma — "Triassic
+            # and Jurassic" emitted a row with age='Jurassic' +
+            # chrono='Triassic' + ma 201.4–251.9, internally
+            # contradictory and unflagged. Each record now classifies
+            # its OWN age; when that age does not classify, the shared
+            # first-mention values stay ONLY for the record that owns
+            # them (ages[0]) — other records get honest blanks.
+            rec_chrono, rec_chrono_rank = chrono, chrono_rank
+            rec_ma_top, rec_ma_base, rec_ma_mid = ma_top, ma_base, ma_mid
+            if ages and age and age != ages[0] and classify_age_string is not None:
+                best_i = classify_age_string(age)
+                if best_i is not None and best_i.confidence > 0:
+                    rec_chrono = best_i.age or best_i.epoch or best_i.period
+                    rec_chrono_rank = best_i.rank
+                    rec_ma_top = best_i.ma_top
+                    rec_ma_base = best_i.ma_base
+                    rec_ma_mid = best_i.ma_mid
+                else:
+                    rec_chrono = rec_chrono_rank = None
+                    rec_ma_top = rec_ma_base = rec_ma_mid = None
             rec = GeologyRecord(
                 age=age or primary_age,
-                chronostratigraphy=chrono,
-                chronostratigraphy_rank=chrono_rank,
-                ma_top=ma_top,
-                ma_base=ma_base,
-                ma_mid=ma_mid,
+                chronostratigraphy=rec_chrono,
+                chronostratigraphy_rank=rec_chrono_rank,
+                ma_top=rec_ma_top,
+                ma_base=rec_ma_base,
+                ma_mid=rec_ma_mid,
                 group=_strip_leading_article(groups[0]) if groups else None,
                 formation=_strip_leading_article(formations[0]) if formations else None,
                 member=_strip_leading_article(members[0]) if members else None,
@@ -1263,7 +1284,7 @@ def extract_geology_from_sections(sections: list[dict[str, str]]) -> list[Geolog
                 # downstream UI / consumers can distinguish them
                 # from regex-extracted coords. Regex-extracted
                 # values stay at 0.7 / 0.55.
-                confidence=0.3 if centroid_source else (0.7 if chrono else 0.55),
+                confidence=0.3 if centroid_source else (0.7 if rec_chrono else 0.55),
                 coord_source=centroid_source,
             )
             out.append(rec)

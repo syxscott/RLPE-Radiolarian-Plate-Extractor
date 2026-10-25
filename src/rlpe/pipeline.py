@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 import sys
@@ -3835,6 +3836,18 @@ class RadiolarianPipeline:
             )
         return prior
 
+    @staticmethod
+    def _is_stub_row(r: dict[str, Any]) -> bool:
+        """True for ingestion-stub rows (crash/grobid/od/zero-rows
+        placeholders). Mirrors ``production.export_common.is_stub_row``
+        so the pipeline-level merge and the export layer agree on what
+        a stub is (the export docstring documents the contract)."""
+        fid = str(r.get("figure_id") or "")
+        if fid.startswith("_ingestion"):
+            return True
+        md = r.get("metadata")
+        return isinstance(md, dict) and bool(md.get("ingestion_warning"))
+
     def _merge_resume_rows(
         self, manifest_path: Path, rows: list[dict[str, Any]]
     ) -> list[dict[str, Any]]:
@@ -3843,6 +3856,16 @@ class RadiolarianPipeline:
         Without this, a crash + ``--resume`` chain loses every earlier
         attempt's rows from the aggregate (each attempt rewrote
         matches.jsonl with only its own papers).
+
+        2026-10-25 (round-6 P1): stub-vs-real precedence. The export
+        layer gained this in the 2026-09-26 P0 fixes, but the canonical
+        aggregate did not — a crash-stub block could erase a paper's
+        earlier REAL block from matches.jsonl / run_output.json (the
+        web UI, DwC-A and ML exporters consume those). Rules now:
+        within a paper block, stub rows never survive next to real
+        rows; an all-stub block never replaces a stored real block;
+        and a paper whose CURRENT run produced only stubs keeps its
+        prior real rows instead of being erased.
         """
         if not bool(self.config.extra.get("resume", False)):
             return rows
@@ -3876,6 +3899,18 @@ class RadiolarianPipeline:
                 cur_block.append(r)
             if cur_pid is not _sentinel and cur_block:
                 blocks[cur_pid] = cur_block
+
+            # Round-6 P1: drop stub rows out of mixed blocks and never
+            # let an all-stub block replace an already-stored real one.
+            def _clean_block(block: list[dict[str, Any]]) -> list[dict[str, Any]]:
+                return [r for r in block if not RadiolarianPipeline._is_stub_row(r)]
+
+            for pid in order:
+                cleaned = _clean_block(blocks.get(pid) or [])
+                if cleaned or pid not in blocks:
+                    blocks[pid] = cleaned
+                # else: keep the stored (real) block — the new all-stub
+                # block loses on purpose.
             seen_pids = {r.get("paper_id") for r in prior}
             prior = prior + [
                 r for pid in order if pid not in seen_pids for r in blocks.get(pid, [])
@@ -3883,7 +3918,21 @@ class RadiolarianPipeline:
         if not prior:
             return rows
         current_pids = {r.get("paper_id") for r in rows}
-        carried = [r for r in prior if r.get("paper_id") not in current_pids]
+        # Round-6 P1: papers whose current-run rows are ALL stubs (the
+        # reprocess crashed) keep their prior real rows — the stub
+        # block routes to failures.csv at export time.
+        current_stub_only = {
+            pid
+            for pid in current_pids
+            if all(RadiolarianPipeline._is_stub_row(r) for r in rows if r.get("paper_id") == pid)
+        }
+        carried = [
+            r
+            for r in prior
+            if r.get("paper_id") not in current_pids or r.get("paper_id") in current_stub_only
+        ]
+        if current_stub_only:
+            rows = [r for r in rows if r.get("paper_id") not in current_stub_only]
         if carried:
             carried_papers = len({r.get("paper_id") for r in carried})
             logger.info(
@@ -6016,6 +6065,10 @@ class RadiolarianPipeline:
                     conf = float(p.get("confidence") or 0.7)
                 except (TypeError, ValueError):
                     conf = 0.7
+                # Round-6 P1: NaN survives float() and bool(nan) is
+                # True, so the ``or 0.7`` never fired — reject it here.
+                if not math.isfinite(conf):
+                    conf = 0.7
                 results.append(
                     {
                         "paper_id": paper_id,
@@ -6038,6 +6091,17 @@ class RadiolarianPipeline:
                         },
                     }
                 )
+                # Round-6 P1: these vision-LLM rows previously bypassed
+                # every caption-anchoring filter AND the epithet gate —
+                # attest the epithet against the plate's caption text.
+                if results[-1].get("species"):
+                    from .semantic_engine import stamp_epithet_attestation
+
+                    stamp_epithet_attestation(
+                        results[-1]["metadata"],
+                        results[-1]["species"],
+                        (od_caption or page_caption or ""),
+                    )
                 # 2026-09-28 (F3): multi-plate enrich 路径的 species 直接来自
                 # second-pass LLM,仅过 _is_valid_species 兜底;现在调
                 # sanitize_species_for_writer 走中央 sanitize 走完整 6 类规则
@@ -7361,12 +7425,19 @@ class RadiolarianPipeline:
         pair_lookup: dict[str, str] = {}
         # Caller passes llm_caption_pairs via closure; if empty, regex
         # parser is the second source.
+        from .association import _add_label_base_aliases as _alias_bases
         from .semantic_engine import _regex_parse_caption as _regex2
 
         try:
             for cp in _regex2(caption.caption or ""):
                 for lbl in cp.labels or []:
                     pair_lookup.setdefault(lbl.strip(), cp.species)
+                # 2026-10-25 (round-6 P1): mirror the association-layer
+                # rescue — a caption key "14b" must also admit a panel
+                # whose printed label OCR-read as "14". Without the
+                # base alias this filter deleted exactly the rows the
+                # matcher had deliberately paired via the alias.
+                _alias_bases(cp, pair_lookup)
         except Exception:
             # 2026-10-24 (code audit): a caption-parser crash silently
             # emptied the label set — the hallucination filter then ran
@@ -8520,7 +8591,17 @@ class RadiolarianPipeline:
         into one row whose ``panel_path`` is the first image and whose
         ``metadata["additional_panel_paths"]`` holds the rest.
 
-        Grouping key: (paper_id, species, canonical geology_summary).
+        Grouping key: (paper_id, figure_id, species, canonical
+        geology_summary). 2026-10-25 (round-6 P1): figure_id is now in
+        the key — the previous (paper, species, geology) key merged the
+        SAME species figured on two DIFFERENT plates into one row, and
+        the second occurrence lost its figure/plate attribution (the
+        collapsed ``additional_panel_paths`` carries no figure_id), so
+        exported occurrence tables showed one figured specimen where
+        the paper shows two. The intended "one plate, many specimens"
+        collapse (Bragin Plate 1 figs 12-17) still works — those rows
+        share the figure_id.
+
         Rows without a species or without a panel image are never
         merged (no identity / nothing to preserve), and stub rows
         (``_ingestion_*`` / RANGE_CHART anchors) are excluded — they
@@ -8543,13 +8624,14 @@ class RadiolarianPipeline:
             except (TypeError, ValueError):
                 return ""
 
-        first_by_key: dict[tuple[str, str, str], dict[str, Any]] = {}
+        first_by_key: dict[tuple[str, str, str, str], dict[str, Any]] = {}
         for r in rows:
             sp = (r.get("species") or "").strip()
             if _is_stub(r) or not sp:
                 continue
             key = (
                 r.get("paper_id") or "",
+                r.get("figure_id") or "",
                 sp,
                 _geo_key(r),
             )
@@ -8590,6 +8672,7 @@ class RadiolarianPipeline:
                 continue
             key = (
                 r.get("paper_id") or "",
+                r.get("figure_id") or "",
                 sp,
                 _geo_key(r),
             )
@@ -9072,6 +9155,8 @@ Rules:
                         label,
                     )
                     species = None
+            else:
+                _ctx = ""
             m = MatchResult(
                 paper_id=paper_id,
                 figure_id=str(figure_id),
@@ -9129,6 +9214,13 @@ Rules:
                     "caption_truncation_mode": truncation_mode,
                 },
             )
+            # Round-6 P1: the epithet attestation gate ran on the
+            # Stage-4 path only — the DEFAULT LLM-first writer shipped
+            # invented epithets on attested genera with no review flag.
+            if m.species:
+                from .semantic_engine import stamp_epithet_attestation
+
+                stamp_epithet_attestation(m.metadata, m.species, _ctx)
             out.append(m.to_dict())
 
         if out:
@@ -9278,12 +9370,17 @@ Rules:
                 # to LLM if regex returns nothing.
                 regex_pairs: list = []
                 try:
+                    from .association import _add_label_base_aliases as _alias_bases
                     from .semantic_engine import _regex_parse_caption as _regex
 
                     regex_pairs = _regex(caption.caption or "")
                     for cp in regex_pairs:
                         for lbl in cp.labels or []:
                             pair_lookup.setdefault(lbl.strip(), cp.species)
+                        # Round-6 P1: keep the LLM-first path consistent
+                        # with the association layer's base-alias rescue
+                        # (panel label "14" vs caption key "14b").
+                        _alias_bases(cp, pair_lookup)
                 except Exception as exc:
                     logger.debug("Regex caption parser failed: %s", exc)
                     regex_pairs = []
@@ -9295,6 +9392,7 @@ Rules:
                         for cp in caption_pairs:
                             for lbl in cp.labels or []:
                                 pair_lookup.setdefault(lbl.strip(), cp.species)
+                            _alias_bases(cp, pair_lookup)
                     else:
                         try:
                             caption_pairs = self._llm_call_with_fallback(
@@ -9307,6 +9405,7 @@ Rules:
                             for cp in caption_pairs:
                                 for lbl in cp.labels or []:
                                     pair_lookup.setdefault(lbl.strip(), cp.species)
+                                _alias_bases(cp, pair_lookup)
                         except Exception as exc:
                             logger.debug("LLM caption parser failed: %s", exc)
                 # Gate: fire hybrid when LLM truncated its output.

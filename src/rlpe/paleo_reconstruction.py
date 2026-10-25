@@ -676,6 +676,21 @@ def infer_plate_id(
             return "Anatolia"
         if -130 <= modern_lon <= -60 and 10 <= modern_lat <= 75:
             return "North America"
+        # 2026-10-25 (round-6 P1): the 2026-10-24 "Japan → None" fix
+        # only guarded the ``country`` special case at the top of this
+        # function — coordinate-only records (Mino/Chichibu belt
+        # sections, common in radiolarian papers) still fell into the
+        # North China bucket below and were rotated onto North China,
+        # fabricating paleo-coordinates the 10-24 fix promised never to
+        # produce. Same rule, coordinate form: the modern Japanese arc
+        # (mainland Hokkaido–Kyushu, lon 130–146, lat 30.5–46) returns
+        # None — unknown beats wrong. The range deliberately starts at
+        # lon 130 so the Korean peninsula (east coast ~129–130.5E) is
+        # not swallowed; Tsushima-strait edge islands may still slip
+        # through, which is the conservative direction. PLATE_OVERRIDES
+        # remains the explicit escape hatch.
+        if 130 <= modern_lon <= 146 and 30.5 <= modern_lat <= 46:
+            return None
         if 100 <= modern_lon <= 160 and 20 <= modern_lat <= 60:
             return "North China"
         if 100 <= modern_lon <= 130 and -20 <= modern_lat <= 30:
@@ -923,6 +938,12 @@ def reconstruct_paleo_position(
         return None, None
     if age_ma is None or age_ma < 0:
         return None, None
+    # 2026-10-25 (round-6 P1): the docstring promised plate inference
+    # when ``plate_id`` is None, but the code passed ``plate_id or ""``
+    # straight to the pole table — direct API callers always got
+    # (None, None). Infer from the modern coordinates as documented.
+    if not plate_id:
+        plate_id = infer_plate_id(modern_lat=modern_lat, modern_lon=modern_lon)
     # Resolve plate_id via short-form aliasing, then check the
     # Phase 3C back-compat map for "Mokoiwi" / "East Gondwana".
     if plate_id:

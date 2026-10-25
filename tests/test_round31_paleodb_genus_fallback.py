@@ -116,7 +116,14 @@ def test_lookup_genus_miss_returns_none(monkeypatch, tmp_path):
 
 def test_lookup_genus_hit_returns_taxonomy_match(monkeypatch, tmp_path):
     """When PBDB returns a genus record, lookup_genus returns a
-    TaxonomyMatch tagged with source='genus_fallback'."""
+    TaxonomyMatch tagged with source='genus_fallback'.
+
+    2026-10-25 (round-6 P0 fix): the stub payload now mirrors the REAL
+    pbdb-vocab response shape (``taxon_name``/``accepted_name``/
+    ``taxon_rank``/``accepted_rank``) — the previous stub used keys
+    (``name``/``rank``/``status``/``match_score``) that PBDB never
+    returns, so the test passed while production parsing was broken.
+    """
     import json
 
     # Use a unique genus name that's not in the PBDB cache so the
@@ -125,16 +132,19 @@ def test_lookup_genus_hit_returns_taxonomy_match(monkeypatch, tmp_path):
     payload = {
         "records": [
             {
-                "name": unique_genus,
-                "rank": "genus",
-                "status": "valid",
+                "orig_no": "9001",
+                "taxon_no": "9001",
+                "taxon_rank": "genus",
+                "taxon_name": unique_genus,
+                "accepted_no": "9001",
+                "accepted_rank": "genus",
+                "accepted_name": unique_genus,
                 "kingdom": "Chromista",
                 "phylum": "Radiozoa",
                 "class": ["Polycystinea", 100],
                 "order": ["Entactinaria", 200],
                 "family": ["Actinommidae", 300],
                 "genus": [unique_genus, 1],
-                "match_score": 0.95,
             }
         ]
     }
