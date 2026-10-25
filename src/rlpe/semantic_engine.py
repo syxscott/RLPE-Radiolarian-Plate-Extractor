@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import threading
 import time
@@ -2031,6 +2032,36 @@ def species_supported_by_text(species: str | None, context_text: str | None) -> 
     return False
 
 
+def stamp_epithet_attestation(
+    metadata: dict | None, species: str | None, context_text: str | None
+) -> None:
+    """Flag (never drop) a species whose epithet appears nowhere in the
+    attested text.
+
+    2026-10-25 (round-6 P1): the epithet gate added 2026-10-24 was wired
+    into the Stage-4 per-panel path only — the DEFAULT LLM-first row
+    builder, the multi-plate enricher and the gemma fallback writers
+    shipped species with no epithet check at all. This shared helper
+    stamps ``epithet_not_in_text`` + ``needs_review`` wherever a species
+    reaches a row, so consumers filtering on the review flag see every
+    unattested epithet regardless of which writer produced it.
+    """
+    if metadata is None or not species:
+        # NOTE: ``metadata is None`` — an EMPTY dict is a valid target
+        # (the caller's freshly-built metadata), only a missing one is
+        # not. Truthiness here would make the helper a no-op everywhere.
+        return
+    try:
+        verdict = epithet_supported_by_text(species, context_text)
+    except Exception:
+        return
+    if verdict is False:
+        reasons = metadata.setdefault("review_reasons", [])
+        if "epithet_not_in_text" not in reasons:
+            reasons.append("epithet_not_in_text")
+        metadata["needs_review"] = True
+
+
 def epithet_supported_by_text(species: str | None, context_text: str | None) -> bool | None:
     """Trinary epithet attestation: ``None`` when there is no epithet to check.
 
@@ -3902,7 +3933,7 @@ class SemanticEngine:
                     labels=labels,
                     species=species,
                     modifier=modifier_raw,
-                    confidence=max(0.0, min(1.0, conf)),
+                    confidence=_safe_conf(conf),
                     notes=str(item.get("notes") or "").strip(),
                     raw_text=str(item.get("raw_text") or "").strip(),
                 )
@@ -4116,7 +4147,7 @@ class SemanticEngine:
                     # numbers / None to a clean string.
                     visible_label=_coerce_label(item.get("visible_label")),
                     morphology=str(item.get("morphology") or "").strip(),
-                    confidence=max(0.0, min(1.0, conf)),
+                    confidence=_safe_conf(conf),
                 )
             )
         # Sort top-to-bottom, left-to-right and re-assign sequential ids if none.
@@ -4364,7 +4395,7 @@ class SemanticEngine:
             panel_id="?",
             label=(str(best.get("label") or "").strip() or None),
             species=_clean_llm_species(best.get("species")),
-            confidence=max(0.0, min(1.0, conf)),
+            confidence=_safe_conf(conf),
             reasoning=str(best.get("reasoning") or "").strip(),
             alternative=runner_up,
             is_radiolarian=_safe_bool(best.get("is_radiolarian"), default=True),
@@ -4450,7 +4481,7 @@ class SemanticEngine:
                     panel_id=str(item.get("panel_id") or ""),
                     verdict=verdict,
                     suggested_species=(str(item.get("suggested_species") or "").strip() or None),
-                    confidence=max(0.0, min(1.0, conf)),
+                    confidence=_safe_conf(conf),
                     reasoning=str(item.get("reasoning") or "").strip(),
                 )
             )
@@ -5272,7 +5303,7 @@ class SemanticEngine:
             conf = float(conf)
         except (TypeError, ValueError):
             conf = 0.4
-        conf = max(0.3, min(0.6, conf))
+        conf = _safe_conf(conf, default=0.4, lo=0.3, hi=0.6)
         return {
             "species": parsed.get("species"),
             "age": parsed.get("age"),
@@ -5391,7 +5422,7 @@ class SemanticEngine:
             conf = float(parsed.get("confidence", 0.0) or 0.0)
         except (TypeError, ValueError):
             conf = 0.0
-        conf = max(0.0, min(1.0, conf))
+        conf = _safe_conf(conf)
         parsed["confidence"] = conf
         # Stamp the source kind onto the returned dict so the caller
         # doesn't have to remember which flavor of context produced
@@ -5610,7 +5641,7 @@ class SemanticEngine:
                 conf = float(entry.get("confidence", 0.0) or 0.0)
             except (TypeError, ValueError):
                 conf = 0.0
-            conf = max(0.0, min(1.0, conf))
+            conf = _safe_conf(conf)
 
             cleaned.append(
                 {
@@ -5743,11 +5774,9 @@ class SemanticEngine:
             # Text-path expansion verification lives at parse_caption
             # and the llm-first row builder; the Hernandez chart class
             # is blocked upstream by the figure-type routing.
-            conf = p.get("confidence")
-            try:
-                conf_f = float(conf) if conf is not None else 0.7
-            except (TypeError, ValueError):
-                conf_f = 0.7
+            # _safe_conf rejects the JSON NaN/Infinity literals and
+            # returns the 0.7 default for missing values.
+            conf_f = _safe_conf(p.get("confidence"), default=0.7)
             if not label:
                 continue
             out.append(
@@ -5852,6 +5881,26 @@ def _safe_float(v: Any, default: float = 0.0) -> float:
         return float(str(v).strip())
     except (TypeError, ValueError):
         return default
+
+
+def _safe_conf(value: Any, default: float = 0.0, lo: float = 0.0, hi: float = 1.0) -> float:
+    """Clamp a model-supplied confidence to ``[lo, hi]``.
+
+    2026-10-25 (round-6 P1): Python's ``json`` accepts the bare
+    ``NaN``/``Infinity`` literals, and CPython's ``min(1.0, nan)``
+    returns ``1.0`` (the comparison is False so the FIRST argument
+    survives) — the previous ``max(0.0, min(1.0, conf))`` clamp
+    upgraded a garbage verdict to PERFECT confidence, sailing through
+    every downstream threshold gate. Non-finite values return the
+    default instead.
+    """
+    try:
+        f = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(f):
+        return default
+    return max(lo, min(hi, f))
 
 
 def _safe_bool(v: Any, default: bool = False) -> bool:

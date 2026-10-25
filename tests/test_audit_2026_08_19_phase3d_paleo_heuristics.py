@@ -116,19 +116,25 @@ class TestM3PlateBucketGap:
             f"'Africa' or 'Arabia', got {result!r}"
         )
 
-    def test_japan_36n_140e_not_none(self):
+    def test_japan_36n_140e_unknown_beats_wrong(self):
         """Japan (36°N, 140°E) — Honshu, on the NW Pacific margin.
-        The current coord buckets don't have a dedicated
-        ``Okhotsk / Pacific / Amurian`` plate (those are
-        plate-tectonic names not in ``EULER_POLES``), but the
-        Pacific-margin bucket (100..160 lon, 20..60 lat) maps the
-        coord to ``North China``. Either result is acceptable as
-        long as it's not None."""
+
+        2026-10-25 (round-6 P1 update): this test originally asserted
+        "any plate beats None" and pinned the then-current behaviour of
+        routing Japan to North China. The 2026-10-24 scientific review
+        established that as geologically WRONG — Japanese Mesozoic
+        radiolarian localities are accreted Panthalassa terranes, and
+        rotating them onto North China fabricates paleo-coordinates.
+        The contract is now "unknown beats wrong": the Japanese-arc
+        coordinate range returns None (PLATE_OVERRIDES remains the
+        explicit operator escape hatch). See
+        tests/test_round6_p1_fixes_2026_10_25.py for the new contract
+        tests."""
         result = infer_plate_id(modern_lat=36.0, modern_lon=140.0)
-        assert result is not None, (
-            "Japan (36°N, 140°E) must NOT be None — the Pacific-"
-            "margin bucket (lat 20..60, lon 100..160) should "
-            "catch it and return 'North China'."
+        assert result is None, (
+            "Japan (36°N, 140°E) must resolve to None — rotating the "
+            "Japanese arc onto North China fabricates paleo-coordinates. "
+            "Use PLATE_OVERRIDES for an explicit operator mapping."
         )
 
     def test_anatolia_bucket_above_africa_catchall(self):

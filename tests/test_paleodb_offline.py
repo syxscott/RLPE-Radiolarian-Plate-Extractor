@@ -27,19 +27,23 @@ class TestOfflineMode:
         for p in cache_dir.glob("*.json"):
             cache_key_file = p
         # Manually create a cache file
+        # 2026-10-25 (round-6 P0 fix): real pbdb-vocab response shape.
         cached_payload = {
             "records": [
                 {
-                    "name": "Dalongicaepa bipolaris",
-                    "rank": "species",
-                    "status": "valid",
+                    "orig_no": "9002",
+                    "taxon_no": "9002",
+                    "taxon_rank": "species",
+                    "taxon_name": "Dalongicaepa bipolaris",
+                    "accepted_no": "9002",
+                    "accepted_rank": "species",
+                    "accepted_name": "Dalongicaepa bipolaris",
                     "kingdom": "Chromista",
                     "phylum": "Retaria",
                     "class": "Polycystinea",
                     "order": "Spumellaria",
                     "family": "Spongotortilispinidae",
                     "genus": "Dalongicaepa",
-                    "match_score": 0.95,
                 }
             ],
             "_source": "cache",
@@ -62,19 +66,25 @@ class TestHttpStub:
     """Use monkeypatch to stub the HTTP layer so tests don't hit the network."""
 
     def test_lookup_species_parses_response(self, monkeypatch):
+        # 2026-10-25 (round-6 P0 fix): stub mirrors the REAL pbdb-vocab
+        # shape (taxon_name/accepted_*/taxon_rank). The queried name is
+        # a JUNIOR SYNONYM — the client must report the ACCEPTED name.
         fake_payload = {
             "records": [
                 {
-                    "name": "Klaengspongus spinosus",
-                    "rank": "species",
-                    "status": "valid",
+                    "orig_no": "9003",
+                    "taxon_no": "9003",
+                    "taxon_rank": "species",
+                    "taxon_name": "Klaengspongus spinosus",
+                    "accepted_no": "9004",
+                    "accepted_rank": "species",
+                    "accepted_name": "Klaengspongus spinosus rectus",
                     "kingdom": "Chromista",
                     "phylum": "Retaria",
                     "class": "Polycystinea",
                     "order": "Spumellaria",
                     "family": "Archaeosemantidae",
                     "genus": "Klaengspongus",
-                    "match_score": 0.85,
                 }
             ]
         }
@@ -84,7 +94,10 @@ class TestHttpStub:
         assert result is not None
         assert result.genus == "Klaengspongus"
         assert result.family == "Archaeosemantidae"
-        assert result.match_score == 0.85
+        assert result.rank == "species"
+        # Synonym resolution: the ACCEPTED name wins over the queried
+        # string (which used to be echoed back verbatim).
+        assert result.name == "Klaengspongus spinosus rectus"
         assert result.source == "paleodb"
 
     def test_lookup_occurrences_parses_response(self, monkeypatch):

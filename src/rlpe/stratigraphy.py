@@ -624,7 +624,11 @@ _ICS_ROWS: list[dict[str, Any]] = [
         "rank": "epoch",
         "parent": "Cretaceous",
         "ma_top": 100.5,
-        "ma_base": 139.8,
+        # 2026-10-25 (round-6 P1): was 139.8 (the Berriasian TOP),
+        # excluding the Berriasian from its own series — the table's
+        # own Berriasian row is 139.8–145.0. Lower Cretaceous =
+        # Berriasian–Albian, so its base is the Cretaceous base 145.0.
+        "ma_base": 145.0,
     },
     {
         "name": "Upper Cretaceous",

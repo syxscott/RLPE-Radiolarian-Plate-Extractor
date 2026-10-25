@@ -41,7 +41,9 @@ OUT = (
     else Path("/home/user/shenyaxuan/Radiolaria_Export_20260926")
 )
 IMG = OUT / "image"
-IMG.mkdir(parents=True, exist_ok=True)
+# 2026-10-25: mkdir moved into main() — export_xlsx now imports this
+# module for its COLUMNS (round-6 P1 column sync), and a module-level
+# mkdir would create the output tree as an import side effect.
 CSVP = OUT / "放射虫图版数据导出_20260926.csv"
 CLEANP = OUT / "放射虫图版数据导出_20260926_clean.csv"
 FAILP = OUT / "failures.csv"
@@ -238,9 +240,15 @@ COLUMNS = [
     ("现代经度_geo(geo_lon)", lambda r: s(g(r, "metadata", "geo_lon"))),
     ("坐标置信度(geo_confidence)", lambda r: s(g(r, "metadata", "geo_confidence"))),
     ("坐标来源(geo_source)", lambda r: s(g(r, "metadata", "geo_source"))),
-    ("物种清洗原因(species_dropped_reason)", lambda r: s(g(r, "metadata", "species_dropped_reason"))),
+    (
+        "物种清洗原因(species_dropped_reason)",
+        lambda r: s(g(r, "metadata", "species_dropped_reason")),
+    ),
     ("合并版本数(dedup_merged_versions)", lambda r: s(g(r, "metadata", "dedup_merged_versions"))),
-    ("附属图版路径(additional_panel_paths)", lambda r: joinlist(g(r, "metadata", "additional_panel_paths"), " | ")),
+    (
+        "附属图版路径(additional_panel_paths)",
+        lambda r: joinlist(g(r, "metadata", "additional_panel_paths"), " | "),
+    ),
     ("复核原因", lambda r: s(g(r, "metadata", "review_reasons"))),
     ("提取方式", lambda r: s(g(r, "metadata", "extraction_method"))),
     ("提取源", lambda r: s(g(r, "metadata", "extraction_source"))),
@@ -264,6 +272,7 @@ FAILURE_COLUMNS = ["论文编号", "图版ID", "提取源", "警告", "论文标
 
 def main():
     t0 = time.time()
+    IMG.mkdir(parents=True, exist_ok=True)
     print(f"读取日志: {SRC}", flush=True)
     rows, stub_rows, stats = load_journal_rows(SRC)
     print(

@@ -54,6 +54,28 @@ class TestNormalizeSpeciesKey:
         genus, epithet, key = normalize_species_key("Glyptograptus cf. teretiusculus")
         assert key == "glyptograptus teretiusculus"
 
+    def test_leading_open_nom_tokens_are_not_genus(self):
+        # 2026-10-25 self-review P1: "cf. X" must resolve to genus X —
+        # the GBDB snapshot itself carries 1,044 such rows which
+        # previously ingested under a garbage genus "cf".
+        assert normalize_species_key("cf. Canoptum") == ("canoptum", None, "canoptum")
+        assert normalize_species_key("aff. Follicucullus sp.") == (
+            "follicucullus",
+            None,
+            "follicucullus",
+        )
+        assert normalize_species_key("sp. aff. Cyrtocapsa compacta") == (
+            "cyrtocapsa",
+            "compacta",
+            "cyrtocapsa compacta",
+        )
+
+    def test_bare_open_nom_only_yields_no_genus(self):
+        # A string that is ONLY open-nomenclature markers has no taxon
+        # content at all — the builder must skip such rows.
+        assert normalize_species_key("sp. indet.") == (None, None, "")
+        assert normalize_species_key("gen. et sp. indet.") == (None, None, "")
+
     def test_double_space_and_case(self):
         assert normalize_species_key("Cenosphaera  Sp.")[2] == "cenosphaera"
         assert normalize_species_key("Hegleria longa")[2] == "hegleria longa"
@@ -98,6 +120,13 @@ class TestFoldFormation:
         assert fold_formation("Maping") == "maping"
         assert fold_formation("Maokou") == "maokou"
         assert fold_formation("Maping") != fold_formation("Maokou")
+
+    def test_formation_suffix_folds(self):
+        # 2026-10-25 self-review P3: a trailing rank word folds away so
+        # "Brae Formation" matches "Brae" (real data: 7 + 364 rows).
+        assert fold_formation("Brae Formation") == "brae"
+        assert fold_formation("Maokou Fm.") == "maokoufm"  # abbreviation kept
+        assert fold_formation("Formation") is None  # nothing left after strip
 
 
 # ---------------------------------------------------------------------------
@@ -172,7 +201,9 @@ FOSSILS_ROWS = [
         "SectionName": "",
         "Collection": "",
         "Country": "China",
-        "Province": "Guangxi",
+        # Lowercase variant — the builder must canonicalise it to the
+        # dominant "Guangxi" spelling (2026-10-25 self-review P2).
+        "Province": "guangxi",
         "County": "",
         "Village": "",
         "LongitudeDecimal": "",
@@ -263,10 +294,13 @@ class TestBuildIndex:
             # must not create formation entries.
             folds = {r[0] for r in conn.execute("SELECT fold_key FROM formations")}
             assert folds == {"bancheng", "changxing"}
-            # Province alias applied at ingest.
+            # Province alias applied at ingest; case variants
+            # canonicalised to the dominant spelling (P2 fix).
             prov = {r[0] for r in conn.execute("SELECT DISTINCT province FROM fossils")}
             assert "Guangxi" in prov
             assert "Guangxizhuangzuzizhiqu" not in prov
+            assert "guangxi" not in prov
+            assert "jiangxi" not in prov
         finally:
             conn.close()
 
@@ -308,6 +342,11 @@ class TestClient:
         assert tax is not None
         assert tax.rank == "genus"
         assert tax.source == "gbdb"
+        # 2026-10-25 self-review P3: the genus display name keeps the
+        # original capitalisation ("Entactinia", not "entactinia").
+        assert tax.name == "Entactinia"
+        # P2: case-variant province rows collapse to one entry.
+        assert tax.provinces == ["Guangxi"]
 
     def test_no_match_returns_none(self, gbdb_db: Path):
         with GBDB(gbdb_db) as client:

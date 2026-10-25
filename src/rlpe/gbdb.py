@@ -69,7 +69,8 @@ ATTRIBUTION = f"{SOURCE_NAME}, {SOURCE_URL} — snapshot {SOURCE_VERSION} ({SOUR
 # "unknonw" 5 / "unknwown" 3 / 'unknown(∈3)' 4). ``startswith("unknown")``
 # in :func:`fold_formation` covers future near-misses.
 _UNKNOWN_FORMATION_KEYS: frozenset[str] = frozenset(
-    {"unknown", "unknow", "unknwon", "unknonw", "unknwown"}
+    # "formation" alone is a header artefact, not a formation name.
+    {"unknown", "unknow", "unknwon", "unknonw", "unknwown", "formation"}
 )
 
 # Unspaced-pinyin province spellings observed in the snapshot
@@ -159,6 +160,15 @@ def normalize_species_key(name: str | None) -> tuple[str | None, str | None, str
             # Figure/list numbers glued to the name ("fig 3") — skip.
             continue
         if genus is None:
+            if t in _OPEN_NOM_TOKENS:
+                # 2026-10-25 self-review P1: leading open-nomenclature
+                # markers ("cf. Canoptum", "aff. Follicucullus", "sp.
+                # indet.") qualify the identification — they are not
+                # the genus. The GBDB snapshot itself carries 1,044
+                # such rows; without this guard they ingest under a
+                # garbage genus "cf" and later queries return that
+                # aggregate as a wrong match.
+                continue
             genus = t
             continue
         if t in _OPEN_NOM_TOKENS or t == genus:
@@ -181,6 +191,11 @@ def fold_formation(name: str | None) -> str | None:
     if not s:
         return None
     letters = re.sub(r"[^a-z]", "", s.lower())
+    # 2026-10-25 self-review P3: strip a trailing "Formation" rank word
+    # so "Brae Formation" (7 rows) folds with "Brae" (364 rows). Only
+    # the full word — "Fm"/"Shale" abbreviations are too collision-prone.
+    if letters.endswith("formation") and len(letters) > len("formation"):
+        letters = letters[: -len("formation")]
     if not letters or letters.startswith("unknown") or letters in _UNKNOWN_FORMATION_KEYS:
         return None
     return _FORMATION_ROMANISATION_ALIASES.get(letters, letters)
@@ -195,6 +210,16 @@ def _canonical_province(raw: str | None) -> str | None:
     folded = re.sub(r"[^a-z]", "", s.lower())
     alias = _PROVINCE_ALIASES.get(folded)
     return alias or s
+
+
+def _display_genus(species_raw: str, genus: str) -> str:
+    """Case-preserving display form of a genus match key: the first
+    verbatim token that lowercases to ``genus`` ("Entactinia spp." for
+    key "entactinia"), falling back to simple capitalisation."""
+    for tok in re.findall(r"[A-Za-zæøåäöüßœéèë\-]+", species_raw):
+        if tok.lower().strip(".-") == genus:
+            return tok.strip(".-")
+    return genus.capitalize()
 
 
 def _to_float(v: Any) -> float | None:
@@ -340,7 +365,10 @@ def build_index(
 
     # formation fold-key accumulator: display counter, provinces, coords,
     # ref years (from fossils) + interval/section stats (from sections).
-    form_display: Counter[str] = Counter()
+    # NOTE: form_display keys are (fold_key, display_spelling) tuples so
+    # each fold can rank its own spelling variants — CI mypy caught the
+    # Counter[str] annotation mismatch (round: CI 40163790344).
+    form_display: Counter[tuple[str, str]] = Counter()
     form_prov: dict[str, Counter[str]] = {}
     form_lat: dict[str, list[float]] = {}
     form_lon: dict[str, list[float]] = {}
@@ -394,6 +422,11 @@ def build_index(
 
         n_fossil = 0
         batch: list[tuple] = []
+        # 2026-10-25 self-review P2: province case variants ("Jiangxi" /
+        # "jiangxi" / "JiangXi") must not surface as duplicate list
+        # entries. Accumulate observed spellings per case-folded key,
+        # then rewrite every variant to the most frequent spelling.
+        prov_case: dict[str, Counter[str]] = {}
         for row in _iter_csv(fossils_csv, _FOSSIL_COLUMNS):
             raw_species = (row.get("fossil species") or "").strip()
             genus, epithet, key = normalize_species_key(raw_species)
@@ -404,6 +437,8 @@ def build_index(
             if fold is not None and fold != re.sub(r"[^a-z]", "", formation_raw.lower()):
                 alias_hits[fold] += 1
             province = _canonical_province(row.get("Province"))
+            if province:
+                prov_case.setdefault(province.lower(), Counter())[province] += 1
             lat = _to_float(row.get("LatitudeDecimal"))
             lon = _to_float(row.get("LongitudeDecimal"))
             year = (row.get("RefPublicationYear") or "").strip()
@@ -458,6 +493,37 @@ def build_index(
                 batch,
             )
         logger.info("GBDB index: %d fossil rows ingested", n_fossil)
+
+        # Province case canonicalisation: rewrite every variant spelling
+        # in the fossils table to the most frequent form of its
+        # case-folded key (e.g. 'jiangxi'/'JiangXi' -> 'Jiangxi').
+        province_case_remapped = 0
+        for _lower, variants in prov_case.items():
+            if len(variants) < 2:
+                continue
+            canonical = variants.most_common(1)[0][0]
+            for variant, cnt in variants.items():
+                if variant != canonical:
+                    cur = conn.execute(
+                        "UPDATE fossils SET province = ? WHERE province = ?",
+                        (canonical, variant),
+                    )
+                    province_case_remapped += cur.rowcount
+        if province_case_remapped:
+            logger.info(
+                "GBDB index: remapped %d rows of case-variant provinces",
+                province_case_remapped,
+            )
+            # The formation-level province aggregates were collected
+            # with raw spellings — remap them through the same
+            # case-fold canonical rule.
+            for fold, pc in form_prov.items():
+                mapped: Counter[str] = Counter()
+                for prov, cnt in pc.items():
+                    variants = prov_case.get(prov.lower())
+                    canonical = variants.most_common(1)[0][0] if variants else prov
+                    mapped[canonical] += cnt
+                form_prov[fold] = mapped
 
         n_section = 0
         n_formations = 0
@@ -640,9 +706,13 @@ class GBDB:
             # records backing this answer are genus-level (PBDB Phase 31
             # fallback semantics).
             rank = "genus"
-        display = (
-            rows[0]["species_raw"] or rows[0]["species"] if rank == "species" else rows[0]["genus"]
-        )
+        if rank == "species":
+            display = rows[0]["species_raw"] or rows[0]["species"]
+        else:
+            # The stored genus is the lowercase match key — recover the
+            # original capitalisation from the verbatim species string
+            # ("entactinia" -> "Entactinia").
+            display = _display_genus(rows[0]["species_raw"] or "", genus)
         formations = self._top([r["formation"] for r in rows if r["formation"]])
         # Resolve fold keys back to canonical display names.
         canonical = self._canonical_names(formations)

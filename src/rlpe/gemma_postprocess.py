@@ -568,6 +568,16 @@ def apply_gemma_to_matches(
                 match.label_text = out.get("label") or match.label_text
                 match.confidence = max(match.confidence, gemma_conf)
                 match.metadata["gemma_used"] = True
+                # Round-6 P1: this fallback writer previously shipped
+                # species with NO hallucination gate at all — attest the
+                # epithet against the caption the match carries.
+                from .semantic_engine import stamp_epithet_attestation
+
+                stamp_epithet_attestation(
+                    match.metadata,
+                    match.species,
+                    getattr(match, "caption_text", None) or getattr(match, "caption_snippet", None),
+                )
         else:
             match.metadata["gemma_used"] = False
             # Distinguish "LLM said this is not a radiolarian specimen" from a
@@ -669,7 +679,10 @@ def batch_gemma_postprocess_rows(
         # for any row processed by ``gemma_batch_enrich``.
         if isinstance(result.get("usage"), dict):
             new_row["llm_usage"] = dict(result["usage"])
-        if new_row["gemma_confidence"] >= conf_threshold:
+        # Round-6 (P2, same site): the per-match writer refuses degraded
+        # fallback verdicts — the batch writer must honour the same
+        # contract instead of promoting a fallback_used payload.
+        if new_row["gemma_confidence"] >= conf_threshold and not result.get("fallback_used"):
             new_row["panel_id"] = result.get("label") or new_row.get("panel_id")
             # 2026-09-26 (production audit P1): same is_radiolarian
             # contract as the per-match writer — a high-confidence
@@ -684,6 +697,15 @@ def batch_gemma_postprocess_rows(
                 new_row["species"] = species_raw or result.get("species") or new_row.get("species")
             new_row["label_text"] = result.get("label") or new_row.get("label_text")
             new_row["gemma_used"] = True
+            # Round-6 P1: batch-path epithet attestation, mirroring the
+            # per-match writer above.
+            from .semantic_engine import stamp_epithet_attestation
+
+            stamp_epithet_attestation(
+                new_row.get("metadata"),
+                new_row.get("species"),
+                new_row.get("caption_text") or new_row.get("caption_snippet"),
+            )
         else:
             new_row["gemma_used"] = False
             new_row["gemma_fallback"] = True

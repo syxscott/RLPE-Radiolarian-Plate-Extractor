@@ -2535,6 +2535,18 @@ def _find_plate_captions(
         #      signal this is a species list, not a figure caption.
         if kind == "fig" and not _looks_like_fig_caption(content):
             continue
+        # 2026-10-25 (round-6 P1): reject journal running headers/footers
+        # BEFORE the dedup insert below. The check previously ran only
+        # at the very end of this function, so a page header like
+        # "Plate 4 ... Vol. 54 No. 12 2020" (afanasieva2020c shape,
+        # which precedes the real caption in document order) claimed
+        # the plate number first — the REAL caption was then skipped as
+        # a duplicate, the reconstruction pass and the journal binder
+        # also skipped the plate (``plate in seen_plates``), and the
+        # header entry itself was dropped at the end: the plate ended
+        # up with NO caption at all, silently.
+        if _is_running_header_footer(content):
+            continue
         plate_number = _plate_number_from_match(m)
         dedup_key = (plate_number, kind or "plate")
         if dedup_key in seen_plates_with_kind:
@@ -2567,6 +2579,16 @@ def _find_plate_captions(
             extra = ""
         if extra:
             content = content + "\n\n" + extra
+        # Second running-header guard: the matched element itself was
+        # clean (e.g. a bare "Plate 4" heading) but the EXPANSION
+        # dragged journal boilerplate in. Undo the plate claim so a
+        # later genuine caption for this plate is still collected (and
+        # the reconstruction pass isn't blocked by ``seen_plates``).
+        if _is_running_header_footer(content):
+            seen_plates_with_kind.discard(dedup_key)
+            if kind == "plate":
+                seen_plates.discard(plate_number)
+            continue
         found.append(
             {
                 "plate_number": plate_number,

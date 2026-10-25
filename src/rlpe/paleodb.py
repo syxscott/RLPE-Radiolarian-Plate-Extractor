@@ -353,12 +353,15 @@ class PaleoDB:
             # and last appearance, only on occurrence queries),
             # etc. We want only the classification here.
             "show": "attr,class",
-            # ``rel=all`` is also invalid (returns HTTP 400).
-            # The valid values are documented in PBDB's error
-            # response. We use ``children`` which is the broadest
-            # available match that includes the queried name +
-            # all child taxa (most permissive for fuzzy match).
-            "rel": "children",
+            # 2026-10-25 (round-6 P0 fix): the previous ``rel=children``
+            # EXCLUDED the queried taxon itself from the response —
+            # live-verified: ``name=Collosphaera&rel=children`` returns
+            # ``records:[]`` while the default relation returns the
+            # genus row. With ``rel=children`` every species lookup
+            # returned None and the genus fallback then served an
+            # arbitrary child species as the match. The default
+            # relation (exact + synonym match) is what we want;
+            # ``rel`` is simply omitted.
             "vocab": "pbdb",
             "limit": 1,
         }
@@ -381,9 +384,14 @@ class PaleoDB:
             return None
 
         match = TaxonomyMatch(
-            name=str(rec.get("name") or clean),
-            rank=_of("rank"),
-            status=_of("status"),
+            # 2026-10-25 (round-6 P0 fix): PBDB's pbdb-vocab response
+            # keys are ``taxon_name`` / ``accepted_name`` /
+            # ``taxon_rank`` / ``accepted_rank`` — there is no ``name``,
+            # ``rank``, ``status`` or ``match_score`` key. Reporting the
+            # ACCEPTED name resolves synonyms instead of echoing the
+            # queried string back as if PBDB had accepted it.
+            name=_of("accepted_name", "taxon_name") or clean,
+            rank=_of("accepted_rank", "taxon_rank"),
             common_name=_of("common_name"),
             kingdom=_of("kingdom"),
             phylum=_of("phylum"),
@@ -391,9 +399,6 @@ class PaleoDB:
             order=_of("order"),
             family=_of("family"),
             genus=_of("genus"),
-            match_score=float(rec.get("match_score", 0.0))
-            if isinstance(rec.get("match_score"), (int, float))
-            else 0.0,
             source=payload.get("_source", "paleodb"),
             raw=rec,
         )
@@ -436,7 +441,8 @@ class PaleoDB:
         params = {
             "name": clean,
             "show": "class",
-            "rel": "children",
+            # 2026-10-25 (round-6 P0 fix): same as lookup_species —
+            # ``rel=children`` excludes the queried genus itself.
             "vocab": "pbdb",
             "limit": 1,
         }
@@ -461,9 +467,12 @@ class PaleoDB:
             return None
 
         return TaxonomyMatch(
-            name=str(rec.get("name") or clean),
-            rank=_of("rank"),
-            status=_of("status"),
+            # 2026-10-25 (round-6 P0 fix): real pbdb-vocab keys —
+            # ``taxon_name``/``accepted_name``/``taxon_rank``/
+            # ``accepted_rank``. No ``name``/``rank``/``status``/
+            # ``match_score`` key exists in the response.
+            name=_of("accepted_name", "taxon_name") or clean,
+            rank=_of("accepted_rank", "taxon_rank"),
             common_name=_of("common_name"),
             kingdom=_of("kingdom"),
             phylum=_of("phylum"),
@@ -471,9 +480,6 @@ class PaleoDB:
             order=_of("order"),
             family=_of("family"),
             genus=_of("genus"),
-            match_score=float(rec.get("match_score", 0.0))
-            if isinstance(rec.get("match_score"), (int, float))
-            else 0.0,
             # Phase 31: tag the source so downstream code can
             # distinguish direct hits from genus-derived fallbacks.
             source="genus_fallback",
@@ -601,10 +607,16 @@ class PaleoDB:
                 # longer than 2 chars (and not in the ISO table) as a
                 # full-name fallback rather than dropping it to None.
                 if country is None and country_code:
-                    # Phase 55 audit: _iso_to_country returned None because the
-                    # ISO code wasn't in our table. Use the raw code so the
-                    # operator at least sees "XX" instead of losing it to None.
-                    country = country_code
+                    # Phase 55 audit kept the raw code visible for
+                    # unmapped ISO codes. 2026-10-25 (round-6 P3-14):
+                    # IHO ocean codes ("O4", "O5" — DSDP/ODP/IODP sites,
+                    # the bulk of marine radiolarian records) are NOT
+                    # countries; writing them into ``country`` produced
+                    # garbage values in exports. Keep the raw code only
+                    # when it has the 2-letter ISO shape; ocean codes
+                    # stay reachable via ``country_code`` alone.
+                    if str(country_code).isalpha() and len(str(country_code)) == 2:
+                        country = country_code
                 elif country is None and country_raw:
                     if len(country_raw) > 2:
                         country = country_raw
