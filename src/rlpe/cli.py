@@ -1086,6 +1086,27 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Never make network calls to PBDB (cache-only).",
     )
+    # ---- GBDB offline reference index (opt-in) ------------------------------
+    p.add_argument(
+        "--use-gbdb",
+        action="store_true",
+        help="Attach offline GBDB (Geobiodiversity Database) reference data "
+        "(taxonomy + Chinese-locality occurrences) to each row's metadata. "
+        "Complements --use-paleodb. Requires a locally built index "
+        "(python -m rlpe.gbdb build).",
+    )
+    p.add_argument(
+        "--gbdb-db-path",
+        type=ExpandUserPath,
+        default=None,
+        help="Path to the GBDB SQLite index (default ~/.cache/rlpe/gbdb/gbdb.sqlite3).",
+    )
+    p.add_argument(
+        "--gbdb-max-occurrences",
+        type=int,
+        default=25,
+        help="Max GBDB occurrence records per species (default 25).",
+    )
     p.add_argument("--export-csv", type=ExpandUserPath, default=None)
     # 2026-09-12: flat species×geology×image summary table — the
     # operator-facing deliverable (one row per panel, geology flattened).
@@ -1522,6 +1543,9 @@ def _run_pipeline(args: argparse.Namespace) -> int:
             "paleodb_endpoint": args.paleodb_endpoint,
             "paleodb_cache_dir": args.paleodb_cache_dir,
             "paleodb_offline": args.paleodb_offline,
+            "use_gbdb": args.use_gbdb,
+            "gbdb_db_path": args.gbdb_db_path,
+            "gbdb_max_occurrences": args.gbdb_max_occurrences,
             # Audit 2026-09-07: wire previously config-only keys.
             "use_llm_first": not args.no_llm_first,
             "resume": args.resume,

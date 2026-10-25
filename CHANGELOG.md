@@ -5,6 +5,42 @@ All notable changes to RLPE are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased 28] - 2026-10-25 — GBDB (Geobiodiversity Database) offline reference index integrated
+
+New optional data source complementing PBDB: GBDB is section-based and
+built from Chinese literature since the 1920s — the exact slice PBDB
+misses (measured on the official CC BY 4.0 snapshot: 937 radiolarian
+occurrence rows, 87% Guangxi Permian; PBDB's 13,017 radiolarian
+occurrences are international and Meso–Cenozoic skewed). GBDB publishes
+no API, so the integration is a one-shot SQLite index built from the
+Zenodo snapshot (doi:10.5281/zenodo.4245604, version 5-Nov-2020,
+422,948 fossil rows + 764,544 section rows → 6,846 canonical formations,
+build takes ~22 s).
+
+### Added
+- `src/rlpe/gbdb.py`: index builder (`python -m rlpe.gbdb build`) +
+  read-only lookup client (`lookup_species` / `lookup_occurrences` /
+  `lookup_formation`). Ingest normalisation: "Unknown/unknow/unknwon…"
+  formation spellings → null; unspaced-pinyin provinces
+  ("Guangxizhuangzuzizhiqu" → Guangxi); Wade–Giles formation variants
+  fold to the dominant modern spelling (Changhsing→Changxing,
+  Ningkuo→Ningguo, Wuchiaping→Wujiaping — 2,804 rows remapped), with
+  Maping (马平组) and Maokou (茅口组) deliberately kept DISTINCT despite
+  the similar strings; open-nomenclature aware species keys
+  ("Entactinia spp." matches at genus rank, author–year tails stripped).
+- Pipeline wiring (`--use-gbdb`, `--gbdb-db-path`,
+  `--gbdb-max-occurrences`): paper-level attach-only enrichment in
+  `_attach_gbdb_metadata` — adds `metadata["gbdb"]` with taxonomy,
+  Chinese-locality occurrences and the CC BY 4.0 attribution string on
+  every payload; never rewrites species/geology fields. Missing index
+  degrades to a warning, rows untouched.
+- `lookup_formation` exposes the formation gazetteer (canonical name,
+  aliases, provinces, mean coordinates, dominant ICS intervals) — the
+  reference data for the deferred P3 locality/stratigraphy normalisation.
+- `tests/test_gbdb.py` (25 cases): normalisation tables (incl. the
+  Maping/Maokou distinct-formation guard), builder, client, pipeline
+  attachment, JSON round-trip, missing-index degrade path.
+
 ## [Unreleased 27] - 2026-10-24 — code audit round 5: all findings from the adversarial source-code review fixed
 
 A follow-up audit of the codebase itself (test-suite quality sampling
