@@ -284,3 +284,44 @@ conda activate rlpe
 conda env update -f environment.yml --prune
 sudo systemctl restart rlpe  # 如果用 systemd
 ```
+
+---
+
+## 13. GBDB 离线参照索引（2026-10-25 新增，可选）
+
+GBDB（Geobiodiversity Database，南古所）是 PBDB 的中文文献互补数据源。RLPE 以
+**本地 SQLite 索引**方式接入（无网络依赖）：官方 Zenodo 快照（CC BY 4.0，
+doi:10.5281/zenodo.4245604，5-Nov-2020 版）→ 42 万化石行 + 76 万剖面行 →
+6,837 个规范化组名。
+
+### 13.1 构建索引（一次性，约 22 秒）
+
+1. 从 Zenodo 下载 `GBDB fossils and sections.zip`（174MB，md5
+   `d8ab936d309bb9bdeacb029deade1f11`），解压出两个 xlsx，用任意表格工具把
+   `T_Fossil` 工作表导出为 `fossils.csv`、`GBDB_all sections.xlsx` 导出为
+   `sections.csv`（UTF-8）。
+2. 构建：
+
+```bash
+conda activate rlpe
+python -m rlpe.gbdb build \
+    --fossils /path/fossils.csv --sections /path/sections.csv \
+    --out ~/.cache/rlpe/gbdb/gbdb.sqlite3
+```
+
+### 13.2 启用
+
+```bash
+# CLI
+python main.py <pdf目录> --use-gbdb            # 索引在默认路径时
+python main.py <pdf目录> --use-gbdb --gbdb-db-path /path/gbdb.sqlite3
+
+# Web/API 的 JobOptions 同样接受 use_gbdb / gbdb_db_path / gbdb_max_occurrences
+```
+
+增强只附加不改写：每行的 `metadata["gbdb"]` 携带分类汇总、中国产地记录和
+CC BY 4.0 署名串；生产 CSV/XLSX 的 `GBDB参考(gbdb)` 列输出紧凑摘要。
+索引缺失时自动降级为警告，行数据不受影响。
+
+与 `--use-paleodb` 互补可同时开启（PBDB：国际+中新生代；GBDB：中文文献+
+古生代华南）。

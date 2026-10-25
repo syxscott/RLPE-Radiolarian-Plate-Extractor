@@ -20,7 +20,6 @@ import sys
 import time
 from pathlib import Path
 
-import xlsxwriter
 from export_common import (
     is_stub_row,
     load_journal_rows,
@@ -62,6 +61,12 @@ def cell(v):
             return ""
         return v
     s = json.dumps(v, ensure_ascii=False) if isinstance(v, (list, dict)) else str(v)
+    _DANGER = ("=", "+", "-", "@", chr(9), chr(13))
+    if s[:1] in _DANGER:
+        # 2026-10-25 (round-6 P2): CWE-1236 defence (same rule as the
+        # src exporters); a leading quote makes Excel treat the cell
+        # as text, never a formula.
+        s = "'" + s
     if len(s) > MAX_CELL:
         s = s[:MAX_CELL] + "…[TRUNCATED, 见 jsonl 快照]"
     return s
@@ -137,6 +142,12 @@ def image_name(r):
 
 
 def main():
+    # 2026-10-25 (CI repair): xlsxwriter is a script-execution
+    # dependency only — importing it at module level broke CI's pytest
+    # job (which installs neither xlsxwriter nor the production deps)
+    # through the column-sync test importing this module for COLUMNS.
+    import xlsxwriter
+
     t0 = time.time()
     IMG.mkdir(parents=True, exist_ok=True)
     print(f"读取日志: {SRC}", flush=True)
@@ -164,6 +175,13 @@ def main():
     n_img_missing = 0
     linked = set()
 
+    # 2026-10-25 (round-6 P2): failed link attempts tracked per name
+    # (pre-registration in ``linked`` previously made every later row
+    # of the same panel reference an image that was never linked) and
+    # the Excel row limit is enforced with a one-time warning (the
+    # jsonl snapshot keeps every row regardless).
+    failed_names: set = set()
+    row_cap_warned = False
     for r in rows:
         if is_stub_row(r):
             continue
@@ -172,20 +190,39 @@ def main():
         # 硬链接图像(每唯一路径一次)
         iname = image_name(r)
         pp = r.get("panel_path") or ""
-        if iname and pp and iname not in linked:
-            linked.add(iname)
+        if iname and pp and iname not in linked and iname not in failed_names:
             dst = IMG / iname
-            try:
-                if not dst.exists():
-                    os.link(pp, dst)
-            except OSError:
+            ok_link = dst.exists()
+            if not ok_link:
                 try:
-                    import shutil
-
-                    shutil.copy2(pp, dst)
+                    os.link(pp, dst)
+                    ok_link = True
                 except OSError:
-                    n_img_missing += 1
-                    iname = ""
+                    try:
+                        import shutil
+
+                        shutil.copy2(pp, dst)
+                        ok_link = True
+                    except OSError:
+                        n_img_missing += 1
+                        ok_link = False
+            if ok_link:
+                linked.add(iname)
+            else:
+                failed_names.add(iname)
+                iname = ""
+        elif iname and iname in failed_names:
+            iname = ""
+
+        if n_rows >= 1_048_575:
+            if not row_cap_warned:
+                row_cap_warned = True
+                print(
+                    "警告: 数据行超过 Excel 单表上限 1,048,576 — 超出部分只进 jsonl 快照,不进 xlsx",
+                    flush=True,
+                )
+            n_rows += 1
+            continue
 
         ri = n_rows + 1
         for ci, (_, fn) in enumerate(COLUMNS):

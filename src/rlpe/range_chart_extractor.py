@@ -1310,6 +1310,15 @@ def build_geology_links_for_panels(
                 # back to panels.
                 "confidence": sr.confidence,
                 "species": sr.species,
+                # 2026-10-25 (round-6 P2): the chart's parsed numeric Ma
+                # (range_top_ma / range_base_ma) previously died here —
+                # parsed at SpeciesRange build but never written onto
+                # the link, and the pipeline stub rebuild dropped them
+                # again. They are the only numeric ages a chart's Ma
+                # axis can supply; consumers (reconstruction age, PBDB
+                # aggregation medians) read link ma_top/ma_base.
+                "ma_top": sr.range_top_ma,
+                "ma_base": sr.range_base_ma,
             }
             links.append(link)
     return links

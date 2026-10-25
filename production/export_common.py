@@ -129,13 +129,7 @@ def load_journal_rows(src_path: Path):
     # exact duplicates (n_indup) — they were counted as "replay" even
     # though the row-key dedup inside each block dropped them, which
     # inflated the replay figure.
-    n_replay = (
-        n_lines
-        - n_bad
-        - len(rows)
-        - n_indup
-        - sum(len(b) for b in stub_blocks.values())
-    )
+    n_replay = n_lines - n_bad - len(rows) - n_indup - sum(len(b) for b in stub_blocks.values())
     stats = {
         "journal_lines": n_lines,
         "bad_lines": n_bad,
@@ -178,6 +172,19 @@ def failure_class(r: dict) -> str:
     """
     fid = r.get("figure_id") if isinstance(r.get("figure_id"), str) else ""
     md = r.get("metadata") if isinstance(r.get("metadata"), dict) else {}
+    # 2026-10-25 (round-6 P2): the stub figure_id IS the authoritative
+    # class signal — check it first. The previous text-first order
+    # mis-bucketed od/grobid failures as worker_crash whenever the
+    # exception wording contained "exception" (od errors are str(exc),
+    # so that was the common case).
+    if fid.startswith("_ingestion_worker_crash"):
+        return "worker_crash"
+    if fid.startswith("_ingestion_grobid"):
+        return "grobid_failed"
+    if fid.startswith("_ingestion_od_"):
+        return "od_failed"
+    if fid.startswith("_ingestion_zero_rows"):
+        return "zero_rows"
     label = fid or str(md.get("extraction_source") or "")
     err = str(md.get("ingestion_error") or "").lower()
     blob = f"{label} {err}".lower()
@@ -221,6 +228,12 @@ def needs_review_flag(r: dict) -> bool:
     v = md.get("needs_review")
     if isinstance(v, bool):
         return v
+    if isinstance(v, float) and v != v:
+        # 2026-10-25 (round-6 P2): pandas round-trips write NaN for
+        # the missing flag — the documented convention is NaN = clean.
+        # bool(nan) is True, which silently EXCLUDED clean rows from
+        # *_clean.csv while the rendered cell looked empty.
+        return False
     if isinstance(v, (list, tuple, set)):
         return len(v) > 0
     if isinstance(v, str):

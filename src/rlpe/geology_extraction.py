@@ -5,7 +5,7 @@ import re
 from dataclasses import asdict, dataclass, replace
 from typing import Any
 
-from .biozone_patterns import SAME_LINE_JOIN, SAME_LINE_WORD_GAP
+from .biozone_patterns import RANGE_DASH, SAME_LINE_JOIN, SAME_LINE_WORD_GAP
 from .geo_coords import parse_coordinate
 
 logger = logging.getLogger(__name__)
@@ -356,21 +356,35 @@ FACIES_PATTERN = re.compile(
 # two files again — the full rationale for same-line-only joins is there.
 _BIOZONE_RE = re.compile(
     r"\b(?:"
-    # First-letter abbrev.: "N. optima Zone", "P. uvus Zone"
-    rf"[A-Z]\.{SAME_LINE_JOIN}[a-z]+{SAME_LINE_WORD_GAP}Zone"
+    # First-letter abbrev.: "N. optima Zone"
+    rf"[A-Z]\.{SAME_LINE_JOIN}[a-z]+{SAME_LINE_WORD_GAP}[Zz]ones?"
     r"|"
     # Numbered zone: "Zone 5", "Subzone 5a", "Zone 5a". The trailing
     # [a-z]? is OPTIONAL — "Zone 5" must match.
     rf"(?:Sub)?[Zz]one{SAME_LINE_WORD_GAP}\d+[a-z]?"
     r"|"
-    # Full taxon-named zone: "Morozovella aragonensis Zone"
-    rf"[A-Z][a-z]+{SAME_LINE_WORD_GAP}[a-z]+{SAME_LINE_WORD_GAP}Zone"
+    # Full taxon-named zone: "Morozovella aragonensis Zone" (plural
+    # "…Zones" too — 2026-10-25 round-6 P2: "N. optima Zones" failed
+    # the trailing \b).
+    rf"[A-Z][a-z]+{SAME_LINE_WORD_GAP}[a-z]+{SAME_LINE_WORD_GAP}[Zz]ones?"
     r"|"
-    # UAZ-numbered zones: "UAZ 1", "UAZ 12", "UAZ 1-7". (ASCII-hyphen
-    # range and mandatory blank after "UAZ" — this branch's behaviour
-    # is pinned; do not swap in biozone_patterns.NUMBERED_ZONE_CORE,
-    # which is deliberately looser.)
-    rf"UAZ{SAME_LINE_WORD_GAP}\d+(?:-\d+)?"
+    # UAZ-numbered zones: "UAZ 1", "UAZ 12", "UAZ 1-7". (Mandatory
+    # blank after "UAZ" — this branch's behaviour is pinned; do not
+    # swap in biozone_patterns.NUMBERED_ZONE_CORE, which is
+    # deliberately looser. 2026-10-25 round-6 P2: the RANGE DASH
+    # class now accepts en/em dashes — PDF text renders "UAZ 4–7"
+    # with an en dash and the ASCII-only class truncated it to
+    # "UAZ 4".)
+    rf"UAZ{SAME_LINE_WORD_GAP}\d+(?:{RANGE_DASH}{SAME_LINE_JOIN}\d+)?"
+    r"|"
+    # 2026-10-25 round-6 P2: Cenozoic radiolarian zone codes
+    # (Sanfilippo & Nigrini RP/RN series) — "RP6", "RP 6", "RN4",
+    # "RP6-RP8". Unlike UAZ the blank is OPTIONAL here (both spellings
+    # occur in the corpus) and the dash class covers en/em dashes.
+    # Ma resolution for these codes lives in stratigraphy's
+    # _BIOZONE_TO_MA (RP1-RP22 / RN1-RN17) and already works — this
+    # branch only fixes the GEOLOGY-layer capture.
+    rf"(?:RP|RN){SAME_LINE_JOIN}\d+(?:{RANGE_DASH}{SAME_LINE_JOIN}(?:RP|RN)?{SAME_LINE_JOIN}\d+)?"
     r"|"
     # Pessagno zones: "Pessagno Zone A", "Pessagno Zone 1",
     # "Pessagno Zones A-B".
@@ -714,13 +728,18 @@ def _classify_coordinate_age(text: str, match_start: int, match_end: int) -> str
     # (audit 2026-08-19 Bug M4): both the BEFORE window and the
     # AFTER window are scanned so an age label sitting AFTER the
     # coord ("at 38°N, 14°E during the Late Triassic") is
-    # detected. Either side hitting ``paleo`` wins; otherwise
-    # ``modern``; otherwise None.
-    for line in (before + "\n" + after).split("\n"):
-        if _PALEO_KEYWORDS_RE.search(line):
-            return "paleo"
-        if _MODERN_KEYWORDS_RE.search(line):
-            return "modern"
+    # detected.
+    #
+    # 2026-10-25 (round-6 P3): paleo wins REGARDLESS of line order —
+    # the previous single pass returned the FIRST keyword hit, so a
+    # modern keyword early in the window ("present-day coordinates
+    # ... reconstructed to Middle Jurassic positions") beat a paleo
+    # keyword on a later line, contradicting the docstring.
+    lines = (before + "\n" + after).split("\n")
+    if any(_PALEO_KEYWORDS_RE.search(line) for line in lines):
+        return "paleo"
+    if any(_MODERN_KEYWORDS_RE.search(line) for line in lines):
+        return "modern"
     # Neither keyword found — return None so the caller can flag
     # the record for manual review rather than silently classifying
     # as "modern" (which would feed modern coords into a paleo
@@ -2202,6 +2221,20 @@ def parse_unit_resolution_response(
             v = val.get(k)
             if isinstance(v, (int, float)):
                 entry[k] = float(v)
+        # 2026-10-25 (round-6 P2): the two other Ma paths enforce
+        # ma_top <= ma_base (semantic_engine nulls inverted ranges,
+        # llm_backends swaps them); this parser accepted any pair, so
+        # an inverted/hallucinated unit response flowed into caption-
+        # unit links and from there into reconstruction ages. Null the
+        # inverted pair (don't swap — we don't know which side the
+        # model meant).
+        if (
+            isinstance(entry.get("ma_top"), float)
+            and isinstance(entry.get("ma_base"), float)
+            and entry["ma_top"] > entry["ma_base"]
+        ):
+            entry.pop("ma_top")
+            entry.pop("ma_base")
         if entry["age_text"] or entry["chronostratigraphy"]:
             parsed[unit] = entry
     return parsed

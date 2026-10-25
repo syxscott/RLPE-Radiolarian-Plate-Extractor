@@ -5,6 +5,83 @@ All notable changes to RLPE are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased 31] - 2026-10-25 — round-6 P2/P3 clearance: every remaining audit finding
+
+All remaining P2/P3 findings from the 2026-10-25 round-6 audit are fixed
+(`tests/test_round6_p1_fixes_2026_10_25.py` grows to 39 cases). Also
+repairs the CI pytest job broken by [Unreleased 30]'s column-sync test
+(xlsxwriter moved from module level into `main()`).
+
+### Fixed — chronostratigraphic reference table
+- **ICS table refreshed from the v2023/09 anchor to the current chart**
+  (verified live against PBDB's `intervals` API, which mirrors ICS):
+  119 rows updated (J/K boundary 145.0→143.1, Cambrian base 541→538.8,
+  Ordovician base 485.4→486.85, Tithonian base 152.1→149.2, Rupelian
+  27.82→27.3, Kungurian 273.01→274.4, Induan/Olenekian 249.9→250.8,
+  etc.), 3-decimal precision preserved where the chart carries it
+  (251.902, 259.857, 419.62, 5.333 …).
+- **Pleistocene/Holocene demoted to rank "age" by an earlier "fix" are
+  epochs again** (PBDB itp=epoch), and the four Quaternary stages
+  (Gelasian/Calabrian/Chibanian/Tarantian) now parent to Pleistocene —
+  `_build_classification` can fill the epoch level again.
+
+### Fixed — biozone capture (geology layer)
+- UAZ ranges accept en/em dashes ("UAZ 4–7" no longer truncates to
+  "UAZ 4"); RP/RN Cenozoic radiolarian zone codes are captured
+  (RP6 / RP 6 / RP6-RP8 / RN4); plural "…Zones" forms match in the
+  name-based branches.
+
+### Fixed — panel labels
+- Three-digit labels no longer truncated by normalisation ("100" was
+  re-keyed onto panel "10"); finalize's shape gate accepts the 0a/0b
+  transitional-panel labels the association layer already admits;
+  Stage-4 refuses to overwrite `panel_id` with an unnormalised LLM
+  label string; Roman-numeral plates match beyond XIV (general
+  I/V/X parser to XXXIX — "Plate XX" previously lost its caption).
+- List-typed caption labels expand (`["1-3"]` → 1,2,3) in both
+  `parse_caption` and `parse_captions_batch`; the batch parser also
+  guards NaN confidences via `_safe_conf`.
+
+### Fixed — numeric ages
+- Range-chart numeric Ma finally reach `GeologyLinkRecord.ma_top/
+  ma_base` (they were parsed, then dropped twice: never written onto
+  the link, and reset by the pipeline stub rebuild).
+- Unit-resolution LLM responses with inverted Ma pairs are nulled
+  (same invariant the other two Ma paths already enforce).
+- The (opt-in) neural bipartite matcher refuses assignments below a
+  0.3 probability floor — the Hungarian forced label/species pairings
+  at p≈0 and the confidence floor masked them as plausible.
+
+### Fixed — export hygiene
+- CWE-1236 formula-injection defence added to the production CSV/XLSX
+  writers (leading-quote for `=+-@`/tab/CR cells) — the src exporters
+  had it, the 107k-row deliverable did not.
+- `failure_class` checks the authoritative `_ingestion_*` stub id
+  BEFORE free text (od/grobid failures with "exception" wording were
+  mis-bucketed as worker_crash); `needs_review_flag` treats NaN as
+  clean per the documented convention; failed image links no longer
+  leave dangling filenames on later rows of the same panel; the XLSX
+  writer enforces Excel's 1,048,576-row limit with a warning (the
+  jsonl snapshot keeps everything); the src xlsx BBox legend documents
+  corner-form coordinates; `cli_export` skips `_ingestion_*` stub rows
+  on journal-shaped input; new `GBDB参考(gbdb)` column surfaces the
+  offline reference summary in both deliverables (84 columns).
+
+### Fixed — misc
+- PBDB cache hits are labelled `_source: "cache"` (the write path had
+  pre-stamped "paleodb", so provenance lied); coordinate-age
+  classification lets PALEO win regardless of line order (docstring
+  finally true); the GPlates rotation loader accepts float plate ids
+  ("101.0") and warns when a configured file merges zero plates;
+  LLM JSON arrays behind a prose bracket recover fully (last-balanced
+  array scan — previously collapsed to the last panel object);
+  `_pick_field`'s bool guard is no longer dead code ("species": true
+  can't become the literal `True`).
+- New `RLPE_SKIP_NATIVE_E2E=1` switch skips the two real-pipeline e2e
+  files whose PaddleX text_detection native crashes are documented
+  flakes (CI leaves them on); UBUNTU_DEPLOY.md documents the GBDB
+  index build + enablement.
+
 ## [Unreleased 30] - 2026-10-25 — round-6 audit P1 fixes (all ten findings)
 
 Every P1 from the 2026-10-25 round-6 audit is fixed with regression

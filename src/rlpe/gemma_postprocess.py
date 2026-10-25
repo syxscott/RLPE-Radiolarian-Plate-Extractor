@@ -209,11 +209,15 @@ def _pick_field(payload: dict[str, Any], candidates: tuple[str, ...]) -> Any:
     for key in candidates:
         if key in payload and payload[key] is not None:
             value = payload[key]
-            if isinstance(value, (str, int, float)):
-                return value
-            # Bool is technically int but never a valid species; skip.
+            # 2026-10-25 (round-6 P2): the bool check must come FIRST —
+            # bool subclasses int, so the primitive return below fired
+            # before it and ``"verbatim_name": true`` became the
+            # literal species ``True`` (the CR-19 promise was dead
+            # code).
             if isinstance(value, bool):
                 continue
+            if isinstance(value, (str, int, float)):
+                return value
             # Dict / list / None are invalid — fall through to the
             # next candidate so the caller has a chance to find a
             # usable field elsewhere.

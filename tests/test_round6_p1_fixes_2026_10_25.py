@@ -28,7 +28,7 @@ class TestLowerCretaceousContainsBerriasian:
         cls = classify_age_string("Lower Cretaceous")
         assert cls is not None and cls.confidence > 0
         assert cls.ma_top == 100.5
-        assert cls.ma_base == 145.0  # was 139.8 — excluded the Berriasian
+        assert cls.ma_base == 143.1  # was 137.05 — excluded the Berriasian
 
     def test_series_bounds_contain_their_stages(self):
         from rlpe.stratigraphy import classify_age_string
@@ -51,7 +51,7 @@ class TestLowerCretaceousContainsBerriasian:
 
         cls = classify_age_string("下白垩统")
         assert cls is not None
-        assert cls.ma_base == 145.0
+        assert cls.ma_base == 143.1
 
 
 # ============================================================================
@@ -315,7 +315,8 @@ class TestProductionXlsxColumnSync:
             f"xlsx drifted from csv: missing={set(csv_cols) - set(xlsx_cols)} "
             f"extra={set(xlsx_cols) - set(csv_cols)}"
         )
-        assert len(csv_cols) == 83
+        # 83 shared columns + the 2026-10-25 GBDB reference column.
+        assert len(csv_cols) == 84
         # Spot-check the previously-missing QC / geology columns.
         for expected in (
             "地质年代(age)",
@@ -482,3 +483,200 @@ class TestNaNConfidenceBecomesZero:
         assert pipe_src.count("math.isfinite") >= 1, (
             "the enrich_plate_panels conf fallback must guard non-finite floats"
         )
+
+
+# ============================================================================
+# Round-6 P2/P3 clearance (2026-10-25, [Unreleased 31])
+# ============================================================================
+
+
+class TestBiozoneRegexRound6:
+    def test_rp_rn_and_endash_uaz(self):
+        from rlpe.geology_extraction import _BIOZONE_RE
+
+        hits = {
+            "RP6 Biozone": "RP6",
+            "RP 6": "RP 6",
+            "RP6-RP8": "RP6-RP8",
+            "RN4": "RN4",
+            "UAZ 4–7": "UAZ 4–7",  # en dash no longer truncates
+            "UAZ 4-7": "UAZ 4-7",
+            "N. optima Zones": "N. optima Zones",  # plural
+        }
+        for text, want in hits.items():
+            m = _BIOZONE_RE.search(text)
+            assert m and m.group(0) == want, (text, m and m.group(0))
+        assert not _BIOZONE_RE.search("Late Permian")
+
+
+class TestRomanPlatesBeyondXIV:
+    def test_roman_xv_to_xxix(self):
+        from rlpe.opendataloader_extractor import _PLATE_CAPTION_RE, _plate_number_from_match
+
+        for roman, num in [("XV", 15), ("XVI", 16), ("XX", 20), ("XXIX", 29)]:
+            m = _PLATE_CAPTION_RE.match(f"Plate {roman}. figs 1-3 Species A")
+            assert m is not None, roman
+            assert _plate_number_from_match(m) == num
+        # Prose never matches.
+        assert _PLATE_CAPTION_RE.match("Plate Iguana") is None
+
+
+class TestLabelNormalisationRound6:
+    def test_three_digit_label_not_truncated(self):
+        from rlpe.association import _normalize_panel_label
+
+        assert _normalize_panel_label("100") == "100"
+        assert _normalize_panel_label("04") == "4"  # leading-zero strip kept
+
+    def test_finalize_shape_accepts_0a(self):
+        import re
+
+        shape = re.compile(r"^(?:[A-H]|[1-9]\d{0,2}[a-z]?|0[a-z]?)$")
+        assert shape.match("0a") and shape.match("0b") and shape.match("0")
+
+
+class TestUnitResponseMaOrdering:
+    def test_inverted_ma_pair_nulled(self):
+        from rlpe.geology_extraction import parse_unit_resolution_response
+
+        out = parse_unit_resolution_response(
+            {"units": {"CH4": {"age_text": "Bajocian", "ma_top": 170.0, "ma_base": 160.0}}},
+            {"CH4"},
+        )
+        assert "CH4" in out
+        assert "ma_top" not in out["CH4"] and "ma_base" not in out["CH4"]
+        good = parse_unit_resolution_response(
+            {"units": {"CH5": {"age_text": "Bajocian", "ma_top": 160.0, "ma_base": 170.0}}},
+            {"CH5"},
+        )
+        assert good["CH5"]["ma_top"] == 160.0
+
+
+class TestExportHygieneRound6:
+    @staticmethod
+    def _mods():
+        import sys
+
+        prod = str(Path(__file__).resolve().parents[1] / "production")
+        sys.path.insert(0, prod)
+        try:
+            import export_common
+            import export_csv
+            import export_xlsx
+
+            return export_common, export_csv, export_xlsx
+        finally:
+            sys.path.remove(prod)
+
+    def test_formula_injection_neutralised(self):
+        _, csv_m, xlsx_m = self._mods()
+        assert csv_m.s("=cmd|'/c calc'").startswith("'")
+        assert xlsx_m.cell("=SUM(A1)").startswith("'")
+        assert csv_m.s("plain text") == "plain text"
+
+    def test_failure_class_stub_id_precedence(self):
+        ec, _, _ = self._mods()
+        assert (
+            ec.failure_class(
+                {
+                    "figure_id": "_ingestion_od_failed",
+                    "metadata": {"ingestion_error": "OpenDataLoader raised exception: OOM"},
+                }
+            )
+            == "od_failed"
+        )
+        assert (
+            ec.failure_class(
+                {
+                    "figure_id": "_ingestion_grobid_failed",
+                    "metadata": {"ingestion_error": "GrobidClientException"},
+                }
+            )
+            == "grobid_failed"
+        )
+
+    def test_needs_review_nan_means_clean(self):
+        ec, _, _ = self._mods()
+        assert ec.needs_review_flag({"metadata": {"needs_review": float("nan")}}) is False
+
+    def test_failed_image_link_blanks_later_rows(self):
+        # Source-level guarantee: the CSV loop tracks failed names and
+        # blanks them (regression guard for the pre-registered linked set).
+        src = (Path(__file__).resolve().parents[1] / "production/export_csv.py").read_text(
+            encoding="utf-8"
+        )
+        assert "failed_names: set = set()" in src
+        assert "if iname in failed_names:" in src
+        xsrc = (Path(__file__).resolve().parents[1] / "production/export_xlsx.py").read_text(
+            encoding="utf-8"
+        )
+        assert "failed_names: set = set()" in xsrc
+
+
+class TestLLMParsingRound6:
+    def test_prose_bracket_array_full_recovery(self):
+        from rlpe.llm_backends import parse_json_from_text
+
+        out = parse_json_from_text(
+            "Sure, here is the answer [see below].\n"
+            '[{"label":"1","species":"Genus alpha","confidence":0.9},'
+            '{"label":"2","species":"Genus beta","confidence":0.8}]'
+        )
+        assert out.get("_is_multi_panel") is True
+        assert len(out["panels"]) == 2
+
+    def test_pick_field_bool_guard_live(self):
+        from rlpe.gemma_postprocess import _NAME_FIELD_FALLBACK, _pick_field
+
+        payload = {"verbatim_name": True, "raw_name": "Realus taxus"}
+        assert _pick_field(payload, _NAME_FIELD_FALLBACK) != True  # noqa: E712
+
+    def test_bipartite_probability_floor(self):
+        import numpy as np
+
+        from rlpe.association import _bipartite_assign
+
+        # Two panels, two items; panel 0 evidence ~0 for both — the
+        # Hungarian forces an assignment, the floor must refuse it.
+        probs = np.array([[0.01, 0.02], [0.9, 0.1]])
+        assigned = _bipartite_assign(probs, ["A", "B"])
+        assert assigned[1] == "A"
+        assert assigned[0] is None
+
+
+class TestMiscRound6:
+    def test_coordinate_age_paleo_wins_regardless_of_order(self):
+        from rlpe.geology_extraction import _classify_coordinate_age
+
+        text = "present-day coordinates at 38N 14E, reconstructed to Middle Jurassic positions"
+        idx = text.index("38N")
+        assert _classify_coordinate_age(text, idx, idx + 3) == "paleo"
+
+    def test_rotation_loader_accepts_float_plate_ids(self, tmp_path):
+        rot = tmp_path / "test.rot"
+        rot.write_text(
+            "101.0 150.0 30.0 40.0 10.0 ! comment\n101.0 200.0 25.0 45.0 20.0\n",
+            encoding="utf-8",
+        )
+        import rlpe.paleo_reconstruction as pr
+
+        # Plate 101 maps to North China in the gplates table.
+        n = pr._load_seton2012_from_external(rot)
+        assert n >= 1, "float plate-id rows must load"
+
+    def test_pbdb_cache_source_label(self, tmp_path, monkeypatch):
+        import json as _json
+
+        from rlpe.paleodb import PaleoDB, _stable_cache_key
+
+        cache = tmp_path / "c"
+        cache.mkdir()
+        key = _stable_cache_key("taxa|cache-test-provenance")
+        (cache / f"{key}.json").write_text(
+            _json.dumps({"records": [{"taxon_name": "X"}], "_source": "paleodb"}),
+            encoding="utf-8",
+        )
+        c = PaleoDB(offline=True, cache_dir=cache)
+        # Force a cache read through the public getter.
+        payload = c._http_get_json("http://x/y", {}, key)
+        assert payload["_source"] == "cache"

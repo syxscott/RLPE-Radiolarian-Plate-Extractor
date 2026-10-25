@@ -87,7 +87,9 @@ def test_chrono_follows_record_age_not_most_specific_mention():
         assert "lbian" in str(chrono).lower(), (
             f"chrono {chrono!r} must describe the record's own age {age!r}"
         )
-        assert ma_top == 100.5 and ma_base == 113.0, (ma_top, ma_base)
+        assert (
+            ma_top == 100.5 and ma_base == 113.2
+        )  # 2026-10-25 ICS refresh: Albian base, (ma_top, ma_base)
 
 
 # ============================================================

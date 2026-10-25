@@ -3897,7 +3897,18 @@ class SemanticEngine:
                 ]
             elif not isinstance(labels, list):
                 continue
-            labels = [str(x).strip() for x in labels if str(x).strip()]
+            # 2026-10-25 (round-6 P2): list-typed labels pass through
+            # verbatim — a model answering ``"labels": ["1-3"]`` left
+            # the pair keyed under the literal "1-3" (no panel is
+            # labelled that) and the panels never received the species.
+            # Expand every list element through the same range/list
+            # expander the string path uses.
+            labels = [
+                lab
+                for x in labels
+                if str(x).strip()
+                for lab in _regex_expand_label_list(str(x).strip())
+            ]
             if not labels:
                 continue
             try:
@@ -4014,12 +4025,20 @@ class SemanticEngine:
                     labels = item.get("labels")
                     if isinstance(labels, str):
                         labels = _regex_expand_label_list(labels)
+                    elif isinstance(labels, list):
+                        # 2026-10-25 (round-6 P2): expand list elements
+                        # too — ["1-3"] previously stayed a literal key.
+                        labels = [
+                            lab
+                            for x in labels
+                            if str(x).strip()
+                            for lab in _regex_expand_label_list(str(x).strip())
+                        ]
                     if not labels:
                         continue
-                    try:
-                        conf = float(item.get("confidence", 0.9) or 0.9)
-                    except (TypeError, ValueError):
-                        conf = 0.9
+                    # _safe_conf rejects the JSON NaN/Infinity literals
+                    # (round-6 P1: float()+or keeps NaN alive).
+                    conf = _safe_conf(item.get("confidence"), default=0.9)
                     pairs.append(
                         CaptionPair(
                             labels=[str(x) for x in labels],

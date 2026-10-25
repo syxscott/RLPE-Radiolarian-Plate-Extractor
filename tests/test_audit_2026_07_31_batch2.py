@@ -28,7 +28,8 @@ class TestChineseAgeNames:
         cls = classify_age_string("上二叠统")
         assert cls.period == "Permian"
         assert cls.epoch == "Lopingian"
-        assert cls.ma_top == 251.9 and cls.ma_base == 259.51
+        # 2026-10-25 ICS refresh: Lopingian 251.902–259.857.
+        assert cls.ma_top == 251.902 and cls.ma_base == 259.857
 
     def test_zhong_er_die_tong(self):
         from rlpe.stratigraphy import classify_age_string
@@ -111,7 +112,8 @@ class TestAgeRanges:
         cls = classify_age_string("Middle to Late Jurassic")
         assert cls.rank == "range"
         assert cls.period == "Jurassic"
-        assert cls.ma_top == 145.0
+        # 2026-10-25 ICS refresh: Jurassic top now 143.1.
+        assert cls.ma_top == 143.1
         assert cls.ma_base == 174.7
 
     def test_stage_level_range(self):
@@ -121,7 +123,8 @@ class TestAgeRanges:
         assert cls.rank == "range"
         # union of both stages (no sub-stage data → full stage bounds)
         assert abs(cls.ma_top - 125.77) < 1e-6
-        assert abs(cls.ma_base - 139.8) < 1e-6
+        # 2026-10-25 ICS refresh: Valanginian base now 137.05.
+        assert abs(cls.ma_base - 137.05) < 1e-6
 
     def test_find_ages_in_text_handles_range_text(self):
         from rlpe.stratigraphy import find_ages_in_text

@@ -1761,26 +1761,32 @@ def _ocr_caption_band(
 # guaranteed by the alternation.
 _PLATE_CAPTION_RE = re.compile(
     r"^\s*(?:Explanation\s+of\s+)?Plate\s+"
-    r"(?:(\d+)|(XIV|XIII|XII|XI{0,2}|IX|IV|V(?:III|II|I)?|I{1,3}))\b",
+    # 2026-10-25 (round-6 P2): the Roman group was a fixed alternation
+    # capped at XIV — monographs with 15+ Roman-numbered plates (common
+    # in the older radiolarian literature) never matched. General I/V/X
+    # sequence, resolved (and bounded) by _ROMAN_TO_INT below.
+    r"(?:(\d+)|([IVX]{1,6}))\b",
     re.IGNORECASE,
 )
 
-_ROMAN_TO_INT = {
-    "I": 1,
-    "II": 2,
-    "III": 3,
-    "IV": 4,
-    "V": 5,
-    "VI": 6,
-    "VII": 7,
-    "VIII": 8,
-    "IX": 9,
-    "X": 10,
-    "XI": 11,
-    "XII": 12,
-    "XIII": 13,
-    "XIV": 14,
-}
+
+def _roman_numerals_up_to(n: int = 39) -> dict[str, int]:
+    """Canonical subtractive Roman numerals 1..n (I..XXXIX by default —
+    far beyond any real plate count; keeps the .get() dict API the
+    round-15 tests pin)."""
+    vals = ((10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I"))
+    out: dict[str, int] = {}
+    for i in range(1, n + 1):
+        num, s = i, ""
+        for v, sym in vals:
+            while num >= v:
+                s += sym
+                num -= v
+        out[s] = i
+    return out
+
+
+_ROMAN_TO_INT = _roman_numerals_up_to(39)
 
 
 def _plate_number_from_match(m: re.Match) -> int:

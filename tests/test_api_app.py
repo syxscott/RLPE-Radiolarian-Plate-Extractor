@@ -12,6 +12,7 @@ Run with: `PYTHONPATH=src python -m pytest tests/test_api_app.py -q`.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -128,6 +129,10 @@ def test_missing_job_status_returns_404(client: TestClient) -> None:
     assert r.status_code == 404
 
 
+@pytest.mark.skipif(
+    os.environ.get("RLPE_SKIP_NATIVE_E2E") == "1",
+    reason="RLPE_SKIP_NATIVE_E2E=1 (upload lifecycle spins the real pipeline; known PaddleX native-crash flake)",
+)
 class TestUploadJobLifecycle:
     """End-to-end integration test for the upload → status → cancel flow.
 

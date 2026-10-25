@@ -479,7 +479,10 @@ _LEGEND = [
         "沉积相 (facies)",
         "Round 24: standard sedimentological facies (turbidite / pelagic / platform / basin / etc.).",
     ),
-    ("BBox", "Panel bounding box [x, y, w, h] in pixels"),
+    # 2026-10-25 (round-6 P2): the column has carried corner-form
+    # [x1, y1, x2, y2] since the F4 fix; the legend still described
+    # the old xywh semantics.
+    ("BBox", "Panel bounding box [x1, y1, x2, y2] in pixels (corner form)"),
     ("提取方法", "Match method: heuristic | llm_first | cv | hybrid"),
     ("Needs Review", "Round 19: True if panel needs operator review (no printed panel_id, etc.)"),
     ("Review Reasons", "Round 19: pipe-separated list of review reasons"),

@@ -257,10 +257,14 @@ def test_failure_class_buckets():
     assert failure_class(_row("_ingestion_od_failed", "opendataloader parse")) == "od_failed"
     assert failure_class(_row("_ingestion_zero_rows", "0 rows after extraction")) == "zero_rows"
     assert failure_class(_row("_ingestion_stub", "something novel")) == "other"
-    # crash outranks the extractor name when both appear
+    # 2026-10-25 (round-6 P2): the stub figure_id is AUTHORITATIVE —
+    # an od_failed stub whose exception text says "crashed" stays
+    # od_failed (the old text-first order mis-bucketed every od/grobid
+    # failure whose str(exc) contained "exception"/"crash" as
+    # worker_crash, skewing the crash-vs-yield statistics).
     assert (
         failure_class(_row("_ingestion_od_failed", "worker crashed in opendataloader"))
-        == "worker_crash"
+        == "od_failed"
     )
 
 

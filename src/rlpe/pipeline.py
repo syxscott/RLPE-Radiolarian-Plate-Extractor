@@ -6190,7 +6190,14 @@ class RadiolarianPipeline:
                                 "range_base",
                                 "biozone",
                             )
-                        }
+                        },
+                        # 2026-10-25 (round-6 P2): carry the parsed
+                        # numeric Ma through the stub rebuild — the
+                        # rebuild previously reset them to None, killing
+                        # the only numeric-age signal a range chart can
+                        # contribute to GeologyLinkRecord.ma_*.
+                        range_top_ma=sr.get("range_top_ma"),
+                        range_base_ma=sr.get("range_base_ma"),
                     )
                 )
             for bz in rc_dict.get("biozones") or []:
@@ -7538,7 +7545,11 @@ class RadiolarianPipeline:
         """
         import re as _re_stub
 
-        SHAPE = _re_stub.compile(r"^(?:[A-H]|[1-9]\d{0,2}[a-z]?|0)$")
+        # 2026-10-25 (round-6 P2): "0a"/"0b" added — association's
+        # _PANEL_LABEL_SHAPE deliberately accepts them (some Triassic
+        # papers label transitional top-of-plate panels 0a/0b), but
+        # this finalize gate silently dropped those rows.
+        SHAPE = _re_stub.compile(r"^(?:[A-H]|[1-9]\d{0,2}[a-z]?|0[a-z]?)$")
 
         # Phase 1: dedup by (figure_id, panel_id) keeping best row.
         # Skip stub panel_ids — they should be unique (one per figure)
@@ -10797,7 +10808,17 @@ Rules:
                     ):
                         use_m3 = True
                 if use_m3:
-                    m.panel_id = panel_match.label or m.panel_id
+                    # 2026-10-25 (round-6 P2): every other panel_id
+                    # writer normalises + shape-gates the label; the raw
+                    # LLM string here could be "Fig. 12"/"sp. 2" (row
+                    # then SHAPE-dropped at finalize) or a valid-but-
+                    # wrong re-key. Accept only normalised valid labels.
+                    _lbl_m3 = (
+                        _normalize_panel_label(panel_match.label or "")
+                        or (panel_match.label or "").strip()
+                    )
+                    if _lbl_m3 and is_valid_panel_label(_lbl_m3):
+                        m.panel_id = _lbl_m3
                     # 2026-10-24 (audit): persist the model's
                     # open-nomenclature verdict — an exported "cf./aff./?"
                     # determination must be distinguishable from a firm
