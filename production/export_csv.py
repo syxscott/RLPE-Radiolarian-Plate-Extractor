@@ -88,6 +88,12 @@ def s(v):
         return ""
     if isinstance(v, float) and not math.isfinite(v):
         return ""
+    _DANGER = ("=", "+", "-", "@", chr(9), chr(13))
+    if isinstance(v, str) and v[:1] in _DANGER:
+        # 2026-10-25 (round-6 P2): CWE-1236 defence — same rule as
+        # src/rlpe/export.py (which the src exporters route through);
+        # the production deliverable previously wrote live formulas.
+        return "'" + v
     if isinstance(v, (int, float, str)):
         return v
     return json.dumps(_json_safe(v), ensure_ascii=False)
@@ -263,7 +269,27 @@ COLUMNS = [
     ("bbox_x2", lambda r: bbox_xyxy(r)[2]),
     ("bbox_y2", lambda r: bbox_xyxy(r)[3]),
     ("原始图版路径", lambda r: r.get("panel_path", "")),
+    # 2026-10-25: offline GBDB reference summary (metadata["gbdb"],
+    # attached when --use-gbdb ran). Compact "name|rank|N occ" — full
+    # payload with CC BY 4.0 attribution stays in matches.jsonl.
+    (
+        "GBDB参考(gbdb)",
+        lambda r: _gbdb_cell(r),
+    ),
 ]
+
+
+def _gbdb_cell(r):
+    md = r.get("metadata")
+    gb = md.get("gbdb") if isinstance(md, dict) else None
+    if not isinstance(gb, dict):
+        return ""
+    tax = gb.get("taxonomy")
+    if not isinstance(tax, dict) or not tax.get("name"):
+        return ""
+    occ = gb.get("occurrence_count")
+    return s(f"{tax.get('name')}|{tax.get('rank', '')}|{occ or 0} occ")
+
 
 IMG_COL = next(i for i, (h, _) in enumerate(COLUMNS) if h == "图像文件(image文件夹)")
 
@@ -319,28 +345,39 @@ def main():
             )
             n_fail += 1
 
+        # 2026-10-25 (round-6 P2): failed link attempts are tracked
+        # per name — the previous code pre-registered the name in
+        # ``linked`` before trying, so EVERY later row of the same
+        # panel wrote an image filename that was never linked.
+        failed_names: set = set()
         for r in rows:
             iname = image_name(r)
             pp = r.get("panel_path") or ""
             if iname and pp:
-                if iname in linked:
+                if iname in failed_names:
+                    iname = ""
+                elif iname in linked:
                     pass  # 硬链接已存在
                 else:
-                    linked.add(iname)
                     dst = IMG / iname
                     if not dst.exists():
                         try:
                             os.link(pp, dst)
                             n_linked += 1
+                            linked.add(iname)
                         except OSError:
                             try:
                                 import shutil
 
                                 shutil.copy2(pp, dst)
                                 n_linked += 1
+                                linked.add(iname)
                             except OSError:
                                 n_missing += 1
+                                failed_names.add(iname)
                                 iname = ""
+                    else:
+                        linked.add(iname)
             else:
                 iname = ""
 

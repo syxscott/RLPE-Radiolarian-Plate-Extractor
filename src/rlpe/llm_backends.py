@@ -228,6 +228,58 @@ def _redact_api_keys(text: str) -> str:
     return text
 
 
+def _last_balanced_json_array(text: str) -> str | None:
+    """Return the LAST balanced JSON array substring, or None.
+
+    2026-10-25 (round-6 P2): the non-greedy ``_JSON_ARR_RE`` matches the
+    FIRST bracket group — a prose aside like ``"Sure — [see below]"``
+    before the real array made the first-match parse fail, and the
+    fallback then returned only the LAST OBJECT of the real array (the
+    multi-panel answer collapsed to a single panel). Same string-aware
+    scan as :func:`_last_balanced_json_object`, counting ``[``/``]``
+    and skipping brackets inside string literals. The candidate must
+    contain a ``{`` so ``[see below]``-style prose brackets never win.
+    """
+    if not text:
+        return None
+    last: str | None = None
+    n = len(text)
+    i = 0
+    while i < n:
+        c = text[i]
+        if c == "[":
+            depth = 1
+            j = i + 1
+            in_string = False
+            escape_next = False
+            while j < n and depth > 0:
+                cj = text[j]
+                if in_string:
+                    if escape_next:
+                        escape_next = False
+                    elif cj == "\\":
+                        escape_next = True
+                    elif cj == '"':
+                        in_string = False
+                else:
+                    if cj == '"':
+                        in_string = True
+                    elif cj == "[":
+                        depth += 1
+                    elif cj == "]":
+                        depth -= 1
+                        if depth == 0:
+                            candidate = text[i : j + 1]
+                            if "{" in candidate:
+                                last = candidate
+                            break
+                j += 1
+            i = j
+        else:
+            i += 1
+    return last
+
+
 def _last_balanced_json_object(text: str) -> str | None:
     """Return the LAST balanced JSON object substring, or None.
 
@@ -508,6 +560,26 @@ def parse_json_from_text(text: str) -> dict[str, Any]:
                         return _normalize_panel_dict(items[0])
                     norm = [_normalize_panel_dict(it) for it in items]
                     return {"_is_multi_panel": True, "panels": norm}
+        except Exception:
+            pass
+
+    # 2b) 2026-10-25 (round-6 P2): prose bracket before the array. The
+    # non-greedy first match above grabbed the PROSE bracket group
+    # ("Sure — [see below].\n[{...},{...}]") and failed to parse; the
+    # next fallback would then return only the LAST OBJECT of the real
+    # array — collapsing the multi-panel answer to one panel. Scan for
+    # the last BALANCED array instead (string-aware, must contain "{").
+    arr_tail = _last_balanced_json_array(cleaned)
+    if arr_tail and (arr_match is None or arr_tail != arr_match.group(0)):
+        try:
+            arr = _json_loads_lenient(arr_tail)
+            if isinstance(arr, list) and arr:
+                items = [x for x in arr if isinstance(x, dict)]
+                if items:
+                    if len(items) == 1:
+                        return _normalize_panel_dict(items[0])
+                    norm2 = [_normalize_panel_dict(it) for it in items]
+                    return {"_is_multi_panel": True, "panels": norm2}
         except Exception:
             pass
 

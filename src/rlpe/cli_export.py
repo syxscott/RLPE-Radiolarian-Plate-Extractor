@@ -73,6 +73,14 @@ def _run_output_from_jsonl(input_path: Path) -> RunOutput:
                     exc,
                 )
                 continue
+            # 2026-10-25 (round-6 P2): this CLI expects a
+            # RunOutput-shaped (already-deduped) input; on a raw
+            # append-only journal the _ingestion_* stub rows would
+            # flow into analysis.csv as species-None data rows. Skip
+            # them — the production export routes stubs to
+            # failures.csv instead.
+            if str(d.get("figure_id") or "").startswith("_ingestion_"):
+                continue
             # Convert dict to MatchResult via the shared helper.
             m = match_result_from_dict(d)
             matches.append(m)

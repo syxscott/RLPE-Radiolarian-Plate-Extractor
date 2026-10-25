@@ -1010,7 +1010,13 @@ def _load_seton2012_from_external(path: str | os.PathLike) -> int:
         if len(parts) < 5:
             continue
         try:
-            plate_id = int(parts[0])
+            # 2026-10-25 (round-6 P3): GPlates .rot files in the wild
+            # often carry float plate ids ("101.0") — int("101.0")
+            # raised and the row was skipped silently, so an
+            # operator-supplied official Seton2012 file could load
+            # ZERO rows and we'd keep the embedded approximation with
+            # no signal.
+            plate_id = int(float(parts[0]))
             age = float(parts[1])
             e_lat = float(parts[2])
             e_lon = float(parts[3])
@@ -1056,6 +1062,17 @@ def _load_seton2012_from_external(path: str | os.PathLike) -> int:
             "paleo_reconstruction: loaded %d rotation rows for plate=%r from %s",
             len(rows),
             name,
+            p,
+        )
+    if merged == 0:
+        # 2026-10-25 (round-6 P3): an operator who configured a rotation
+        # file that loads ZERO plates (unrecognised ids, parsing drift)
+        # silently keeps the embedded approximation — surface it so the
+        # configuration problem is diagnosable.
+        logger.warning(
+            "paleo_reconstruction: %s loaded but merged 0 plates — "
+            "keeping embedded Seton-2012 approximation. Check the file "
+            "format / plate id column.",
             p,
         )
     return merged

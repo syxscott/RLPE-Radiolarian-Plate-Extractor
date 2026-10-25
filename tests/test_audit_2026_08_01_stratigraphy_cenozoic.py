@@ -68,16 +68,16 @@ class TestCenozoicStages:
         assert rupelian, f"Rupelian not found in {ages!r}"
         cls = rupelian[0]
         assert cls.period == "Paleogene"
-        assert cls.ma_top == 27.82
+        assert cls.ma_top == 27.3
         assert cls.ma_base == 33.9
 
     def test_ypresian_burdigalian(self):
         """Ypresian (Eocene) and Burdigalian (Miocene) must both be
         present with their ICS 2023 Ma bounds."""
         cases = [
-            ("Ypresian", "Paleogene", 47.8, 56.0),
-            ("Lutetian", "Paleogene", 41.2, 47.8),
-            ("Burdigalian", "Neogene", 15.97, 20.44),
+            ("Ypresian", "Paleogene", 48.07, 56.0),
+            ("Lutetian", "Paleogene", 41.03, 48.07),
+            ("Burdigalian", "Neogene", 15.98, 20.45),
             ("Messinian", "Neogene", 5.333, 7.246),
             ("Calabrian", "Quaternary", 0.774, 1.80),
         ]

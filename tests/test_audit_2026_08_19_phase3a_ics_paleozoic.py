@@ -77,7 +77,7 @@ class TestCambrianSeries:
         # Ma base is the OLDER (larger) boundary. Earlier-in-time series
         # should have LARGER ma_base than later-in-time series.
         bases = [epochs[n]["ma_base"] for n in self.EXPECTED]
-        # Terreneuvian (538.8) > Series 2 (521.0) > Miaolingian (509.0) > Furongian (497.0)
+        # Terreneuvian (538.8) > Series 2 (521.0) > Miaolingian (506.5) > Furongian (497.0)
         assert bases == sorted(bases, reverse=True), (
             f"Cambrian series ma_base not strictly decreasing: {bases}"
         )
@@ -88,7 +88,7 @@ class TestCambrianSeries:
         # ma_top is the YOUNG (smaller) boundary, ma_base is OLD (larger).
         tops = [epochs[n]["ma_top"] for n in self.EXPECTED]
         bases = [epochs[n]["ma_base"] for n in self.EXPECTED]
-        assert min(tops) == 485.4, "youngest top should be Cambrian ma_top=485.4"
+        assert min(tops) == 486.85, "youngest top should be Cambrian ma_top=486.85"
         assert max(bases) == 538.8, "oldest base should be Cambrian ma_base=538.8"
 
 
@@ -146,16 +146,18 @@ class TestCambrianStages:
         ages = _rows_by_rank("age")
         row = ages["Wuliuan"]
         assert row["parent"] == "Miaolingian"
-        # Wuliuan sits at the base of Miaolingian series
-        assert row["ma_base"] == 509.0
-        assert row["ma_top"] == 506.5
+        # Wuliuan sits at the base of the Miaolingian series (base
+        # 506.5); its top is the Drumian base, 504.5 on the current
+        # chart (was conflated with the Miaolingian base pre-refresh).
+        assert row["ma_base"] == 506.5
+        assert row["ma_top"] == 504.5
 
     def test_stage10_anchors_furongian(self):
         ages = _rows_by_rank("age")
         row = ages["Stage 10"]
         assert row["parent"] == "Furongian"
         # Stage 10 ma_top is the Ordovician-boundary = Cambrian ma_top
-        assert row["ma_top"] == 485.4
+        assert row["ma_top"] == 486.85
 
     def test_stage_ordering_is_monotonic(self):
         """Stages ordered top→bottom (stratigraphic) must have monotonically
@@ -211,17 +213,17 @@ class TestOrdovicianSeries:
         epochs = _rows_by_rank("epoch")
         tops = [epochs[n]["ma_top"] for n in self.EXPECTED]
         bases = [epochs[n]["ma_base"] for n in self.EXPECTED]
-        # Earliest series ma_base = Ordovician ma_base (485.4)
-        assert max(bases) == 485.4
-        # Latest series ma_top = Ordovician ma_top (443.8)
-        assert min(tops) == 443.8
+        # Earliest series ma_base = Ordovician ma_base (486.85)
+        assert max(bases) == 486.85
+        # Latest series ma_top = Ordovician ma_top (443.1)
+        assert min(tops) == 443.1
 
     def test_early_ordovician_ics_2023_values(self):
-        """Sanity-check Early Ordovician against ICS 2023/09 (470.0–485.4 Ma)."""
+        """Sanity-check Early Ordovician against ICS 2023/09 (471.3–486.85 Ma)."""
         epochs = _rows_by_rank("epoch")
         row = epochs["Early Ordovician"]
-        assert row["ma_top"] == 470.0
-        assert row["ma_base"] == 485.4
+        assert row["ma_top"] == 471.3
+        assert row["ma_base"] == 486.85
 
 
 class TestOrdovicianStages:
@@ -263,7 +265,7 @@ class TestOrdovicianStages:
     def test_ordovician_stage_ordering(self):
         ages = _rows_by_rank("age")
         bases = [ages[n]["ma_base"] for n in self.EXPECTED]
-        # Tremadocian is oldest (base=485.4), Hirnantian youngest (base=445.2)
+        # Tremadocian is oldest (base=486.85), Hirnantian youngest (base=445.2)
         assert bases == sorted(bases, reverse=True)
 
     def test_hirnantian_anchors_ordovician_top(self):
@@ -272,7 +274,7 @@ class TestOrdovicianStages:
         ages = _rows_by_rank("age")
         row = ages["Hirnantian"]
         assert row["parent"] == "Late Ordovician"
-        assert row["ma_top"] == 443.8
+        assert row["ma_top"] == 443.1
 
     def test_each_stage_falls_in_its_series_interval(self):
         epochs = _rows_by_rank("epoch")
@@ -310,14 +312,14 @@ class TestDevonianSeries:
         epochs = _rows_by_rank("epoch")
         tops = [epochs[n]["ma_top"] for n in self.EXPECTED]
         bases = [epochs[n]["ma_base"] for n in self.EXPECTED]
-        assert max(bases) == 419.2  # Early Devonian ma_base = Devonian ma_base
-        assert min(tops) == 358.9  # Late Devonian ma_top = Devonian ma_top
+        assert max(bases) == 419.62  # Early Devonian ma_base = Devonian ma_base
+        assert min(tops) == 358.86  # Late Devonian ma_top = Devonian ma_top
 
     def test_early_devonian_ics_2023_values(self):
         epochs = _rows_by_rank("epoch")
         row = epochs["Early Devonian"]
-        assert row["ma_top"] == 393.3
-        assert row["ma_base"] == 419.2
+        assert row["ma_top"] == 393.47
+        assert row["ma_base"] == 419.62
 
 
 class TestDevonianStages:
@@ -361,7 +363,7 @@ class TestDevonianStages:
         ages = _rows_by_rank("age")
         row = ages["Famennian"]
         assert row["parent"] == "Late Devonian"
-        assert row["ma_top"] == 358.9
+        assert row["ma_top"] == 358.86
 
     def test_lochkovian_anchors_devonian_base(self):
         """Lochkovian is the bottom stage of the Devonian; its ma_base
@@ -369,12 +371,12 @@ class TestDevonianStages:
         ages = _rows_by_rank("age")
         row = ages["Lochkovian"]
         assert row["parent"] == "Early Devonian"
-        assert row["ma_base"] == 419.2
+        assert row["ma_base"] == 419.62
 
     def test_devonian_stage_ordering(self):
         ages = _rows_by_rank("age")
         bases = [ages[n]["ma_base"] for n in self.EXPECTED]
-        # Lochkovian is oldest (base=419.2), Famennian youngest (base=358.9)
+        # Lochkovian is oldest (base=419.62), Famennian youngest (base=358.86)
         assert bases == sorted(bases, reverse=True)
 
     def test_each_stage_falls_in_its_series_interval(self):
@@ -553,8 +555,9 @@ class TestClassifyAgeStringIntegration:
         assert c.epoch == "Early Devonian"
         assert c.period == "Devonian"
         assert c.ma_top is not None and c.ma_base is not None
-        # ICS 2023: Lochkovian ma_base ≈ 419.2 Ma
-        assert 418.5 < c.ma_base < 419.5
+        # Current chart: Lochkovian base (Devonian base) ≈ 419.62 Ma;
+        # the stage spans 413.02–419.62.
+        assert 419.5 <= c.ma_base < 419.8
 
     def test_pragian(self):
         c = classify_age_string("Pragian")
@@ -684,19 +687,19 @@ class TestPeriodRowUnchanged:
         rows = _rows_by_name()
         row = rows["Cambrian"]
         assert row["rank"] == "period"
-        assert row["ma_top"] == 485.4
-        assert row["ma_base"] == 541.0
+        assert row["ma_top"] == 486.85
+        assert row["ma_base"] == 538.8
 
     def test_ordovician_period_unchanged(self):
         rows = _rows_by_name()
         row = rows["Ordovician"]
         assert row["rank"] == "period"
-        assert row["ma_top"] == 443.8
-        assert row["ma_base"] == 485.4
+        assert row["ma_top"] == 443.1
+        assert row["ma_base"] == 486.85
 
     def test_devonian_period_unchanged(self):
         rows = _rows_by_name()
         row = rows["Devonian"]
         assert row["rank"] == "period"
-        assert row["ma_top"] == 358.9
-        assert row["ma_base"] == 419.2
+        assert row["ma_top"] == 358.86
+        assert row["ma_base"] == 419.62

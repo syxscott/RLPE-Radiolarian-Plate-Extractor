@@ -280,7 +280,11 @@ class PaleoDB:
     ) -> dict[str, Any] | None:
         cached = self._read_cache(cache_key)
         if cached is not None:
-            cached.setdefault("_source", "cache")
+            # 2026-10-25 (round-6 P3): the WRITE path stamps
+            # "_source": "paleodb" into the cached payload, so
+            # setdefault never fired — every cache hit was reported as
+            # a live API call. Provenance must reflect the READ path.
+            cached["_source"] = "cache"
             return cached
         if self.offline:
             return None

@@ -13,11 +13,23 @@ What we assert:
 """
 
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
 
 import pytest
+
+# 2026-10-25: RLPE_SKIP_NATIVE_E2E=1 skips this file deterministically.
+# Both real-pipeline e2e files can access-violate inside PaddleX
+# text_detection native code on some runs (same tree passes/fails
+# across runs — NOT a code regression; see tests/conftest.py notes).
+# Local full-suite runs set this to keep the signal clean; CI leaves
+# it unset so the e2e coverage still runs.
+pytestmark = pytest.mark.skipif(
+    os.environ.get("RLPE_SKIP_NATIVE_E2E") == "1",
+    reason="RLPE_SKIP_NATIVE_E2E=1 (known PaddleX native-crash flake)",
+)
 
 pytest.importorskip("pydantic")
 

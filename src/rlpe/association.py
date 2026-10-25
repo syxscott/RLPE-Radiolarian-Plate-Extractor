@@ -603,9 +603,12 @@ def _normalize_panel_label(label: str | None) -> str | None:
     while len(s) >= 3 and s[-1].isdigit():
         candidate = s[:-1]
         # Only strip if the candidate shape is itself a panel label
-        # we recognise (pure digits OR digits+letters OR letter+digit
-        # OR letter+letter). Otherwise we'd mangle e.g. "A04b".
-        if candidate.isdigit() or candidate.isalpha() or _LOOKS_LIKE_LABEL(candidate):
+        # we recognise (digits+letters / letter+digit / letter+letter).
+        # 2026-10-25 (round-6 P2): a PURE-DIGIT candidate never strips —
+        # three-digit panel labels are legal ("100" was truncated to
+        # "10", re-keying the row onto panel 10), while the OCR-misread
+        # shapes this loop exists for are letter-bearing ("A04b").
+        if candidate.isalpha() or (_LOOKS_LIKE_LABEL(candidate) and not candidate.isdigit()):
             s = candidate
         else:
             break
@@ -1451,7 +1454,9 @@ def _label_to_scalar(text: str) -> float:
     return 0.0
 
 
-def _bipartite_assign(prob_matrix: np.ndarray, items: list[str]) -> list[str | None]:
+def _bipartite_assign(
+    prob_matrix: np.ndarray, items: list[str], min_assign_prob: float = 0.3
+) -> list[str | None]:
     if prob_matrix.size == 0 or not items:
         return [None] * (prob_matrix.shape[0] if prob_matrix.ndim > 0 else 0)
     n_panels, n_items = prob_matrix.shape
@@ -1465,7 +1470,14 @@ def _bipartite_assign(prob_matrix: np.ndarray, items: list[str]) -> list[str | N
         rows, cols = linear_sum_assignment(cost)
         for r, c in zip(rows, cols):
             if r < n_panels and c < n_items:
-                assigned[r] = items[c]
+                # 2026-10-25 (round-6 P2): the Hungarian solution
+                # forces an assignment for every panel even when the
+                # evidence is ~zero — and the consumer then masks the
+                # panel-detector score over neural_conf, making a
+                # p≈0.01 assignment indistinguishable from a good one.
+                # Refuse pairings below the probability floor.
+                if prob_matrix[r, c] >= min_assign_prob:
+                    assigned[r] = items[c]
         return assigned
     except Exception:
         used = set()
@@ -1473,7 +1485,8 @@ def _bipartite_assign(prob_matrix: np.ndarray, items: list[str]) -> list[str | N
             order = np.argsort(-prob_matrix[r])
             for c in order:
                 if int(c) not in used:
-                    assigned[r] = items[int(c)]
-                    used.add(int(c))
+                    if prob_matrix[r, int(c)] >= min_assign_prob:
+                        assigned[r] = items[int(c)]
+                        used.add(int(c))
                     break
         return assigned

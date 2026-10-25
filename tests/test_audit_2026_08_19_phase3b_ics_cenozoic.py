@@ -77,9 +77,13 @@ class TestTarantianRename:
                 f"found duplicate at parent={r.get('parent')!r}"
             )
 
-    def test_tarantian_parent_is_quaternary(self):
+    def test_tarantian_parent_is_pleistocene(self):
         row = _find_row("Tarantian")
-        assert row["parent"] == "Quaternary"
+        # 2026-10-25 (ICS refresh): Pleistocene/Holocene are EPOCHS, so
+        # the four Quaternary stages parent to Pleistocene — that also
+        # lets _build_classification fill the epoch level (it stayed
+        # empty when stages hung directly off the period).
+        assert row["parent"] == "Pleistocene"
 
     def test_tarantian_chinese_name(self):
         row = _find_row("Tarantian")
@@ -283,8 +287,8 @@ class TestRankTypeExpansion:
         cls = classify_age_string("上二叠统")
         assert cls.period == "Permian"
         assert cls.epoch == "Lopingian"
-        assert cls.ma_top == 251.9
-        assert cls.ma_base == 259.51
+        assert cls.ma_top == 251.902
+        assert cls.ma_base == 259.857
 
 
 # ---------------------------------------------------------------------------

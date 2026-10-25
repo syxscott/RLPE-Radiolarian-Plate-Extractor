@@ -216,8 +216,8 @@ class TestPbdbIntervalMapping:
                 "nam": "Guadalupian",
                 "rnk": "epoch",
                 "par": None,
-                "eag": 273.01,
-                "lag": 259.51,
+                "eag": 274.4,
+                "lag": 259.857,
             },
         ]
         monkeypatch.setattr(stratigraphy, "fetch_pbdb_intervals", lambda: fake)
@@ -230,10 +230,10 @@ class TestSilurianSeries:
         from rlpe.stratigraphy import classify_age_string
 
         expected = {
-            "Llandovery": (433.4, 443.8),
-            "Wenlock": (427.4, 433.4),
-            "Ludlow": (423.0, 427.4),
-            "Pridoli": (419.2, 423.0),
+            "Llandovery": (432.9, 443.1),
+            "Wenlock": (426.7, 432.9),
+            "Ludlow": (422.7, 426.7),
+            "Pridoli": (419.62, 422.7),
         }
         for name, (top, base) in expected.items():
             cls = classify_age_string(name)
@@ -257,9 +257,9 @@ class TestEraEonClassification:
         from rlpe.stratigraphy import classify_age_string
 
         for name, (top, base) in {
-            "Cisuralian": (273.01, 298.9),
-            "Guadalupian": (259.51, 273.01),
-            "Lopingian": (251.9, 259.51),
+            "Cisuralian": (274.4, 298.9),
+            "Guadalupian": (259.857, 274.4),
+            "Lopingian": (251.902, 259.857),
         }.items():
             cls = classify_age_string(name)
             assert cls.epoch == name, f"{name} must resolve locally (no network)"
