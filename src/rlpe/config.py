@@ -228,6 +228,11 @@ _KNOWN_EXTRA_KEYS = {
     # this whitelist — JSON config writes triggered the unknown-key
     # warning (and hard failure under RLPE_STRICT_EXTRA=1).
     "paleodb_min_interval",
+    # GBDB offline reference index (opt-in; complements PBDB for
+    # Chinese-locality data — see rlpe.gbdb module docstring).
+    "use_gbdb",
+    "gbdb_db_path",
+    "gbdb_max_occurrences",
     # Audit 2026-09-07: read by llm_backends.py:2776/2778 (Gemma
     # temperature / top_p sampling params). Previously missing.
     "gemma_temperature",

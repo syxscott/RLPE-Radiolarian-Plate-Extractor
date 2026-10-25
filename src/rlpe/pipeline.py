@@ -1713,6 +1713,21 @@ class RadiolarianPipeline:
                     exc,
                 )
 
+        # GBDB offline reference index (2026-10-25): complements PBDB with
+        # Chinese-literature occurrence data (PBDB barely indexes Chinese
+        # journals). Purely local SQLite — no network. Attach-only by
+        # design: no row fields are overwritten, so consumers always know
+        # a value's origin (paper text vs. GBDB reference).
+        if self.config.extra.get("use_gbdb") and rows:
+            try:
+                self._attach_gbdb_metadata(rows)
+            except Exception as exc:  # defensive — GBDB must never kill a run
+                logger.warning(
+                    "paper-level GBDB enrichment failed for %s: %s",
+                    paper_id,
+                    exc,
+                )
+
         self._emit_progress(1, 1, f"Finished {pdf_path.name} ({len(rows)} matches)")
         # Audit 2026-09-01 (P0 A3 / architectural P0 #4 follow-up):
         # append this paper's rows to the incremental matches file
@@ -11137,6 +11152,66 @@ Rules:
             for m in matches:
                 if _row_species(m).strip() == name:
                     _row_set_paleodb(m, payload)
+
+    def _attach_gbdb_metadata(self, matches: list) -> None:
+        """Attach offline GBDB reference data to each row's metadata.
+
+        GBDB (Geobiodiversity Database, NIGPAS) is section-based and built
+        from Chinese literature since the 1920s — the exact slice PBDB
+        misses. Every payload carries the CC BY 4.0 attribution string so
+        exported data can credit the source. Like the PBDB attachment this
+        runs on finalized row dicts (the paper-level call site) and is
+        attach-only: ``metadata["gbdb"]`` is added, no species/geology
+        field is ever rewritten.
+        """
+        from .gbdb import ATTRIBUTION, GBDB, GBDBError
+
+        db_path = self.config.extra.get("gbdb_db_path")
+        max_occ = int(self.config.extra.get("gbdb_max_occurrences", 25))
+
+        def _row_species(m: Any) -> str:
+            if isinstance(m, dict):
+                return str(m.get("species") or "")
+            return str(getattr(m, "species", "") or "")
+
+        def _row_set_gbdb(m: Any, payload: dict[str, Any]) -> None:
+            if isinstance(m, dict):
+                md = m.setdefault("metadata", {})
+            else:
+                md = m.metadata
+            md["gbdb"] = payload
+
+        try:
+            client = GBDB(db_path)
+        except GBDBError as exc:
+            logger.warning("GBDB init failed: %s", exc)
+            return
+
+        unique_species: dict[str, None] = {}
+        for m in matches:
+            sp = _row_species(m)
+            if sp and sp.strip():
+                unique_species.setdefault(sp.strip(), None)
+
+        with client:
+            for name in unique_species:
+                try:
+                    tax = client.lookup_species(name)
+                    occs = client.lookup_occurrences(name, max_n=max_occ) if tax is not None else []
+                except Exception as exc:
+                    logger.warning("GBDB lookup failed for %s: %s", name, exc)
+                    tax = None
+                    occs = []
+                payload = {
+                    "taxonomy": tax.to_dict() if tax else None,
+                    "occurrences": [o.to_dict() for o in occs],
+                    "occurrence_count": len(occs),
+                    "looked_up": True,
+                    "attribution": ATTRIBUTION,
+                }
+                for m in matches:
+                    if _row_species(m).strip() == name:
+                        _row_set_gbdb(m, payload)
 
     @staticmethod
     def _collect_fallback_error_info(

@@ -614,6 +614,12 @@ class JobOptions(BaseModel):
     paleodb_endpoint: str | None = None
     paleodb_cache_dir: str | None = None
     paleodb_offline: bool = False
+    # ---- GBDB offline reference index (opt-in; 2026-10-25) ----
+    # Complements PBDB with Chinese-literature occurrence data. Purely
+    # local SQLite — no network. See rlpe.gbdb module docstring.
+    use_gbdb: bool = False
+    gbdb_db_path: str | None = None
+    gbdb_max_occurrences: int = 25
     # ---- Round 18 multi-modal geology vision ----
     # When True, SemanticEngine.extract_geology() reads each figure image +
     # caption and emits a structured GeologyLinkRecord. Default ON so
@@ -3899,6 +3905,10 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
             "paleodb_endpoint",
             "paleodb_cache_dir",
             "paleodb_offline",
+            # GBDB offline reference index (opt-in; 2026-10-25)
+            "use_gbdb",
+            "gbdb_db_path",
+            "gbdb_max_occurrences",
             # Round 18 multi-modal geology vision
             "use_geo_vision",
             "geo_vision_figure_types",
