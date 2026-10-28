@@ -44,6 +44,11 @@ XLSX = OUT / "放射虫图版数据导出_20260926.xlsx"
 SNAPSHOT = OUT / "matches_snapshot_20260926.jsonl.gz"
 
 MAX_CELL = 32000  # xlsx 单元格上限 32767,留余量
+_TRUNCATION_MARK = "…[TRUNCATED, 见 jsonl 快照]"
+# CWE-1236 (round-7 P1): shared by cell() and the central write loop —
+# xlsxwriter turns any string value with these leads into a live
+# formula cell.
+_DANGER_PREFIXES = ("=", "+", "-", "@", chr(9), chr(13))
 
 
 def cell(v):
@@ -61,14 +66,13 @@ def cell(v):
             return ""
         return v
     s = json.dumps(v, ensure_ascii=False) if isinstance(v, (list, dict)) else str(v)
-    _DANGER = ("=", "+", "-", "@", chr(9), chr(13))
-    if s[:1] in _DANGER:
+    if s[:1] in _DANGER_PREFIXES:
         # 2026-10-25 (round-6 P2): CWE-1236 defence (same rule as the
         # src exporters); a leading quote makes Excel treat the cell
         # as text, never a formula.
         s = "'" + s
     if len(s) > MAX_CELL:
-        s = s[:MAX_CELL] + "…[TRUNCATED, 见 jsonl 快照]"
+        s = s[:MAX_CELL] + _TRUNCATION_MARK
     return s
 
 
@@ -120,7 +124,7 @@ def _llm_model_version(r):
 
 
 # 2026-10-25 (round-6 P1): the column list is now SHARED with
-# export_csv.py (83 columns) — the previous hand-maintained 54-column
+# export_csv.py (84 columns) — the previous hand-maintained 54-column
 # copy had silently drifted 31 columns behind (the whole geology
 # split, the 2026-09-28 tristate QC columns, species_raw, paleo
 # coordinates...), so the Excel deliverable could not support the QC
@@ -171,6 +175,7 @@ def main():
     snap = gzip.open(SNAPSHOT, "wt", encoding="utf-8", compresslevel=6)
 
     n_rows = 0
+    n_capped = 0
     n_imgs = 0
     n_img_missing = 0
     linked = set()
@@ -222,6 +227,8 @@ def main():
                     flush=True,
                 )
             n_rows += 1
+            n_capped += 1
+            n_imgs = len(linked)
             continue
 
         ri = n_rows + 1
@@ -231,11 +238,21 @@ def main():
                 val = json.dumps(val, ensure_ascii=False)
             elif val is not None and not isinstance(val, (int, float, str)):
                 val = str(val)
-            # 2026-10-25: with the shared CSV lambdas the per-column
-            # cell() truncation is gone — enforce the spreadsheet cell
-            # limit centrally (full values stay in the jsonl snapshot).
+            # Central value normalisation (round-7 P1/P2): the shared
+            # CSV lambdas cover most columns, but the raw-value columns
+            # (OCR全文 / 物种名 / 标本标签 / bbox …) reach ws.write
+            # directly, and xlsxwriter turns a leading "=" into a live
+            # Formula cell — the CSV-side sanitiser never sees them.
+            # Also blank non-finite floats (write_number raises on
+            # NaN/Inf, aborting the whole export) and keep the
+            # truncation marker (full values stay in the jsonl
+            # snapshot).
+            if isinstance(val, float) and not math.isfinite(val):
+                val = ""
             if isinstance(val, str) and len(val) > MAX_CELL:
-                val = val[:MAX_CELL]
+                val = val[:MAX_CELL] + _TRUNCATION_MARK
+            if isinstance(val, str) and val[:1] in _DANGER_PREFIXES:
+                val = "'" + val
             if val != "":
                 ws.write(ri, ci, val)
         n_rows += 1
@@ -247,8 +264,9 @@ def main():
     snap.close()
     workbook.close()
     el = time.time() - t0
+    capped_note = f" (另有 {n_capped} 行超 Excel 上限,仅存快照)" if n_capped else ""
     print(
-        f"完成: {n_rows} 行, {n_imgs} 张图像硬链接, 缺失 {n_img_missing}, 用时 {el / 60:.1f} 分钟"
+        f"完成: {n_rows} 行{capped_note}, {n_imgs} 张图像硬链接, 缺失 {n_img_missing}, 用时 {el / 60:.1f} 分钟"
     )
     print(f"输出: {XLSX}")
     print(f"快照: {SNAPSHOT}")

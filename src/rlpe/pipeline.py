@@ -3884,7 +3884,12 @@ class RadiolarianPipeline:
             # journal-only paper (parent crashed before the canonical
             # file was ever written) down to its single last row.
             _sentinel = object()
-            blocks: dict[Any, list[dict[str, Any]]] = {}
+            # 2026-10-25 (round-7 P2): collect ALL blocks per paper, then
+            # keep-last with a real-block preference. The plain keep-last
+            # map let run 2's crash-stub block overwrite run 1's real
+            # block BEFORE the cleaning pass below could help — the real
+            # rows silently vanished from the canonical aggregate.
+            blocks_all: dict[Any, list[list[dict[str, Any]]]] = {}
             order: list[Any] = []
             cur_pid: Any = _sentinel
             cur_block: list[dict[str, Any]] = []
@@ -3892,25 +3897,25 @@ class RadiolarianPipeline:
                 pid = r.get("paper_id")
                 if pid != cur_pid:
                     if cur_pid is not _sentinel and cur_block:
-                        blocks[cur_pid] = cur_block
-                    if pid not in blocks:
+                        blocks_all.setdefault(cur_pid, []).append(cur_block)
+                    if pid not in blocks_all:
                         order.append(pid)
                     cur_pid, cur_block = pid, []
                 cur_block.append(r)
             if cur_pid is not _sentinel and cur_block:
-                blocks[cur_pid] = cur_block
+                blocks_all.setdefault(cur_pid, []).append(cur_block)
 
-            # Round-6 P1: drop stub rows out of mixed blocks and never
-            # let an all-stub block replace an already-stored real one.
+            def _block_is_real(block: list[dict[str, Any]]) -> bool:
+                return any(not RadiolarianPipeline._is_stub_row(r) for r in block)
+
             def _clean_block(block: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 return [r for r in block if not RadiolarianPipeline._is_stub_row(r)]
 
-            for pid in order:
-                cleaned = _clean_block(blocks.get(pid) or [])
-                if cleaned or pid not in blocks:
-                    blocks[pid] = cleaned
-                # else: keep the stored (real) block — the new all-stub
-                # block loses on purpose.
+            blocks: dict[Any, list[dict[str, Any]]] = {}
+            for pid, blks in blocks_all.items():
+                real = [b for b in blks if _block_is_real(b)]
+                chosen = real[-1] if real else blks[-1]
+                blocks[pid] = _clean_block(chosen)
             seen_pids = {r.get("paper_id") for r in prior}
             prior = prior + [
                 r for pid in order if pid not in seen_pids for r in blocks.get(pid, [])
@@ -3921,10 +3926,16 @@ class RadiolarianPipeline:
         # Round-6 P1: papers whose current-run rows are ALL stubs (the
         # reprocess crashed) keep their prior real rows — the stub
         # block routes to failures.csv at export time.
+        # Round-7 P2: only recover when a prior row set EXISTS — a
+        # genuinely new stub-only paper (journal append failed, so no
+        # prior copy) must KEEP its stub rows or the failure would
+        # vanish from run_output / failures.csv entirely.
+        prior_pids = {r.get("paper_id") for r in prior}
         current_stub_only = {
             pid
             for pid in current_pids
-            if all(RadiolarianPipeline._is_stub_row(r) for r in rows if r.get("paper_id") == pid)
+            if pid in prior_pids
+            and all(RadiolarianPipeline._is_stub_row(r) for r in rows if r.get("paper_id") == pid)
         }
         carried = [
             r

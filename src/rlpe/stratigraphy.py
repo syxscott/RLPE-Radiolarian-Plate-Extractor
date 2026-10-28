@@ -298,11 +298,10 @@ _ICS_ROWS: list[dict[str, Any]] = [
         "ma_top": 419.62,
         "ma_base": 443.1,
     },
-    # Silurian series (ICS 2023) — audit 2026-07-31: the previous
-    # values were shifted one slot (Llandovery got Wenlock's range,
-    # Pridoli's top 416 Ma fell inside the Devonian). Correct ICS 2023
-    # series boundaries: Llandovery 433.4-443.8, Wenlock 427.4-433.4,
-    # Ludlow 423.0-427.4, Pridoli 419.2-423.0.
+    # Silurian series — audit 2026-07-31 fixed a one-slot shift (the
+    # original bug); 2026-10-25 refreshed to the current chart
+    # (Llandovery 432.9-443.1, Wenlock 426.7-432.9, Ludlow 422.7-426.7,
+    # Pridoli 419.62-422.7).
     # Phase 3B 2026-08-19: ICS 2023 formally designates these as
     # "series" rank (not "epoch") — updated for rank-type fidelity.
     {
@@ -880,7 +879,8 @@ _ICS_ROWS: list[dict[str, Any]] = [
         "ma_top": 2.58,
         "ma_base": 3.6,
     },
-    # Quaternary stages (parent = Quaternary)
+    # Quaternary stages (2026-10-25 refresh: parent = Pleistocene —
+    # Pleistocene/Holocene are epochs, so this fills the epoch level)
     {
         "name": "Gelasian",
         "cn": "杰拉期",
@@ -911,8 +911,10 @@ _ICS_ROWS: list[dict[str, Any]] = [
         # "Tarantian" (0.012–0.129 Ma). Previously the row had a
         # wrong parent ("Pleistocene", which is an age not a period)
         # and a Chinese name "晚上新世" that translates to "Late
-        # Pliocene", not "Late Pleistocene". ICS places Tarantian
-        # directly under Quaternary.
+        # Pliocene", not "Late Pleistocene". 2026-10-25 (ICS refresh):
+        # an earlier note claimed ICS places Tarantian directly under
+        # Quaternary — PBDB/ICS actually carry Pleistocene as an EPOCH,
+        # so the stage parents to Pleistocene (epoch now classifies).
         "name": "Tarantian",
         "cn": "塔兰期",
         "rank": "age",
@@ -1833,12 +1835,13 @@ _BIOZONE_TO_MA: dict[str, BiozoneMa] = {
     "UAZ 9": BiozoneMa(156.0, 158.5, confidence=0.95),  # middle–late Oxfordian
     "UAZ 10": BiozoneMa(152.0, 156.0, confidence=0.95),  # late Oxfordian–early Kimmeridgian
     "UAZ 11": BiozoneMa(147.5, 152.0, confidence=0.95),  # late Kimmeridgian–early Tithonian
-    "UAZ 12": BiozoneMa(145.0, 147.5, confidence=0.95),  # early Tithonian
+    # 2026-10-25: anchored to the refreshed Tithonian 143.1-149.2
+    "UAZ 12": BiozoneMa(143.1, 145.6, confidence=0.95),  # early Tithonian
     # UAZ 13-21 (Tithonian → Barremian) are calibrated to UAZones95
     # but the Ma bounds are evenly interpolated over the 145-123 Ma
     # interval — confidence=0.5 flags them as "use the section-based
     # age in PBDB submissions, NOT the zone midpoint" (BLOCKER-#7).
-    "UAZ 13": BiozoneMa(142.6, 145.0, confidence=0.5),  # late Tithonian (approx.)
+    "UAZ 13": BiozoneMa(140.7, 143.1, confidence=0.5),  # late Tithonian (approx.)
     "UAZ 14": BiozoneMa(
         140.2, 142.6, confidence=0.5
     ),  # latest Tithonian–early Berriasian (approx.)
@@ -1861,12 +1864,13 @@ _BIOZONE_TO_MA: dict[str, BiozoneMa] = {
     # O'Dogherty 1994 Betic Cordillera zones (mid-Cretaceous subset)
     # P1-7 fix: corrected to ICS 2023 stage boundaries.
     # Valanginian: 139.8-132.6 Ma; Hauterivian: 132.6-125.77 Ma
-    # Barremian: 125.77-121.4 Ma; Aptian: 121.4-113.0 Ma; Albian: 113.0-100.5 Ma
+    # Barremian: 125.77-121.4 Ma; Aptian: 121.4-113.2 Ma; Albian: 113.2-100.5 Ma
+    # (2026-10-25 ICS refresh: Aptian top 113.2)
     "Pessagno Zone A": BiozoneMa(125.77, 132.6, confidence=0.85),  # Hauterivian
     "Pessagno Zone B": BiozoneMa(
         121.4, 125.77, confidence=0.85
     ),  # Barremian (lower Aptian boundary at 125.77)
-    "Pessagno Zone C": BiozoneMa(113.0, 121.4, confidence=0.85),  # Aptian
+    "Pessagno Zone C": BiozoneMa(113.2, 121.4, confidence=0.85),  # Aptian
     # Legacy radiolarian zonation (Riedel & Sanfilippo 1978)
     # — commonly cited in older bandini / pouille papers.
     # Buryella tetradica Zone: Coniacian-Santonian (Late Cretaceous), ~83-89 Ma
@@ -1932,10 +1936,10 @@ _BIOZONE_TO_MA: dict[str, BiozoneMa] = {
     "RP18": BiozoneMa(33.9, 47.8, confidence=0.35),
     "RP19": BiozoneMa(33.9, 47.8, confidence=0.35),
     "RP20": BiozoneMa(
-        23.03, 33.9, confidence=0.35
+        23.04, 33.9, confidence=0.35
     ),  # RP20-RP22: Oligocene (RP20 = T. tuberosa Zone)
-    "RP21": BiozoneMa(23.03, 33.9, confidence=0.35),
-    "RP22": BiozoneMa(23.03, 33.9, confidence=0.35),
+    "RP21": BiozoneMa(23.04, 33.9, confidence=0.35),
+    "RP22": BiozoneMa(23.04, 33.9, confidence=0.35),
     # ------------------------------------------------------------------
     # RN zones (Radiolarian Neogene, Sanfilippo & Nigrini 1998,
     # Marine Micropaleontology 33: 109-156) — 2026-10-23 REBUILD.
@@ -1949,16 +1953,16 @@ _BIOZONE_TO_MA: dict[str, BiozoneMa] = {
     # Same stage-bracket + confidence=0.35 contract as the RP block
     # above (see that comment for the rationale and sources).
     "RN1": BiozoneMa(
-        15.97, 23.03, confidence=0.35
+        15.98, 23.04, confidence=0.35
     ),  # RN1-RN4: early Miocene (Aquitanian-Burdigalian)
-    "RN2": BiozoneMa(15.97, 23.03, confidence=0.35),
-    "RN3": BiozoneMa(15.97, 23.03, confidence=0.35),
-    "RN4": BiozoneMa(15.97, 23.03, confidence=0.35),
+    "RN2": BiozoneMa(15.98, 23.04, confidence=0.35),
+    "RN3": BiozoneMa(15.98, 23.04, confidence=0.35),
+    "RN4": BiozoneMa(15.98, 23.04, confidence=0.35),
     "RN5": BiozoneMa(
-        11.63, 15.97, confidence=0.35
+        11.63, 15.98, confidence=0.35
     ),  # RN5-RN7: middle Miocene (Langhian-Serravallian)
-    "RN6": BiozoneMa(11.63, 15.97, confidence=0.35),
-    "RN7": BiozoneMa(11.63, 15.97, confidence=0.35),
+    "RN6": BiozoneMa(11.63, 15.98, confidence=0.35),
+    "RN7": BiozoneMa(11.63, 15.98, confidence=0.35),
     "RN8": BiozoneMa(5.333, 11.63, confidence=0.35),  # RN8-RN10: late Miocene (Tortonian-Messinian)
     "RN9": BiozoneMa(5.333, 11.63, confidence=0.35),
     "RN10": BiozoneMa(5.333, 11.63, confidence=0.35),
