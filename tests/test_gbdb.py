@@ -361,7 +361,9 @@ class TestClient:
         for o in occs:
             assert o.to_dict()["attribution"] == ATTRIBUTION
             assert o.formation in {"Bancheng", "Changxing"}
-        guangxi = next(o for o in occs if o.province == "Guangxi")
+        # ORDER BY ref_year (round-7 determinism fix) puts the
+        # coordinate-less 1978 row first; pick the georeferenced one.
+        guangxi = next(o for o in occs if o.province == "Guangxi" and o.latitude is not None)
         assert abs(guangxi.latitude - 22.296323) < 1e-6
 
     def test_occurrence_limit(self, gbdb_db: Path):

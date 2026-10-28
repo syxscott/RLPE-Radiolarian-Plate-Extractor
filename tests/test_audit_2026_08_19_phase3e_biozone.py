@@ -66,8 +66,8 @@ def test_rp_zone_lookup():
         ("RP6", 47.8, 56.0),  # early Eocene (Ypresian)
         ("RP11", 33.9, 47.8),  # middle-late Eocene
         ("RP17", 33.9, 47.8),  # Leg 199: RP17-RP19 middle-upper Eocene
-        ("RP21", 23.03, 33.9),  # Oligocene
-        ("RP22", 23.03, 33.9),
+        ("RP21", 23.04, 33.9),  # Oligocene
+        ("RP22", 23.04, 33.9),
     ]
     for name, exp_top, exp_base in cases:
         out = lookup_biozone_ma(name)
@@ -103,7 +103,7 @@ def test_rp21_zone():
     out = lookup_biozone_ma("RP 21")
     assert out is not None
     ma_top, ma_base = out.top_ma, out.base_ma
-    assert ma_top == 23.03
+    assert ma_top == 23.04
     assert ma_base == 33.9
 
 
@@ -122,9 +122,9 @@ def test_rn_zone_lookup():
     """Every RN entry must resolve via lookup_biozone_ma (Neogene-only
     coverage, old-to-young numbering — 2026-10-23 rebuild)."""
     cases = [
-        ("RN1", 15.97, 23.03),  # early Miocene bracket
-        ("RN4", 15.97, 23.03),
-        ("RN6", 11.63, 15.97),  # middle Miocene bracket
+        ("RN1", 15.98, 23.04),  # early Miocene bracket
+        ("RN4", 15.98, 23.04),
+        ("RN6", 11.63, 15.98),  # middle Miocene bracket
         ("RN9", 5.333, 11.63),  # late Miocene bracket
         ("RN13", 2.58, 5.333),  # Pliocene bracket
         ("RN17", 0.0, 2.58),  # Pleistocene-Holocene bracket
@@ -148,7 +148,7 @@ def test_rn_unknown_subrange_does_not_throw():
     # helper. We require NO exception; we do NOT require a value.
     # The lookup now returns a BiozoneMa NamedTuple carrying
     # (top_ma, base_ma, confidence); compare only the Ma fields.
-    assert out is None or (out.top_ma, out.base_ma) == (11.63, 15.97)
+    assert out is None or (out.top_ma, out.base_ma) == (11.63, 15.98)
 
 
 def test_biozone_re_matches_rp_rn_forms():
@@ -192,8 +192,8 @@ def test_find_ages_in_text_finds_rn_zone():
     assert len(biozone_ags) >= 1
     rn4 = next((a for a in biozone_ags if "RN4" in a.age.upper()), None)
     assert rn4 is not None
-    assert rn4.ma_top == 15.97
-    assert rn4.ma_base == 23.03
+    assert rn4.ma_top == 15.98
+    assert rn4.ma_base == 23.04
 
 
 def test_rp_rn_table_size():

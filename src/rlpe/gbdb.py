@@ -41,6 +41,7 @@ import argparse
 import csv
 import json
 import logging
+import os
 import re
 import sqlite3
 import sys
@@ -128,6 +129,11 @@ _OPEN_NOM_TOKENS: frozenset[str] = frozenset(
         "ex",
         "gr",
         "sensu",
+        "lato",
+        "lata",
+        "s",
+        "sl",
+        "l",
         "var",
         "subsp",
     }
@@ -147,8 +153,13 @@ def normalize_species_key(name: str | None) -> tuple[str | None, str | None, str
     if not name:
         return None, None, ""
     s = re.sub(r"\s+", " ", str(name).strip())
-    # Drop a trailing author-year tail: "(Holdsworth & Jones, 1960a)".
-    s = re.sub(r"\s*\([^)]*\d{4}[^)]*\)\s*$", "", s).strip()
+    # 2026-10-25 (round-7 P1): strip ALL parenthesised groups before
+    # tokenising. The previous trailing-author-year-only strip let a
+    # subgeneric citation ("Cyrtocapsa (Cryptocapsa) elongata") make
+    # the SUBGENUS the epithet — distinct species then merged into one
+    # index key at build time — and "(fig. 3)" tails minted fake
+    # epithets. Full removal subsumes the author-year rule.
+    s = re.sub(r"\([^)]*\)", " ", s).strip()
     tokens = re.findall(r"[A-Za-zæøåäöüßæœéèë\-]+|\d+", s)
     genus: str | None = None
     epithet: str | None = None
@@ -362,6 +373,10 @@ def build_index(
     db_path = Path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
     t0 = time.monotonic()
+    # 2026-10-25 (round-7 P2): build into a temp file and atomically
+    # replace — an in-place build that crashed left a truncated index
+    # at the final path (exists() passed, every later run failed).
+    build_path = db_path.with_name(db_path.name + ".build-tmp")
 
     # formation fold-key accumulator: display counter, provinces, coords,
     # ref years (from fossils) + interval/section stats (from sections).
@@ -374,12 +389,16 @@ def build_index(
     form_lon: dict[str, list[float]] = {}
     form_years: dict[str, Counter[str]] = {}
     form_sections: Counter[str] = Counter()
+    # 2026-10-25 (round-7 P2): best raw spelling per fold from the
+    # sections table — folds appearing ONLY there previously surfaced
+    # their lowercase fold key as the display name.
+    sec_display: dict[str, Counter[str]] = {}
     form_intervals: dict[str, Counter[str]] = {}
     alias_hits: Counter[str] = Counter()
 
-    if db_path.exists():
-        db_path.unlink()
-    conn = sqlite3.connect(db_path)
+    if build_path.exists():
+        build_path.unlink()
+    conn = sqlite3.connect(build_path)
     try:
         conn.executescript(
             """
@@ -434,7 +453,11 @@ def build_index(
                 continue
             formation_raw = (row.get("Formation") or "").strip()
             fold = fold_formation(formation_raw)
-            if fold is not None and fold != re.sub(r"[^a-z]", "", formation_raw.lower()):
+            raw_letters = re.sub(r"[^a-z]", "", formation_raw.lower())
+            # 2026-10-25 (round-7 P2): count only rows an ALIAS TABLE
+            # entry remapped — the old inequality check also counted
+            # every "Xxx Formation" suffix strip, inflating the report.
+            if fold is not None and _FORMATION_ROMANISATION_ALIASES.get(raw_letters) == fold:
                 alias_hits[fold] += 1
             province = _canonical_province(row.get("Province"))
             if province:
@@ -537,6 +560,9 @@ def build_index(
                 if fold is None:
                     continue
                 form_sections[fold] += 1
+                display_raw = (row.get("Formation_name") or "").strip().strip('"').strip()
+                if display_raw:
+                    sec_display.setdefault(fold, Counter())[display_raw] += 1
                 interval = (row.get("early_interval") or "").strip()
                 if interval and not interval.lower().startswith("unknown"):
                     form_intervals.setdefault(fold, Counter())[interval] += 1
@@ -552,8 +578,14 @@ def build_index(
             set(best_display) | set(form_sections),
         ):
             displays = best_display.get(fold, Counter())
-            canonical = displays.most_common(1)[0][0] if displays else fold
-            aliases = [d for d, _ in displays.most_common() if d != canonical]
+            sec_displays = sec_display.get(fold, Counter())
+            if displays:
+                canonical = displays.most_common(1)[0][0]
+            elif sec_displays:
+                canonical = sec_displays.most_common(1)[0][0]
+            else:
+                canonical = fold
+            aliases = [d for d, _ in (displays + sec_displays).most_common() if d != canonical]
             lats = form_lat.get(fold) or []
             lons = form_lon.get(fold) or []
             provinces = [p for p, _ in form_prov.get(fold, Counter()).most_common(8)]
@@ -604,6 +636,7 @@ def build_index(
         conn.commit()
     finally:
         conn.close()
+    os.replace(build_path, db_path)
 
     report = {
         "fossil_rows": n_fossil,
@@ -650,7 +683,15 @@ class GBDB:
         except sqlite3.Error as exc:
             raise GBDBError(f"GBDB index unreadable at {path}: {exc}") from exc
         self.db_path = path
-        meta = {r["key"]: r["value"] for r in self.conn.execute("SELECT key, value FROM meta")}
+        try:
+            meta = {r["key"]: r["value"] for r in self.conn.execute("SELECT key, value FROM meta")}
+        except sqlite3.Error as exc:
+            # 2026-10-25 (round-7 P2): a valid SQLite file that is not
+            # a GBDB index raised a bare sqlite3.Error with the
+            # connection leaked — the pipeline's `except GBDBError`
+            # missed it and every paper logged a generic failure.
+            self.conn.close()
+            raise GBDBError(f"file at {path} is not a valid GBDB index: {exc}") from exc
         if not meta.get("license", "").startswith("CC-BY"):
             logger.warning(
                 "GBDB index at %s carries unexpected license %r",
@@ -755,14 +796,16 @@ class GBDB:
         rows = self.conn.execute(
             "SELECT species_raw, section_name, country, province, county,"
             " latitude, longitude, formation, lithology, ref_year, ref_title,"
-            " ref_journal FROM fossils WHERE species = ? LIMIT ?",
+            " ref_journal FROM fossils WHERE species = ?"
+            " ORDER BY ref_year, section_name LIMIT ?",
             (key, max(int(max_n), 0)),
         ).fetchall()
         if not rows and genus_fallback:
             rows = self.conn.execute(
                 "SELECT species_raw, section_name, country, province, county,"
                 " latitude, longitude, formation, lithology, ref_year, ref_title,"
-                " ref_journal FROM fossils WHERE genus = ? LIMIT ?",
+                " ref_journal FROM fossils WHERE genus = ?"
+                " ORDER BY ref_year, section_name LIMIT ?",
                 (genus, max(int(max_n), 0)),
             ).fetchall()
         canonical = self._canonical_names([r["formation"] for r in rows if r["formation"]])

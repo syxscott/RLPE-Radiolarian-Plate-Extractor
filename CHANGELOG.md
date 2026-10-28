@@ -5,6 +5,55 @@ All notable changes to RLPE are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased 32] - 2026-10-25 — round-7 self-review: defects in the session's own fixes
+
+A three-agent adversarial pass over everything this session added
+(GBDB integration + fix rounds 29-31) found 2 P1 and ~12 P2/P3 defects
+in the new code; all fixed (`tests/test_round7_selfreview_2026_10_25.py`,
+12 cases). The machine-rewritten ICS table survived a rank-aware
+contiguity audit and a 138-row cross-check against PBDB's live ICS
+mirror with ZERO mismatches.
+
+### Fixed — P1
+- **GBDB subgeneric citations swallowed the epithet**:
+  "Cyrtocapsa (Cryptocapsa) elongata" indexed as key
+  "cyrtocapsa cryptocapsa" — distinct species sharing a subgenus
+  merged into one index key at build time, and "(fig. 3)" tails minted
+  fake epithets. All parenthesised groups are now stripped before
+  tokenising (subsumes the author-year rule). Index rebuilt.
+- **The XLSX CWE-1236 claim in [Unreleased 31] was only half-true**:
+  the sanitizer existed in `cell()` but `cell()` had NO callers — the
+  central write loop passed raw-value columns (OCR全文, 物种名,
+  标本标签, bbox…) straight to `ws.write`, and xlsxwriter stores a
+  leading "=" as a live Formula cell. The write loop now applies the
+  danger-prefix, non-finite-float-blanking (which previously CRASHED
+  the whole export mid-run), and truncation-marker handling; the test
+  that certified the dead helper is replaced by a behavioral one.
+
+### Fixed — GBDB (P2/P3)
+- Invalid/garbage index files raise `GBDBError` (previously a leaked
+  connection + bare sqlite3.Error escaped the pipeline's degrade
+  path); `build_index` is atomic (`.build-tmp` + `os.replace` — a
+  crashed build no longer leaves a truncated index at the target);
+  `lookup_occurrences` is deterministic (`ORDER BY ref_year,
+  section_name`); "sensu lato"/"s.l." fold to the genus; folds
+  appearing only in the sections table surface their real spelling
+  (not the lowercase fold key); the build report's romanisation metric
+  no longer counts "Xxx Formation" suffix strips as aliases.
+
+### Fixed — pipeline / misc (P2/P3)
+- `_merge_resume_rows` keep-last parse preferred the last block even
+  when it was a later all-stub block overwriting run-1's real rows —
+  real-block preference applied during the block map; a genuinely NEW
+  stub-only paper (no prior copy) keeps its stub rows so the failure
+  still reaches failures.csv; `cli_export` also honours the
+  `ingestion_warning` metadata flag; non-canonical Roman numerals
+  ("Plate VX" OCR garble) no longer emit plate-0 captions; stale
+  Silurian/Quaternary/Tarantian comments updated to the refreshed
+  table; curated biozone anchors nudged to the refreshed chart values
+  (Pessagno C 113.2, UAZ 12/13 re-anchored to Tithonian 143.1-149.2,
+  RP/RN 23.04/15.98) with the pinned tests updated.
+
 ## [Unreleased 31] - 2026-10-25 — round-6 P2/P3 clearance: every remaining audit finding
 
 All remaining P2/P3 findings from the 2026-10-25 round-6 audit are fixed

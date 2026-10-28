@@ -237,7 +237,18 @@ def needs_review_flag(r: dict) -> bool:
     if isinstance(v, (list, tuple, set)):
         return len(v) > 0
     if isinstance(v, str):
-        return v.strip() not in ("", "False", "false", "0", "None", "null")
+        # 2026-10-25 (round-7 P3): the string NaN forms (a pandas
+        # to_csv round-trip) mean the documented clean state too.
+        return v.strip() not in (
+            "",
+            "False",
+            "false",
+            "0",
+            "None",
+            "null",
+            "nan",
+            "NaN",
+        )
     return bool(v)
 
 

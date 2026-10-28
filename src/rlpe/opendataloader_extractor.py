@@ -2554,6 +2554,12 @@ def _find_plate_captions(
         if _is_running_header_footer(content):
             continue
         plate_number = _plate_number_from_match(m)
+        # 2026-10-25 (round-7 P3): 0 means "no parseable number" (an
+        # unmapped Roman garble like "VX" now that the pattern is
+        # generalised) — never a real plate; emit nothing rather than a
+        # plate-0 caption.
+        if plate_number == 0:
+            continue
         dedup_key = (plate_number, kind or "plate")
         if dedup_key in seen_plates_with_kind:
             continue

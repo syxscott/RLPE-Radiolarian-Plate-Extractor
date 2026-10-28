@@ -79,7 +79,13 @@ def _run_output_from_jsonl(input_path: Path) -> RunOutput:
             # flow into analysis.csv as species-None data rows. Skip
             # them — the production export routes stubs to
             # failures.csv instead.
-            if str(d.get("figure_id") or "").startswith("_ingestion_"):
+            _md_stub = d.get("metadata") or {}
+            if str(d.get("figure_id") or "").startswith("_ingestion_") or (
+                isinstance(_md_stub, dict) and _md_stub.get("ingestion_warning")
+            ):
+                # 2026-10-25 (round-7 P3): also honour the metadata flag
+                # — legacy journal rows can be stubs with a real
+                # figure_id (same contract as export_common.is_stub_row).
                 continue
             # Convert dict to MatchResult via the shared helper.
             m = match_result_from_dict(d)
