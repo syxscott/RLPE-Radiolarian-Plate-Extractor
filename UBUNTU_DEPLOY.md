@@ -325,3 +325,19 @@ CC BY 4.0 署名串；生产 CSV/XLSX 的 `GBDB参考(gbdb)` 列输出紧凑摘�
 
 与 `--use-paleodb` 互补可同时开启（PBDB：国际+中新生代；GBDB：中文文献+
 古生代华南）。
+
+## 14. Paddle 升级前健康探针（2026-11-01 新增，W5 D4）
+
+paddle 2.6.x 落后两个大版本，3 个 flaky 原生崩溃测试（`RLPE_SKIP_NATIVE_E2E`）
+与之相关。升级前/后各跑一次探针，退出码即健康状态：
+
+```bash
+conda run -n RLPE python scripts/paddle_health.py
+# 0=健康（含一次真实 OCR 往返）；1=初始化/推理失败；2=导入缺失
+```
+
+升级步骤建议（在 GPU 机器上）：
+1. 探针记录升级前基线（版本 + 退出码）；
+2. `pip install 'paddlepaddle>=3.0,<4' 'paddleocr>=3.0,<4'`（requirements.txt 上界内需先放宽——C1 一致性测试会拦，属预期）；
+3. 探针复跑；4) `RLPE_SKIP_NATIVE_E2E` 三个测试类去掉开关跑全量；
+5. 3.x 返回结构不同（rec_texts/dt_polys）——`src/rlpe/ocr.py` 的 Phase 38 双结构分支已兼容，探针的 `n_texts` 字段验证。
