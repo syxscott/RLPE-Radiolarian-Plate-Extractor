@@ -252,8 +252,11 @@ class TestVerifyMatchesEntrypoint:
                 "metadata": {
                     "association_method": "printed_number_ocr_readback",
                     "paleodb": {
-                        "taxonomy": {"name": "Genus species", "rank": "species",
-                                     "source": "paleodb"},
+                        "taxonomy": {
+                            "name": "Genus species",
+                            "rank": "species",
+                            "source": "paleodb",
+                        },
                         "looked_up": True,
                     },
                 },
@@ -307,23 +310,42 @@ class TestJournalSidecarMerge:
         finally:
             _sys.path.pop(0)
         main_rows = [
-            {"paper_id": "A", "figure_id": "f1", "panel_id": "1",
-             "species": "Panelia sp.", "label_text": "1",
-             "bbox": [0, 0, 10, 10], "panel_path": "/x/p1.png"},
-            {"paper_id": "A", "figure_id": "f1", "panel_id": "2",
-             "species": "Panelia secunda", "label_text": "2",
-             "bbox": [0, 0, 10, 10], "panel_path": "/x/p2.png"},
+            {
+                "paper_id": "A",
+                "figure_id": "f1",
+                "panel_id": "1",
+                "species": "Panelia sp.",
+                "label_text": "1",
+                "bbox": [0, 0, 10, 10],
+                "panel_path": "/x/p1.png",
+            },
+            {
+                "paper_id": "A",
+                "figure_id": "f1",
+                "panel_id": "2",
+                "species": "Panelia secunda",
+                "label_text": "2",
+                "bbox": [0, 0, 10, 10],
+                "panel_path": "/x/p2.png",
+            },
         ]
         sidecar_rows = [
-            {"paper_id": "A", "figure_id": "_table_occ_0001", "panel_id": None,
-             "species": "Tabulia sp.", "label_text": None,
-             "bbox": None, "panel_path": None},
+            {
+                "paper_id": "A",
+                "figure_id": "_table_occ_0001",
+                "panel_id": None,
+                "species": "Tabulia sp.",
+                "label_text": None,
+                "bbox": None,
+                "panel_path": None,
+            },
         ]
         main = self._write(tmp_path, main_rows)
         side = self._write(tmp_path, sidecar_rows, name="sidecar.jsonl")
         combined = tmp_path / "all.jsonl"
-        combined.write_text(main.read_text(encoding="utf-8")
-                            + side.read_text(encoding="utf-8"), encoding="utf-8")
+        combined.write_text(
+            main.read_text(encoding="utf-8") + side.read_text(encoding="utf-8"), encoding="utf-8"
+        )
         out, stubs, stats = load_journal_rows(combined)
         species = sorted(r["species"] for r in out if r["paper_id"] == "A")
         assert species == ["Panelia secunda", "Panelia sp.", "Tabulia sp."]
@@ -339,15 +361,33 @@ class TestJournalSidecarMerge:
         finally:
             _sys.path.pop(0)
         rows = [
-            {"paper_id": "A", "figure_id": "f1", "panel_id": "1",
-             "species": "Oldia stulosa", "label_text": "1",
-             "bbox": None, "panel_path": None},
-            {"paper_id": "B", "figure_id": "f1", "panel_id": "1",
-             "species": "B sp.", "label_text": "1",
-             "bbox": None, "panel_path": None},
-            {"paper_id": "A", "figure_id": "f1", "panel_id": "1",
-             "species": "Novia stulosa", "label_text": "1",
-             "bbox": None, "panel_path": None},
+            {
+                "paper_id": "A",
+                "figure_id": "f1",
+                "panel_id": "1",
+                "species": "Oldia stulosa",
+                "label_text": "1",
+                "bbox": None,
+                "panel_path": None,
+            },
+            {
+                "paper_id": "B",
+                "figure_id": "f1",
+                "panel_id": "1",
+                "species": "B sp.",
+                "label_text": "1",
+                "bbox": None,
+                "panel_path": None,
+            },
+            {
+                "paper_id": "A",
+                "figure_id": "f1",
+                "panel_id": "1",
+                "species": "Novia stulosa",
+                "label_text": "1",
+                "bbox": None,
+                "panel_path": None,
+            },
         ]
         src = self._write(tmp_path, rows)
         out, _s, stats = load_journal_rows(src)

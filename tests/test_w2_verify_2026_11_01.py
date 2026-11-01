@@ -35,7 +35,6 @@ from rlpe.verify import (
     verify_rows,
 )
 
-
 _ROW_LEVEL_KEYS = ("species", "panel_id", "figure_id", "paper_id", "panel_path")
 
 
@@ -113,14 +112,16 @@ class TestAuthorityChannel:
         # Round-8 P1-2c: a genus-rank name prefixing the row species
         # must NOT hard-confirm.
         v = check_authority(
-            self._pbdb(taxonomy={"name": "Genus", "rank": "species", "source": "paleodb"},
-                       looked_up=True)
+            self._pbdb(
+                taxonomy={"name": "Genus", "rank": "species", "source": "paleodb"}, looked_up=True
+            )
         )
         assert v.state == CONFIRMED
         v2 = check_authority(
-            self._pbdb(taxonomy={"name": "Collosphaera", "rank": "genus",
-                                 "source": "paleodb"},
-                       looked_up=True)
+            self._pbdb(
+                taxonomy={"name": "Collosphaera", "rank": "genus", "source": "paleodb"},
+                looked_up=True,
+            )
         )
         assert v2.state == UNKNOWN
 
@@ -138,8 +139,7 @@ class TestAuthorityChannel:
         v = check_authority(
             _row(
                 paleodb={
-                    "taxonomy": {"name": "Genus", "rank": "genus",
-                                 "source": "genus_fallback"},
+                    "taxonomy": {"name": "Genus", "rank": "genus", "source": "genus_fallback"},
                     "looked_up": True,
                 },
                 review_reasons=["epithet_not_in_text"],
@@ -151,8 +151,7 @@ class TestAuthorityChannel:
         v = check_authority(
             _row(
                 paleodb={
-                    "taxonomy": {"name": "Genus", "rank": "genus",
-                                 "source": "genus_fallback"},
+                    "taxonomy": {"name": "Genus", "rank": "genus", "source": "genus_fallback"},
                     "looked_up": True,
                 },
             )
@@ -244,15 +243,17 @@ class TestStratigraphicChannel:
 class TestGeographicChannel:
     def test_country_bbox_inside_confirms(self):
         row = _row(
-            geology_summary={"modern_latitude": 36.0, "modern_longitude": 138.0,
-                             "country": "Japan"}
+            geology_summary={"modern_latitude": 36.0, "modern_longitude": 138.0, "country": "Japan"}
         )
         assert check_geographic(row).state == CONFIRMED
 
     def test_country_bbox_gross_outside_contradicts(self):
         row = _row(
-            geology_summary={"modern_latitude": -40.0, "modern_longitude": 138.0,
-                             "country": "Japan"}
+            geology_summary={
+                "modern_latitude": -40.0,
+                "modern_longitude": 138.0,
+                "country": "Japan",
+            }
         )
         assert check_geographic(row).state == CONTRADICTED
 
@@ -267,8 +268,11 @@ class TestGeographicChannel:
         # Round-8 P2-4: Chukotka east of 180 is reported as lon -175;
         # Russia's bbox runs to 190 so lon+360 must be accepted.
         row = _row(
-            geology_summary={"modern_latitude": 66.0, "modern_longitude": -175.0,
-                             "country": "Russia"}
+            geology_summary={
+                "modern_latitude": 66.0,
+                "modern_longitude": -175.0,
+                "country": "Russia",
+            }
         )
         assert check_geographic(row).state == CONFIRMED
 
@@ -294,8 +298,7 @@ class TestConsensusChannel:
     def test_provider_error_is_unknown_not_contradiction(self):
         # Round-8 P2-1: an outage writes species=[] + error; that must
         # be fail-closed unknown, never "extracted no species".
-        row = _row(consensus={"models": ["A", "B"], "species": [],
-                              "error": "HTTPError 503"})
+        row = _row(consensus={"models": ["A", "B"], "species": [], "error": "HTTPError 503"})
         v = check_consensus(row)
         assert v.state == UNKNOWN
         assert v.evidence.get("fail_closed") is True
@@ -318,9 +321,10 @@ class TestReviewDenylistChannel:
         # gate, regardless of readback/authority confirmations.
         row = _row(
             association_method="printed_number_ocr_readback",
-            paleodb={"taxonomy": {"name": "Genus species", "rank": "species",
-                                  "source": "paleodb"},
-                     "looked_up": True},
+            paleodb={
+                "taxonomy": {"name": "Genus species", "rank": "species", "source": "paleodb"},
+                "looked_up": True,
+            },
             review_reasons=["epithet_not_in_text"],
         )
         _, verif = verify_rows([row], policy="strict")
@@ -351,8 +355,7 @@ class TestEmissionPolicy:
         row = _row(
             association_method="printed_number_ocr_readback",
             paleodb={
-                "taxonomy": {"name": "Genus species", "rank": "species",
-                             "source": "paleodb"},
+                "taxonomy": {"name": "Genus species", "rank": "species", "source": "paleodb"},
                 "looked_up": True,
             },
         )
@@ -363,12 +366,14 @@ class TestEmissionPolicy:
         row = _row(
             association_method="printed_number_ocr_readback",
             paleodb={
-                "taxonomy": {"name": "Genus species", "rank": "species",
-                             "source": "paleodb"},
+                "taxonomy": {"name": "Genus species", "rank": "species", "source": "paleodb"},
                 "looked_up": True,
             },
-            geology_summary={"modern_latitude": -40.0, "modern_longitude": 138.0,
-                             "country": "Japan"},
+            geology_summary={
+                "modern_latitude": -40.0,
+                "modern_longitude": 138.0,
+                "country": "Japan",
+            },
         )
         _, verif = verify_rows([row], policy="standard")
         assert verif[0].emit_band == QUARANTINE
@@ -378,13 +383,16 @@ class TestEmissionPolicy:
         # two soft confirms (temporal+stratigraphic) without readback/authority
         row = _row(
             paleodb={"occurrences": [{"max_ma": 205.0, "min_ma": 195.0}]},
-            geology_summary={"ma_top": 201.4, "ma_base": 174.7,
-                             "modern_latitude": 36.0, "modern_longitude": 138.0,
-                             "country": "Japan"},
+            geology_summary={
+                "ma_top": 201.4,
+                "ma_base": 174.7,
+                "modern_latitude": 36.0,
+                "modern_longitude": 138.0,
+                "country": "Japan",
+            },
         )
         # add a GBDB formation overlap so stratigraphic confirms too
-        row["metadata"]["gbdb"] = {"formation": {"name": "F",
-                                                 "early_intervals": ["Pliensbachian"]}}
+        row["metadata"]["gbdb"] = {"formation": {"name": "F", "early_intervals": ["Pliensbachian"]}}
         _, verif = verify_rows([row], policy="strict")
         assert verif[0].emit_band == QUARANTINE
         assert any(r == "strict_requires_hard_channel" for r in verif[0].reasons)
@@ -447,8 +455,7 @@ class TestBatchFile:
             _row(
                 association_method="printed_number_ocr_readback",
                 paleodb={
-                    "taxonomy": {"name": "Genus species", "rank": "species",
-                                 "source": "paleodb"},
+                    "taxonomy": {"name": "Genus species", "rank": "species", "source": "paleodb"},
                     "looked_up": True,
                 },
             ),
@@ -466,8 +473,7 @@ class TestBatchFile:
         assert stamped[2]["metadata"]["emit_band"] == QUARANTINE
         # reasons survive the JSON roundtrip for the audit trail
         assert any(
-            r.startswith("confirmed:")
-            for r in stamped[0]["metadata"]["verification"]["reasons"]
+            r.startswith("confirmed:") for r in stamped[0]["metadata"]["verification"]["reasons"]
         )
         assert any(
             r.startswith("insufficient_confirmations:")

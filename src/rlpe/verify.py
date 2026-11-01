@@ -228,9 +228,7 @@ def check_authority(row: dict[str, Any]) -> Verdict:
                 evidence={"name": accepted, "rank": rank},
             )
     if genus_fallback:
-        epithet_attested = "epithet_not_in_text" not in (
-            md.get("review_reasons") or []
-        )
+        epithet_attested = "epithet_not_in_text" not in (md.get("review_reasons") or [])
         if not epithet_attested:
             return Verdict(
                 "authority",
@@ -766,6 +764,7 @@ def summarize(verifications: list[RowVerification]) -> dict[str, Any]:
 
     def _bin(channel: str) -> dict[str, int]:
         return per_channel.setdefault(channel, {CONFIRMED: 0, CONTRADICTED: 0, UNKNOWN: 0})
+
     for v in verifications:
         bands[v.emit_band] = bands.get(v.emit_band, 0) + 1
         for verdict in v.verdicts:
