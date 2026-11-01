@@ -142,7 +142,11 @@ def calibrate(
         "note": (
             "observed_precision is species precision of predictions "
             "whose confidence falls in the bin, scored with the "
-            "standard evaluator against this gold lane"
+            "standard evaluator against this gold lane. ECE variant "
+            "caveat (round-8 P3-6): bin weights are n_pred/n_rows over "
+            "ALL prediction rows while per-bin accuracy is measured "
+            "only on evaluator-scored (gold-matched) rows — treat ECE "
+            "as indicative, not a textbook ECE."
         ),
     }
     if not n_scored_total:

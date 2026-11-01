@@ -110,7 +110,7 @@ class TestBandExporter:
                                 "channel": "authority",
                                 "state": "confirmed",
                                 "reason": "ok",
-                                "evidence": {"accepted_name": "Goodia sp."},
+                                "evidence": {"name": "Goodia sp."},
                             },
                         ],
                     },
@@ -161,7 +161,7 @@ class TestBandExporter:
         # evidence chain flattened into accepted rows
         ev = acc[0]["evidence_chain"]
         assert ev["verify_readback"] == "confirmed"
-        assert ev["verify_authority_accepted_name"] == "Goodia sp."
+        assert ev["verify_authority_name"] == "Goodia sp."
         assert "confirmed:readback,authority" in ev["verify_reasons"]
         # quarantine keeps its reason for triage
         assert qua[0]["metadata"]["verification"]["reasons"] == ["contradicted:geographic"]
@@ -252,7 +252,8 @@ class TestVerifyMatchesEntrypoint:
                 "metadata": {
                     "association_method": "printed_number_ocr_readback",
                     "paleodb": {
-                        "taxonomy": {"accepted_name": "Genus species", "accepted_rank": "species"},
+                        "taxonomy": {"name": "Genus species", "rank": "species",
+                                     "source": "paleodb"},
                         "looked_up": True,
                     },
                 },
@@ -279,3 +280,77 @@ class TestVerifyMatchesEntrypoint:
         summary = json.loads((tmp_path / "v.jsonl.summary.json").read_text(encoding="utf-8"))
         assert summary["policy"] == "standard"
         assert summary["emit_bands"].get("auto_accept") == 1
+
+
+class TestJournalSidecarMerge:
+    """Round-8 P1 (W1): the documented cat workflow (matches.jsonl +
+    matches_table_occ.jsonl) must MERGE blocks per paper, not let the
+    sidecar block delete the paper's panel rows."""
+
+    @staticmethod
+    def _write(tmp_path, rows, name="matches.jsonl"):
+        import json as _json
+
+        p = tmp_path / name
+        p.write_text(
+            "".join(_json.dumps(r, ensure_ascii=False) + "\n" for r in rows),
+            encoding="utf-8",
+        )
+        return p
+
+    def test_sidecar_concat_preserves_panel_rows(self, tmp_path):
+        import sys as _sys
+
+        _sys.path.insert(0, str(ROOT / "production"))
+        try:
+            from export_common import load_journal_rows
+        finally:
+            _sys.path.pop(0)
+        main_rows = [
+            {"paper_id": "A", "figure_id": "f1", "panel_id": "1",
+             "species": "Panelia sp.", "label_text": "1",
+             "bbox": [0, 0, 10, 10], "panel_path": "/x/p1.png"},
+            {"paper_id": "A", "figure_id": "f1", "panel_id": "2",
+             "species": "Panelia secunda", "label_text": "2",
+             "bbox": [0, 0, 10, 10], "panel_path": "/x/p2.png"},
+        ]
+        sidecar_rows = [
+            {"paper_id": "A", "figure_id": "_table_occ_0001", "panel_id": None,
+             "species": "Tabulia sp.", "label_text": None,
+             "bbox": None, "panel_path": None},
+        ]
+        main = self._write(tmp_path, main_rows)
+        side = self._write(tmp_path, sidecar_rows, name="sidecar.jsonl")
+        combined = tmp_path / "all.jsonl"
+        combined.write_text(main.read_text(encoding="utf-8")
+                            + side.read_text(encoding="utf-8"), encoding="utf-8")
+        out, stubs, stats = load_journal_rows(combined)
+        species = sorted(r["species"] for r in out if r["paper_id"] == "A")
+        assert species == ["Panelia secunda", "Panelia sp.", "Tabulia sp."]
+        # no rows reported dropped
+        assert stats["replay_rows_dropped"] == 0
+
+    def test_replay_still_keeps_last_values(self, tmp_path):
+        import sys as _sys
+
+        _sys.path.insert(0, str(ROOT / "production"))
+        try:
+            from export_common import load_journal_rows
+        finally:
+            _sys.path.pop(0)
+        rows = [
+            {"paper_id": "A", "figure_id": "f1", "panel_id": "1",
+             "species": "Oldia stulosa", "label_text": "1",
+             "bbox": None, "panel_path": None},
+            {"paper_id": "B", "figure_id": "f1", "panel_id": "1",
+             "species": "B sp.", "label_text": "1",
+             "bbox": None, "panel_path": None},
+            {"paper_id": "A", "figure_id": "f1", "panel_id": "1",
+             "species": "Novia stulosa", "label_text": "1",
+             "bbox": None, "panel_path": None},
+        ]
+        src = self._write(tmp_path, rows)
+        out, _s, stats = load_journal_rows(src)
+        a = [r for r in out if r["paper_id"] == "A"]
+        assert [r["species"] for r in a] == ["Novia stulosa"]  # same key: last wins
+        assert stats["replay_rows_dropped"] == 1

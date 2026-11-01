@@ -186,13 +186,42 @@ def main():
             nr = md.get("needs_review")
             it = md.get("image_trusted")
             lv = md.get("llm_evidence_verdict")
-            if nr is False and gv == "resolved_radiolarian":
+            # Round-8 fix (P2-3): A13.5 table-occurrence rows carry
+            # their stratigraphic anchor in metadata.table_occ (from
+            # RunOutput.range_charts) and NO panel fields — the tier
+            # gate above rejected 100% of them. Table rows form their
+            # own tier: species + section/ma/biozone present, no image
+            # verification semantics apply.
+            tocc = md.get("table_occ") or {}
+            is_table_row = md.get("occurrence_source") == "range_chart" and isinstance(
+                tocc, dict
+            )
+            if is_table_row:
+                tier = 3
+            elif nr is False and gv == "resolved_radiolarian":
                 tier = 1
             elif gv in tier2_gate and (it is True or lv == "supported"):
                 tier = 2
             else:
                 stats["row_tier0_not_uploaded"] += 1
                 continue
+
+            if is_table_row:
+                # anchor: named section and/or numeric Ma / biozone
+                t_sec = str(tocc.get("section") or "").strip()
+                t_ma = tocc.get("range_top_ma") is not None or tocc.get(
+                    "range_base_ma"
+                ) is not None
+                t_zone = str(tocc.get("biozone") or "").strip()
+                if not (t_sec and (t_ma or t_zone)):
+                    stats["row_table_no_anchor"] += 1
+                    continue
+                has_geo = has_geo or bool(t_sec)
+                chrono = chrono or t_zone
+                if ma_top is None and tocc.get("range_top_ma") is not None:
+                    ma_top = fnum(tocc.get("range_top_ma"))
+                if ma_base is None and tocc.get("range_base_ma") is not None:
+                    ma_base = fnum(tocc.get("range_base_ma"))
 
             if not has_geo or (lat is None and not (gs.get("locality") or primary.get("locality"))):
                 stats["row_tierX_no_geo"] += 1

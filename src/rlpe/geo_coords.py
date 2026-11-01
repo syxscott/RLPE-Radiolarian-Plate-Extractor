@@ -88,15 +88,17 @@ _DECIMAL_RE = re.compile(
     # as the coordinates (5.0, 6.0).
     (?<!\w)
     [\(（]?\s*
-    (?P<lat>-?\d{1,3}(?:\.\d{1,10})?)\s*°?\s*(?P<lat_h>[NSns])?
+    (?P<lat>-?\d{1,3}(?:\.\d{1,10})?)\s*[°º]?\s*(?P<lat_h>[NSns])?
     \s*[,;\s]\s*
-    (?P<lon>-?\d{1,3}(?:\.\d{1,10})?)\s*°?\s*(?P<lon_h>[EWew])?
+    (?P<lon>-?\d{1,3}(?:\.\d{1,10})?)\s*[°º]?\s*(?P<lon_h>[EWew])?
     \s*[)）]?
     """,
     re.VERBOSE,
 )
 
 # DMS form: 35°42'12"N   110°18'00"E
+# (round-8 P3-1: the DECIMAL form now also accepts the OCR ordinal
+# degree sign º, parity with the DMS fix below.)
 # Phase 62 Plan 5 (Bug 5.1): parity with the decimal form — latitude
 # hemisphere is N/S only; longitude hemisphere is E/W only.
 # Audit 2026-08-01 (Bug C6): lat_d now accepts an optional leading
@@ -347,11 +349,17 @@ def parse_all_coordinates(text: str) -> list[Coordinate]:
             # 2026-10-21 (B11): reject illegal minutes / seconds here
             # too — otherwise the multi-coordinate scan published the
             # same ~180 km off position as ``parse_coordinate``.
-            if not _dms_parts_in_range(int(m.group("lat_m")), lat_s, int(m.group("lon_m")), lon_s):
+            # Round-8 fix (P2-1): float minutes — W0-6 made the regex
+            # group decimal-capable but this path still int()-cast,
+            # raising on "36.968" and silently dropping EVERY
+            # decimal-minute match through the bare except below.
+            lat_m = float(m.group("lat_m"))
+            lon_m = float(m.group("lon_m"))
+            if not _dms_parts_in_range(lat_m, lat_s, lon_m, lon_s):
                 raise ValueError(f"DMS minutes/seconds out of range: {m.group(0)!r}")
             # 2026-10-23 (B1): sign-aware DMS conversion.
-            lat = _dms_to_decimal(int(m.group("lat_d")), int(m.group("lat_m")), lat_s)
-            lon = _dms_to_decimal(int(m.group("lon_d")), int(m.group("lon_m")), lon_s)
+            lat = _dms_to_decimal(int(m.group("lat_d")), lat_m, lat_s)
+            lon = _dms_to_decimal(int(m.group("lon_d")), lon_m, lon_s)
             # Audit 2026-08-01 (Bug C6): same double-negation guard.
             if m.group("lat_h"):
                 h = m.group("lat_h").upper()

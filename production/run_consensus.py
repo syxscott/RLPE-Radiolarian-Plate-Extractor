@@ -72,10 +72,29 @@ def _backend_from_profile(profile_name: str | None) -> AnthropicCompatBackend:
 def extract_species(
     backend: AnthropicCompatBackend, image_path: str | None, caption: str
 ) -> tuple[list[str], float | None, str | None]:
-    """Second-opinion extraction. Returns (species, confidence, error)."""
+    """Second-opinion extraction. Returns (species, confidence, error).
+
+    Round-8 fix (P1-5): the previous call
+    ``infer_panel(image_path=..., caption=...)`` matched NO real
+    signature — ``infer_panel(panel_image, caption_text, ocr_labels,
+    system_prompt, user_prompt)`` — so every image-bearing row raised
+    TypeError, was swallowed into ``error`` with ``species=[]``, and
+    the consensus channel then CONTRADICTED everything it touched.
+    The image is now loaded and passed positionally; a load failure
+    degrades to the text-only path (which was the only one that ever
+    worked).
+    """
     try:
+        img = None
         if image_path and Path(image_path).exists():
-            result = backend.infer_panel(image_path=image_path, caption=caption)
+            try:
+                import cv2
+
+                img = cv2.imread(str(image_path))
+            except Exception:  # noqa: BLE001 — degrade to text-only
+                img = None
+        if img is not None:
+            result = backend.infer_panel(img, caption, [], CONSENSUS_PROMPT, caption or "{}")
         else:
             result = backend.infer_text(system_prompt=CONSENSUS_PROMPT, user_prompt=caption or "{}")
     except Exception as exc:  # noqa: BLE001 — record, don't kill the batch
@@ -139,7 +158,15 @@ def main() -> int:
                     str(md.get("caption") or row.get("caption") or ""),
                 )
                 cons = {
-                    "models": [args.profile_a or "active", args.profile_b],
+                    # Round-8 fix (P2-2): profile-a is validated but its
+                    # opinion is whatever produced the batch row — read
+                    # the row's own model stamp instead of claiming a
+                    # named profile participated in THIS comparison.
+                    "models": [
+                        str(md.get("llm_model_version") or "unverified-batch-model"),
+                        args.profile_b,
+                    ],
+                    "second_model": args.profile_b,
                     "species": species,
                 }
                 if conf is not None:

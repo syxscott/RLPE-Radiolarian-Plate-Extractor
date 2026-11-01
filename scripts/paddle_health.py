@@ -69,8 +69,11 @@ def main() -> int:
 
         img = np.full((64, 320, 3), 255, dtype=np.uint8)
         cv2.putText(img, "RLPE", (10, 48), cv2.FONT_HERSHEY_SIMPLEX, 1.4, (0, 0, 0), 3)
-        tmp = Path("work/_paddle_health_line.png")
-        tmp.parent.mkdir(exist_ok=True)
+        # Round-8 P3: CWD-relative path created a stray work/ dir when
+        # run outside the repo; use a temp file instead.
+        import tempfile
+
+        tmp = Path(tempfile.gettempdir()) / "_rlpe_paddle_health_line.png"
         cv2.imwrite(str(tmp), img)
         try:
             result = engine.ocr(str(tmp))  # type: ignore[union-attr]

@@ -11331,12 +11331,32 @@ Rules:
             return
 
         unique_species: dict[str, None] = {}
+        unique_formations: dict[str, None] = {}
         for m in matches:
             sp = _row_species(m)
             if sp and sp.strip():
                 unique_species.setdefault(sp.strip(), None)
+            # Round-8 (P1-3 producer): the stratigraphic verify channel
+            # needs the row's formation; collect unique names once.
+            if isinstance(m, dict):
+                _md0 = m.get("metadata") or {}
+            else:
+                _md0 = getattr(m, "metadata", {}) or {}
+            _summary0 = _md0.get("geology_summary") or {}
+            _form0 = str(_summary0.get("formation") or "").strip()
+            if _form0:
+                unique_formations.setdefault(_form0, None)
 
+        formation_by_name: dict[str, Any] = {}
         with client:
+            for fname in unique_formations:
+                try:
+                    finfo = client.lookup_formation(fname)
+                except Exception as exc:
+                    logger.warning("GBDB formation lookup failed for %s: %s", fname, exc)
+                    finfo = None
+                if finfo is not None:
+                    formation_by_name[fname] = finfo.to_dict()
             for name in unique_species:
                 try:
                     tax = client.lookup_species(name)
@@ -11355,6 +11375,20 @@ Rules:
                 for m in matches:
                     if _row_species(m).strip() == name:
                         _row_set_gbdb(m, payload)
+            # Round-8 (P1-3 producer): stamp the formation reference
+            # (with its early_intervals for the stratigraphic verify
+            # channel) onto every row that names it.
+            for m in matches:
+                if isinstance(m, dict):
+                    md = m.setdefault("metadata", {})
+                else:
+                    md = m.metadata
+                summary = md.get("geology_summary") or {}
+                fname = str(summary.get("formation") or "").strip()
+                if not fname or fname not in formation_by_name:
+                    continue
+                gbdb_md = md.setdefault("gbdb", {})
+                gbdb_md.setdefault("formation", formation_by_name[fname])
 
     @staticmethod
     def _collect_fallback_error_info(
