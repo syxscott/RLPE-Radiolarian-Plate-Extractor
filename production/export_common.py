@@ -62,7 +62,38 @@ def load_journal_rows(src_path: Path):
             if pid not in blocks:
                 stub_blocks[pid] = block
             return
-        blocks[pid] = block
+        # Round-8 fix (P1, W1): second real block for the same paper is
+        # MERGED per panel key, not wholesale-overwritten. The keep-last
+        # rule existed for replayed re-extractions (same panels, new
+        # values — last block authoritative, pinned by
+        # test_replayed_paper_keeps_last_block), but the A13.5
+        # table-occurrence sidecar is documented to be concatenated
+        # AFTER the main journal (cat matches.jsonl
+        # matches_table_occ.jsonl), which put every paper's occurrence
+        # block last and silently DELETED the paper's panel rows.
+        # Keyed merge: same (figure_id, panel_id) → the later row wins
+        # (re-extraction semantics preserved, overwrite counted as
+        # replay); new keys (e.g. _table_occ_*) are appended.
+        if pid in blocks:
+            merged: list = []
+            index: dict = {}
+            overwritten = 0
+            for r in blocks[pid] + block:
+                key = (r.get("figure_id"), r.get("panel_id"))
+                if key in index:
+                    merged[index[key]] = r
+                    overwritten += 1
+                else:
+                    index[key] = len(merged)
+                    merged.append(r)
+            # overwrites need no separate counter: the replay stat is
+            # derived at return time as lines − bad − final_rows −
+            # indup − stubs, and an overwritten row vanishes from
+            # final_rows exactly like a dropped one (test
+            # test_replayed_paper_keeps_last_block pins ==1).
+            blocks[pid] = merged
+        else:
+            blocks[pid] = block
 
     with open(src_path, encoding="utf-8") as fh:
         for line in fh:

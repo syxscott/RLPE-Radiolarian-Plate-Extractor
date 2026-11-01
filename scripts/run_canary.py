@@ -61,6 +61,15 @@ def main() -> int:
     parser.add_argument("batch", type=Path, help="the batch's verified matches.jsonl")
     parser.add_argument("--gold-manual", type=Path, default=Path("data/gold_manual"))
     parser.add_argument("--min-precision", type=float, default=0.99)
+    parser.add_argument(
+        "--min-wilson-lower",
+        type=float,
+        default=0.95,
+        help="Wilson LOWER-bound floor. The old hard 0.99 lower bound "
+        "needs n>=381 scored species even at zero errors (unsatisfiable "
+        "for small canary slices -> permanently red gate); 0.95 is "
+        "achievable at n>=60 with zero errors. Round-8 P2-1.",
+    )
     parser.add_argument("--min-rows", type=int, default=50)
     parser.add_argument("--log", type=Path, default=Path("work/canary_control_log.jsonl"))
     parser.add_argument("--drift-sigma", type=float, default=2.0)
@@ -112,13 +121,22 @@ def main() -> int:
         with args.log.open(encoding="utf-8") as fh:
             for line in fh:
                 try:
-                    rates.append(float(json.loads(line).get("contradiction_rate")))
-                except (json.JSONDecodeError, TypeError, ValueError):
+                    entry_obj = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(entry_obj, dict):
+                    continue  # round-8 P3: a corrupted line must not crash the gate
+                try:
+                    rates.append(float(entry_obj.get("contradiction_rate")))
+                except (TypeError, ValueError):
                     continue
         if len(rates) >= 3:
             mean = sum(rates) / len(rates)
             var = sum((r - mean) ** 2 for r in rates) / len(rates)
-            sigma = math.sqrt(var) or 1e-9
+            # Round-8 P3: an absolute sigma floor — after 3+ identical
+            # histories sigma degenerates to 0 and ANY contradicted row
+            # would flag drift on a 1e-9 threshold.
+            sigma = max(math.sqrt(var), 0.005)
             if contra_rate > mean + args.drift_sigma * sigma:
                 drift = {
                     "running_mean": round(mean, 4),
@@ -126,10 +144,18 @@ def main() -> int:
                     "this_batch": round(contra_rate, 4),
                 }
 
+    # Round-8 fix (P2-1): a hard 0.99 WILSON LOWER bound is
+    # mathematically unsatisfiable below n≈381 scored species (a
+    # ZERO-error batch of 300 scores lower=0.9874) — a permanently red
+    # gate gets bypassed, defeating fail-closed. The gate is now TWO
+    # bounds: point precision >= --min-precision (0.99) AND Wilson
+    # lower >= --min-wilson-lower (default 0.95, achievable at
+    # n>=~60 with zero errors; n=100@0.99 → lower 0.9465).
     passed = (
         n_scored >= args.min_rows
         and precision is not None
-        and lower >= args.min_precision
+        and precision >= args.min_precision
+        and lower >= args.min_wilson_lower
         and drift is None
     )
     entry = {
@@ -141,6 +167,7 @@ def main() -> int:
         "precision": round(precision, 4) if precision is not None else None,
         "wilson_lower": round(lower, 4),
         "min_precision": args.min_precision,
+        "min_wilson_lower": args.min_wilson_lower,
         "contradiction_rate": round(contra_rate, 4),
         "quarantined": len(quarantine_rows),
         "drift": drift,

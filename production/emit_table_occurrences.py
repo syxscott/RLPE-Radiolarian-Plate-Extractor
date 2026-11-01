@@ -52,7 +52,11 @@ def main() -> int:
             for p in data.get("papers") or []:
                 charts = p.get("range_charts") or []
                 if charts:
-                    charts_by_paper[str(p.get("paper_id") or "unknown")].extend(charts)
+                    # Round-8 fix (P2-2): setdefault — the legacy nested
+                    # layout crashed with KeyError on the first paper.
+                    charts_by_paper.setdefault(
+                        str(p.get("paper_id") or "unknown"), []
+                    ).extend(charts)
         for pid, charts in charts_by_paper.items():
             rows, stats = rows_from_range_charts(pid, charts)
             for k, v in stats.items():

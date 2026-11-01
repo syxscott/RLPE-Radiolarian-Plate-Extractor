@@ -2,7 +2,9 @@
 """Physical band separation exporter (W3 A12, 2026-11-01).
 
 Takes a VERIFIED matches file (``production/verify_matches.py`` output)
-and splits it into two physically separate files:
+and splits it into two physically separate files (accepted rows carry
+the evidence chain as ONE nested ``evidence_chain`` dict — round-8
+docstring fix; earlier text wrongly said "flat columns"):
 
   <out>/accepted.jsonl   rows with ``metadata.emit_band == "auto_accept"``
                          + flat evidence-chain columns appended
@@ -36,8 +38,9 @@ def evidence_columns(row: dict) -> dict:
         if reason:
             ev[f"verify_{ch}_reason"] = reason
         evidence = v.get("evidence") or {}
-        if ch == "authority" and evidence.get("accepted_name"):
-            ev["verify_authority_accepted_name"] = evidence["accepted_name"]
+        if ch == "authority" and evidence.get("name"):
+            # round-8: the payload key is "name" (TaxonomyMatch.to_dict)
+            ev["verify_authority_name"] = evidence["name"]
         if ch == "consensus":
             ev["verify_consensus_models"] = "; ".join(evidence.get("models", []))
         if ch == "temporal" and "overlap_ma" in evidence:

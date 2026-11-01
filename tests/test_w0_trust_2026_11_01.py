@@ -173,11 +173,12 @@ class TestPlateOrdinalBridge:
             ("plate 2", 2),
             ("PL. 3", 3),
             ("图版 4", 4),
-            ("Tab 5", 5),
             ("", None),
             (None, None),
             ("od_fig_x_p001_01", None),  # OD id is not a human label
             ("bandini_plate_1", None),  # test-only slug form
+            ("Tab 5", None),  # round-8 P3-3: Tabelle = table, not a plate
+            ("pl01", None),  # compact id without separator
             ("Plate IVX", None),  # malformed roman
         ],
     )

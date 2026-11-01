@@ -73,12 +73,16 @@ _BRAGIN_PLATE_RE = re.compile(r"^od_plate_(?:bragin2025|2e85364a3c605326)_p\d{3}
 # bandini2011 has 9 plates with panel ids 1-42 restarting per plate),
 # so a paper-scope match would be wrong — the plate ordinal is the
 # required discriminator.
+# Round-8 fix (P3-3): a separator (whitespace or period) is REQUIRED
+# between the keyword and the number, and "tab" (Tabelle = TABLE in
+# German/Japanese literature, not a plate) is dropped — the old pattern
+# matched compact ids like "pl01" and table labels like "tab. 4".
 _HUMAN_PLATE_RE = re.compile(
-    r"^\s*(?:plate|pl|tab|taf|tafel|图版|図版)\s*\.?\s*"
+    r"^\s*(?:plate|pl|tafel|图版|図版)[\s.．]+"
     r"(?P<num>[0-9]{1,3}|[IVXL]{1,6})\s*$",
     re.IGNORECASE,
 )
-_ROMAN_VALUES = {"I": 1, "V": 5, "X": 10, "L": 50}
+_ROMAN_VALUES = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100}
 
 
 def _roman_to_int(s: str) -> int | None:
@@ -101,11 +105,16 @@ def _roman_to_int(s: str) -> int | None:
     # Canonical re-encode check (plates never exceed ~XXXIX): the
     # parsed value must re-encode to exactly the input, so garbles
     # like ``IVX`` or ``IIII`` never resolve to a wrong plate.
-    if not 1 <= total <= 39:
+    # Round-8 fix (P3-4): cap raised 39 -> 399 — monographs exceed 40
+    # plates (O'Dogherty 1994 has 43); canonical table extended to C.
+    if not 1 <= total <= 399:
         return None
     canonical = ""
     remaining = total
-    for num, sym in ((10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")):
+    for num, sym in (
+        (100, "C"), (90, "XC"), (50, "L"), (40, "XL"),
+        (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I"),
+    ):
         while remaining >= num:
             canonical += sym
             remaining -= num

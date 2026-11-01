@@ -57,6 +57,13 @@ def resolve_admin(
     if not (-90.0 <= lat <= 90.0) or not (-180.0 <= lon <= 180.0):
         return None
     cur = conn.cursor()
+    # Round-8 fix (P3-4/P3-5): (a) the ±2 deg longitude box is only
+    # ~220 km at the EQUATOR — above lat ≈ 47.7°N it shrinks below the
+    # 150 km cap, so derive dlon from cos(lat); (b) exclude the 6
+    # (0,0)-placeholder rows found in the real index (they sit inside
+    # any query box near the Gulf of Guinea).
+    dlat = 2.0
+    dlon = max(2.0 / max(0.2, math.cos(math.radians(abs(lat)))), 0.5)
     rows = cur.execute(
         """
         SELECT country, province, county, latitude, longitude
@@ -64,10 +71,11 @@ def resolve_admin(
         WHERE latitude IS NOT NULL AND longitude IS NOT NULL
           AND latitude BETWEEN ? AND ?
           AND longitude BETWEEN ? AND ?
+          AND NOT (latitude = 0.0 AND longitude = 0.0)
           AND (province IS NOT NULL AND province != ''
                OR county IS NOT NULL AND county != '')
         """,
-        (lat - 2.0, lat + 2.0, lon - 2.0, lon + 2.0),
+        (lat - dlat, lat + dlat, lon - dlon, lon + dlon),
     ).fetchall()
     best = None
     best_km = None

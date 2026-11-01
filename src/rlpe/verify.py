@@ -47,7 +47,15 @@ CONFIRMED = "confirmed"
 CONTRADICTED = "contradicted"
 UNKNOWN = "unknown"
 
-CHANNELS = ("readback", "authority", "temporal", "stratigraphic", "geographic", "consensus")
+CHANNELS = (
+    "readback",
+    "authority",
+    "temporal",
+    "stratigraphic",
+    "geographic",
+    "consensus",
+    "review_denylist",
+)
 
 AUTO_ACCEPT = "auto_accept"
 QUARANTINE = "quarantine"
@@ -115,7 +123,6 @@ def check_readback(row: dict[str, Any]) -> Verdict:
     method = str(md.get("association_method") or "")
     reasons = md.get("review_reasons") or []
     reasons_str = " ".join(str(r) for r in reasons)
-    needs = md.get("needs_review")
     if method == "printed_number_ocr_readback":
         return Verdict(
             "readback",
@@ -123,7 +130,11 @@ def check_readback(row: dict[str, Any]) -> Verdict:
             reason="printed panel number re-read by OCR matches",
             evidence={"association_method": method},
         )
-    if "readback_swap" in reasons_str or md.get("readback_swap"):
+    if "readback_swap" in reasons_str or method == "readback_swap":
+        # Round-8 fix (P1-4): the producer stamps the swap in
+        # ``association_method`` (pipeline.py:8522), not in
+        # review_reasons — the earlier reader only checked reasons, so
+        # the contradiction branch never fired on real output.
         return Verdict(
             "readback",
             CONTRADICTED,
@@ -142,13 +153,6 @@ def check_readback(row: dict[str, Any]) -> Verdict:
             "readback",
             CONTRADICTED,
             reason="crop read-back shows a non-micrograph fragment",
-            evidence={"association_method": method},
-        )
-    if needs and "readback" in reasons_str:
-        return Verdict(
-            "readback",
-            CONTRADICTED,
-            reason="read-back flagged for review",
             evidence={"association_method": method},
         )
     return Verdict(
@@ -193,29 +197,41 @@ def check_authority(row: dict[str, Any]) -> Verdict:
             "authority", UNKNOWN, reason="PBDB lookup not attempted", evidence={"fail_closed": True}
         )
     tax = payload.get("taxonomy") or {}
-    accepted = str(tax.get("accepted_name") or tax.get("taxon_name") or "").strip()
-    rank = str(tax.get("accepted_rank") or tax.get("taxon_rank") or "").strip()
-    genus_fallback = bool(tax.get("from_genus_fallback") or tax.get("tax_from_genus"))
+    # Round-8 fix (P1-1/P1-2): the serialized payload is
+    # ``TaxonomyMatch.to_dict()`` — keys ``name`` / ``rank`` / ``source``
+    # (the earlier ``accepted_name``/``taxon_name`` reads matched keys
+    # nothing in the repo writes, so the channel was 100% dead). The
+    # genus-fallback marker is ``source == "genus_fallback"``
+    # (paleodb.py:489); the unattested-epithet signal is the pipeline's
+    # ``review_reasons`` stamp "epithet_not_in_text" (pipeline.py:10916).
+    accepted = str(tax.get("name") or "").strip()
+    rank = str(tax.get("rank") or "").strip()
+    genus_fallback = str(tax.get("source") or "") == "genus_fallback"
     if accepted and not genus_fallback:
-        # exact species/accepted match against the row species (case-insensitive)
+        # exact species match against the row species (case-insensitive)
         if accepted.lower() == species.lower():
             return Verdict(
                 "authority",
                 CONFIRMED,
-                reason="species-level accepted_name match in PBDB",
-                evidence={"accepted_name": accepted, "rank": rank},
+                reason="species-level PBDB name match",
+                evidence={"name": accepted, "rank": rank},
             )
-        # PBDB name is a compatible normalisation (binomial prefix)
-        if species.lower().startswith(accepted.lower()):
+        # Prefix confirm ONLY at species rank — a genus-rank record
+        # ("Collosphaera") must never hard-confirm a binomial row
+        # ("Collosphaera huxleyi"), which is exactly what the
+        # genus-fallback rule below exists to prevent (round-8 P1-2c).
+        if rank == "species" and species.lower().startswith(accepted.lower()):
             return Verdict(
                 "authority",
                 CONFIRMED,
-                reason="accepted_name matches the row species prefix",
-                evidence={"accepted_name": accepted, "rank": rank},
+                reason="PBDB species name matches the row species prefix",
+                evidence={"name": accepted, "rank": rank},
             )
     if genus_fallback:
-        epithet_attested = bool(md.get("epithet_supported_by_text"))
-        if epithet_attested is False:
+        epithet_attested = "epithet_not_in_text" not in (
+            md.get("review_reasons") or []
+        )
+        if not epithet_attested:
             return Verdict(
                 "authority",
                 CONTRADICTED,
@@ -241,7 +257,7 @@ def check_authority(row: dict[str, Any]) -> Verdict:
         "authority",
         UNKNOWN,
         reason="PBDB match present but not species-level",
-        evidence={"accepted_name": accepted, "rank": rank},
+        evidence={"name": accepted, "rank": rank},
     )
 
 
@@ -348,6 +364,46 @@ def check_temporal(row: dict[str, Any]) -> Verdict:
 # ---------------------------------------------------------------------------
 
 
+def _formation_ma_window(formation_info: dict[str, Any]) -> tuple[float, float] | None:
+    """Ma bounds for a GBDB formation from its interval names.
+
+    Round-8 fix (P1-3): ``GBDBFormationInfo`` has NO age fields — the
+    earlier reader matched ``early_age``/``late_age`` keys nothing in
+    the repo writes (channel was 100% dead). The real shape is
+    ``early_intervals: list[str]`` (GBDB sections-table interval
+    names); each name is classified through the ICS table
+    (``stratigraphy.classify_age_string``) and the union of the
+    classified spans forms the formation's plausible Ma window.
+    """
+    intervals = formation_info.get("early_intervals") or []
+    if not isinstance(intervals, list):
+        return None
+    tops: list[float] = []
+    bases: list[float] = []
+    from .stratigraphy import classify_age_string
+
+    for name in intervals:
+        if not isinstance(name, str) or not name.strip():
+            continue
+        cls = classify_age_string(name)
+        if cls.confidence < 0.5 or cls.ma_top is None or cls.ma_base is None:
+            continue
+        try:
+            tops.append(float(cls.ma_top))
+            bases.append(float(cls.ma_base))
+        except (TypeError, ValueError):
+            continue
+    if not tops or not bases:
+        return None
+    # Union envelope in the same (larger, smaller) = (older, younger)
+    # convention _row_age_window normalises to — the earlier
+    # (max(tops), min(bases)) shape inverted the pair for
+    # single-interval formations (Changhsingian top=251.9 < base=254.1)
+    # and made every overlap negative.
+    all_bounds = tops + bases
+    return (max(all_bounds), min(all_bounds))
+
+
 def check_stratigraphic(row: dict[str, Any]) -> Verdict:
     md = row.get("metadata") or {}
     gbdb = md.get("gbdb") or {}
@@ -357,14 +413,15 @@ def check_stratigraphic(row: dict[str, Any]) -> Verdict:
         return Verdict(
             "stratigraphic", UNKNOWN, reason="no GBDB formation lookup or no extracted age"
         )
-    f_top = formation_info.get("ma_top") or formation_info.get("early_age")
-    f_base = formation_info.get("ma_base") or formation_info.get("late_age")
-    try:
-        f_top_f, f_base_f = float(f_top), float(f_base)
-    except (TypeError, ValueError):
-        return Verdict("stratigraphic", UNKNOWN, reason="GBDB formation Ma bounds not numeric")
-    if f_top_f < f_base_f:
-        f_top_f, f_base_f = f_base_f, f_top_f
+    pair = _formation_ma_window(formation_info)
+    if pair is None:
+        return Verdict(
+            "stratigraphic",
+            UNKNOWN,
+            reason="GBDB formation intervals not classifiable to Ma",
+            evidence={"early_intervals": formation_info.get("early_intervals")},
+        )
+    f_top_f, f_base_f = pair
     overlap = min(window[0], f_top_f) - max(window[1], f_base_f)
     if overlap > 0.0:
         return Verdict(
@@ -427,8 +484,12 @@ def _row_coords_and_country(row: dict[str, Any]) -> tuple[tuple[float, float] | 
     if lat is None or lon is None:
         for link in md.get("geology_links") or []:
             if isinstance(link, dict):
-                lat = link.get("modern_latitude") or lat
-                lon = link.get("modern_longitude") or lon
+                # Round-8 fix (P2-5): falsy-zero — a legit equator /
+                # prime-meridian 0.0 must not be skipped by ``or``.
+                if link.get("modern_latitude") is not None and lat is None:
+                    lat = link.get("modern_latitude")
+                if link.get("modern_longitude") is not None and lon is None:
+                    lon = link.get("modern_longitude")
                 country = country or str(link.get("country") or "")
                 if lat is not None and lon is not None:
                     break
@@ -454,7 +515,13 @@ def check_geographic(row: dict[str, Any]) -> Verdict:
     ev: dict[str, Any] = {"lat": lat, "lon": lon}
     if country and country in _COUNTRY_BBOX:
         min_lon, min_lat, max_lon, max_lat = _COUNTRY_BBOX[country]
-        if not (min_lat <= lat <= max_lat and min_lon <= lon <= max_lon):
+        # Round-8 fix (P2-4): antimeridian wrap — Russia's bbox runs to
+        # 190 (Chukotka east of 180 is reported as lon -175 by
+        # geocoders); accept ``lon + 360`` when the raw value misses.
+        in_lon = min_lon <= lon <= max_lon or (
+            max_lon > 180.0 and min_lon <= lon + 360.0 <= max_lon
+        )
+        if not (min_lat <= lat <= max_lat and in_lon):
             return Verdict(
                 "geographic",
                 CONTRADICTED,
@@ -487,6 +554,18 @@ def check_consensus(row: dict[str, Any]) -> Verdict:
     if not isinstance(cons, dict) or not cons:
         return Verdict("consensus", UNKNOWN, reason="no consensus sidecar on this row")
     models = cons.get("models") or []
+    if cons.get("error"):
+        # Round-8 fix (P2-1): a second-model API outage must score
+        # UNKNOWN (fail-closed), never CONTRADICTED — run_consensus
+        # writes species=[] alongside the error, and the empty list
+        # previously read as "second model extracted no species",
+        # quarantining every candidate row during an outage.
+        return Verdict(
+            "consensus",
+            UNKNOWN,
+            reason=f"consensus provider error: {cons['error']}",
+            evidence={"models": models, "fail_closed": True},
+        )
     if len(models) < 2:
         return Verdict(
             "consensus",
@@ -527,6 +606,34 @@ def check_consensus(row: dict[str, Any]) -> Verdict:
     )
 
 
+def check_review_denylist(row: dict[str, Any]) -> Verdict:
+    """Channel 7: the pipeline's own rule-based review evidence.
+
+    Round-8 fix (P2-6): the strongest anti-hallucination stamps the
+    pipeline computes (``epithet_not_in_text`` = probable LLM world-
+    knowledge completion; ``non_paleontological_paper``; unexplained
+    ``panels_missing``) previously never reached the gate — a row
+    carrying them could still auto-accept. These are DENY-LIST reasons:
+    any hit quarantines regardless of channel confirmations.
+    """
+    md = row.get("metadata") or {}
+    reasons = [str(r) for r in (md.get("review_reasons") or [])]
+    hits = []
+    for r in reasons:
+        if r in ("epithet_not_in_text", "non_paleontological_paper"):
+            hits.append(r)
+        elif r.startswith("panels_missing"):
+            hits.append("panels_missing")
+    if hits:
+        return Verdict(
+            "review_denylist",
+            CONTRADICTED,
+            reason="pipeline review deny-list hit",
+            evidence={"reasons": hits},
+        )
+    return Verdict("review_denylist", UNKNOWN, reason="no deny-list reasons")
+
+
 CHANNEL_FUNCS = {
     "readback": check_readback,
     "authority": check_authority,
@@ -534,7 +641,10 @@ CHANNEL_FUNCS = {
     "stratigraphic": check_stratigraphic,
     "geographic": check_geographic,
     "consensus": check_consensus,
+    "review_denylist": check_review_denylist,
 }
+
+POLICIES = ("annotate", "standard", "strict")
 
 
 # ---------------------------------------------------------------------------
@@ -554,9 +664,21 @@ def decide(
     standard: >= min_confirmed confirmed AND 0 contradicted.
     strict:   standard AND at least one hard channel confirmed
               (fail-closed during authority outages).
-    annotate: never bands (returns QUARANTINE band but stamps a reason
-              saying annotation-only — callers must not filter on it).
+    annotate: computes the same band as standard would (so the
+              annotate-mode baseline measures what the gate WOULD do)
+              — callers must not filter on it;
+              ``verify_rows`` stamps ``emit_band="annotate_only"``
+              instead so no consumer can accidentally ship it.
     """
+    if policy not in POLICIES:
+        # Round-8 fix (P2-3): a misspelled policy silently degraded to
+        # standard ("Standard"/"annotat"), turning strict off or the
+        # gate on. Fail loudly instead.
+        raise ValueError(f"unknown policy: {policy!r} (expected one of {POLICIES})")
+    if min_confirmed < 1:
+        # Round-8 fix (P2-2): min_confirmed=0 auto-accepts rows with
+        # ZERO confirmations (reason literally "confirmed:").
+        raise ValueError(f"min_confirmed must be >= 1, got {min_confirmed}")
     reasons: list[str] = []
     n_conf = len(verification.confirmed)
     n_contra = len(verification.contradicted)
@@ -584,13 +706,22 @@ def verify_row(
     policy: str = "annotate",
     min_confirmed: int = 2,
 ) -> RowVerification:
-    """Run the selected channels over one finalized row."""
+    """Run the selected channels over one finalized row.
+
+    The ``review_denylist`` channel (pipeline review evidence) is
+    ALWAYS included — it runs even when a caller selects a channel
+    subset, because deny-list hits must quarantine regardless of what
+    else confirmed.
+    """
     v = RowVerification(
         paper_id=str(row.get("paper_id") or ""),
         figure_id=str(row.get("figure_id") or ""),
         panel_id=row.get("panel_id"),
     )
-    for name in channels:
+    names = list(channels)
+    if "review_denylist" not in names:
+        names.append("review_denylist")
+    for name in names:
         func = CHANNEL_FUNCS.get(name)
         if func is None:
             continue
@@ -632,10 +763,13 @@ def summarize(verifications: list[RowVerification]) -> dict[str, Any]:
     per_channel: dict[str, dict[str, int]] = {
         c: {CONFIRMED: 0, CONTRADICTED: 0, UNKNOWN: 0} for c in CHANNELS
     }
+
+    def _bin(channel: str) -> dict[str, int]:
+        return per_channel.setdefault(channel, {CONFIRMED: 0, CONTRADICTED: 0, UNKNOWN: 0})
     for v in verifications:
         bands[v.emit_band] = bands.get(v.emit_band, 0) + 1
         for verdict in v.verdicts:
-            per_channel[verdict.channel][verdict.state] += 1
+            _bin(verdict.channel)[verdict.state] += 1
     return {
         "n_rows": len(verifications),
         "emit_bands": bands,
