@@ -128,11 +128,14 @@ def pick_papers(survey: dict, root: Path, seed: int) -> list[dict]:
             chosen += 1
 
     # composite plates: plate papers with a caption naming >=6 panels
-    take("plate_paper", lambda p: p.get("n_plate_captions", 0) >= 2
-         and p.get("n_binomials_in_captions", 0) >= 5, 3, "composite_plate")
+    take(
+        "plate_paper",
+        lambda p: p.get("n_plate_captions", 0) >= 2 and p.get("n_binomials_in_captions", 0) >= 5,
+        3,
+        "composite_plate",
+    )
     # sparse plates: plate papers with few caption binomials
-    take("plate_paper", lambda p: p.get("n_binomials_in_captions", 0) < 5, 3,
-         "sparse_plate")
+    take("plate_paper", lambda p: p.get("n_binomials_in_captions", 0) < 5, 3, "sparse_plate")
     # table papers
     take("table_paper", lambda p: True, 3, "table_paper")
     # uncertain (needs human triage anyway — include a few)
@@ -141,9 +144,17 @@ def pick_papers(survey: dict, root: Path, seed: int) -> list[dict]:
 
 
 HEADERS = [
-    "论文路径", "图版", "页码", "panel印刷标签", "图注摘录",
-    "物种(逐字,保留cf./aff./sp.)", "属级即可?", "不确定/备注",
-    "标注人", "仲裁结果", "仲裁备注",
+    "论文路径",
+    "图版",
+    "页码",
+    "panel印刷标签",
+    "图注摘录",
+    "物种(逐字,保留cf./aff./sp.)",
+    "属级即可?",
+    "不确定/备注",
+    "标注人",
+    "仲裁结果",
+    "仲裁备注",
 ]
 
 
@@ -152,7 +163,7 @@ def build_workbook(picks: list[dict], out_path: Path) -> int:
     header_fill = PatternFill("solid", fgColor="4472C4")
     header_font = Font(color="FFFFFF", bold=True)
 
-    def sheet_with_headers(name: str) -> "openpyxl.worksheet.worksheet.Worksheet":
+    def sheet_with_headers(name: str) -> openpyxl.worksheet.worksheet.Worksheet:
         ws = wb.create_sheet(name)
         for ci, h in enumerate(HEADERS, 1):
             cell = ws.cell(row=1, column=ci, value=h)
@@ -218,17 +229,21 @@ def build_workbook(picks: list[dict], out_path: Path) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--survey", type=Path,
-                        default=Path("docs/corpus/composition_2026_11_01.json"))
+    parser.add_argument(
+        "--survey", type=Path, default=Path("docs/corpus/composition_2026_11_01.json")
+    )
     parser.add_argument("--root", type=Path, default=Path("D:/数据集/PDF_Radiolaria"))
-    parser.add_argument("--out", type=Path,
-                        default=Path("data/gold_calibration/calibration_pilot_2026_11_01.xlsx"))
+    parser.add_argument(
+        "--out", type=Path, default=Path("data/gold_calibration/calibration_pilot_2026_11_01.xlsx")
+    )
     parser.add_argument("--seed", type=int, default=20261101)
     args = parser.parse_args()
 
     if not args.survey.exists():
-        print(f"survey not found: {args.survey} — run scripts/corpus_composition.py first",
-              file=sys.stderr)
+        print(
+            f"survey not found: {args.survey} — run scripts/corpus_composition.py first",
+            file=sys.stderr,
+        )
         return 2
     survey = json.loads(args.survey.read_text(encoding="utf-8"))
     picks = pick_papers(survey, args.root, args.seed)
@@ -238,19 +253,14 @@ def main() -> int:
         "n_papers": len(picks),
         "n_annotation_rows": n_rows,
         "morphologies": {},
-        "papers": [
-            {k: p[k] for k in ("file", "class", "morphology", "abs_path")}
-            for p in picks
-        ],
+        "papers": [{k: p[k] for k in ("file", "class", "morphology", "abs_path")} for p in picks],
     }
     for p in picks:
         manifest["morphologies"][p["morphology"]] = (
             manifest["morphologies"].get(p["morphology"], 0) + 1
         )
     manifest_path = args.out.with_suffix(".manifest.json")
-    manifest_path.write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8"
-    )
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"papers picked: {len(picks)} ({manifest['morphologies']})")
     print(f"annotation rows: {n_rows}")
     print(f"workbook: {args.out}")

@@ -128,14 +128,16 @@ files = ["src/rlpe/"]
 # Per-file overrides: most modules have type issues from third-party
 # shims (PIL.Image.LANCZOS, easyocr.readtext, gemma4 dataclasses).
 # Start permissive at the module level and tighten in follow-ups.
+# 2026-11-01 (C2 ratchet): rlpe.ocr, rlpe.association and
+# rlpe.evaluation.metrics removed — they pass the full-package gate
+# cleanly, so the override was hiding nothing (verified by full-package
+# mypy after removal). Next candidates: rlpe.api.*, rlpe.llm_backends,
+# rlpe.opendataloader_extractor, rlpe.pipeline (hardest, last).
 [[tool.mypy.overrides]]
 module = [
-    "rlpe.ocr",
-    "rlpe.association",
     "rlpe.llm_backends",
     "rlpe.pipeline",
     "rlpe.api.*",
-    "rlpe.evaluation.metrics",
     "rlpe.opendataloader_extractor",
 ]
 ignore_errors = true

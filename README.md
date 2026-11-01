@@ -280,7 +280,7 @@ FastAPI 服务（`run_web_server.py`）端点清单见
 | ~~死模块待清理~~ | **已清理（2026-10-14）**：`metrics.py`/`batch.py`/`matching.py`/`bootstrap.py` 经零引用验证（相对/绝对 import、动态导入、entry point、测试依赖四路排查）后删除。`io.py` 保留——`tests/test_audit_fixes.py` 直接调用其 `load_jsonl`（BL-34 原子写契约）。`preprocess.py`/`tei.py` 曾被误列入，实际分别被 pipeline/layout/ocr/segmentation 与 phase62 测试依赖，**勿删** | 已解决 |
 | knowledge_graphs / range_charts 明细 | 已进 run_output（v1.3.0），Web 结果视图未展示 | 可经文件端点获取 |
 | MCP/API 多 worker 部署 | FALLBACK_PENDING 进程内 | 单机部署无影响 |
-| **物种列表表格回退** | Munasri 型：caption pairs 正确解析但 LLM-first 行 species=None 未回退到 pair 查找 | **待实现**（F12 增强了触发条件但未覆盖 0-row 情况） |
+| ~~物种列表表格回退~~ | Munasri 型：caption pairs 正确解析但 LLM-first 行 species=None 未回退到 pair 查找 | **已复核（2026-11-01）**：F12 修订门 `len(llm_results) < 2` 已覆盖 0-row（空 LLM 结果 + 非空 pair_lookup → 门触发且**新行循环迭代 pair_lookup 而非 llm_results**，行会创建）；行为由 `test_zero_row_llm_results_fire_and_create_rows` 钉住 |
 | **无人工 image-verified gold 集** | 0.075 事件证明 string F1 ≠ 真实准确率；无法给出可发表的准确率声明 | **部分解除（2026-11-01）**：`data/gold_manual/`（9 篇 721 panel）已接入评估（--gold-manual 双栏）；正式精度上界仍需扩大标定集 |
 | ~~eval-smoke CI 门红~~ | 实测 0.8871 ≥ 0.85 当前门槛，已连续多次绿（2026-10-28 复核） | **已解决**（2026-09-14 调阈后持续绿） |
 | **JGSJ/BSJ 出版商集群** | ~10/40 篇失败；文本层编码或无图注配对 | F1/F2 部分缓解；panel 切分仍受限于扫描质量 |

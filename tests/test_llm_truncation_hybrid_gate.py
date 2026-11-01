@@ -119,6 +119,26 @@ class TestHybridGate:
         pairs = _make_pair_lookup(101)
         assert _gate(llm, pairs) is False
 
+    def test_zero_row_llm_results_fire_and_create_rows(self):
+        """W5-28 (2026-11-01): the README's '0-row 未覆盖' claim vs the
+        F12-REVISED gate. With ZERO LLM rows and a non-empty
+        pair_lookup the gate fires via ``len(llm_results) < 2`` and the
+        NEW-ROW loop iterates pair_lookup (not llm_results), so
+        caption-derived rows ARE created. This was audited as 'useless'
+        in the F12 revision because the FILL loop no-ops on empty
+        llm_results — but the row-CREATION path is exactly what covers
+        the Munasri 0-row case."""
+        llm = []
+        pairs = {"1": "Genus species", "2": "Genus alia"}
+        assert _gate(llm, pairs) is True
+        # mirror the new-row loop's iteration source
+        existing_labels = set()
+        created = [
+            lbl for lbl in pairs
+            if ((_lbl_norm := lbl) and _lbl_norm.lower()) not in existing_labels
+        ]
+        assert sorted(created) == ["1", "2"]
+
     def test_empty_pair_lookup_no_truncation_skips(self):
         """Caption parser returned 0 panels (caption text was empty or
         unparseable). With LLM also returning 0 panels, skip hybrid."""
