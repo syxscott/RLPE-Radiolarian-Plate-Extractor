@@ -269,7 +269,9 @@ class MatchBundle:
     confidence: float
 
 
-class PanelLabelSpeciesMatcher(nn.Module if nn is not None else object):
+class PanelLabelSpeciesMatcher(
+    nn.Module if nn is not None else object  # type: ignore[misc]  # torch-optional shim
+):
     """轻量匹配网络：
     - 输入：panel/label/species 节点特征
     - 输出：panel-label 与 panel-species 的关联logits
@@ -999,7 +1001,10 @@ def match_panels(
     # out with empty species for all panels — the caller can either
     # skip the figure or fall back to per-panel OCR/vision matching.
     if is_placeholder_caption(caption.caption):
-        matches: list[MatchResult] = []
+        # C2 ratchet (2026-11-01): this branch returns at its end, so
+        # the main-path ``matches`` below never sees it; the local name
+        # is distinct so mypy's flow analysis doesn't read a redef.
+        placeholder_matches: list[MatchResult] = []
         for idx, panel in enumerate(panels):
             raw_id = assigned_labels[idx] if idx < len(assigned_labels) else panel.panel_id
             panel_id = _normalize_panel_label(raw_id)
@@ -1018,7 +1023,7 @@ def match_panels(
             # behaviour to avoid losing panel data.
             if panel_id is not None and not is_valid_panel_label(panel_id):
                 panel_id = None
-            matches.append(
+            placeholder_matches.append(
                 MatchResult(
                     paper_id=paper_id,
                     figure_id=figure_id,
@@ -1055,7 +1060,7 @@ def match_panels(
                     ),
                 )
             )
-        return matches
+        return placeholder_matches
 
     # 1b) LLM stage-1 caption pairs drive a much more accurate panel→species
     # mapping. If we have structured (label, species) pairs from the LLM caption
@@ -1212,9 +1217,9 @@ def match_panels(
         # 2026-09-28 (F3): neural-matcher best_species 走中央 sanitize 兜底
         # 关键: MatchResult 是 NamedTuple 不可 mutate,必须在构造前 sanitize,
         # 通过临时 dict 走 helper,再把 keep/drop/flag 三态落到构造参数。
-        _san_post_meta = {}
+        _san_post_meta: dict[str, Any] = {}
         if best_species:
-            _tmp = {
+            _tmp: dict[str, Any] = {
                 "species": best_species,
                 "caption_text": caption.caption[:2000] if caption and caption.caption else None,
                 "metadata": _san_post_meta,
@@ -1334,15 +1339,15 @@ def match_panels(
                 pass
         # 2026-09-28 (F3): no-panel fallback species 走中央 sanitize 兜底
         # MatchResult 不可 mutate species kwarg,构造前 sanitize 通过临时 dict
-        _fb_post_meta = {}
+        _fb_post_meta: dict[str, Any] = {}
         if fallback_species:
-            _tmp = {
+            _tmp_fb: dict[str, Any] = {
                 "species": fallback_species,
                 "caption_text": caption.caption[:2000] if caption and caption.caption else None,
                 "metadata": _fb_post_meta,
             }
-            sanitize_species_for_writer(_tmp)
-            fallback_species = _tmp.get("species")
+            sanitize_species_for_writer(_tmp_fb)
+            fallback_species = _tmp_fb.get("species")
         matches.append(
             MatchResult(
                 paper_id=paper_id,

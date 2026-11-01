@@ -252,6 +252,9 @@ class OCRBackend:
 
     def _ocr_array(self, image: np.ndarray) -> list[OCRToken]:
         engine = self._engine  # guaranteed non-None by caller
+        # C2 ratchet (2026-11-01): make the caller contract explicit —
+        # _lazy_init() either populates the engine or raises.
+        assert engine is not None, "OCR engine missing after lazy init"
         tokens: list[OCRToken] = []
         # 2026-09-12: downscale oversized scans before inference (see
         # the ocr_max_side_px comment in __init__). Token bboxes come
@@ -268,6 +271,9 @@ class OCRBackend:
         self, image: np.ndarray, tokens: list[OCRToken], inv_scale: float
     ) -> list[OCRToken]:
         engine = self._engine  # guaranteed non-None by caller
+        # C2 ratchet (2026-11-01): make the caller contract explicit —
+        # _lazy_init() either populates the engine or raises.
+        assert engine is not None, "OCR engine missing after lazy init"
         try:
             if image.ndim >= 2 and self.ocr_max_side_px > 0:
                 h, w = image.shape[:2]
