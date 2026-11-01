@@ -209,10 +209,35 @@ jobs:
         env:
           PYTHONPATH: src
         run: |
+          # W0/A10 (2026-11-01): the parser-gold lane measures parser
+          # self-consistency; the manual-gold lane (data/gold_manual,
+          # 721 human-verified panels, plate-ordinal aligned) measures
+          # agreement with a human. Both travel in one report so the
+          # ~9pp self-consistency inflation stays visible in CI.
           python scripts/evaluate.py \
             --pred work/combined_9_v17_FINAL.jsonl \
             --gold data/gold/ \
+            --gold-manual data/gold_manual/ \
             --output work/ci_eval.json
+      - name: Report manual-gold lane (non-gating)
+        if: steps.check.outputs.has_predictions == 'true'
+        env:
+          PYTHONPATH: src
+        run: |
+          # The manual lane is REPORTED, not gated: the canary precision
+          # gate (scripts/run_canary.py, W3 A9) belongs to production
+          # batches carrying PBDB/GBDB enrichment — the frozen v17
+          # snapshot predates that plumbing (its verify-layer baseline
+          # is 0% auto-accept by design; see W2 baseline discipline).
+          python -c "
+          import json
+          d = json.load(open('work/ci_eval.json'))
+          m = d.get('manual_gold', {}).get('aggregate', {})
+          assert m.get('n_gold', 0) >= 700, 'manual gold lane lost its rows'
+          print(f\"manual-gold lane: n_gold={m.get('n_gold')} \"
+                f\"panel_match={m.get('panel_match_rate'):.3f} \"
+                f\"F1_micro={m.get('species_f1_micro'):.3f}\")
+          "
       - name: Assert aggregate F1 ≥ 0.92
         if: steps.check.outputs.has_predictions == 'true'
         env:

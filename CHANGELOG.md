@@ -5,6 +5,65 @@ All notable changes to RLPE are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased 34] - 2026-11-01 — W2/W3: L1 verification layer, emission gates, canary, band separation
+
+The core of the unattended-publishability program: quality signals
+become GATES. Everything here follows the session discipline: annotate
+first, measure trigger rates, then enable; self-review of the new code
+caught 3 defects before commit (empty-Ma max() raise, bool-as-Ma trap,
+case-sensitive occurrence dedup).
+
+### Added — L1 verification layer (`src/rlpe/verify.py`)
+- **Six independent channels**, each a different evidence source than
+  the LLM that produced the species: OCR read-back (pipeline stamps
+  promoted to verdicts), PBDB taxonomic authority (species-level
+  accepted match), temporal consistency (PBDB occurrence Ma window vs
+  extracted age), stratigraphic consistency (GBDB formation interval),
+  geographic sanity (physical bounds + 25-country bounding boxes),
+  cross-model consensus (sidecar from a second PROVIDER — Stage-5
+  same-family self-critique explicitly does not count).
+- **Emission policy engine**: `annotate` (stamp only) / `standard`
+  (>=2 confirmed, 0 contradicted) / `strict` (standard + at least one
+  hard channel confirmed = readback or authority — **fail-closed
+  during authority outages**, per the user's decision). Quarantined
+  rows carry reason codes and are never banded for shipping.
+- **Annotate-mode baseline discipline**: on the frozen v17 snapshot
+  all six channels report unknown (0% auto-accept) — the snapshot
+  predates PBDB/GBDB enrichment. The gate activates only on fresh
+  runs; enabling it today would quarantine 100% of rows. That is the
+  rollout discipline working as designed.
+
+### Added — tooling
+- `production/verify_matches.py`: batch entry (verify + stamp +
+  per-channel summary json).
+- `production/run_consensus.py`: A7 second-provider consensus runner;
+  model pair is the USER's choice via named profiles from
+  `~/.rlpe/llm_api.json` (`--profile-a/--profile-b`), temperature 0,
+  candidate rows only.
+- `scripts/run_canary.py` (A9): batch acceptance gate — scores the
+  canary papers (gold_manual + calibration set) inside a verified
+  batch, PASS requires Wilson LOWER bound of species precision >=
+  threshold AND minimum scored rows AND no SPC drift (>2 sigma jump
+  in the contradiction rate against the accumulated control log).
+  Empty/failing canary = FAIL (fail-closed).
+- `production/export_accepted_band.py` (A12): physical separation of
+  `auto_accept` rows (with flattened evidence-chain columns) from
+  `quarantine.jsonl` (never exported downstream).
+- `production/gbdb_prep/admin_resolver.py` (A13): Province/County/
+  Country nearest-neighbour resolution from the local GBDB gazetteer
+  (422k rows), 150 km cap, `near`/`coarse` precision labels; verified
+  against the real index (Guangxi -> Fangcheng County @ 25.7 km;
+  remote points honestly refused).
+- CI eval-smoke now reports BOTH gold lanes (manual lane non-gating;
+  the canary precision gate belongs to enriched production batches).
+
+### Fixed — by self-review before commit
+- temporal channel raised `ValueError` on occurrences with non-numeric
+  Ma cells (empty `max()`); malformed payloads now score unknown.
+- `max_ma: True` (bool) counted as 1.0 Ma — the bool-is-int subclass
+  trap again; bools excluded.
+- occurrence dedup was case-sensitive on section/biozone.
+
 ## [Unreleased 33] - 2026-11-01 — W0 trust quick-wins: manual-gold lane, verification replay, dependency governance
 
 The unattended-publishability program (W0 of the L0–L3 plan). All items

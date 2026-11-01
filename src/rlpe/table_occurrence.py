@@ -107,18 +107,19 @@ def rows_from_range_charts(
                 conf = None
             if conf is not None and not 0.0 < conf <= 1.0:
                 conf = None
-            md = {
+            table_occ: dict[str, Any] = {
+                "section": section,
+                "range_top_ma": top_ma,
+                "range_base_ma": base_ma,
+                "biozone": biozone,
+            }
+            md: dict[str, Any] = {
                 "occurrence_source": "range_chart",
                 "source_figure_id": source_figure,
-                "table_occ": {
-                    "section": section,
-                    "range_top_ma": top_ma,
-                    "range_base_ma": base_ma,
-                    "biozone": biozone,
-                },
+                "table_occ": table_occ,
             }
             if chart_conf_f is not None:
-                md["table_occ"]["chart_confidence"] = chart_conf_f
+                table_occ["chart_confidence"] = chart_conf_f
             if conf is not None:
                 md["confidence"] = conf
             rows.append(
@@ -161,8 +162,8 @@ def merge_occurrence_rows(
         key = (
             row.get("paper_id"),
             (row.get("species") or "").strip().lower(),
-            occ.get("section", ""),
-            occ.get("biozone", ""),
+            str(occ.get("section", "")).strip().lower(),
+            str(occ.get("biozone", "")).strip().lower(),
             occ.get("range_top_ma"),
             occ.get("range_base_ma"),
         )

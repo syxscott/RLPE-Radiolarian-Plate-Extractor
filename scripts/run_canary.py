@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""Canary batch gate (W3 A9, 2026-11-01).
+
+The batch-level statistical acceptance test: a production batch must
+embed frozen canary papers (gold_manual 9 + the calibration set once
+it lands); after the batch runs, THIS script scores the canary rows
+against the human gold and decides PASS/FAIL with a Wilson lower
+bound — plus drift detection from the accumulated control log.
+
+Decision rule (fail-closed):
+  * extract the batch's rows for canary papers (paper_id match)
+  * score with the standard evaluator against the manual gold
+  * PASS iff observed species precision's Wilson LOWER bound
+    >= --min-precision (default 0.99) AND at least --min-rows
+    scored — otherwise FAIL (the batch's accepted band must not
+    ship until the cause is fixed)
+  * every run appends to the control log (--log) with the per-channel
+    contradiction rate so successive batches form an SPC chart; a
+    rate jump > --drift-sigma * running sigma sets `drift: true`
+    (investigate, don't auto-ship)
+
+Usage:
+    python scripts/run_canary.py batch_matches_verified.jsonl \
+        --gold-manual data/gold_manual \
+        --canary-papers data/gold_manual  \
+        --min-precision 0.99 --min-rows 50 \
+        --log work/canary_control_log.jsonl
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+from rlpe.evaluation import evaluate  # noqa: E402
+from rlpe.evaluation.gold import load_gold_dir  # noqa: E402
+
+
+def wilson_lower(tp: int, n: int, z: float = 1.96) -> float:
+    """Wilson score interval LOWER bound (95% default)."""
+    if n == 0:
+        return 0.0
+    p = tp / n
+    denom = 1 + z * z / n
+    centre = p + z * z / (2 * n)
+    margin = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
+    return max(0.0, (centre - margin) / denom)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("batch", type=Path, help="the batch's verified matches.jsonl")
+    parser.add_argument("--gold-manual", type=Path, default=Path("data/gold_manual"))
+    parser.add_argument("--min-precision", type=float, default=0.99)
+    parser.add_argument("--min-rows", type=int, default=50)
+    parser.add_argument("--log", type=Path, default=Path("work/canary_control_log.jsonl"))
+    parser.add_argument("--drift-sigma", type=float, default=2.0)
+    args = parser.parse_args()
+
+    if not args.gold_manual.is_dir():
+        print(f"manual gold dir missing: {args.gold_manual}", file=sys.stderr)
+        return 2
+    gold = load_gold_dir(args.gold_manual, default_source="manual")
+    canary_paper_ids = {g.paper_id for g in gold}
+
+    batch: list[dict] = []
+    bad = 0
+    with args.batch.open(encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                batch.append(json.loads(line))
+            except json.JSONDecodeError:
+                bad += 1
+    canary_rows = [r for r in batch if str(r.get("paper_id")) in canary_paper_ids]
+    quarantine_rows = [
+        r for r in batch if (r.get("metadata") or {}).get("emit_band") == "quarantine"
+    ]
+    contra_rate = len(
+        [r for r in batch if (r.get("metadata") or {}).get("verification", {}).get("contradicted")]
+    ) / max(1, len(batch))
+
+    # Only rows inside the accepted band are scored: the gate certifies
+    # what would SHIP, not everything extracted.
+    accepted = [
+        r
+        for r in canary_rows
+        if (r.get("metadata") or {}).get("emit_band") in ("auto_accept", "annotate_only")
+    ]
+    report = evaluate(accepted, gold)
+    agg = report.aggregate
+    tp = int(agg.get("species_tp", 0))
+    fp = int(agg.get("species_fp", 0))
+    n_scored = tp + fp
+    precision = tp / n_scored if n_scored else None
+    lower = wilson_lower(tp, n_scored)
+
+    drift = None
+    if args.log.exists():
+        rates = []
+        with args.log.open(encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    rates.append(float(json.loads(line).get("contradiction_rate")))
+                except (json.JSONDecodeError, TypeError, ValueError):
+                    continue
+        if len(rates) >= 3:
+            mean = sum(rates) / len(rates)
+            var = sum((r - mean) ** 2 for r in rates) / len(rates)
+            sigma = math.sqrt(var) or 1e-9
+            if contra_rate > mean + args.drift_sigma * sigma:
+                drift = {
+                    "running_mean": round(mean, 4),
+                    "sigma": round(sigma, 4),
+                    "this_batch": round(contra_rate, 4),
+                }
+
+    passed = (
+        n_scored >= args.min_rows
+        and precision is not None
+        and lower >= args.min_precision
+        and drift is None
+    )
+    entry = {
+        "timestamp": datetime.now(UTC).isoformat(timespec="seconds"),
+        "batch": str(args.batch),
+        "n_batch_rows": len(batch),
+        "n_canary_rows": len(canary_rows),
+        "n_scored_species": n_scored,
+        "precision": round(precision, 4) if precision is not None else None,
+        "wilson_lower": round(lower, 4),
+        "min_precision": args.min_precision,
+        "contradiction_rate": round(contra_rate, 4),
+        "quarantined": len(quarantine_rows),
+        "drift": drift,
+        "passed": passed,
+    }
+    args.log.parent.mkdir(parents=True, exist_ok=True)
+    with args.log.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+    print(json.dumps(entry, indent=2, ensure_ascii=False))
+    print("CANARY GATE:", "PASS" if passed else "FAIL")
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

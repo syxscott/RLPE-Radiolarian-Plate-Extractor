@@ -275,7 +275,7 @@ FastAPI 服务（`run_web_server.py`）端点清单见
 | LLM Stage 2 误判图版为 diagram | caption 证据 ≥2 信号时自动覆盖；弱图注仍拒绝 | 已修复（F4） |
 | caption 配对缺口 | Xiao 类论文部分图版无图注 | 部分由 rescue 覆盖 |
 | SAM2 本环境初始化失败 | 分割退化为 OpenCV（panel 召回降） | 环境问题；YOLO 替代已验证 24/24（`work/yolo_compare/`） |
-| `ocr_corrections` 纠错词典未接入生产 | OCR 物种名纠错仅测试可用 | 已审计标记 |
+| ~~`ocr_corrections` 纠错词典未接入生产~~ | **复核（2026-11-01）**：字符级归一器 `_normalize_ocr_chars` 已在生产两处生效（semantic_engine 物种清洗 + association 图注）；模式词典的头部模式（尾句点/`(?) sp.`/sp 脱落）已被 eval 侧 `_norm_species` 内联规则**吸收**——词典零调用是结果而非缺陷；按其自身纪律（频次≥3 才收录）不凭空扩充 | **已解决（分析确认）** |
 | `--taxon-model` 四个选项无实际差异 | TaxoNERD 1.5.x 忽略 model 参数 | 库限制 |
 | ~~死模块待清理~~ | **已清理（2026-10-14）**：`metrics.py`/`batch.py`/`matching.py`/`bootstrap.py` 经零引用验证（相对/绝对 import、动态导入、entry point、测试依赖四路排查）后删除。`io.py` 保留——`tests/test_audit_fixes.py` 直接调用其 `load_jsonl`（BL-34 原子写契约）。`preprocess.py`/`tei.py` 曾被误列入，实际分别被 pipeline/layout/ocr/segmentation 与 phase62 测试依赖，**勿删** | 已解决 |
 | knowledge_graphs / range_charts 明细 | 已进 run_output（v1.3.0），Web 结果视图未展示 | 可经文件端点获取 |
