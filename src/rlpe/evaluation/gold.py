@@ -233,6 +233,24 @@ def load_gold(path: Path) -> list[GoldPanel]:
     return out
 
 
+def load_gold_dir(path: Path, default_source: str | None = None) -> list[GoldPanel]:
+    """Load every ``*.jsonl`` gold file in a directory.
+
+    W0 (2026-11-01): loader for the human-verified ``data/gold_manual/``
+    lane. ``default_source`` forces the ``source`` field for every row
+    whose file does not carry one explicitly (the manual files record
+    ``"manual"`` per row; the override exists for tooling that wants to
+    label a whole directory, e.g. a future calibration set).
+    """
+    out: list[GoldPanel] = []
+    for gold_path in sorted(Path(path).glob("*.jsonl")):
+        for panel in load_gold(gold_path):
+            if default_source is not None and panel.source == "caption-parsed":
+                panel.source = default_source
+            out.append(panel)
+    return out
+
+
 def write_gold(panels: Iterable[GoldPanel], path: Path) -> int:
     path.parent.mkdir(parents=True, exist_ok=True)
     n = 0

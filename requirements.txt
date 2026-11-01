@@ -4,58 +4,64 @@
 # -------------------------
 # Core pipeline dependencies
 # -------------------------
-requests>=2.31.0
-numpy>=1.26.0
-opencv-python>=4.9.0
-pymupdf>=1.24.0
-pandas>=2.2.0
-tqdm>=4.66.0
-scikit-image>=0.22.0
-pillow>=10.0.0
+requests>=2.31.0,<3
+numpy>=1.26.0,<3
+opencv-python>=4.9.0,<5
+pymupdf>=1.24.0,<2
+pandas>=2.2.0,<3
+tqdm>=4.66.0,<5
+scikit-image>=0.22.0,<0.26
+pillow>=10.0.0,<12
 
 # -------------------------
 # OCR / Taxonomy
 # -------------------------
-paddleocr>=2.7.0
-easyocr>=1.7.1
-taxonerd>=1.5.3
-spacy>=3.7.0
+# 2026-11-01 (C1): paddlepaddle was MISSING from this file
+# entirely — the README pinned it (2.6.2) and environment.yml pinned
+# 2.6.0, so pip installs from requirements.txt got paddleocr without
+# its backend. Unified bounded pins; environment.yml keeps the exact
+# ==2.6.0 its Linux installer requires (within this range).
+paddleocr>=2.7.0,<2.8
+paddlepaddle>=2.6.0,<2.7
+easyocr>=1.7.1,<2
+taxonerd>=1.5.3,<2
+spacy>=3.7.0,<3.8
 
 # -------------------------
 # LLM / Gemma backends
 # -------------------------
-transformers>=4.45.0
-accelerate>=0.33.0
-bitsandbytes>=0.43.0
+transformers>=4.45.0,<5
+accelerate>=0.33.0,<2
+bitsandbytes>=0.43.0,<1
 
 # -------------------------
 # MiniMax M3 API (Anthropic-compatible)
 # -------------------------
 anthropic>=0.40.0,<0.50
-python-dotenv>=1.0.0
+python-dotenv>=1.0.0,<2
 
 # -------------------------
 # API / Queue / Service
 # -------------------------
-fastapi>=0.111.0
-uvicorn>=0.30.0
-pydantic>=2.8.0
-celery>=5.4.0
-redis>=5.0.0
+fastapi>=0.111.0,<1
+uvicorn>=0.30.0,<1
+pydantic>=2.8.0,<3
+celery>=5.4.0,<6
+redis>=5.0.0,<7
 
 # -------------------------
 # Training utilities
 # -------------------------
-datasets>=2.19.0
-scikit-learn>=1.5.0
-scipy>=1.13.0
+datasets>=2.19.0,<4
+scikit-learn>=1.5.0,<2
+scipy>=1.13.0,<2
 
 # -------------------------
 # YOLO figure detection (optional)
 # Brings ~150 MB of torch + ultralytics dependencies.
 # Enable via Settings tab or --use-yolo-figures flag.
 # -------------------------
-ultralytics>=8.1.0
+ultralytics>=8.1.0,<9
 
 # -------------------------
 # -------------------------
@@ -72,7 +78,7 @@ ultralytics>=8.1.0
 # jsonschema. Keeping a single source of truth for the pydantic
 # version avoids drift between the API section and the schema
 # section.
-jsonschema>=4.21
+jsonschema>=4.21,<5
 
 # -------------------------
 # Notes
