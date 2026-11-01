@@ -401,7 +401,13 @@ class NeuralGraphMatcher:
                 probs_ps = logits_ps.softmax(dim=-1).detach().cpu().numpy()
             else:
                 n = len(panels)
-                return [None] * n, [None] * n, [0.0] * n
+                # C2 (2026-11-01): explicit annotations — newer mypy
+                # infers ``list[str | None] | list[None]`` for bare
+                # ``[None] * n`` and rejects the union against the
+                # declared return type.
+                labels_out: list[str | None] = [None] * n
+                species_out: list[str | None] = [None] * n
+                return labels_out, species_out, [0.0] * n
 
         label_assign = (
             _bipartite_assign(probs_pl, [tok.text.strip() for tok in ocr_label_tokens])

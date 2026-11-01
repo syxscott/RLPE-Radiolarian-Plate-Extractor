@@ -146,7 +146,10 @@ jobs:
             pyproject.toml
       - name: Install mypy + deps
         run: |
-          python -m pip install mypy types-requests
+          # Pinned exactly (ruff==0.13.0 precedent): mypy's inference
+          # strictness drifts across minors — an unpinned bump broke the
+          # gate on a green commit (41314259391, 2026-11-01).
+          python -m pip install "mypy==1.14.1" types-requests
           python -m pip install -e ".[schema,opendataloader]"
       - name: Run mypy
         env:
