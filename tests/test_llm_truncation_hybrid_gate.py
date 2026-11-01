@@ -134,7 +134,8 @@ class TestHybridGate:
         # mirror the new-row loop's iteration source
         existing_labels = set()
         created = [
-            lbl for lbl in pairs
+            lbl
+            for lbl in pairs
             if ((_lbl_norm := lbl) and _lbl_norm.lower()) not in existing_labels
         ]
         assert sorted(created) == ["1", "2"]
