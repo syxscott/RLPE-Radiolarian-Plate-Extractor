@@ -1,0 +1,79 @@
+{
+ "seed": 20261101,
+ "n_papers": 11,
+ "n_annotation_rows": 30,
+ "morphologies": {
+  "composite_plate": 3,
+  "sparse_plate": 3,
+  "table_paper": 3,
+  "uncertain": 2
+ },
+ "papers": [
+  {
+   "file": "N\\Nakaseko & Nishimura Akiko 1982b Upper Jurassic and Cretaceous Radiolaria from the Shimanto Group in Southwest Japan [Sci Rep Coll Gen Ed Osaka Univ].pdf",
+   "class": "plate_paper",
+   "morphology": "composite_plate",
+   "abs_path": "D:\\数据集\\PDF_Radiolaria\\N\\Nakaseko & Nishimura Akiko 1982b Upper Jurassic and Cretaceous Radiolaria from the Shimanto Group in Southwest Japan [Sci Rep Coll Gen Ed Osaka Univ].pdf"
+  },
+  {
+   "file": "S\\Shen Gaoping et al 1996 Ryukyu Chichibu.pdf",
+   "class": "plate_paper",
+   "morphology": "composite_plate",
+   "abs_path": "D:\\数据集\\PDF_Radiolaria\\S\\Shen Gaoping et al 1996 Ryukyu Chichibu.pdf"
+  },
+  {
+   "file": "M\\Matsuoka Atsushi et al 1994 INTERRAD.pdf",
+   "class": "plate_paper",
+   "morphology": "composite_plate",
+   "abs_path": "D:\\数据集\\PDF_Radiolaria\\M\\Matsuoka Atsushi et al 1994 INTERRAD.pdf"
+  },
+  {
+   "file": "Y\\Yamakita et al 1999 Complete Permian-Triassic boundary in the Tamba Belt [JGSJ 105(12)].pdf",
+   "class": "plate_paper",
+   "morphology": "sparse_plate",
+   "abs_path": "D:\\数据集\\PDF_Radiolaria\\Y\\Yamakita et al 1999 Complete Permian-Triassic boundary in the Tamba Belt [JGSJ 105(12)].pdf"
+  },
+  {
+   "file": "N\\Niwa et al 2002b.pdf",
+   "class": "plate_paper",
+   "morphology": "sparse_plate",
+   "abs_path": "D:\\数据集\\PDF_Radiolaria\\N\\Niwa et al 2002b.pdf"
+  },
+  {
+   "file": "M\\Murray 1882 Knight Errant.pdf",
+   "class": "plate_paper",
+   "morphology": "sparse_plate",
+   "abs_path": "D:\\数据集\\PDF_Radiolaria\\M\\Murray 1882 Knight Errant.pdf"
+  },
+  {
+   "file": "放散虫同定資料\\Mesozoic\\Nassellaria\\Plagiacanthoidea\\Sanfilippoellidae.pdf",
+   "class": "table_paper",
+   "morphology": "table_paper",
+   "abs_path": "D:\\数据集\\PDF_Radiolaria\\放散虫同定資料\\Mesozoic\\Nassellaria\\Plagiacanthoidea\\Sanfilippoellidae.pdf"
+  },
+  {
+   "file": "S\\Steinberg et al 2008 Phaeodaria.pdf",
+   "class": "table_paper",
+   "morphology": "table_paper",
+   "abs_path": "D:\\数据集\\PDF_Radiolaria\\S\\Steinberg et al 2008 Phaeodaria.pdf"
+  },
+  {
+   "file": "M\\Matsuoka Atsushi 2017 living polycytines.pdf",
+   "class": "table_paper",
+   "morphology": "table_paper",
+   "abs_path": "D:\\数据集\\PDF_Radiolaria\\M\\Matsuoka Atsushi 2017 living polycytines.pdf"
+  },
+  {
+   "file": "地質図幅\\GSJ_MAP_G050_10067_2013_D_今庄・竹波.pdf",
+   "class": "uncertain",
+   "morphology": "uncertain",
+   "abs_path": "D:\\数据集\\PDF_Radiolaria\\地質図幅\\GSJ_MAP_G050_10067_2013_D_今庄・竹波.pdf"
+  },
+  {
+   "file": "C\\Chediya 1957 Новые приемы изучения радиоларий Палеогена Таджикской.pdf",
+   "class": "uncertain",
+   "morphology": "uncertain",
+   "abs_path": "D:\\数据集\\PDF_Radiolaria\\C\\Chediya 1957 Новые приемы изучения радиоларий Палеогена Таджикской.pdf"
+  }
+ ]
+}
