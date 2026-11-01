@@ -81,8 +81,12 @@ def classify(doc: fitz.Document, text: str, n_pages_scanned: int) -> dict:
     n_radiolarian = len(RADIOLARIAN_RE.findall(text))
     non_target_hits = len(NON_TARGET_RE.findall(text))
     has_range_chart_words = bool(
-        re.search(r"\b(range chart|FAD|LAD|stratigraphic (?:range|distribution)|"
-                  r"延限|分布表)\b", text, re.I)
+        re.search(
+            r"\b(range chart|FAD|LAD|stratigraphic (?:range|distribution)|"
+            r"延限|分布表)\b",
+            text,
+            re.I,
+        )
     )
 
     # micrograph evidence: pages dominated by embedded images
@@ -112,10 +116,7 @@ def classify(doc: fitz.Document, text: str, n_pages_scanned: int) -> dict:
         why = "range-chart words + many binomials + no micrograph pages"
     elif n_radiolarian >= 5 and n_binomials_total >= 15 and micrograph_pages == 0:
         cls = "table_paper"
-        why = (
-            f"radiolarian={n_radiolarian}, binomials={n_binomials_total}, "
-            f"no micrograph pages"
-        )
+        why = f"radiolarian={n_radiolarian}, binomials={n_binomials_total}, no micrograph pages"
     elif micrograph_pages >= 1 and n_radiolarian >= 3:
         cls = "plate_paper"
         why = f"micrograph pages={micrograph_pages}, radiolarian={n_radiolarian}"
@@ -198,8 +199,12 @@ def survey(root: Path, n: int, seed: int, scan_pages: int) -> dict:
             except Exception as e:  # noqa: BLE001 — survey must not die on one PDF
                 errors += 1
                 sample.append(
-                    {"file": str(path.relative_to(root)), "stratum": stratum,
-                     "class": "error", "why": f"{type(e).__name__}: {e}"}
+                    {
+                        "file": str(path.relative_to(root)),
+                        "stratum": stratum,
+                        "class": "error",
+                        "why": f"{type(e).__name__}: {e}",
+                    }
                 )
 
     class_counts = Counter(s["class"] for s in sample)
@@ -216,8 +221,7 @@ def survey(root: Path, n: int, seed: int, scan_pages: int) -> dict:
         "scan_pages_per_pdf": scan_pages,
         "strata_allocation": alloc,
         "class_counts": dict(class_counts),
-        "class_fraction": {k: round(v / max(1, len(sample)), 4)
-                           for k, v in class_counts.items()},
+        "class_fraction": {k: round(v / max(1, len(sample)), 4) for k, v in class_counts.items()},
         "stratum_by_class": {k: dict(v) for k, v in sorted(strat_class.items())},
         "sample": sample,
     }
@@ -237,9 +241,7 @@ def main() -> int:
         return 2
     result = survey(args.root, args.n, args.seed, args.scan_pages)
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(
-        json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8"
-    )
+    args.output.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"total PDFs: {result['n_pdfs_total']}")
     print(f"sampled:    {result['n_sampled']} (errors {result['n_errors']})")
     for k, v in sorted(result["class_fraction"].items()):
