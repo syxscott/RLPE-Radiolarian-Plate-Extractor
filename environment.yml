@@ -40,9 +40,11 @@ dependencies:
       - "anthropic>=0.40,<0.50"
 
       # OCR (CPU 版本；GPU 用 paddlepaddle-gpu)
+      # 2026-11-01 (C1): 四文件一致性锚点 —— 精确钉 2.6.0 是本文件
+      # 的 Linux 安装器要求（落在 requirements.txt 的 <2.7 上界内）。
       - paddlepaddle==2.6.0
-      - paddleocr>=2.7
-      - easyocr>=1.7.1
+      - paddleocr>=2.7,<2.8
+      - easyocr>=1.7.1,<2
 
       # Taxon NER
       - spacy>=3.7,<3.8

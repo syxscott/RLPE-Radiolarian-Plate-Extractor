@@ -58,6 +58,89 @@ _FIG_PAGE_RE = re.compile(r"^(?:od_plate_|od_fig_)([^_]+)_p(\d{3})(?:_pl(\d+))?"
 # source-specific hash/page pair.
 _BRAGIN_PLATE_RE = re.compile(r"^od_plate_(?:bragin2025|2e85364a3c605326)_p\d{3}_pl(\d+)$")
 
+# ---------------------------------------------------------------------------
+# W0 (2026-11-01): manual-gold plate alignment.
+# ---------------------------------------------------------------------------
+# ``data/gold_manual/`` records HUMAN-verified panels whose ``figure_id``
+# is the printed plate label (``"Plate 1"``, ``"Plate I"``), not the OD
+# figure id the predictions carry (``od_plate_<pid>_p<page>_pl<N>``).
+# Matching them needs a plate-ordinal bridge: gold "Plate 2" must meet
+# pred ``..._pl02`` and must NOT meet ``..._pl01``.  Without this bridge
+# the manual gold could only ever score 0% (figure ids from different
+# id spaces), which is exactly why it sat unwired for months.
+#
+# Panel numbers restart on every plate in the manual gold (verified:
+# bandini2011 has 9 plates with panel ids 1-42 restarting per plate),
+# so a paper-scope match would be wrong — the plate ordinal is the
+# required discriminator.
+_HUMAN_PLATE_RE = re.compile(
+    r"^\s*(?:plate|pl|tab|taf|tafel|图版|図版)\s*\.?\s*"
+    r"(?P<num>[0-9]{1,3}|[IVXL]{1,6})\s*$",
+    re.IGNORECASE,
+)
+_ROMAN_VALUES = {"I": 1, "V": 5, "X": 10, "L": 50}
+
+
+def _roman_to_int(s: str) -> int | None:
+    """Convert a (possibly lower-case) Roman numeral to its value.
+
+    Returns None for anything that is not a WELL-FORMED simple Roman
+    numeral: the parsed value must re-encode to exactly the input
+    (canonical subtractive form), so garbles like ``IVX`` or ``IIII``
+    are rejected instead of silently resolving to a wrong plate.
+    """
+    upper = s.upper()
+    if not upper or any(ch not in _ROMAN_VALUES for ch in upper):
+        return None
+    total = 0
+    prev = 0
+    for ch in reversed(upper):
+        val = _ROMAN_VALUES[ch]
+        total += -val if val < prev else val
+        prev = max(prev, val)
+    # Canonical re-encode check (plates never exceed ~XXXIX): the
+    # parsed value must re-encode to exactly the input, so garbles
+    # like ``IVX`` or ``IIII`` never resolve to a wrong plate.
+    if not 1 <= total <= 39:
+        return None
+    canonical = ""
+    remaining = total
+    for num, sym in ((10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")):
+        while remaining >= num:
+            canonical += sym
+            remaining -= num
+    return total if canonical == upper else None
+
+
+def plate_ordinal_from_human_figure(figure_id: str | None) -> int | None:
+    """Plate ordinal carried by a human plate label (``"Plate 2"``,
+    ``"Plate I"``) — None when the id is not a human plate label."""
+    if not figure_id:
+        return None
+    m = _HUMAN_PLATE_RE.match(str(figure_id))
+    if not m:
+        return None
+    num = m.group("num")
+    if num.isdigit():
+        return int(num)
+    return _roman_to_int(num)
+
+
+def plate_ordinal_from_od_figure(figure_id: str | None) -> int | None:
+    """Plate ordinal carried by an OD figure id (``..._pl<N>``) — None
+    when the id is a legacy ``od_fig_...`` id without a plate
+    discriminator (those rows simply cannot align to manual gold)."""
+    if not figure_id:
+        return None
+    fid = str(figure_id)
+    bragin = _BRAGIN_PLATE_RE.match(fid)
+    if bragin:
+        return int(bragin.group(1))
+    m = _FIG_PAGE_RE.match(fid)
+    if m and m.group(3):
+        return int(m.group(3))
+    return None
+
 
 # ---------------------------------------------------------------------------
 # Paper_id aliases — eval-side normalisation for hash-vs-slug mismatches.
@@ -706,7 +789,21 @@ def evaluate(predictions: list[dict[str, Any]], gold: list[GoldPanel]) -> Evalua
             # those figures with the new schema.
             gold_fig = g.figure_id or ""
             if gold_fig and fid and fid != gold_fig:
-                if _figure_id_logical_key(gold_fig) != _figure_id_logical_key(fid):
+                # W0 (2026-11-01): manual gold carries human plate
+                # labels ("Plate 2"/"Plate I") that live in a different
+                # id space than the OD figure ids. Align them through
+                # the printed plate ordinal: gold "Plate 2" ↔ pred
+                # ``..._pl02``. Same ordinal = same logical figure even
+                # though page tokens differ; different ordinals = skip
+                # (that panel lives on another plate). When either side
+                # carries no plate ordinal (legacy od_fig ids, test
+                # fixtures), fall through to the page-key comparison.
+                gold_ord = plate_ordinal_from_human_figure(gold_fig)
+                pred_ord = plate_ordinal_from_od_figure(fid)
+                if gold_ord is not None and pred_ord is not None:
+                    if gold_ord != pred_ord:
+                        continue
+                elif _figure_id_logical_key(gold_fig) != _figure_id_logical_key(fid):
                     continue
             if match_panel(g, pid, plabel):
                 cand = _best_pred(preds)

@@ -8852,15 +8852,10 @@ class RadiolarianPipeline:
         except (OSError, json.JSONDecodeError):
             logger.warning("Review corrections file unreadable: %s", corr_path)
             return rows
-        try:
-            with corr_path.open(encoding="utf-8") as fh:
-                corrections = [json.loads(line) for line in fh if line.strip()]
-        except (OSError, json.JSONDecodeError):
-            logger.warning("Review corrections file unreadable: %s", corr_path)
-            return rows
         if not corrections:
             return rows
         applied = 0
+        verified = 0
         for row in rows:
             for c in corrections:
                 if not isinstance(c, dict):
@@ -8882,12 +8877,29 @@ class RadiolarianPipeline:
                 if c.get("corrected_label"):
                     row["panel_id"] = c["corrected_label"]
                     changed = True
+                # 2026-11-01 (W0-1): replay the human verification bit too.
+                # The API writes ``image_verified`` into every corrections
+                # row (ReviewCorrection.model_dump), but this replay only
+                # restored species/label — a re-run lost every "Mark
+                # verified" decision, so the verification state survived
+                # only in the live API cache. Mirror the API cache-flip
+                # semantics: None = no opinion, True/False = set the bit.
+                if c.get("image_verified") is not None:
+                    md0 = row.setdefault("metadata", {})
+                    md0["image_verified"] = bool(c["image_verified"])
+                    verified += 1
+                    changed = True
                 if changed:
                     md = row.setdefault("metadata", {})
                     md["review_corrected"] = True
                     applied += 1
         if applied:
-            logger.info("Applied %d review corrections from %s", applied, corr_path)
+            logger.info(
+                "Applied %d review corrections (%d image_verified flips) from %s",
+                applied,
+                verified,
+                corr_path,
+            )
         return rows
 
     # ---- LLM-first extraction (new architecture) --------------------------------

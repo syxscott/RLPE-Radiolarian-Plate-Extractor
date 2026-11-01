@@ -5,6 +5,60 @@ All notable changes to RLPE are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased 33] - 2026-11-01 — W0 trust quick-wins: manual-gold lane, verification replay, dependency governance
+
+The unattended-publishability program (W0 of the L0–L3 plan). All items
+carry behavioral tests (`tests/test_w0_trust_2026_11_01.py`,
+`tests/test_w0_coords_2026_11_01.py`); corpus evidence from a seeded
+10-paper sample (seed 20261101) of the production PDF folder is cited
+inline.
+
+### Added
+- **Manual-gold evaluation lane (W0-2)**: `data/gold_manual/` — 9
+  papers, 721 human image-verified panels, sitting unwired in the repo
+  for months — is now scoreable: `scripts/evaluate.py --gold-manual
+  data/gold_manual` emits a SECOND summary alongside the parser gold,
+  with figure ids aligned through the printed plate ordinal
+  (`Plate 2`/`Plate I` ↔ `od_plate_*_pl02`; roman numerals validated
+  by canonical re-encoding). First honest numbers on the frozen
+  snapshot: **manual-lane F1_micro 0.798 / panel_match 0.820 vs
+  parser-lane 0.887 — the 9-point gap is the measured
+  self-consistency inflation**.
+- **Confidence calibration tool (W0-4)**:
+  `scripts/calibrate_confidence.py` builds reliability bins (per
+  extraction method family) against either gold lane, computes ECE,
+  and suggests an auto-accept threshold for a target precision. On the
+  frozen snapshot it correctly reports confidence as NOT informative
+  (815/913 rows ≤ 0.3 — the v17 snapshot predates confidence
+  plumbing); calibration must re-run on fresh pipeline output.
+
+### Fixed
+- **`image_verified` replay (W0-1)**: `_apply_review_corrections`
+  restored corrected species/labels but NOT the human verification
+  bit the API writes into every corrections row — a re-run lost every
+  "Mark verified" decision. The bit now round-trips (None = no
+  opinion; explicit True/False replays). Also removed a duplicated
+  double-read of corrections.jsonl.
+- **Coordinate OCR tolerance (W0-6)**: real corpus coordinates the
+  parser missed are now handled — cent-sign minute tick (¢), backtick
+  /acute variants, masculine-ordinal degree (º), DECIMAL minutes
+  ("11°50.3' N" was unparseable: the minute group had to be followed
+  directly by a tick), and the "N and 137° W" joiner. All negatives
+  (fig numbers, dip angles) still rejected.
+- **Dependency governance (W0-5)**: requirements.txt was missing
+  paddlepaddle ENTIRELY (README pinned 2.6.2, environment.yml 2.6.0 —
+  a pip install from requirements got paddleocr with no backend).
+  All four sources now agree (bounded pins; environment.yml keeps its
+  installer-required exact ==2.6.0 within the range) and a
+  four-file consistency test prevents re-drift. Every pyproject core
+  dep gained an upper bound.
+
+### Changed
+- README "评估真相" updated: manual-gold lane documented with the
+  0.887-vs-0.798 delta and the instruction to cite the manual number;
+  the stale "标定模板已生成" and "eval-smoke 门红" claims corrected
+  (the gate has been green since the 2026-09-14 threshold re-pin).
+
 ## [Unreleased 32] - 2026-10-25 — round-7 self-review: defects in the session's own fixes
 
 A three-agent adversarial pass over everything this session added

@@ -58,7 +58,7 @@ JSON / CSV / Excel / Darwin Core Archive。
 pip install -e .
 # 可选依赖（按需）：
 pip install 'anthropic>=0.40,<0.50' python-dotenv   # Anthropic 兼容云端 API
-pip install paddleocr==2.7.3 paddlepaddle==2.6.2    # OCR（或 easyocr）
+pip install 'paddleocr>=2.7,<2.8' 'paddlepaddle>=2.6,<2.7'    # OCR（或 easyocr；版本与 requirements.txt/environment.yml 一致）
 pip install opendataloader-pdf                       # OD 前端（需 Java 11+）
 ```
 
@@ -247,14 +247,23 @@ FastAPI 服务（`run_web_server.py`）端点清单见
    caption parser 自产，衡量的是解析器自洽性。2026-09-02 重测证明：此前
    声称 F1=0.84 的 checkpoint，无 gold 辅助的端到端 image-verified F1 仅
    **0.075**（train 0.097 / test 0.0，见 `docs/baselines/v19_re-measured.md`）。
-2. **本轮修复后的定位数字**来自 25 篇随机覆盖测试（seed=88，
-   `work/coverage25/COVERAGE_REPORT.md`）：论文级产出率 36%、物种精确度
-   98%、panel 召回为最大短板。**这些数字同样未经人工 image-verified
-   基准标定**，发表任何准确率主张前必须先建人工核验 gold 集。
-3. 评估工具链：`scripts/evaluate.py`（string F1）、
-   `scripts/evaluate_image_verified.py`（EasyOCR 图像验证）、
-   `scripts/run_research_eval.py`（5 折 + bootstrap CI）。
-4. 每份评估报告强制嵌入 `gold_provenance` 免责声明。
+2. **人工核验 gold 通道（2026-11-01 接线）**：`data/gold_manual/` 存有
+   9 篇论文 721 个真人 image-verified panel（此前躺在库里未接入任何
+   评估代码）。`scripts/evaluate.py --gold-manual data/gold_manual/`
+   现在输出双栏报告：caption-gold F1（自洽性）与 manual-gold F1
+   （人工一致性，经印刷图版序号对齐）。对冻结快照的实测：
+   caption-gold F1_micro=0.887 / manual-gold F1_micro=0.798、
+   panel_match=0.820——**两者 9 个百分点的差距就是自洽性通胀的实测值，
+   发表引用请用 manual-gold 数字**。扩展人工标定集仍是产出可发表
+   精度上界的前提（见下方路线）。
+3. **本轮修复后的定位数字**来自 25 篇随机覆盖测试（seed=88）：
+   论文级产出率 36%、物种精确度 98%、panel 召回为最大短板。
+   **这些数字同样未经人工 image-verified 基准标定**（该测试的报告
+   `work/coverage25/` 未入库，重构脚本见 W1 计划）。
+4. 评估工具链：`scripts/evaluate.py`（string F1 + `--gold-manual`
+   人工 gold 双栏）、`scripts/evaluate_image_verified.py`（EasyOCR
+   图像验证）、`scripts/run_research_eval.py`（5 折 + bootstrap CI）。
+5. 每份评估报告强制嵌入 `gold_provenance` 免责声明。
 
 ---
 
@@ -272,8 +281,8 @@ FastAPI 服务（`run_web_server.py`）端点清单见
 | knowledge_graphs / range_charts 明细 | 已进 run_output（v1.3.0），Web 结果视图未展示 | 可经文件端点获取 |
 | MCP/API 多 worker 部署 | FALLBACK_PENDING 进程内 | 单机部署无影响 |
 | **物种列表表格回退** | Munasri 型：caption pairs 正确解析但 LLM-first 行 species=None 未回退到 pair 查找 | **待实现**（F12 增强了触发条件但未覆盖 0-row 情况） |
-| **无人工 image-verified gold 集** | 0.075 事件证明 string F1 ≠ 真实准确率；无法给出可发表的准确率声明 | **最大阻塞项**；标定模板已生成（`data/gold_calibration/`） |
-| **eval-smoke CI 门红** | 冻结快照（2026-06-27）对收紧后的评估器得 0.87 < 0.92 | 需 GPU + API 重新生成或调阈值 |
+| **无人工 image-verified gold 集** | 0.075 事件证明 string F1 ≠ 真实准确率；无法给出可发表的准确率声明 | **部分解除（2026-11-01）**：`data/gold_manual/`（9 篇 721 panel）已接入评估（--gold-manual 双栏）；正式精度上界仍需扩大标定集 |
+| ~~eval-smoke CI 门红~~ | 实测 0.8871 ≥ 0.85 当前门槛，已连续多次绿（2026-10-28 复核） | **已解决**（2026-09-14 调阈后持续绿） |
 | **JGSJ/BSJ 出版商集群** | ~10/40 篇失败；文本层编码或无图注配对 | F1/F2 部分缓解；panel 切分仍受限于扫描质量 |
 | **LLM API 依赖** | 物种提取质量完全依赖云端 API；500 风暴时降级 | 5xx 韧性已加强；本地后端质量未对标 |
 | 1 个 config 键无 CLI/GUI 生产者 | `grobid_no_probe`（2026-10-13 实测：`use_llm_first`/`resume`/`cross_figure_linker_enabled`/`fallback_llm_backend` 均已接入 CLI，旧记载已失实） | 仅 JSON config 可设 |

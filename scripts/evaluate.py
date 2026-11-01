@@ -11,7 +11,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from rlpe.evaluation import evaluate, evaluate_run, write_markdown_report
-from rlpe.evaluation.gold import GoldPanel
+from rlpe.evaluation.gold import GoldPanel, load_gold_dir
 from rlpe.evaluation.image_label_check import run_image_label_check
 
 
@@ -35,6 +35,22 @@ def main() -> int:
         help="A single .jsonl file or a directory of .jsonl files (concatenated).",
     )
     parser.add_argument("--output", type=Path, default=None)
+    parser.add_argument(
+        "--gold-manual",
+        type=Path,
+        default=None,
+        help=(
+            "Directory of HUMAN-verified gold files (e.g. "
+            "data/gold_manual). When given, a second summary is "
+            "produced under the 'manual_gold' key: the predictions "
+            "are scored against the human panels (figure ids "
+            "aligned through the printed plate ordinal), and the "
+            "report states the manual provenance. This lane is the "
+            "anti-circular-validation check: parser-derived gold "
+            "measures self-consistency, manual gold measures "
+            "agreement with a human."
+        ),
+    )
     parser.add_argument(
         "--image-label-check",
         action="store_true",
@@ -76,6 +92,20 @@ def main() -> int:
         ]
         summary = evaluate(pred, gold)
     summary_dict = summary.to_dict()
+    if args.gold_manual is not None:
+        # W0 (2026-11-01): second, independent scoring lane against the
+        # human-verified gold. Same predictions, different ground truth
+        # + plate-ordinal figure alignment. Reported alongside — never
+        # merged into — the parser-gold numbers, so the two meanings of
+        # "F1" stay visibly distinct in one report.
+        manual_gold = load_gold_dir(args.gold_manual, default_source="manual")
+        manual_pred = load_jsonl(args.pred)
+        manual_summary = evaluate(manual_pred, manual_gold)
+        manual_summary.gold_provenance = (
+            "manual (human image-verified panels, data/gold_manual; "
+            "figure ids aligned via printed plate ordinal)"
+        )
+        summary_dict["manual_gold"] = manual_summary.to_dict()
     if args.image_label_check:
         # audit 2026-07-26: an empty --image-label-cache '' should
         # disable the cache. Path('') becomes PosixPath('.'), whose

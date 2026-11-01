@@ -114,9 +114,21 @@ _DMS_RE = re.compile(
     r"""
     (?<!\w)
     [\(（]?\s*
-    (?P<lat_d>-?\d{1,3})[°]\s*(?P<lat_m>\d{1,2})['′]\s*(?:(?P<lat_s>\d{1,2}(?:\.\d+)?)["″])?\s*(?P<lat_h>[NSns])?
-    \s*[,;\s]\s*
-    (?P<lon_d>-?\d{1,3})[°]\s*(?P<lon_m>\d{1,2})['′]\s*(?:(?P<lon_s>\d{1,2}(?:\.\d+)?)["″])?\s*(?P<lon_h>[EWew])?
+    # 2026-11-01 (W0-6): OCR-tolerant separators. Live-corpus sampling
+    # (8162-PDF folder, seed 20261101) found real coordinates that this
+    # regex missed entirely:
+    #   * degree sign OCR'd as masculine ordinal º      → [°º]
+    #   * minute tick OCR'd as cent sign ¢ / backtick ` / acute ´
+    #     ("12°37¢ S; 78°30¢ E", Shyamprasad 2003)        → ['′¢ʼ´`]
+    #   * DECIMAL minutes ("11°50.3' N", Kadko 1983) were
+    #     unreachable: \d{1,2} had to be followed directly by a
+    #     minute tick, so "50.3'" failed at the '.'      → \d{1,2}(?:\.\d+)?
+    # Seconds keep their quoted class (″ " ”). The parse converts
+    # minutes to float so 50.3' = 50.3/60 integrates through
+    # _dms_to_decimal unchanged; the 0-60 range guard still applies.
+    (?P<lat_d>-?\d{1,3})[°º]\s*(?P<lat_m>\d{1,2}(?:\.\d+)?)['′¢ʼ´`]\s*(?:(?P<lat_s>\d{1,2}(?:\.\d+)?)["″”])?\s*(?P<lat_h>[NSns])?
+    \s*[,;\s]\s*(?:and\s+)?
+    (?P<lon_d>-?\d{1,3})[°º]\s*(?P<lon_m>\d{1,2}(?:\.\d+)?)['′¢ʼ´`]\s*(?:(?P<lon_s>\d{1,2}(?:\.\d+)?)["″”])?\s*(?P<lon_h>[EWew])?
     \s*[)）]?
     """,
     re.VERBOSE,
@@ -167,7 +179,10 @@ def parse_coordinate(text: str) -> Coordinate | None:
     if m:
         try:
             lat_d = int(m.group("lat_d"))
-            lat_m = int(m.group("lat_m"))
+            # 2026-11-01 (W0-6): minutes may now carry decimals
+            # ("11°50.3' N" — Kadko 1983, real corpus sample); float
+            # integrates through _dms_to_decimal (m/60) unchanged.
+            lat_m = float(m.group("lat_m"))
             # Audit 2026-08-01 (Bug C6): seconds are optional — DMS
             # forms like ``35°42'S`` (no seconds) parse with lat_s=None
             # and treat seconds as zero.
@@ -195,7 +210,8 @@ def parse_coordinate(text: str) -> Coordinate | None:
                     lat = -lat
 
             lon_d = int(m.group("lon_d"))
-            lon_m = int(m.group("lon_m"))
+            # 2026-11-01 (W0-6): decimal minutes, parity with lat_m.
+            lon_m = float(m.group("lon_m"))
             lon_s_raw = m.group("lon_s")
             lon_s = float(lon_s_raw) if lon_s_raw is not None else 0.0
             # 2026-10-21 (B11): same minute / second range check as
