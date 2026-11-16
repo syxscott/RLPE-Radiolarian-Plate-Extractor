@@ -481,6 +481,8 @@ def collect_rows(mapping, lineage, papers, stats, stage_src):
                 la, lo_ = fnum(l.get("latitude")), fnum(l.get("longitude"))
                 if la is None and lo_ is None:
                     continue
+                la = 999.0 if la is None else la
+                lo_ = 999.0 if lo_ is None else lo_
                 if not (-90 <= la <= 90 and -180 <= lo_ <= 180):
                     continue
                 if la == 0 and lo_ == 0:
