@@ -387,3 +387,101 @@ def build_row_text(r, md, links, tight=False):
 
 
 build_extra()
+
+# ============================================================
+# PDF 直读核查(用户 2026-11-16 第二轮要求:没核验的格直接读 PDF)
+# 只对第一轮未染色的格补核;命中 → 绿(与论文 PDF 原文一致);
+# 仍不命中 → 保持不染色(诚实反映无法核验,如扫描件无文本层)。
+# ============================================================
+
+PDF_COLS = (0, 1, 2, 3, 4, 6, 7, 12, 13, 15, 17, 18, 19)
+
+
+def verify_row_pdf(rv, pidx, marks):
+    """对 marks 中缺标的格用论文 PDF 全文补核。只加绿/维持,不改红/红底。"""
+    row_toks = rv["row_toks"]
+
+    def ph(phrase):
+        return phrase_in_tokens(phrase, row_toks, pidx)
+
+    # —— 文中鉴定 / Genus ——
+    sp = rv["sp"]
+    if sp and 15 not in marks and not species_is_garbage(sp):
+        genus = rv["genus_raw"].rstrip("?").lower()
+        toks_sp = re.findall(r"[A-Za-zÀ-ÿ'’\-]+", sp)
+        epi = [w.lower().rstrip(".") for w in toks_sp[1:]
+               if len(w) >= 5 and w.lower().rstrip(".") not in SP_STOP]
+        g_hit = (genus in row_toks) or pidx.fuzzy_hit(genus)
+        e_hit = True
+        if epi:
+            e_hit = any((w in row_toks) or (w in pidx.token_set()) or pidx.fuzzy_hit(w)
+                        for w in epi)
+        if g_hit and e_hit:
+            marks[15] = "g"
+        if g_hit:
+            marks[17] = "g"
+
+    # —— 时代 ——
+    if rv["chrono"]:
+        if ph(rv["chrono"]):
+            if 1 not in marks:
+                marks[1] = "g"
+            if rv["stage_from"] == "chrono" and 0 not in marks:
+                marks[0] = "g"
+    if rv["stage_from"] == "ma" and 0 not in marks:
+        lo, hi = rv["ma_iv"]
+        want = {str(int(lo)), f"{lo:g}", str(int(hi)), f"{hi:g}"}
+        numtoks = {t for t in pidx.token_set() if re.fullmatch(r"\d{2,3}(\.\d+)?", t)}
+        if all(w in numtoks or str(int(float(w))) in numtoks for w in want):
+            marks[0] = "g"
+
+    # —— Biozone ——
+    if rv["bioz"] and 2 not in marks and ph(rv["bioz"]):
+        marks[2] = "g"
+
+    # —— Ref:[标题] 兜底行 → 标题在 PDF 中核实即绿 ——
+    if 3 not in marks and rv["ref"].startswith("[") and rv["title_full"]:
+        tnorm = norm_text(rv["title_full"])[:80]
+        if tnorm and tnorm in norm_text(pidx.full_text()):
+            marks[3] = "g"
+
+    # —— Country / Section / 样品号 / 岩性 / 组名 ——
+    if 4 not in marks and rv["country"] and ph(rv["country"]):
+        marks[4] = "g"
+    if 6 not in marks and rv["section"] and ph(rv["section"]):
+        marks[6] = "g"
+    if 7 not in marks and rv["sample"]:
+        first = rv["sample"].split(" | ")[0]
+        if first.lower() in row_toks or first.lower() in pidx.token_set():
+            marks[7] = "g"
+    if 12 not in marks and rv["lith"] and ph(rv["lith"]):
+        marks[12] = "g"
+    if 13 not in marks and rv["formation"] and             (ph(rv["formation"].split(", ")[-1]) or ph(rv["formation"])):
+        marks[13] = "g"
+
+    # —— Family / Order ——
+    for col, val in ((18, rv["fml"]), (19, rv["odl"])):
+        if col not in marks and val and val != "NA" and val.lower() in pidx.token_set():
+            marks[col] = "g"
+
+
+def load_pdf_text(pid, reverse_map, cache_dir):
+    """paper_id → 该论文全部 PDF 的文本层(fitz),磁盘缓存。无文本层返回空。"""
+    import os
+    cache = cache_dir / f"{pid}.txt"
+    if cache.exists():
+        return cache.read_text(encoding="utf-8", errors="ignore")
+    files = reverse_map.get(pid) or []
+    parts = []
+    for fp in files:
+        try:
+            import fitz
+            doc = fitz.open(fp)
+            parts.append("\n".join(page.get_text() for page in doc))
+            doc.close()
+        except Exception:
+            continue
+    txt = "\n".join(parts)[:500_000]
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cache.write_text(txt, encoding="utf-8", errors="ignore")
+    return txt
