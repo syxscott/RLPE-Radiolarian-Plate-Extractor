@@ -30,6 +30,13 @@ def main(files):
     wb = openpyxl.load_workbook(XLSX)
     ledger_new = []
     done = []
+    state_f = VD / "_processed.json"
+    processed = set()
+    if state_f.exists():
+        processed = set(json.loads(state_f.read_text(encoding="utf-8")))
+    todo = [f for f in files if Path(f).name not in processed]
+    skip_note = f"跳过已处理 {len(files) - len(todo)} 篇" if len(todo) < len(files) else ""
+    files = todo
     for fp in files:
         v = json.loads(Path(fp).read_text(encoding="utf-8"))
         paper = v["paper"]
@@ -61,6 +68,9 @@ def main(files):
                 ws.cell(row=row, column=22).value = f"{note}; {mark}"
         done.append(str(Path(fp).name))
     wb.save(XLSX)
+    processed |= {Path(fp).name for fp in files}
+    if files:
+        state_f.write_text(json.dumps(sorted(processed), ensure_ascii=False), encoding="utf-8")
     new_file = not LEDGER.exists()
     with open(LEDGER, "a", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f)
@@ -68,7 +78,7 @@ def main(files):
             w.writerow(["论文", "PDF", "亲读页", "sheet", "Excel行", "字段",
                         "判定", "值", "亲读依据"])
         w.writerows(ledger_new)
-    print(f"落账完成: {len(done)} 篇判定文件, {len(ledger_new)} 格; 已处理: {done}")
+    print(f"落账完成: {len(done)} 篇判定文件, {len(ledger_new)} 格{('; ' + skip_note) if skip_note else ''}; 已处理: {done}")
 
 
 import csv
@@ -76,5 +86,5 @@ import csv
 if __name__ == "__main__":
     args = sys.argv[1:]
     if not args:
-        args = [str(p) for p in sorted(VD.glob("*.json"))]
+        args = [str(p) for p in sorted(VD.glob("*.json")) if not p.name.startswith("_")]
     main(args)
