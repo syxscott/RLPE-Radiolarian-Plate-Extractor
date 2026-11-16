@@ -567,7 +567,7 @@ def collect_rows(mapping, lineage, papers, stats, stage_src):
 # Pass B:核查 + 写 xlsx
 # ============================================================
 
-def write_workbook(rows, papers, stats, stage_src):
+def write_workbook(rows, papers, stats, stage_src, mapping):
     vstats = Counter()   # (col, kind) 计数
     filled = Counter()
 
@@ -629,6 +629,192 @@ def write_workbook(rows, papers, stats, stage_src):
     stats["pdf_ok"], stats["pdf_empty"] = pdf_ok, pdf_empty
     print(f"  PDF 有文本层 {pdf_ok} / 无文本层(扫描件) {pdf_empty}", flush=True)
 
+    # ---- sweep 3:论文级单一值继承 + PDF 正文检测(模板核验行惯例:剖面级信息整列下填) ----
+    by_pid = defaultdict(list)
+    for rv in rows:
+        by_pid[rv["pid"]].append(rv)
+    paper_genus = {}
+    for rv in rows:
+        g = rv["genus_raw"].lower()
+        if g:
+            paper_genus.setdefault(rv["pid"], set()).add(g)
+    _pg = set().union(*paper_genus.values()) if paper_genus else set()
+    GLOBAL_GENUS = {k.lower() for k in mapping.keys()} | _pg
+    STOP_SECTION = {"there", "this", "that", "here", "where", "unknown", "none",
+                    "na", "area", "region", "locality", "site", "unit", "member",
+                    "formation", "group", "bed", "beds", "zone", "section",
+                    "outcrop", "sample", "core", "field", "upper", "lower",
+                    "north", "south", "east", "west", "central", "internal",
+                    "external", "spectra", "figure", "table", "plate"}
+    GEO_SUFFIX = tuple(
+        s for s in ("point", "island", "bay", "river", "ridge", "valley",
+                    "mountain", "mountains", "plateau", "coast", "strait",
+                    "desert", "hills", "range", "creek", "pass", "basin",
+                    "section", "nappe", "terrace", "canyon", "peninsula",
+                    "inlet", "sound", "fjord", "gorge", "bluff", "cape",
+                    "spur", "knoll", "seamount", "cave", "mine", "quarry",
+                    "共", "组", "剖面", "地区"))
+    STOP_HEADING = ("setting", "systematique", "systematic", "biostratigraphy",
+                    "introduction", "conclusion", "abstract", "discussion",
+                    "material", "method", "result", "acknowledg", "reference",
+                    "stratigraph", "geological", "taxonomy", "radiolarian",
+                    "chapter", "figure", "table", "plate", "contents")
+
+    def norm_v(v):
+        return VF.norm_text(str(v))[:120]
+
+    qual_strip = re.compile(r"^(early|middle|late|lower|upper)\s+", re.I)
+
+    inherit_stats = Counter()
+    pdfs_txt = {}
+
+    def pdf_txt(pid):
+        if pid not in pdfs_txt:
+            pdfs_txt[pid] = VF.load_pdf_text(pid, reverse, cache_dir)
+        return pdfs_txt[pid]
+
+    def guard(pid, val, cnt):
+        """True=PDF 原文核实;False=PDF 查无(拒绝);None=无文本层(退回计数≥2)。"""
+        ptxt = pdf_txt(pid)
+        if ptxt.strip():
+            return norm_v(val) in VF.norm_text(ptxt)
+        return True if cnt >= 2 else None
+
+    # 3a. 时代继承:该论文已定代行只含一个 ICS 单元 → 下填给未定代行
+    for pid, rvs in by_pid.items():
+        stage_c = Counter()
+        raw_c = Counter()
+        for rv in rvs:
+            if rv["stage_from"] in ("ma", "chrono", "age") and rv["row"][0]:
+                base = qual_strip.sub("", str(rv["row"][0]), count=1).strip()
+                stage_c[base] += 1
+            if rv["row"][1]:
+                raw_c[str(rv["row"][1])[:80]] += 1
+        if len(stage_c) != 1:
+            continue
+        unit, n = next(iter(stage_c.items()))
+        if unit == UNDATED or "-" in unit:
+            continue
+        g = guard(pid, unit, n)
+        if g is False or g is None:
+            continue
+        raw = raw_c.most_common(1)[0][0] if raw_c else unit
+        for rv in rvs:
+            row = rv["row"]
+            if not row[0]:
+                row[0] = unit
+                rv["marks"][0] = "r"
+                rv["sheet"] = unit if rv["sheet"] == UNDATED else rv["sheet"]
+                row[21] += f"; 补:Modified stage'{unit}'(论文级继承,该论文仅此一时代)"
+                inherit_stats["stage"] += 1
+            if not row[1]:
+                row[1] = raw
+                rv["marks"][1] = "r"
+                row[21] += f"; 补:原文时代'{raw[:40]}'(论文级继承)"
+                inherit_stats["chrono"] += 1
+
+    # 3b. 单值字段继承(Biozone/Country/Section/岩性/组名):该论文仅一值+PDF 核实
+    FIELD = {"biozone": 2, "country": 4, "section": 6, "lithology": 12, "formation": 13}
+    for pid, rvs in by_pid.items():
+        for field, col in FIELD.items():
+            c = Counter()
+            for rv in rvs:
+                v = str(rv["row"][col] or "").strip()
+                if v:
+                    c[v] += 1
+            if len(c) != 1:
+                continue
+            val, n = next(iter(c.items()))
+            if len(val) < 3 or len(val) > 90:
+                continue
+            if field == "section":
+                lv = val.lower()
+                letters = sum(1 for c in val if c.isalpha())
+                head = any(w in lv for w in STOP_HEADING)
+                geo_ok = ((" " in val.strip() or any(c.isdigit() for c in val)
+                           or lv.endswith(GEO_SUFFIX))
+                          and letters >= 3 and not re.match(r"^[\W]*\d", val)
+                          and not head)
+                if lv in paper_genus.get(pid, set()) or lv in GLOBAL_GENUS \
+                        or lv in STOP_SECTION or not geo_ok:
+                    continue  # 属名/普通词/停用词/标题串/页码 → 拒(宁缺勿滥)
+            g = guard(pid, val, n)
+            if g is False or g is None:
+                continue
+            for rv in rvs:
+                row = rv["row"]
+                if not row[col]:
+                    row[col] = val
+                    rv["marks"][col] = "r"
+                    row[21] += f"; 补:{HEADERS[col].split('（')[0]}'{val[:40]}'(论文级继承,该论文仅此一值)"
+                    inherit_stats[field] += 1
+
+    # 3c. 论文原文坐标继承/正文检出(经度/纬度列 8/9)
+    for pid, rvs in by_pid.items():
+        pairs = Counter()
+        for rv in rvs:
+            if rv["row"][8] or rv["row"][9]:
+                pairs[(rv["row"][8], rv["row"][9])] += 1
+        src_note = "论文级继承"
+        if len(pairs) != 1:
+            ptxt = pdf_txt(pid)
+            if ptxt.strip():
+                det = VF.detect_coords(ptxt)
+                if len(det) == 1:
+                    la, lo = det[0]
+                    pairs = Counter({(f"{lo}", f"{la}"): 1})
+                    src_note = "论文正文坐标检出"
+                else:
+                    continue
+            else:
+                continue
+        (vlo, vla), _ = next(iter(pairs.items()))
+        for rv in rvs:
+            row = rv["row"]
+            if not row[8] and not row[9]:
+                row[8], row[9] = vlo, vla
+                rv["marks"][8] = "r"
+                rv["marks"][9] = "r"
+                row[21] += f"; 补:论文坐标 lat {vla}/lon {vlo}({src_note})"
+                inherit_stats["coord"] += 1
+
+    # 3d. Tectonic belt / State:论文正文仅一检出 → 下填
+    for pid, rvs in by_pid.items():
+        ptxt = pdf_txt(pid)
+        if not ptxt.strip():
+            continue
+        tect = VF.detect_tectonic(ptxt)
+        if len(set(tect)) == 1 and tect[0] not in paper_genus.get(pid, set()):
+            val = tect[0]
+            for rv in rvs:
+                if not rv["row"][14]:
+                    rv["row"][14] = val
+                    rv["marks"][14] = "r"
+                    rv["row"][21] += f"; 补:构造带'{val}'(论文正文检出,仅此一处)"
+                    inherit_stats["tectonic"] += 1
+        st = VF.detect_state(ptxt)
+        if len(set(st)) == 1:
+            val = st[0]
+            for rv in rvs:
+                if not rv["row"][5]:
+                    rv["row"][5] = val
+                    rv["marks"][5] = "r"
+                    rv["row"][21] += f"; 补:省州'{val}'(论文正文检出,仅此一处)"
+                    inherit_stats["state"] += 1
+
+    # 3e. 预存产地串为停用词/属名 → 有误但不会改 → 红底
+    for rv in rows:
+        v = str(rv["row"][6] or "").strip()
+        if v and (v.lower() in STOP_SECTION or v.lower() in GLOBAL_GENUS
+                  or v.lower() in paper_genus.get(rv["pid"], set())):
+            rv["marks"][6] = "b"
+            rv["row"][21] += "; 核查:产地串为噪声词/属名,未改(红底)"
+            inherit_stats["section_redbg"] += 1
+
+    for k, v in inherit_stats.items():
+        stage_src[f"inherit_{k}"] = v
+    print(f"sweep3 论文级继承/正文检出补值: {dict(inherit_stats)}", flush=True)
+
     # ---- 组 sheet ----
     sheets = defaultdict(list)
     for rv in rows:
@@ -668,7 +854,6 @@ def write_workbook(rows, papers, stats, stage_src):
     for name in ordered:
         rws = sheets[name]
         ws = wb.add_worksheet(name[:31])
-        ws.freeze_panes(1, 4)
         ws.set_landscape()
         ws.fit_to_pages(1, 0)
         ws.repeat_rows(0)
@@ -702,6 +887,10 @@ def write_workbook(rows, papers, stats, stage_src):
                        "红色字体=原格有误或空缺,已修改/补上(补值取自论文文本/结构化字段,"
                        "逐行记备注);黑字红底=疑误但无法修正(阳性错误信号),内容保持原样;"
                        "不染色=无法核验或源文献本身无此信息(空缺不动,不造数据)"),
+        ("补充规则(sweep3)", "论文级单一值继承+正文检出:该论文某字段仅一个值且经 PDF 原文核实"
+                        "(无文本层时须≥2行互证)→ 下填给该论文的空行;产地串若与论文属名相同判为提取噪声拒填;"
+                        "构造带(Terrane/Belt/Nappe等)/省州/论文坐标从论文正文检出,仅恰有一处才填;"
+                        "所有下填都是红色可审计,与模板核验行把剖面信息整列下填的惯例一致"),
         ("核查标准", "与论文原文一致(用户指定;不拿权威分类库当标准)。两轮核查:"
                    "①行内证据文本/图注/论文文本池;②第一轮未核验的格直接读取论文 PDF 全文"
                    "(PyMuPDF 文本层,有文本层的核查,扫描件如实保持未染色)。核查对象=时代/"
@@ -793,7 +982,7 @@ def main():
     papers = {}
     rows = collect_rows(mapping, lineage, papers, stats, stage_src)
     print(f"pass A 完成: {stats['rows_total']} 行, {len(papers)} 篇论文文本池", flush=True)
-    write_workbook(rows, papers, stats, stage_src)
+    write_workbook(rows, papers, stats, stage_src, mapping)
 
 
 if __name__ == "__main__":

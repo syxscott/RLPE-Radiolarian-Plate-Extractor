@@ -485,3 +485,66 @@ def load_pdf_text(pid, reverse_map, cache_dir):
     cache_dir.mkdir(parents=True, exist_ok=True)
     cache.write_text(txt, encoding="utf-8", errors="ignore")
     return txt
+
+# ============================================================
+# 论文正文检测器(sweep 3 用:论文仅此一值时整列下填,模板人工核验行的惯例)
+# ============================================================
+
+TECT_RE = re.compile(
+    r"(?<![\wA-Za-z])([A-Z][A-Za-z\-]{2,30}(?:\s+[A-Z][a-z\-]{2,20})?)\s+"
+    r"(Terrane|Belt|Nappe|Block|Suture Zone|Arc)(?![\w])")
+STATE_EN_RE = re.compile(
+    r"(?<![\wA-Za-z])([A-Z][a-z\-]{2,20}(?:\s+[A-Z][a-z\-]{2,20})?)\s+"
+    r"(?:Province|Prefecture|Pref\.|County|Region|州|省)(?![\w])")
+STATE_ZH_RE = re.compile(r"([\u4e00-\u9fff]{2,7}(?:省|县|自治区|自治州))")
+DMS_RE = re.compile(
+    r"(\d{1,3})[°º]\s*(\d{1,2}(?:[.,]\d+)?)?[′'’]?"
+    r"(?:(\d{1,2}(?:[.,]\d+)?)?[″\"’]?)?\s*([NSEW])\b", re.I)
+DEC_RE = re.compile(r"(?<!\d)(\d{1,2}\.\d{3,7})\s*°?\s*([NSEW])\b", re.I)
+
+
+def detect_tectonic(txt):
+    """正文构造带/地体名候选(全部出现值)。"""
+    out = []
+    for m in TECT_RE.finditer(txt):
+        name = f"{m.group(1)} {m.group(2)}"
+        if len(name) <= 60:
+            out.append(name)
+    return out
+
+
+def detect_state(txt):
+    """正文省级地名候选。"""
+    out = [m.group(1) for m in STATE_EN_RE.finditer(txt)]
+    out += STATE_ZH_RE.findall(txt)
+    return out
+
+
+def _dms_val(deg, minutes, sec):
+    v = int(deg) + float(str(minutes).replace(",", ".") or 0) / 60.0
+    if sec:
+        v += float(str(sec).replace(",", ".")) / 3600.0
+    return v
+
+
+def detect_coords(txt):
+    """正文坐标候选:逐行找 纬度(NS)+经度(EW) 成对值;返回 [(lat,lon)]。"""
+    pairs = []
+    for line in txt.splitlines():
+        vals = []
+        for m in DMS_RE.finditer(line):
+            deg, minutes, sec, d = m.groups()
+            try:
+                v = _dms_val(deg, minutes, sec)
+            except Exception:
+                continue
+            vals.append((v, d.upper()))
+        for m in DEC_RE.finditer(line):
+            vals.append((float(m.group(1)), m.group(2).upper()))
+        lat = [v for v, d in vals if d in ("N", "S")]
+        lon = [v for v, d in vals if d in ("E", "W")]
+        if lat and lon and 0 < lat[0] <= 90 and 0 < lon[0] <= 180:
+            la = lat[0] if lat[0:1] and "N" in [d for v, d in vals if v == lat[0]] else -lat[0]
+            lo = lon[0] if "E" in [d for v, d in vals if v == lon[0]] else -lon[0]
+            pairs.append((round(la, 6), round(lo, 6)))
+    return list(set(pairs))[:8]
