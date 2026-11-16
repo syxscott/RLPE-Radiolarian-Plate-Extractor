@@ -58,8 +58,8 @@ HEADERS = [
     "Lithology(岩性)", "Formation(组名)", "Tectonic belt（构造带）",
     "文中鉴定", "修改鉴定", "Genus", "Family", "Order", "Figure", "备注",
 ]
-WIDTHS = [16, 16, 22, 24, 14, 14, 22, 16, 14, 14, 10, 10, 18, 22, 14,
-          30, 30, 20, 18, 16, 16, 48]
+WIDTHS = [18, 20, 24, 26, 16, 14, 24, 18, 16, 16, 10, 10, 20, 24, 24,
+          32, 32, 22, 20, 18, 18, 60]
 
 UNDATED = "未定时代"
 
@@ -92,6 +92,54 @@ ZH_MAP = {
 }
 QUAL_WORDS = re.compile(
     r"^(early|late|middle|lower|upper|mid|lower|早|中|晚|上|下|近|底部|top|base)\b[\s\-]*", re.I)
+
+# —— 种名尾部人名(作者串)剥离 ——
+# 参考库人工核验行(Carnian 蓝字)规范:鉴定只写分类名,不写命名人。
+# 只删尾部作者串/年份,不动词元(cf/aff/?/sp./n. sp./Indet./词元如 deweveri)。
+PARTICLES = {"de", "del", "della", "di", "du", "van", "von", "la", "le", "der", "den"}
+AUTHOR_STOP = {"sp", "spp", "cf", "aff", "sensu", "group", "forma", "type", "indet",
+               "ind", "gen", "ms", "et", "al", "and", "a", "b", "c", "d"}
+SUR_RE = re.compile(r"^[A-ZÀ-Þ][a-zà-ÿ'’\-]{2,}$")
+YEAR_RE = re.compile(r"[,\s]+\(?(1[5-9]\d{2}|20\d{2})\)?[a-z]?\.?$")
+
+
+def strip_author_name(sp):
+    t = sp.strip()
+    # 带年份的括号作者整组先剥:"(Wang, 1990)" / "(Nakaseko & Nishimura, 1980)"
+    t = re.sub(r"\s*\([A-Za-zÀ-Þ'’\-\s,&.]*,?\s*(1[5-9]|20)\d{2}[a-z]?\)\s*$", "", t).rstrip(", ")
+    for _ in range(4):
+        changed = False
+        m = YEAR_RE.search(t)  # 尾部年份 "Nakaseko 1980" / ", 1990)"
+        if m:
+            t = t[:m.start()].rstrip(", ")
+            changed = True
+        else:
+            mp = re.search(r"\(([^()]{2,60})\)$", t)  # 尾部括号作者 "(Nakaseko & Nishimura)"
+            if mp and "?" not in mp.group(1):
+                toks = mp.group(1).replace(",", " ").split()
+                if any(SUR_RE.match(w.rstrip(".")) for w in toks) and not toks[0][:1].isdigit():
+                    t = t[:mp.start()].rstrip()
+                    changed = True
+            else:
+                toks = t.split()
+                if len(toks) >= 2:
+                    last = toks[-1].lstrip("(").rstrip(",.")
+                    # 粒子姓氏 "di Bergonzano" 两个词一起剥
+                    if len(toks) >= 3 and toks[-2].lower().rstrip(",.") in PARTICLES \
+                            and SUR_RE.match(last):
+                        t = " ".join(toks[:-2]).rstrip(", ")
+                        changed = True
+                    elif SUR_RE.match(last) and last.lower() not in AUTHOR_STOP:
+                        t = " ".join(toks[:-1]).rstrip(", ")  # 保 "sp." 的句点,只去逗号
+                        changed = True
+        if not changed:
+            break
+    # 括号失衡安全网(年份剥走后残留半截括号)→ 从最后一个未闭合 "(" 截断
+    if t.count("(") > t.count(")"):
+        i = t.rfind("(")
+        if i > 0 and t[i:i + 2] not in ("(?", "("):  # "(?" 疑问标记不削
+            t = t[:i].rstrip(", ")
+    return re.sub(r"\s{2,}", " ", t).strip()
 
 
 def fnum(v):
@@ -212,17 +260,68 @@ def stage_from_text(chrono):
     return None
 
 
+QUAL_NAME_RE = re.compile(r"^(early|middle|late|lower|upper|basal)\s+", re.I)
+
+
+def qual_stage_display(chrono, unit):
+    """原文时代带限定词且剥后恰为本单元 → Modified stage 保留限定词(参考库
+    人工核验行惯例,如 "late Carnian");限定词只认标准词,不造区域阶名。"""
+    if not unit or "-" in unit:
+        return unit
+    m = QUAL_NAME_RE.match(s(chrono, cap=60))
+    if m and s(chrono, cap=60).lower().replace(" ", "").endswith(unit.lower().replace(" ", "")):
+        return f"{m.group(1).lower()} {unit}"
+    return unit
+
+
+CAPS_RE = re.compile(r"^[A-Z]{3,}$")
+
+
+def surname_of(author):
+    """作者串 → 姓氏(参考库核验行惯例 "Carter & Orchard, 2013")。
+    失败返回原串截断,不造名。处理:姓在尾("Elizabeth S. Carter1")/姓在逗号前
+    ("Zhang, M.")/OCR 全大写("ELIZABETH S. CARTER1"→Carter)。"""
+    a = s(author, cap=60).strip()
+    if not a:
+        return ""
+    if "," in a:  # "Zhang, M." / "Carter, E.S."
+        a = a.split(",")[0].strip()
+    toks = [t for t in re.split(r"\s+", a) if t]
+    if not toks:
+        return ""
+    if len(toks) == 1:
+        cand = re.sub(r"\d+$", "", toks[0])  # OCR 脚注数字 "Carter1"
+        if SUR_RE.match(cand) or CAPS_RE.match(cand.rstrip(".")):
+            return cand if SUR_RE.match(cand) else cand.capitalize()
+        return cand or a
+    for t in reversed(toks):
+        c = re.sub(r"\d+$", "", t.rstrip(".,"))
+        if SUR_RE.match(c):
+            return c
+        if CAPS_RE.match(c):  # 全大写 OCR 姓氏 → Carter 款
+            return c.capitalize()
+    return a if re.search(r"[\u4e00-\u9fff]", a) else ""
+
+
 def ref_str(pm):
     au = pm.get("authors") or []
-    au = [s(a, cap=40) for a in au if s(a, cap=40)] if isinstance(au, list) else []
+    au = [s(a, cap=60) for a in au if s(a, cap=60)] if isinstance(au, list) else []
+    # 元数据把多作者挤进一个串("A AND B")时拆开
+    if len(au) == 1 and re.search(r"\s+(AND|and|&|ET\s+AL|et\s+al)\s+", au[0]):
+        parts = [x.strip(" .") for x in re.split(r"\s+(?:AND|and|&|ET\s+AL|et\s+al)\s+", au[0])]
+        parts = [x for x in parts if x]
+        if 2 <= len(parts) <= 4:
+            au = parts
     yr = s(pm.get("year"), cap=10) or "n.d."
     if not au:
         return f"[{s(pm.get('title'), cap=40) or '未知文献'}] {yr}"
+    s1 = surname_of(au[0]) or au[0]
     if len(au) == 1:
-        return f"{au[0]}, {yr}"
+        return f"{s1}, {yr}"
+    s2 = surname_of(au[1])
     if len(au) == 2:
-        return f"{au[0]} and {au[1]}, {yr}"
-    return f"{au[0]} et al., {yr}"
+        return f"{s1} & {s2}, {yr}" if s2 and s2 != s1 else f"{s1}, {yr}"
+    return f"{s1} et al., {yr}"
 
 
 def main():
@@ -255,7 +354,7 @@ def main():
             bl = best_link(links)
 
             # —— 时代:ma 区间 → 最细 ICS 单元;否则原文时代文本 ——
-            sheet, note_stage = "", ""
+            sheet, note_stage, display_stage = "", "", ""
             iv = ma_interval(md, gs, links)
             chrono = s(gs.get("chronostratigraphy"), cap=120) or join_links(links, "chronostratigraphy")
             if iv:
@@ -267,20 +366,33 @@ def main():
             if not sheet:
                 st = stage_from_text(chrono)
                 if st:
-                    sheet, note_stage = st, "Modified stage取自原文时代文本"
+                    sheet = st
+                    display_stage = qual_stage_display(chrono, st)
+                    note_stage = "Modified stage取自原文时代文本" + (
+                        "(限定词保留原文)" if display_stage != st else "")
                     stage_src["chrono_text"] += 1
                 else:
                     sheet = UNDATED
                     stage_src["undated"] += 1
+            elif note_stage and gran != "unit":
+                display_stage = sheet  # 统/系或并名,含在 note 里说明
+            else:
+                display_stage = sheet
 
             # —— 分类单元判定(权威映射,不造名) ——
-            sp = s(r.get("species"), cap=120)
-            genus_raw = sp.split()[0] if sp else ""
+            sp_raw = s(r.get("species"), cap=120)
+            sp = strip_author_name(sp_raw)  # 参考库核验行格式:删尾部命名人
+            genus_raw = sp_raw.split()[0] if sp_raw else ""
             mv = (mapping.get(genus_raw) or {}) if genus_raw else {}
             gverdict = mv.get("verdict")
             gaccepted = mv.get("accepted") or ""
-            bm = (mapping.get(sp) or {}) if sp else {}
+            bm = (mapping.get(sp_raw) or {}) if sp_raw else {}  # 映射键=提取原文
             sp_verified = bm.get("verdict") == "species_verified"
+            if sp_raw and sp != sp_raw:
+                stats["author_stripped"] += 1
+                notes_extra = f"原鉴定尾部人名已按参考库格式删除({sp_raw})"
+            else:
+                notes_extra = ""
 
             genus_col = ""
             lin = lineage.get(genus_raw) or {}
@@ -290,9 +402,15 @@ def main():
                     lin = lin2
             fml = s(lin.get("fml"), cap=60) or ""
             odl = s(lin.get("odl"), cap=60) or ""
-            for bad in ("NO_CLASS_SPECIFIED", "NO_RANK_SPECIFIED", ""):
-                fml = "" if fml == bad else fml
-                odl = "" if odl == bad else odl
+            for k, v in (("fml", fml), ("odl", odl)):
+                if v.upper().startswith("NO_") and v.upper().endswith("_SPECIFIED"):
+                    if k == "fml":
+                        fml = ""
+                    else:
+                        odl = ""
+            if lin:  # 有谱系记录的列缺失 → "NA"(参考库人工核验行惯例);无谱系留空
+                fml = fml.upper() if fml else "NA"
+                odl = odl.upper() if odl else "NA"
 
             if genus_raw:
                 if gverdict in ("exact", "authority", "resolved_radiolarian"):
@@ -300,6 +418,8 @@ def main():
                 else:
                     genus_col = genus_raw  # 保留原词,备注标记判定
             notes = [f"ID:{s(r.get('paper_id'), cap=40)}"]
+            if notes_extra:
+                notes.append(notes_extra)
             if note_stage:
                 notes.append(note_stage)
             # 属名判定标记(可审计)
@@ -366,7 +486,7 @@ def main():
             figure = f"fig. {fig_no}" + (f", panel {panel}" if panel else "")
 
             row = [
-                sheet if sheet != UNDATED else "",
+                display_stage,  # Modified stage( Undated 行留空)
                 chrono,
                 bioz,
                 ref_str(pm),
@@ -382,7 +502,7 @@ def main():
                 formation,
                 "",  # Tectonic belt 管线未提取,不造
                 sp,
-                s(bm.get("accepted"), cap=120) if sp_verified else "",
+                strip_author_name(s(bm.get("accepted"), cap=120)) if sp_verified else "",
                 genus_col,
                 fml,
                 odl,
@@ -423,7 +543,10 @@ def main():
         ws = wb.add_worksheet(name[:31])
         ws.freeze_panes(1, 4)
         ws.autofilter(0, 0, len(rows), len(HEADERS) - 1)
-        ws.set_row(0, 30)
+        ws.set_row(0, 34)
+        ws.set_landscape()
+        ws.fit_to_pages(1, 0)   # 打印/导 PDF 时横向一页宽,纵向自动分页
+        ws.repeat_rows(0)       # 分页续页重复表头
         for ci, h in enumerate(HEADERS):
             ws.write_string(0, ci, h, hdr)
             ws.set_column(ci, ci, WIDTHS[ci])
@@ -439,25 +562,34 @@ def main():
     # —— 说明 sheet ——
     ws = wb.add_worksheet("说明")
     ws.set_column(0, 0, 64)
-    ws.set_column(1, 1, 90)
+    ws.set_column(1, 1, 110)
+    wrapf = wb.add_format({"text_wrap": True, "valign": "top"})
     notes_rows = [
         ("数据来源", f"{SRC.name}(管线下游终版门控数据;生成时生产仍在长尾段,{stats['rows_total']} 行)"),
-        ("参考格式", "《二三叠放射虫数据库.xlsx》:每阶一张 sheet,每行一条鉴定,22 规范列"),
+        ("参考格式", "《二三叠放射虫数据库.xlsx》,以其 Carnian 表人工核验行(蓝字)的格式为准:"
+                   "鉴定只写分类名不写命名人;Family/Order 大写,核实无谱系的写 NA;"
+                   "Ref 用 \"姓氏, 年份/姓氏 & 姓氏, 年份/姓氏 et al., 年份\""),
         ("行守恒", f"源数据 {stats['rows_total']} 行全部入表(含无种名/非放射虫属行),"
                   f"其中有种名 {stats.get('species_filled', 0)} 行;排除与否只看备注列,不丢行"),
         ("Modified stage 规则", "ma_top/ma_base 区间 → ICS 国际年代表最细包含单元(阶→统→系),"
-                               "换算依据逐行写入备注;无 Ma 值时若原文时代恰为 ICS 阶名(剥早/中/晚修饰词、"
-                               "中文名映射)则采用;均无 → 「未定时代」sheet"),
+                               "换算依据逐行写入备注;无 Ma 值时若原文时代恰为 ICS 阶名则采用"
+                               "(early/late 等限定词照原文保留,如 \"late Carnian\";区域阶名如 "
+                               "Julian 不擅自换算);均无 → 「未定时代」sheet"),
         ("时代换算表", "PBDB scale=1(ICS 官方边界,ics_timescale.json),容差 ±0.5 Ma"),
-        ("文中鉴定", "提取原文,一字未改"),
+        ("文中鉴定", "提取原文的分类名,尾部命名人/年份已按参考库核验行格式删除"
+                  f"(本版共删 {stats.get('author_stripped', 0)} 行,删除动作逐行记入备注;"
+                  "原文完整保留在 matches_v1_final_gated.jsonl);词元 cf./aff./?/sp./n. sp./Indet. 与"
+                  "物种词元(如 deweveri/blomei 这类源于人名的拉丁词)一律不动"),
         ("修改鉴定", "仅当种名经 PBDB+GBIF 三重确认(mapping_final.json species_verified)才写规范双名,否则留空"),
         ("Genus", "属名:resolved_radiolarian 写权威规范拼写;其余保留原词,备注注明判定"),
-        ("Family/Order", "PBDB 分类树谱系(authority_cache.db),谱系查不到留空,不猜"),
+        ("Family/Order", "PBDB 分类树谱系,大写;有谱系记录但该级缺失写 NA(参考库惯例),"
+                        "谱系查不到留空,不猜"),
         ("经度/纬度(原文)", "geology_links 中带 coord_source 的坐标,LLM 自正文提取的论文所述坐标"),
         ("lng/lat", "管线三级 geocode 结果;备注列注明精度:论文原文坐标/按产地地名解析(衍生)/论文级锚点(衍生);"
                     "衍生坐标不冒充论文报告坐标"),
         ("State / Tectonic belt", "本管线未单独提取,一律留空,不造"),
-        ("Ref", "第一作者 (et al./and), 年份;完整溯源 ID 在备注列(paper_id 可回溯到 PDF 与图版)"),
+        ("Ref", "第一作者姓氏 (et al./&), 年份,与参考库核验行同款式;OCR 作者元数据可能有噪声,"
+                "完整溯源 ID 在备注列(paper_id 可回溯到 PDF 与图版)"),
         ("分类归一全表", "见同目录 GBDB_上传包/种名归一映射.csv(32,486 条判定,可审计)"),
     ]
     ws.write_string(0, 0, "字段", hdr)
@@ -470,7 +602,13 @@ def main():
     ws.write_string(ri, 1, f"Ma换算 {stage_src['ma']} 行 / 原文时代文本 {stage_src['chrono_text']} 行 / 未定时代 {stage_src['undated']} 行")
     ri += 1
     ws.write_string(ri, 0, "各 sheet 行数")
-    ws.write_string(ri, 1, "; ".join(f"{n}:{len(sheets[n])}" for n in ordered))
+    pairs = [f"{n}: {len(sheets[n])}" for n in ordered]
+    lines = ["; ".join(pairs[i:i + 6]) for i in range(0, len(pairs), 6)]
+    ws.write_string(ri, 1, "\n".join(lines), wrapf)
+    ws.set_row(ri, 15 * len(lines))
+    ws.set_landscape()
+    ws.fit_to_pages(1, 0)
+    ws.repeat_rows(0)
 
     wb.close()
 
