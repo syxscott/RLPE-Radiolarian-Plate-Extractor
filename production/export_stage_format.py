@@ -38,15 +38,17 @@ OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(
     "/home/user/shenyaxuan/Radiolaria_Export_20260928/放射虫提取数据库.xlsx")
 PREP = Path("/home/user/shenyaxuan/Radiolaria_Production/work/gbdb_prep")
 
+# 表头 = 《二三叠放射虫数据库.xlsx》Carnian 表原文(多数 sheet 变体)
 HEADERS = [
-    "Modified stage", "Original stage（原文时代）", "Biozone（生物带）",
-    "Ref（文献）", "Country（国家）", "State（省）", "Section（剖面名）",
-    "样品号/层位", "经度（原文）", "纬度（原文）", "lng", "lat",
-    "Lithology(岩性)", "Formation(组名)", "Tectonic belt（构造带）",
+    "Modified stage", "Original stage", "Biozone", "Ref", "Country（国家）",
+    "State（省）", "Section（剖面名）", "样品号/层位", "经度", "纬度", "lng", "lat",
+    "Lithology", "Formation",
+    "Tectonic belt（如果不是连续地层，而是构造带的话，填入构造带名称）",
     "文中鉴定", "修改鉴定", "Genus", "Family", "Order", "Figure", "备注",
 ]
-WIDTHS = [18, 20, 24, 26, 16, 14, 24, 18, 16, 16, 10, 10, 20, 24, 24,
-          32, 32, 22, 20, 18, 18, 60]
+# 列宽仿模板
+WIDTHS = [14.5, 15.4, 17.9, 20.6, 9.0, 9.0, 15.5, 10.4, 9.0, 9.0, 9.0, 9.0,
+          12.0, 15.0, 20.0, 20.0, 20.0, 14.0, 14.0, 12.0, 12.0, 30.0]
 
 UNDATED = "未定时代"
 
@@ -548,6 +550,7 @@ def collect_rows(mapping, lineage, papers, stats, stage_src):
             rows.append({
                 "sheet": sheet, "row": row, "pid": pid,
                 "sp": sp, "genus_raw": genus_raw,
+                "title_full": s(pm.get("title"), cap=200), "year": s(pm.get("year"), cap=10),
                 "chrono": chrono, "stage_from": stage_from, "ma_iv": ma_iv,
                 "bioz": bioz, "country": row[4], "section": section,
                 "sample": sample, "lith": lith, "formation": formation,
@@ -565,10 +568,10 @@ def collect_rows(mapping, lineage, papers, stats, stage_src):
 # ============================================================
 
 def write_workbook(rows, papers, stats, stage_src):
-    sheets = defaultdict(list)
     vstats = Counter()   # (col, kind) 计数
     filled = Counter()
 
+    # ---- sweep 1:行内/论文池核查 ----
     for rv in rows:
         pidx = papers.get(rv["pid"]) or VF.PaperIndex(rv["pid"])
         row_text = rv["row_text"]
@@ -587,9 +590,52 @@ def write_workbook(rows, papers, stats, stage_src):
                 filled[col] += 1
         if note_adds:
             row[21] = row[21] + "; " + "; ".join(note_adds)
+        rv["marks"] = marks
+
+    # ---- sweep 2:未核验的格 → 直接读论文 PDF 全文补核 ----
+    pdf_map_path = Path("/home/user/shenyaxuan/Radiolaria_Production/work/paper_pdf_map.json")
+    reverse = {}
+    if pdf_map_path.exists():
+        for fn, pid2 in json.loads(pdf_map_path.read_text(encoding="utf-8")).items():
+            reverse.setdefault(pid2, []).append(
+                f"/home/user/shenyaxuan/Radiolaria_Production/pdfs/{fn}")
+    cache_dir = Path("/home/user/shenyaxuan/Radiolaria_Production/work/pdf_text_cache")
+    pend = defaultdict(list)
+    for rv in rows:
+        need = [c for c in VF.PDF_COLS
+                if c not in rv["marks"] and str(rv["row"][c] or "").strip()
+                and not (c == 15 and VF.species_is_garbage(rv["sp"]))]
+        if need:
+            pend[rv["pid"]].append(rv)
+    stats["pdf_papers"] = len(pend)
+    print(f"PDF 直读核查:{len(pend)} 篇论文待核(有文本层的核查,扫描件如实报告)", flush=True)
+    pdf_ok = pdf_empty = 0
+    for i, (pid2, rvs) in enumerate(sorted(pend.items()), start=1):
+        if i % 200 == 0:
+            print(f"  pdf {i}/{len(pend)}", flush=True)
+        txt = VF.load_pdf_text(pid2, reverse, cache_dir)
+        if not txt.strip():
+            pdf_empty += 1
+            continue
+        pdf_ok += 1
+        pidx = VF.PaperIndex(pid2)
+        pidx.add(txt)
+        pidx.token_set()  # 预热
+        for rv in rvs:
+            try:
+                VF.verify_row_pdf(rv, pidx, rv["marks"])
+            except Exception as e:
+                stats.setdefault("pdf_errors", Counter())[type(e).__name__] += 1
+    stats["pdf_ok"], stats["pdf_empty"] = pdf_ok, pdf_empty
+    print(f"  PDF 有文本层 {pdf_ok} / 无文本层(扫描件) {pdf_empty}", flush=True)
+
+    # ---- 组 sheet ----
+    sheets = defaultdict(list)
+    for rv in rows:
+        marks = rv["marks"]
         for col, kind in marks.items():
             vstats[(col, kind)] += 1
-        sheets[rv["sheet"]].append((row, marks))
+        sheets[rv["sheet"]].append((rv["row"], marks))
 
     def order_key(name):
         u = BY_NAME.get(name.lower())
@@ -610,19 +656,19 @@ def write_workbook(rows, papers, stats, stage_src):
         wb.set_doc_properties({"custom": [("数据源", SRC.name)]})
     except Exception:
         pass
-    hdr = wb.add_format({"bold": True, "bg_color": "#D9E2F3", "border": 1,
-                         "text_wrap": True, "valign": "vcenter"})
-    num = wb.add_format({"num_format": "0.000000"})
-    f_g = wb.add_format({"font_color": "#008000"})            # 绿:与论文原文一致
-    f_r = wb.add_format({"font_color": "#C00000"})            # 红:有误/空缺已修改补上
-    f_b = wb.add_format({"bg_color": "#FF8080"})              # 黑字红底:疑误未改
+    # 模板同款:Times New Roman 11,素表头(无加粗/填充/边框),无筛选
+    def tfmt(**kw):
+        return wb.add_format({"font_name": "Times New Roman", "font_size": 11, **kw})
+    hdr = tfmt()
+    num = tfmt(num_format="0.000000")
+    f_g = tfmt(font_color="#008000")            # 绿:与论文原文一致
+    f_r = tfmt(font_color="#C00000")            # 红:有误/空缺已修改补上
+    f_b = tfmt(bg_color="#FF8080")              # 黑字红底:疑误未改
 
     for name in ordered:
         rws = sheets[name]
         ws = wb.add_worksheet(name[:31])
         ws.freeze_panes(1, 4)
-        ws.autofilter(0, 0, len(rws), len(HEADERS) - 1)
-        ws.set_row(0, 34)
         ws.set_landscape()
         ws.fit_to_pages(1, 0)
         ws.repeat_rows(0)
@@ -656,8 +702,10 @@ def write_workbook(rows, papers, stats, stage_src):
                        "红色字体=原格有误或空缺,已修改/补上(补值取自论文文本/结构化字段,"
                        "逐行记备注);黑字红底=疑误但无法修正(阳性错误信号),内容保持原样;"
                        "不染色=无法核验或源文献本身无此信息(空缺不动,不造数据)"),
-        ("核查标准", "与论文原文一致(用户指定;不拿权威分类库当标准)。核查对象=差距维度:"
-                   "时代/生物带/国家/剖面/样品号/岩性/组名/鉴定/属/科/目/引文/论文坐标;"
+        ("核查标准", "与论文原文一致(用户指定;不拿权威分类库当标准)。两轮核查:"
+                   "①行内证据文本/图注/论文文本池;②第一轮未核验的格直接读取论文 PDF 全文"
+                   "(PyMuPDF 文本层,有文本层的核查,扫描件如实保持未染色)。核查对象=时代/"
+                   "生物带/国家/剖面/样品号/岩性/组名/鉴定/属/科/目/引文/论文坐标;"
                    "State/Tectonic belt 源文献无提取,空着不管"),
         ("行守恒", f"源数据 {stats['rows_total']} 行全部入表(含无种名/非放射虫属行),"
                   f"其中有种名 {stats.get('species_filled', 0)} 行;排除与否只看备注列,不丢行"),
@@ -713,6 +761,7 @@ def write_workbook(rows, papers, stats, stage_src):
     print(f"sheet 数 {len(ordered)} | 数据行守恒 {total} / 源 {stats['rows_total']}"
           f" | 有种名 {stats.get('species_filled', 0)}")
     print("时代来源:", dict(stage_src))
+    print(f"PDF 直读核查: 论文 {stats.get('pdf_papers', 0)} 篇(有文本层 {stats.get('pdf_ok', 0)})")
     print("核查标记: 绿", sum(n for (c, k), n in vstats.items() if k == "g"),
           "| 红", sum(n for (c, k), n in vstats.items() if k == "r"),
           "| 红底", sum(n for (c, k), n in vstats.items() if k == "b"))
