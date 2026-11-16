@@ -1,0 +1,722 @@
+[
+{
+"name": "Fortunian",
+"old": 529,
+"young": 538.8
+},
+{
+"name": "Terreneuvian",
+"old": 521,
+"young": 538.8
+},
+{
+"name": "Stage 2",
+"old": 521,
+"young": 529
+},
+{
+"name": "Stage 3",
+"old": 514.5,
+"young": 521
+},
+{
+"name": "Series 2",
+"old": 506.5,
+"young": 521
+},
+{
+"name": "Stage 4",
+"old": 506.5,
+"young": 514.5
+},
+{
+"name": "Wuliuan",
+"old": 504.5,
+"young": 506.5
+},
+{
+"name": "Drumian",
+"old": 500.5,
+"young": 504.5
+},
+{
+"name": "Miaolingian",
+"old": 497,
+"young": 506.5
+},
+{
+"name": "Guzhangian",
+"old": 497,
+"young": 500.5
+},
+{
+"name": "Paibian",
+"old": 494.2,
+"young": 497
+},
+{
+"name": "Jiangshanian",
+"old": 491,
+"young": 494.2
+},
+{
+"name": "Cambrian",
+"old": 486.85,
+"young": 538.8
+},
+{
+"name": "Furongian",
+"old": 486.85,
+"young": 497
+},
+{
+"name": "Stage 10",
+"old": 486.85,
+"young": 491
+},
+{
+"name": "Tremadocian",
+"old": 477.1,
+"young": 486.85
+},
+{
+"name": "Early Ordovician",
+"old": 471.3,
+"young": 486.85
+},
+{
+"name": "Floian",
+"old": 471.3,
+"young": 477.1
+},
+{
+"name": "Dapingian",
+"old": 469.4,
+"young": 471.3
+},
+{
+"name": "Middle Ordovician",
+"old": 458.2,
+"young": 471.3
+},
+{
+"name": "Darriwilian",
+"old": 458.2,
+"young": 469.4
+},
+{
+"name": "Sandbian",
+"old": 452.8,
+"young": 458.2
+},
+{
+"name": "Katian",
+"old": 445.2,
+"young": 452.8
+},
+{
+"name": "Ordovician",
+"old": 443.1,
+"young": 486.85
+},
+{
+"name": "Late Ordovician",
+"old": 443.1,
+"young": 458.2
+},
+{
+"name": "Hirnantian",
+"old": 443.1,
+"young": 445.2
+},
+{
+"name": "Rhuddanian",
+"old": 440.5,
+"young": 443.1
+},
+{
+"name": "Aeronian",
+"old": 438.6,
+"young": 440.5
+},
+{
+"name": "Llandovery",
+"old": 432.9,
+"young": 443.1
+},
+{
+"name": "Telychian",
+"old": 432.9,
+"young": 438.6
+},
+{
+"name": "Sheinwoodian",
+"old": 430.6,
+"young": 432.9
+},
+{
+"name": "Wenlock",
+"old": 426.7,
+"young": 432.9
+},
+{
+"name": "Homerian",
+"old": 426.7,
+"young": 430.6
+},
+{
+"name": "Gorstian",
+"old": 425,
+"young": 426.7
+},
+{
+"name": "Ludlow",
+"old": 422.7,
+"young": 426.7
+},
+{
+"name": "Ludfordian",
+"old": 422.7,
+"young": 425
+},
+{
+"name": "Silurian",
+"old": 419.62,
+"young": 443.1
+},
+{
+"name": "Pridoli",
+"old": 419.62,
+"young": 422.7
+},
+{
+"name": "Lochkovian",
+"old": 413.02,
+"young": 419.62
+},
+{
+"name": "Pragian",
+"old": 410.62,
+"young": 413.02
+},
+{
+"name": "Early Devonian",
+"old": 393.47,
+"young": 419.62
+},
+{
+"name": "Emsian",
+"old": 393.47,
+"young": 410.62
+},
+{
+"name": "Eifelian",
+"old": 387.95,
+"young": 393.47
+},
+{
+"name": "Middle Devonian",
+"old": 382.31,
+"young": 393.47
+},
+{
+"name": "Givetian",
+"old": 382.31,
+"young": 387.95
+},
+{
+"name": "Frasnian",
+"old": 372.15,
+"young": 382.31
+},
+{
+"name": "Devonian",
+"old": 358.86,
+"young": 419.62
+},
+{
+"name": "Late Devonian",
+"old": 358.86,
+"young": 382.31
+},
+{
+"name": "Famennian",
+"old": 358.86,
+"young": 372.15
+},
+{
+"name": "Tournaisian",
+"old": 346.7,
+"young": 358.86
+},
+{
+"name": "Visean",
+"old": 330.3,
+"young": 346.7
+},
+{
+"name": "Mississippian",
+"old": 323.4,
+"young": 358.86
+},
+{
+"name": "Serpukhovian",
+"old": 323.4,
+"young": 330.3
+},
+{
+"name": "Bashkirian",
+"old": 315.2,
+"young": 323.4
+},
+{
+"name": "Moscovian",
+"old": 307,
+"young": 315.2
+},
+{
+"name": "Kasimovian",
+"old": 303.7,
+"young": 307
+},
+{
+"name": "Carboniferous",
+"old": 298.9,
+"young": 358.86
+},
+{
+"name": "Pennsylvanian",
+"old": 298.9,
+"young": 323.4
+},
+{
+"name": "Gzhelian",
+"old": 298.9,
+"young": 303.7
+},
+{
+"name": "Asselian",
+"old": 293.52,
+"young": 298.9
+},
+{
+"name": "Sakmarian",
+"old": 290.1,
+"young": 293.52
+},
+{
+"name": "Artinskian",
+"old": 283.3,
+"young": 290.1
+},
+{
+"name": "Cisuralian",
+"old": 274.4,
+"young": 298.9
+},
+{
+"name": "Kungurian",
+"old": 274.4,
+"young": 283.3
+},
+{
+"name": "Roadian",
+"old": 266.9,
+"young": 274.4
+},
+{
+"name": "Wordian",
+"old": 264.28,
+"young": 266.9
+},
+{
+"name": "Guadalupian",
+"old": 259.857,
+"young": 274.4
+},
+{
+"name": "Capitanian",
+"old": 259.857,
+"young": 264.28
+},
+{
+"name": "Wuchiapingian",
+"old": 254.14,
+"young": 259.857
+},
+{
+"name": "Permian",
+"old": 251.902,
+"young": 298.9
+},
+{
+"name": "Lopingian",
+"old": 251.902,
+"young": 259.857
+},
+{
+"name": "Changhsingian",
+"old": 251.902,
+"young": 254.14
+},
+{
+"name": "Induan",
+"old": 250.8,
+"young": 251.902
+},
+{
+"name": "Early Triassic",
+"old": 247,
+"young": 251.902
+},
+{
+"name": "Olenekian",
+"old": 247,
+"young": 250.8
+},
+{
+"name": "Anisian",
+"old": 241.464,
+"young": 247
+},
+{
+"name": "Middle Triassic",
+"old": 237,
+"young": 247
+},
+{
+"name": "Ladinian",
+"old": 237,
+"young": 241.464
+},
+{
+"name": "Carnian",
+"old": 227.3,
+"young": 237
+},
+{
+"name": "Norian",
+"old": 205.7,
+"young": 227.3
+},
+{
+"name": "Triassic",
+"old": 201.4,
+"young": 251.902
+},
+{
+"name": "Late Triassic",
+"old": 201.4,
+"young": 237
+},
+{
+"name": "Rhaetian",
+"old": 201.4,
+"young": 205.7
+},
+{
+"name": "Hettangian",
+"old": 199.5,
+"young": 201.4
+},
+{
+"name": "Sinemurian",
+"old": 192.9,
+"young": 199.5
+},
+{
+"name": "Pliensbachian",
+"old": 184.2,
+"young": 192.9
+},
+{
+"name": "Early Jurassic",
+"old": 174.7,
+"young": 201.4
+},
+{
+"name": "Toarcian",
+"old": 174.7,
+"young": 184.2
+},
+{
+"name": "Aalenian",
+"old": 170.9,
+"young": 174.7
+},
+{
+"name": "Bajocian",
+"old": 168.2,
+"young": 170.9
+},
+{
+"name": "Bathonian",
+"old": 165.3,
+"young": 168.2
+},
+{
+"name": "Middle Jurassic",
+"old": 161.5,
+"young": 174.7
+},
+{
+"name": "Callovian",
+"old": 161.5,
+"young": 165.3
+},
+{
+"name": "Oxfordian",
+"old": 154.8,
+"young": 161.5
+},
+{
+"name": "Kimmeridgian",
+"old": 149.2,
+"young": 154.8
+},
+{
+"name": "Jurassic",
+"old": 143.1,
+"young": 201.4
+},
+{
+"name": "Late Jurassic",
+"old": 143.1,
+"young": 161.5
+},
+{
+"name": "Tithonian",
+"old": 143.1,
+"young": 149.2
+},
+{
+"name": "Berriasian",
+"old": 137.05,
+"young": 143.1
+},
+{
+"name": "Valanginian",
+"old": 132.6,
+"young": 137.05
+},
+{
+"name": "Hauterivian",
+"old": 125.77,
+"young": 132.6
+},
+{
+"name": "Barremian",
+"old": 121.4,
+"young": 125.77
+},
+{
+"name": "Aptian",
+"old": 113.2,
+"young": 121.4
+},
+{
+"name": "Early Cretaceous",
+"old": 100.5,
+"young": 143.1
+},
+{
+"name": "Albian",
+"old": 100.5,
+"young": 113.2
+},
+{
+"name": "Cenomanian",
+"old": 93.9,
+"young": 100.5
+},
+{
+"name": "Turonian",
+"old": 89.8,
+"young": 93.9
+},
+{
+"name": "Coniacian",
+"old": 85.7,
+"young": 89.8
+},
+{
+"name": "Santonian",
+"old": 83.6,
+"young": 85.7
+},
+{
+"name": "Campanian",
+"old": 72.2,
+"young": 83.6
+},
+{
+"name": "Cretaceous",
+"old": 66,
+"young": 143.1
+},
+{
+"name": "Late Cretaceous",
+"old": 66,
+"young": 100.5
+},
+{
+"name": "Maastrichtian",
+"old": 66,
+"young": 72.2
+},
+{
+"name": "Danian",
+"old": 61.66,
+"young": 66
+},
+{
+"name": "Selandian",
+"old": 59.24,
+"young": 61.66
+},
+{
+"name": "Paleocene",
+"old": 56,
+"young": 66
+},
+{
+"name": "Thanetian",
+"old": 56,
+"young": 59.24
+},
+{
+"name": "Ypresian",
+"old": 48.07,
+"young": 56
+},
+{
+"name": "Lutetian",
+"old": 41.03,
+"young": 48.07
+},
+{
+"name": "Bartonian",
+"old": 37.71,
+"young": 41.03
+},
+{
+"name": "Eocene",
+"old": 33.9,
+"young": 56
+},
+{
+"name": "Priabonian",
+"old": 33.9,
+"young": 37.71
+},
+{
+"name": "Rupelian",
+"old": 27.3,
+"young": 33.9
+},
+{
+"name": "Paleogene",
+"old": 23.04,
+"young": 66
+},
+{
+"name": "Oligocene",
+"old": 23.04,
+"young": 33.9
+},
+{
+"name": "Chattian",
+"old": 23.04,
+"young": 27.3
+},
+{
+"name": "Aquitanian",
+"old": 20.45,
+"young": 23.04
+},
+{
+"name": "Burdigalian",
+"old": 15.98,
+"young": 20.45
+},
+{
+"name": "Langhian",
+"old": 13.82,
+"young": 15.98
+},
+{
+"name": "Serravallian",
+"old": 11.63,
+"young": 13.82
+},
+{
+"name": "Tortonian",
+"old": 7.246,
+"young": 11.63
+},
+{
+"name": "Miocene",
+"old": 5.333,
+"young": 23.04
+},
+{
+"name": "Messinian",
+"old": 5.333,
+"young": 7.246
+},
+{
+"name": "Zanclean",
+"old": 3.6,
+"young": 5.333
+},
+{
+"name": "Neogene",
+"old": 2.58,
+"young": 23.04
+},
+{
+"name": "Pliocene",
+"old": 2.58,
+"young": 5.333
+},
+{
+"name": "Piacenzian",
+"old": 2.58,
+"young": 3.6
+},
+{
+"name": "Gelasian",
+"old": 1.8,
+"young": 2.58
+},
+{
+"name": "Calabrian",
+"old": 0.774,
+"young": 1.8
+},
+{
+"name": "Chibanian",
+"old": 0.129,
+"young": 0.774
+},
+{
+"name": "Pleistocene",
+"old": 0.0117,
+"young": 2.58
+},
+{
+"name": "Late Pleistocene",
+"old": 0.0117,
+"young": 0.129
+},
+{
+"name": "Quaternary",
+"old": 0,
+"young": 2.58
+},
+{
+"name": "Holocene",
+"old": 0,
+"young": 0.0117
+}
+]
