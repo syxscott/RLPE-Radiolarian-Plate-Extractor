@@ -13,7 +13,6 @@
 """
 
 import csv
-import json
 import os
 import sys
 import time
@@ -21,19 +20,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from export_common import load_journal_rows, needs_review_flag
-from export_csv import (  # noqa: E402  复用既有列定义与取值函数,保证口径一致
-    COLUMNS as BASE_COLUMNS,
+from export_common import load_journal_rows
+from export_csv import (
     CAP_MAX,
-    bbox_xyxy,
-    clean_abstract_cell,
-    clean_title_cell,
     g,
     geo_col,
-    gs_col,
     image_name,
-    joinlist,
     s,
+)
+from export_csv import (  # noqa: E402  复用既有列定义与取值函数,保证口径一致
+    COLUMNS as BASE_COLUMNS,
 )
 
 

@@ -57,6 +57,7 @@ from .association import (
 )
 from .config import PipelineConfig
 from .converters import match_result_from_dict, run_output_from_provenance
+from .engine_mix import engine_mix
 from .gemma_postprocess import apply_gemma_to_matches, build_gemma_backend_from_config
 from .geology_extraction import (
     ages_consistent,
@@ -76,7 +77,7 @@ from .layout import (
 )
 from .ocr import OCRBackend, normalize_ocr_tokens
 from .paper_metadata_cleanup import looks_like_garbage_title
-from .provenance.stamp import build_provenance
+from .provenance.stamp import build_provenance, config_hash, stamp_row
 from .range_chart_extractor import (
     build_geology_links_for_panels,
     classify_figure_type,
@@ -95,6 +96,7 @@ from .semantic_engine import (
     PanelBox,
     PanelMatch,
     SemanticEngine,
+    get_prompt_registry_version,
     species_supported_by_text,
 )
 from .taxon import TaxonRecognizer, sanitize_species_for_writer, sanitize_species_value
@@ -1329,6 +1331,13 @@ class RadiolarianPipeline:
         # run_output.json, built from ``rows`` below) carries prior
         # attempts' papers too.
         rows = self._merge_resume_rows(manifest_path, rows)
+        # 2026-11-24: a row published or merged on its own must say which
+        # code produced it — run_output.json records that only once per run,
+        # and matches.jsonl is what the production exports consume.
+        # ``setdefault`` keeps the stamps of the run that produced a
+        # resumed row.
+        for _row in rows:
+            stamp_row(_row)
         write_jsonl(manifest_path, rows)
         self._write_job_meta(manifest_path.parent, run_started_at)
         # Canonical data package (matches.jsonl is raw per-row; run_output.json
@@ -1365,6 +1374,10 @@ class RadiolarianPipeline:
                     paper_morphologies=paper_morphologies,
                     paper_knowledge_graphs=paper_knowledge_graphs,
                     paper_range_charts=paper_range_charts,
+                    # 2026-11-24: batch-level engine composition — an LLM
+                    # outage degrades rows to the classical engine with only
+                    # a per-row label; this makes "mostly fallback" visible.
+                    engine_mix=engine_mix(rows),
                 )
                 sys.modules[__name__].__dict__["_safe_write_json"](
                     manifest_path.parent / "run_output.json", run_output_dict
@@ -1467,7 +1480,10 @@ class RadiolarianPipeline:
                 "n_rows": len(rows),
                 "completed_at": _t.time(),
                 "warnings": _run_warnings,
-                "config_hash": getattr(self.config, "_config_hash", lambda: None)(),
+                # 2026-11-24: this read a ``_config_hash`` attribute that
+                # nothing ever defined, so every manifest said None.
+                "config_hash": config_hash(self.config),
+                "engine_mix": engine_mix(rows),
                 # Git commit + ( snapshot — the previous ``run_output.json``
                 # carried these via the ProvenanceRecord but the
                 # manifest didn't, so a 5-paper batch run looked
@@ -1743,6 +1759,8 @@ class RadiolarianPipeline:
         # paper_id grouping + keep-last dedup in the resume merge.
         try:
             _matches_path = Path(self.config.work_dir) / "manifests" / "matches.jsonl"
+            for _row in rows:
+                stamp_row(_row)  # 2026-11-24: row-level provenance (see stamp_row)
             _append_jsonl(_matches_path, rows)
             logger.debug(
                 "_process_one_pdf: appended %d rows for %s to matches.jsonl "
@@ -7770,6 +7788,20 @@ class RadiolarianPipeline:
                 if _cfg_model:
                     _fm_md2 = r.setdefault("metadata", {})
                     _fm_md2.setdefault("llm_model_version", str(_cfg_model))
+            # 2026-11-24: the prompt registry version is written into every
+            # LLM result's telemetry but never reached the row — the
+            # telemetry subset forwards only request id / model / usage,
+            # and the ``_telemetry`` dict itself is stripped as an
+            # underscore key. Output drift can't be correlated with a
+            # prompt revision without it.
+            if (
+                str(_fm_md.get("extraction_method") or "").startswith("llm")
+                or _fm_md.get("llm_model_version")
+                or _fm_md.get("llm_request_id")
+            ):
+                r.setdefault("metadata", {}).setdefault(
+                    "llm_prompt_version", get_prompt_registry_version()
+                )
             pid = r.get("panel_id")
             # Phase 59: only drop rows whose panel_id is a malformed
             # STRING (not a None — None is now allowed through).
@@ -11202,6 +11234,12 @@ Rules:
         }
         if min_interval_cfg is not None:
             paleo_kwargs["min_interval"] = float(min_interval_cfg)
+        # 2026-11-24: cached PBDB answers expire (rlpe.paleodb.DEFAULT_
+        # CACHE_TTL_DAYS); operators can set ``paleodb_cache_ttl_days`` in
+        # the config extra (<= 0 = never expire, the old behaviour).
+        ttl_cfg = self.config.extra.get("paleodb_cache_ttl_days", None)
+        if ttl_cfg is not None:
+            paleo_kwargs["cache_ttl_days"] = float(ttl_cfg)
 
         # Audit 2026-09-05 (tier3-D3): accept both MatchResult objects
         # (the legacy classical per-figure tail) and plain row dicts
@@ -11236,8 +11274,13 @@ Rules:
                 unique_species.setdefault(sp.strip(), None)
 
         for name in unique_species:
+            # 2026-11-24: which PBDB answered — live / cache / expired
+            # cache, and when it was fetched. An "authority confirmed"
+            # verdict must be able to name the data version it used.
+            retrieval: dict[str, Any] = {}
             try:
                 tax = client.lookup_species(name)
+                retrieval = dict(getattr(client, "last_meta", {}) or {})
                 # Phase 31: genus-level fallback. When the species-level
                 # lookup fails (common for extant Cenozoic species that
                 # PBDB doesn't index at the species rank), try the
@@ -11291,6 +11334,7 @@ Rules:
                 "occurrences": [o.to_dict() for o in occs],
                 "occurrence_count": len(occs),
                 "looked_up": True,
+                "retrieved": retrieval,
             }
             for m in matches:
                 if _row_species(m).strip() == name:

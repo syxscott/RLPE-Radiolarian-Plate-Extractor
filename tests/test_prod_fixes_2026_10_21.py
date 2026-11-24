@@ -301,6 +301,9 @@ class TestB3GbdbOccurrences:
             encoding="utf-8",
         )
         mod.PREP = prep
+        # 2026-11-24: the export is gated on emit_band by default; this
+        # test pins the legacy tier-only dedup behaviour.
+        mod.ALLOW_UNVERIFIED = True
         return mod
 
     @staticmethod

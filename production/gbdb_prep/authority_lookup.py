@@ -10,7 +10,6 @@
 
 import json
 import sqlite3
-import sys
 import threading
 import time
 import urllib.parse

@@ -11,12 +11,23 @@ Design rules (from the 7-round audit history):
   than the LLM that produced the species (OCR readback, PBDB authority,
   temporal/stratigraphic/geographic consistency, cross-model consensus).
   The same-model Stage-5 self-critique is explicitly NOT a channel.
+- claim-aware (2026-11-24): the channels testify about DIFFERENT claims
+  of a row. ``consensus`` is the only channel that speaks to the claim a
+  GBDB occurrence actually makes — "this panel / chart cell depicts
+  species X". ``readback`` (printed label <-> panel) and ``authority``
+  (the name exists in PBDB) support it, but neither can tell a
+  mis-associated panel from a correct one: the printed number reads
+  fine and both species exist. ``temporal`` / ``stratigraphic`` /
+  ``geographic`` are sanity checks of the row's NON-taxonomic fields.
+  The earlier rule ("any 2 confirmed channels") therefore let a
+  mis-associated panel auto-accept on authority + temporal + geographic
+  alone, and scored a second model naming a CONGENER as ``unknown`` —
+  indistinguishable from full agreement. See ``EMISSION_RULES``.
 - fail-closed (user decision, 2026-11-01): when an external authority is
-  unreachable the channel returns ``unknown`` WITH ``authority_unavailable``
-  — under ``strict`` policy a row then cannot reach auto_accept on
-  readback alone... see ``EMISSION_RULES``: strict additionally requires
-  one *hard* confirmation (readback or authority), so a batch during an
-  API outage degrades to quarantine instead of shipping unverified rows.
+  unreachable the channel returns ``unknown`` WITH ``authority_unavailable``.
+  Under ``strict`` an unreachable PBDB means zero auto-accepts (authority
+  is required) — a batch during an API outage degrades to quarantine
+  instead of shipping rows whose names were never checked.
 - annotate-first: ``policy="annotate"`` only stamps verdicts (for the
   baseline trigger-rate measurement every new channel must run through
   before its gate is switched on — discipline rule #3).
@@ -32,7 +43,11 @@ Channels (each returns a Verdict):
   geographic      coordinate sanity (|lat|<=90, lon range) + country
                   keyword agreement where both present
   consensus       cross-model agreement, from the sidecar written by
-                  production/run_consensus.py (model pair is user choice)
+                  production/run_consensus.py (model pair is user choice).
+                  Panel rows: the second model names the species of the
+                  panel image. Range-chart rows have no panel image and
+                  get a ``table_cell`` sidecar instead (the second model
+                  reads the species' range off the chart image).
 """
 
 from __future__ import annotations
@@ -46,6 +61,21 @@ from typing import Any
 CONFIRMED = "confirmed"
 CONTRADICTED = "contradicted"
 UNKNOWN = "unknown"
+
+PANEL_ROW = "panel"
+TABLE_ROW = "table"
+
+# The emission rule, in one place (decide() implements it).
+EMISSION_RULES = (
+    "any contradicted channel -> quarantine. "
+    "standard/annotate: >=1 identity channel (consensus) confirmed AND >=1 hard "
+    "channel (readback/authority) confirmed AND identity+hard confirmations >= "
+    "min_confirmed. strict, panel rows: consensus + readback + authority all "
+    "confirmed. strict, range-chart rows (no printed label exists): consensus "
+    "(table-cell confirmation) + authority confirmed. "
+    "temporal/stratigraphic/geographic confirmations never count toward "
+    "acceptance; their contradictions still quarantine."
+)
 
 CHANNELS = (
     "readback",
@@ -91,6 +121,10 @@ class RowVerification:
     verdicts: list[Verdict] = field(default_factory=list)
     emit_band: str = QUARANTINE
     reasons: list[str] = field(default_factory=list)
+    # PANEL_ROW (image + printed label) or TABLE_ROW (range-chart cell:
+    # readback is structurally impossible, the table-cell consensus
+    # carries the association) — strict differs by kind, see EMISSION_RULES.
+    row_kind: str = PANEL_ROW
 
     @property
     def confirmed(self) -> list[str]:
@@ -105,6 +139,7 @@ class RowVerification:
             "paper_id": self.paper_id,
             "figure_id": self.figure_id,
             "panel_id": self.panel_id,
+            "row_kind": self.row_kind,
             "emit_band": self.emit_band,
             "reasons": self.reasons,
             "confirmed": self.confirmed,
@@ -545,8 +580,129 @@ def check_geographic(row: dict[str, Any]) -> Verdict:
 # Channel 6: cross-model consensus (sidecar from production/run_consensus.py)
 # ---------------------------------------------------------------------------
 
+# A second model that answers with the WHOLE caption's species list is not
+# an identification. Above this many candidates the sidecar scores unknown
+# instead of letting "species in others" confirm by inclusion.
+CONSENSUS_MAX_CANDIDATES = 3
+# Floor for the second model's self-reported confidence, when it gives one.
+CONSENSUS_MIN_CONFIDENCE = 0.5
+
+# Tokens dropped before two taxon strings are compared. Lower-case only;
+# a CAPITALISED token after the epithet is an author string and ends it.
+_OPEN_NOMENCLATURE_TOKENS = frozenset(
+    (
+        "cf aff sp spp indet ind nov gen gen et al sensu sl ss non ex gr ms "
+        "auct forma morph stype hybrid subsp subspe var n"
+    ).split()
+)
+_TAXON_TOKEN_RE = re.compile(r"\((?P<par>[^()]*)\)|(?P<word>[\w][\w'’\-]*)")
+# Evidence that a capitalised word after the genus is an AUTHOR string
+# rather than an OCR-capitalised epithet ("Canoptum Poissoni").
+_AUTHOR_EVIDENCE_RE = re.compile(
+    r"\b(?:1[5-9]\d{2}|20\d{2})[a-z]?\b|\bet\s+al\b|&|\band\b|\bex\b|\bin\b"
+    r"|\bsensu\b|\bemend\b|\bnov\b",
+    re.I,
+)
+
+
+def taxon_parts(name: str | None) -> tuple[str, str]:
+    """``(genus, epithet)`` of a taxon string, lowercased, with open-
+    nomenclature qualifiers, parenthesised subgenera and trailing author
+    strings removed::
+
+        "Canoptum cf. poissoni Nakaseko & Nishimura, 1980" -> ("canoptum", "poissoni")
+        "Hegleria (?) sp."                                 -> ("hegleria", "")
+        "Albaillella sp. G"                                -> ("albaillella", "g")
+
+    A capitalised word directly after the genus counts as an author only
+    when the rest of the string carries author evidence (year, ``&``,
+    ``et al.``). Without it the word is an OCR-capitalised epithet —
+    reading it as an author would degrade the row to "genus-level" and
+    make it agree with ANY congener the second model names.
+    """
+    text = name or ""
+    genus = epithet = ""
+    for m in _TAXON_TOKEN_RE.finditer(text):
+        if m.group("par") is not None:
+            continue  # "(?)" doubt marker or a parenthesised subgenus
+        word = m.group("word") or ""
+        if not word or not word[:1].isalpha():
+            continue
+        low = word.lower()
+        if not genus:
+            genus = low
+            continue
+        if low in _OPEN_NOMENCLATURE_TOKENS:
+            continue
+        looks_like_author = (
+            word[:1].isupper()
+            and len(word) > 1
+            and (
+                bool(_AUTHOR_EVIDENCE_RE.search(text[m.end() :]))
+                or text[: m.start()].rstrip().endswith(",")
+            )
+        )
+        if not looks_like_author:
+            epithet = low
+        break
+    return genus, epithet
+
+
+def is_table_row(md: dict[str, Any] | None) -> bool:
+    """Range-chart occurrence row (W1 A13.5) — no panel image, no printed label."""
+    if not isinstance(md, dict):
+        return False
+    return md.get("occurrence_source") == "range_chart" and isinstance(md.get("table_occ"), dict)
+
+
+def consensus_eligible(row: dict[str, Any], policy: str = "standard") -> bool:
+    """Whether a second-model call can change this row's band.
+
+    Consensus is the identity evidence every policy requires, so the
+    call is worth making exactly when nothing ELSE already disqualifies
+    the row: no channel contradicted, and the hard channel(s) the
+    policy demands are confirmed (panel rows: readback or authority —
+    both under strict; range-chart rows: authority, the only one that
+    exists). Unstamped rows (no ``metadata.verification``) are never
+    eligible — verify first.
+
+    The old selector (``emit_band == auto_accept``) could not work
+    once consensus became a prerequisite: before the second reading no
+    row is auto_accept, so the runner would have checked nothing.
+    """
+    if policy not in POLICIES:
+        raise ValueError(f"unknown policy: {policy!r} (expected one of {POLICIES})")
+    ver = (row.get("metadata") or {}).get("verification")
+    if not isinstance(ver, dict) or not ver:
+        return False
+    if ver.get("contradicted"):
+        return False
+    confirmed = set(ver.get("confirmed") or [])
+    if is_table_row(row.get("metadata") or {}):
+        return "authority" in confirmed
+    if policy == "strict":
+        return "readback" in confirmed and "authority" in confirmed
+    return bool(confirmed & set(_HARD_CHANNELS))
+
 
 def check_consensus(row: dict[str, Any]) -> Verdict:
+    """Second, independent reading of the SAME evidence (panel image or
+    chart image).
+
+    2026-11-24 (claim-aware gate): this is the identity channel — the only
+    one that can tell a mis-associated panel from a correct one — so its
+    verdicts are strict about disagreement:
+
+    * same binomial (qualifiers/authors ignored)      -> confirmed
+    * row is genus-level and the genus agrees         -> confirmed
+    * second model genus-level, row has an epithet   -> unknown (less specific)
+    * same genus, different epithet                  -> CONTRADICTED
+    * different genus                                -> CONTRADICTED
+
+    The earlier code scored "same genus, different species" as unknown,
+    which is exactly what a figure-number mis-association inside a plate
+    looks like.
+    """
     md = row.get("metadata") or {}
     cons = md.get("consensus")
     if not isinstance(cons, dict) or not cons:
@@ -571,8 +727,62 @@ def check_consensus(row: dict[str, Any]) -> Verdict:
             reason="consensus needs >= 2 model opinions",
             evidence={"models": models},
         )
-    species = (row.get("species") or "").strip().lower()
-    others = [str(s).strip().lower() for s in (cons.get("species") or []) if str(s).strip()]
+
+    if cons.get("kind") == "table_cell":
+        present = cons.get("present")
+        evidence: dict[str, Any] = {"models": models, "kind": "table_cell"}
+        for key in ("zone", "zones", "range_top_ma", "range_base_ma"):
+            if cons.get(key) not in (None, "", []):
+                evidence[key] = cons[key]
+        if present is True:
+            return Verdict(
+                "consensus",
+                CONFIRMED,
+                reason="second model read the species' range off the chart; it covers this cell",
+                evidence=evidence,
+            )
+        if present is False:
+            return Verdict(
+                "consensus",
+                CONTRADICTED,
+                reason="second model read the chart; the species' range does not cover this cell",
+                evidence=evidence,
+            )
+        return Verdict(
+            "consensus",
+            UNKNOWN,
+            reason="second model could not read this cell off the chart",
+            evidence=evidence,
+        )
+
+    if is_table_row(md):
+        return Verdict(
+            "consensus",
+            UNKNOWN,
+            reason="range-chart row needs a table-cell confirmation sidecar",
+            evidence={"models": models},
+        )
+
+    species = (row.get("species") or "").strip()
+    others = [str(s).strip() for s in (cons.get("species") or []) if str(s).strip()]
+    if len(others) > CONSENSUS_MAX_CANDIDATES:
+        return Verdict(
+            "consensus",
+            UNKNOWN,
+            reason=(
+                f"second model listed {len(others)} species — a caption dump, not an identification"
+            ),
+            evidence={"models": models, "n_candidates": len(others)},
+        )
+    confidence = cons.get("confidence")
+    if isinstance(confidence, (int, float)) and not isinstance(confidence, bool):
+        if confidence < CONSENSUS_MIN_CONFIDENCE:
+            return Verdict(
+                "consensus",
+                UNKNOWN,
+                reason=f"second model confidence {confidence} below {CONSENSUS_MIN_CONFIDENCE}",
+                evidence={"models": models, "confidence": confidence},
+            )
     if not others:
         return Verdict(
             "consensus",
@@ -580,27 +790,54 @@ def check_consensus(row: dict[str, Any]) -> Verdict:
             reason="second model extracted no species for this panel",
             evidence={"models": models},
         )
-    if species and species in others:
+
+    genus, epithet = taxon_parts(species)
+    evidence = {"models": models, "species": species, "others": others[:3]}
+    if not genus:
+        return Verdict(
+            "consensus", UNKNOWN, reason="row species has no parseable genus", evidence=evidence
+        )
+    same_taxon: list[str] = []
+    congener: list[str] = []
+    genus_only: list[str] = []
+    for other in others:
+        g2, e2 = taxon_parts(other)
+        if g2 != genus:
+            continue
+        if epithet == "" or e2 == epithet:
+            same_taxon.append(other)
+        elif e2 == "":
+            genus_only.append(other)
+        else:
+            congener.append(other)
+    if same_taxon:
         return Verdict(
             "consensus",
             CONFIRMED,
-            reason="second model agrees on the species",
-            evidence={"models": models, "species": species},
+            reason="second model agrees on the species"
+            if epithet
+            else "second model agrees on the genus (row is genus-level)",
+            evidence=evidence,
         )
-    # same genus counts as partial — still unknown (species-level identity differs)
-    genus = species.split()[0] if species else ""
-    if genus and any(o.split() and o.split()[0] == genus for o in others):
+    if congener:
+        return Verdict(
+            "consensus",
+            CONTRADICTED,
+            reason="second model names a different species of the same genus for this panel",
+            evidence=evidence,
+        )
+    if genus_only:
         return Verdict(
             "consensus",
             UNKNOWN,
-            reason="second model agrees on genus but not species",
-            evidence={"models": models, "others": others[:3]},
+            reason="second model agrees on genus but gives no epithet",
+            evidence=evidence,
         )
     return Verdict(
         "consensus",
         CONTRADICTED,
-        reason="second model extracted a different species set",
-        evidence={"models": models, "others": others[:3]},
+        reason="second model names a different genus for this panel",
+        evidence=evidence,
     )
 
 
@@ -649,24 +886,44 @@ POLICIES = ("annotate", "standard", "strict")
 # Emission policy
 # ---------------------------------------------------------------------------
 
-# "hard" channels carry POSITIVE independent evidence about either the
-# panel pairing (readback) or the taxon identity (authority).
+# Channels and the claims they testify about (see EMISSION_RULES).
+#
+# identity: evidence for "this panel / chart cell depicts species X" —
+#   the claim a GBDB occurrence actually makes.
+# hard: supporting evidence — ``readback`` = the printed label belongs
+#   to this panel (association), ``authority`` = the name is a real
+#   taxon (name). Neither can tell a mis-associated panel from a
+#   correct one on its own.
+# temporal / stratigraphic / geographic: sanity of the row's
+#   NON-taxonomic fields. Their confirmations never count toward
+#   acceptance; their contradictions still quarantine.
+_IDENTITY_CHANNELS = ("consensus",)
 _HARD_CHANNELS = ("readback", "authority")
+_FIELD_CHANNELS = ("temporal", "stratigraphic", "geographic")
 
 
 def decide(
     verification: RowVerification, policy: str = "standard", min_confirmed: int = 2
 ) -> RowVerification:
-    """Apply the emission rule to a verified row.
+    """Apply the emission rule (``EMISSION_RULES``) to a verified row.
 
-    standard: >= min_confirmed confirmed AND 0 contradicted.
-    strict:   standard AND at least one hard channel confirmed
-              (fail-closed during authority outages).
-    annotate: computes the same band as standard would (so the
-              annotate-mode baseline measures what the gate WOULD do)
-              — callers must not filter on it;
-              ``verify_rows`` stamps ``emit_band="annotate_only"``
-              instead so no consumer can accidentally ship it.
+    standard: no contradiction AND >= 1 identity channel confirmed AND
+              >= 1 hard channel confirmed AND (identity + hard)
+              confirmations >= ``min_confirmed``.
+    strict:   standard's identity requirement AND, for panel rows, BOTH
+              hard channels (readback + authority); range-chart rows
+              have no printed label, so strict asks for authority only.
+    annotate: computes the same band as standard (so the annotate-mode
+              baseline measures what the gate WOULD do) — callers must
+              not filter on it; ``verify_rows`` stamps
+              ``emit_band="annotate_only"`` instead so no consumer can
+              accidentally ship it.
+
+    2026-11-24: the earlier rule ("any ``min_confirmed`` confirmed
+    channels") counted field channels as if they testified about the
+    species. A mis-associated panel auto-accepted on authority +
+    temporal + geographic with no evidence at all about the panel's
+    identity; the fix is claim-aware counting, not a higher threshold.
     """
     if policy not in POLICIES:
         # Round-8 fix (P2-3): a misspelled policy silently degraded to
@@ -678,21 +935,37 @@ def decide(
         # ZERO confirmations (reason literally "confirmed:").
         raise ValueError(f"min_confirmed must be >= 1, got {min_confirmed}")
     reasons: list[str] = []
-    n_conf = len(verification.confirmed)
-    n_contra = len(verification.contradicted)
-    has_hard = any(c in verification.confirmed for c in _HARD_CHANNELS)
-    if n_contra:
+    conf = verification.confirmed
+    contradicted = verification.contradicted
+    identity = [c for c in _IDENTITY_CHANNELS if c in conf]
+    hard = [c for c in _HARD_CHANNELS if c in conf]
+    effective = len(identity) + len(hard)
+    if contradicted:
         band = QUARANTINE
-        reasons.append(f"contradicted:{','.join(verification.contradicted)}")
-    elif n_conf >= min_confirmed and (policy != "strict" or has_hard):
-        band = AUTO_ACCEPT
-        reasons.append(f"confirmed:{','.join(verification.confirmed)}")
+        reasons.append(f"contradicted:{','.join(contradicted)}")
     else:
-        band = QUARANTINE
-        missing = min_confirmed - n_conf
-        reasons.append(f"insufficient_confirmations:need_{min_confirmed}_have_{n_conf}")
-        if policy == "strict" and not has_hard:
-            reasons.append("strict_requires_hard_channel")
+        if effective < min_confirmed:
+            reasons.append(f"insufficient_confirmations:need_{min_confirmed}_have_{effective}")
+        if not identity:
+            reasons.append("missing:identity(consensus)")
+        if verification.row_kind == TABLE_ROW:
+            # No printed label exists, so authority is the only possible
+            # hard channel; strict states it as its own requirement.
+            if "authority" not in conf:
+                reasons.append(
+                    "missing:strict:authority"
+                    if policy == "strict"
+                    else "missing:hard(readback|authority)"
+                )
+        elif not hard:
+            reasons.append("missing:hard(readback|authority)")
+        elif policy == "strict":
+            reasons.extend(f"missing:strict:{c}" for c in _HARD_CHANNELS if c not in conf)
+        if reasons:
+            band = QUARANTINE
+        else:
+            band = AUTO_ACCEPT
+            reasons.append(f"confirmed:{','.join(conf)}")
     verification.emit_band = band
     verification.reasons = reasons
     return verification
@@ -711,10 +984,12 @@ def verify_row(
     subset, because deny-list hits must quarantine regardless of what
     else confirmed.
     """
+    md = row.get("metadata") or {}
     v = RowVerification(
         paper_id=str(row.get("paper_id") or ""),
         figure_id=str(row.get("figure_id") or ""),
         panel_id=row.get("panel_id"),
+        row_kind=TABLE_ROW if is_table_row(md) else PANEL_ROW,
     )
     names = list(channels)
     if "review_denylist" not in names:
@@ -769,10 +1044,29 @@ def summarize(verifications: list[RowVerification]) -> dict[str, Any]:
         bands[v.emit_band] = bands.get(v.emit_band, 0) + 1
         for verdict in v.verdicts:
             _bin(verdict.channel)[verdict.state] += 1
+    kinds: dict[str, int] = {}
+    n_identity = n_hard = n_eligible = 0
+    for v in verifications:
+        kinds[v.row_kind] = kinds.get(v.row_kind, 0) + 1
+        conf = set(v.confirmed)
+        has_identity = any(c in conf for c in _IDENTITY_CHANNELS)
+        if v.row_kind == TABLE_ROW:
+            has_hard = "authority" in conf
+        else:
+            has_hard = any(c in conf for c in _HARD_CHANNELS)
+        n_identity += has_identity
+        n_hard += has_hard
+        # a consensus call is worth making only when nothing else already
+        # disqualifies the row (production/run_consensus.py --select eligible)
+        n_eligible += has_hard and not v.contradicted
     return {
         "n_rows": len(verifications),
         "emit_bands": bands,
         "auto_accept_rate": bands.get(AUTO_ACCEPT, 0) / n,
+        "identity_confirmed_rate": n_identity / n,
+        "hard_confirmed_rate": n_hard / n,
+        "consensus_eligible_rate": n_eligible / n,
+        "row_kinds": kinds,
         "per_channel": {
             c: {k: round(cnt / n, 4) for k, cnt in states.items()}
             for c, states in per_channel.items()

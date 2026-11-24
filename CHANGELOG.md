@@ -5,7 +5,163 @@ All notable changes to RLPE are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased 34] - 2026-11-01 — W2/W3: L1 verification layer, emission gates, canary, band separation
+## [Unreleased 35] - 2026-11-24 — the gate joins the production path; claim-aware emission rule; evidence-tiered workbook
+
+A whole-project review found the verification layer of [Unreleased 34]
+correct in its parts but **off the production path**: `emit_band` was read
+by one splitter nothing called, `gbdb_export.py` shipped on the legacy tier
+rules, the canary was never invoked, and the emission rule itself counted
+channels interchangeably — a mis-associated panel auto-accepted on
+authority + temporal + geographic with no evidence at all about which
+species the panel shows, and a second model naming a CONGENER scored
+`unknown`, indistinguishable from full agreement. The 2026-11-16 stage-format
+workbook had meanwhile grown a parallel check whose "green = verified" was
+partly circular, and its verdict ledger wrote by mutable Excel row number.
+
+### Changed — behaviour
+- **Claim-aware emission rule** (`rlpe.verify.decide`, `EMISSION_RULES`).
+  Channels testify about different claims. `consensus` is the identity
+  evidence ("this panel / chart cell depicts species X"); `readback` and
+  `authority` support it; `temporal` / `stratigraphic` / `geographic` are
+  field sanity checks that can only veto. `standard`: consensus confirmed
+  AND >= 1 hard channel confirmed. `strict` (panel rows): consensus +
+  readback + authority ALL confirmed — an unreachable PBDB means zero
+  auto-accepts. `min_confirmed` now counts identity + hard channels only.
+  Reason codes: `missing:identity(consensus)`, `missing:hard(...)`,
+  `missing:strict:<channel>`.
+- **Consensus disagreement is a contradiction.** Same genus, different
+  epithet → `contradicted` (was `unknown`); a second model that dumps the
+  whole caption (> 3 names) or reports confidence < 0.5 → `unknown`, never
+  a confirmation. Taxon comparison ignores qualifiers and author strings
+  and no longer degrades an OCR-capitalised epithet ("Canoptum Poissoni")
+  to genus level. Range-chart rows get a `table_cell` sidecar.
+- **`gbdb_export.py` is gated by default**: only `emit_band == auto_accept`
+  rows enter the package (and still have to clear the legacy tier rules).
+  Unstamped input is unverified; an all-refused export exits 2 instead of
+  packaging four empty CSVs under a green check mark. `--allow-unverified`
+  restores the old behaviour for historical re-exports and says so in the
+  README it writes. `run_gbdb_pipeline.sh` exports from the release chain's
+  `accepted.jsonl` and refuses to run without it.
+- **`run_consensus.py` selects eligible rows** (`--select eligible`,
+  default): consensus is a prerequisite of auto-accept, so the old
+  "only rows already stamped auto_accept" would have checked nothing.
+  Eligible = verified, no contradiction, the policy's hard channel(s)
+  confirmed (`rlpe.verify.consensus_eligible`).
+- **Review workbook marks are evidence-tiered.** `geology_links` field
+  values no longer enter any text pool (the value under test was testifying
+  for itself; the batch-1 ledger's own wrong values — Gabbs Formation,
+  Kuwahara, Fj-06 — were marked green). Green font = printed in this
+  panel's own text (full caption / panel OCR / label OCR); NEW weak tier
+  light-green fill = found only elsewhere in the paper (page context,
+  other rows, PDF full text — the PDF sweep used to give green). The
+  species column is green only when the deterministic caption parser
+  assigns this figure number to the same name; otherwise light-green, and
+  when the parser assigns the number to another name the note says which.
+  Ref needs surname AND year attested ("Smith, n.d." is not green).
+- **Verdict ledger** (`production/personal_ledger.py`): locates rows by the
+  stable `KEY:<paper_id>|<figure_id>|<panel_id>` the exporter now writes
+  into the note; legacy sheet+row addressing must match the row's
+  `ID:<paper_id>`; any mismatch is refused and recorded as SKIP. The note
+  records the reader the verdict file declares (`reader.kind` =
+  `ai` / `human`; undeclared → "阅读者未声明", never "本人"). Idempotent by
+  content hash. New verbs `READ` (transcription: set if different, confirm
+  if equal) and `INFER` (paper-scope inference, not a confirmation).
+  Species verdicts are exported as gold JSONL. Sheet moves create the
+  target sheet. `personal_verify_batch1.py` keeps its tables but runs
+  through the ledger with `reader.kind = "ai"`; its 16 Carter stage
+  verdicts are `INFER`; `personal_verify_batch1b.py` is retired.
+- **Paper-level inheritance only for single-section papers** (a field
+  extracted for section A was filled down into section B's rows); scans
+  need >= 2 panels whose own text carries the value (row count was not
+  corroboration — those rows shared the value because the pipeline had
+  propagated it).
+- **Single-bound Ma no longer dates a row** (`ma_interval` needs both
+  bounds; only `ma_top=250` used to assert Olenekian as a "250–250 Ma"
+  point).
+- **PBDB answers expire** (`DEFAULT_CACHE_TTL_DAYS = 30`, config
+  `paleodb_cache_ttl_days`, <= 0 disables). Fresh answers carry
+  `_fetched_at`; entries predating the stamp are aged by file mtime. An
+  expired answer that cannot be refreshed is served as `cache_stale` with
+  its age. `metadata.paleodb.retrieved` records source / fetch time / age.
+- **Schema 1.4.0** (`schemas/rlpe-v1.4.0.json`). `PanelMetadata` keeps
+  what used to live only in raw matches.jsonl: `paleodb`, `gbdb`,
+  `consensus`, `verification`, `emit_band`, `association_method`,
+  `llm_request_id`, `llm_prompt_version`, `rlpe_version`, `git_commit`.
+  `RunOutput.engine_mix` added.
+- **Author-string stripping** leaves no fragments: "… Nakaseko &
+  Nishimura, 1980" → "…", "… Kuwahara et al." → "…". An OCR-capitalised
+  epithet is not read as an author.
+- **Coordinate detection** in the workbook reuses `rlpe.geo_coords`
+  (the private regex missed three-digit decimal longitudes — 120.5°E, all
+  of China and Japan — and the OCR minute ticks W0-6 had already fixed).
+
+### Added
+- **`production/run_release.py`** — the one path to a GBDB package:
+  merge → verify (`--policy standard|strict`, explicit; `annotate` is
+  refused) → consensus → verify → canary → split → gated export, each step
+  the real script as a subprocess, stop at the first non-zero exit, a
+  step that produces no output is a failure, zero accepted rows is not a
+  release. Preflight refuses corrupt lines and stops a batch that is
+  mostly classical fallback (`--max-classical-share`, default 0.5). Writes
+  `release_manifest.json` (commands, exit codes, row counts, output
+  sha256, input hash, git commit). `--resume-from <step>`.
+- **`rlpe.engine_mix`** — batch-level engine composition; written to
+  `run_output.json` (`engine_mix`) and `manifest.json`.
+- **Row-level provenance**: every emitted row carries `rlpe_version` and
+  `git_commit` (`rlpe.provenance.stamp.stamp_row`); LLM rows carry
+  `llm_prompt_version` (the prompt registry version was written into LLM
+  telemetry and dropped before reaching a row). `manifest.json`'s
+  `config_hash` is a real digest of the redacted config (it read an
+  attribute nothing defined and was always `None`).
+- **Range-chart rows carry `chart_path` and the chart caption** so a
+  second model can re-read the cell (`run_consensus.py`: zone labels agree
+  iff their significant tokens match, genus initials allowed — a dropped
+  qualifier or a genus-only zone never matches).
+- **Workbook**: `--band all|auto_accept`, a `门控:` note on every row, the
+  stable `KEY:` in the note, a machine-readable `<OUT>.marks.jsonl`,
+  argparse paths (`RLPE_PROD_ROOT` / `RLPE_EXPORT_ROOT`), text-pool limits
+  raised to 4 M chars with truncation reported instead of silent.
+- **`apply_personal_verdicts.py --relabel OLD NEW`** corrects notes whose
+  wording does not match who actually read the PDF.
+- CI: `production/` joins the ruff lint gate (41 findings cleared); the
+  release-chain files there join the format gate. `xlsxwriter` /
+  `rapidfuzz` / `openpyxl` are declared (pyproject `production` + `test`
+  extras, requirements.txt, environment.yml) — production/ imported them
+  from whatever the machine happened to have.
+- Tests: three new modules (103 tests) and +33 in the verify module pin
+  the mis-association scenarios A–G from the review, a REAL
+  verify → canary → split → export run, the ledger's refusal rules, and
+  the cache-expiry matrix.
+
+### Fixed — found by this change's own tests
+- **The canary could never PASS**: `run_canary.py` read `species_tp` /
+  `species_fp` from `report.aggregate`, which carries rates only — every
+  batch scored 0 rows. tp/fp are now summed over the per-paper metrics.
+  Its help text also claimed 0.95 is reachable at n >= 60; with zero
+  errors the Wilson lower bound is n/(n+3.84), so n >= 73.
+- `panel_metadata_from_match` crashed on a non-dict `paleodb` value and
+  took the `run_output.json` export down with it.
+- `local_pdf_parser.py` claimed to be "the default extractor without
+  GROBID"; nothing imports it. `--llm-enhanced-mode` help said "default:
+  ON"; it is opt-in.
+- Three defects in the new code itself were caught before commit: the
+  scanned-PDF attestation rule compared a list to a set, the ledger raised
+  on an unknown key instead of refusing, and a sheet move was skipped
+  silently when the target sheet did not exist.
+
+### Not done, on purpose
+- Splitting the 12k-line `pipeline.py` (a 1,214-line `_process_region`,
+  110 broad `except Exception`). It is a refactor with real regression
+  risk, not a defect; the fail-closed gaps around it (engine mix, row
+  provenance, gate wiring) are what this entry closes.
+- The `_gated` step that produced `matches_v1_final_gated.jsonl` on the
+  production host is still not in the repository. The release chain takes
+  `matches.jsonl` directly; whether that manual step did anything the
+  chain does not is a question only its author can answer.
+- Measuring trigger rates on a real enriched batch: every new channel
+  still has to run in `annotate` mode first (`run_release.py` refuses to
+  release under it by design; run `verify_matches.py --policy annotate`
+  for the baseline).
 
 The core of the unattended-publishability program: quality signals
 become GATES. Everything here follows the session discipline: annotate

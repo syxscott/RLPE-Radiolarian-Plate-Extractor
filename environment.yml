@@ -55,6 +55,12 @@ dependencies:
       - celery>=5.4
       - redis>=5.0
 
+      # 生产导出工具（production/）
+      # 2026-11-24：此前没有任何清单声明这三个包，服务器上是碰巧装了才跑得起来
+      - xlsxwriter>=3.2
+      - openpyxl>=3.1
+      - rapidfuzz>=3.9
+
       # 训练工具 (可选)
       - datasets>=2.19
       - scikit-learn>=1.5

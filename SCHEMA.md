@@ -1,8 +1,8 @@
 # RLPE Output Schema Reference
 
 This document describes the canonical output shape of an RLPE run.
-The machine-readable JSON Schema lives at `schemas/rlpe-v1.3.0.json`.
-Earlier schema versions (`v1.0.0`–`v1.2.0`) are kept for reference.
+The machine-readable JSON Schema lives at `schemas/rlpe-v1.4.0.json`.
+Earlier schema versions (`v1.0.0`–`v1.3.0`) are kept for reference.
 
 ## Top-level shape
 
@@ -28,6 +28,7 @@ Earlier schema versions (`v1.0.0`–`v1.2.0`) are kept for reference.
 | `1.1.0` | shipped (2026-08-02) | Adds 3 `PanelRecord` fields: `confidence_interval_low`, `confidence_interval_high`, `image_verified`, `review_priority`. |
 | `1.2.0` | shipped (2026-08-02) | Adds `MorphologyRecord` (Stage 6, opt-in via `--m3-stage-6`). |
 | `1.3.0` | shipped (2026-09-05) | Adds `RunOutput.knowledge_graphs` / `RunOutput.range_charts` (paper-level views, previously computed but dropped) and `PanelMetadata.matched_location` (map→range-chart bridge result). `ScaleBarRecord.warning` and per-entry `GeologyLinkRecord.link_source` / `figure_id` are now actually populated by the converter. |
+| `1.4.0` | shipped (2026-11-24) | `PanelMetadata` keeps what used to live only in raw `matches.jsonl`: `paleodb`, `gbdb`, `consensus`, `verification`, `emit_band`, `association_method`, `llm_request_id`, `llm_prompt_version`, `rlpe_version`, `git_commit` (the model forbids extra keys and the converter mapped only declared fields, so the canonical package silently dropped the evidence the production gates read). Adds `RunOutput.engine_mix` (batch-level engine composition). |
 
 ## Provenance
 
@@ -91,6 +92,15 @@ A single detected specimen panel.
 | `geology_links` | array | List of GeologyLinkRecord. **(v1.3.0+)** per-entry `link_source` / `figure_id` provenance is populated by the converter. |
 | `m3_diagnostic` | object | M3 stage output (when used). |
 | `extraction_source` | string | "opendataloader" \| "grobid" \| "m3" |
+| `paleodb` | object \| null | **(v1.4.0)** Full PBDB payload as attached by the pipeline: `taxonomy`, `occurrences`, `occurrence_count`, `looked_up`, and `retrieved` (`source` = `paleodb` / `cache` / `cache_stale`, `fetched_at`, `cache_age_days`) — an "authority confirmed" verdict can name the PBDB it was confirmed against. `null` when absent or not a dict. |
+| `gbdb` | object \| null | **(v1.4.0)** Offline GBDB reference payload (formation / section lookups, attribution). |
+| `consensus` | object \| null | **(v1.4.0)** Second-model sidecar written by `production/run_consensus.py`: `{models, species, confidence?}` for panel rows or `{kind: "table_cell", present, zones}` for range-chart rows. |
+| `verification` | object \| null | **(v1.4.0)** Full verdict record from `rlpe.verify`: `emit_band`, `reasons`, `confirmed`, `contradicted`, per-channel `verdicts`. |
+| `emit_band` | string \| null | **(v1.4.0)** `"auto_accept"` / `"quarantine"` / `"annotate_only"`. `null` = the row was never verified (which is NOT auto_accept). |
+| `association_method` | string \| null | **(v1.4.0)** How the printed label was tied to the panel (`printed_number_ocr_readback`, `positional_fallback`, …). |
+| `llm_request_id` | string \| null | **(v1.4.0)** Provider request id of the LLM call that produced the read. |
+| `llm_prompt_version` | string \| null | **(v1.4.0)** Prompt registry version (e.g. `v1.3.0`) for LLM-sourced rows. |
+| `rlpe_version` / `git_commit` | string \| null | **(v1.4.0)** Code that emitted the row; stamped on every row written to `matches.jsonl`. |
 
 ## ScaleBarRecord
 

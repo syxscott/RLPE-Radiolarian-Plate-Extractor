@@ -81,10 +81,17 @@ def rows_from_range_charts(
         stats["charts_seen"] += 1
         source_figure = _clean(chart.get("figure_id"))
         chart_conf = chart.get("confidence")
+        chart_conf_f = None
         try:
             chart_conf_f = float(chart_conf) if chart_conf is not None else None
         except (TypeError, ValueError):
             chart_conf_f = None
+        # 2026-11-24: keep the chart image and caption on every row so a
+        # second model can re-read the cell (run_consensus --select
+        # eligible). Without an image a table row could never earn the
+        # identity evidence the claim-aware gate requires.
+        chart_image = _clean(chart.get("image_path"))
+        chart_caption = _clean(chart.get("caption"))
         for r in chart.get("species_ranges") or []:
             if not isinstance(r, dict):
                 continue
@@ -122,6 +129,8 @@ def rows_from_range_charts(
                 table_occ["chart_confidence"] = chart_conf_f
             if conf is not None:
                 md["confidence"] = conf
+            if chart_caption:
+                md["caption"] = chart_caption[:2000]
             rows.append(
                 {
                     "paper_id": paper_id,
@@ -129,6 +138,7 @@ def rows_from_range_charts(
                     "panel_id": None,
                     "species": species,
                     "panel_path": None,
+                    "chart_path": chart_image or None,
                     "bbox": None,
                     "metadata": md,
                 }

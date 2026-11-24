@@ -77,7 +77,7 @@ _ISO = {
     "mali", "burkina faso", "niger", "chad", "central african republic",
     "angola", "zambia", "zimbabwe", "mozambique", "malawi", "madagascar",
     "mauritius", "seychelles", "comoros", "south africa", "namibia", "botswana",
-    "lesotho", "eswatini", "swaziland", "swaziland", "greenland", "faroe islands",
+    "lesotho", "eswatini", "swaziland", "greenland", "faroe islands",
     "antarctica", "taiwan", "hong kong", "macau", "palestine", "new caledonia",
     "french polynesia", "bermuda", "cayman islands", "aruba", "curaçao",
 }

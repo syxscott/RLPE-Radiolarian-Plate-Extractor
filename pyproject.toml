@@ -41,16 +41,25 @@ queue = ["celery>=5.4,<6", "redis>=5,<7"]
 train = ["torch>=2.2,<3", "transformers>=4.45,<5", "datasets>=2.19,<4", "scikit-learn>=1.5,<2", "scipy>=1.13,<2"]
 opendataloader = ["opendataloader-pdf>=0.0.0"]
 schema = ["pydantic>=2.0,<3", "jsonschema>=4.21,<5"]
+# 2026-11-24: production/ export tools (stage-format workbook, verdict
+# ledger, GBDB package workbook, release orchestrator). The library
+# itself never imports them; production/ did, without any manifest
+# declaring them.
+production = ["xlsxwriter>=3.2,<4", "rapidfuzz>=3.9,<4", "openpyxl>=3.1,<4"]
 dev = ["hypothesis>=6.0,<7"]
 # Phase 32+ test extras: pull in everything the unit test suite touches.
 # anthropic: required by tests/test_cached_data_replay.py and a few
 # llm_backend tests that mock the SDK to verify retry / cost-aggregation
 # behaviour. yaml: required by tests/test_yolo_dataset_builder.py
 # (YOLO data.yaml parsing). jsonschema: used by tests/test_schema_models.py.
+# 2026-11-24: xlsxwriter / rapidfuzz are needed by the tests that drive
+# production/export_stage_format.py and verify_stage_format.py.
 test = [
   "pytest>=8,<9",
   "pytest-cov<7",
-  "openpyxl",
+  "openpyxl>=3.1,<4",
+  "xlsxwriter>=3.2,<4",
+  "rapidfuzz>=3.9,<4",
   "anthropic>=0.40,<0.50",
   "pyyaml",
   "jsonschema>=4.21",

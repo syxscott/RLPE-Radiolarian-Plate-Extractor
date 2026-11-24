@@ -21,6 +21,7 @@ JSON / CSV / Excel / Darwin Core Archive。
 - [常用 CLI 参数](#常用-cli-参数)
 - [Web 界面与 API](#web-界面与-api)
 - [评估真相](#评估真相)
+- [发布链与验证闸门](#发布链与验证闸门)
 - [已知限制](#已知限制)
 - [数据标注指南](#数据标注指南)
 - [开发与测试](#开发与测试)
@@ -267,6 +268,68 @@ FastAPI 服务（`run_web_server.py`）端点清单见
 
 ---
 
+## 发布链与验证闸门
+
+**只有 `production/run_release.py` 产出的 GBDB 上传包是"机器验证通过"的。**
+其他一切导出——核查工作簿的默认全量表、`gbdb_export.py --allow-unverified`、
+CSV / DwC-A——都是供人工复核的材料，不是已验证数据。
+
+这条链为什么存在（2026-11-24 整体核查的结论）：验证层建好之后并没有接进
+生产流程。`emit_band` 只有一个人没人调用的脚本在读，真正的上传包按旧的
+tier 规则导出，金丝雀从未被调用过——而且它读错了字段，从来不可能 PASS。
+放行规则本身是"任意两个通道确认"：一个错配的图板凭"坐标在该国境内 + 物种
+地史区间与行时代重叠"就能自动放行，而没有任何一条通道独立核实过"这块图板
+画的是不是这个种"。
+
+链条（任何一步失败即停；零条放行不算发布；`annotate` 不是发布策略）：
+
+```
+matches.jsonl（+ matches_table_occ.jsonl）
+  → verify      --policy standard|strict，必须显式
+  → consensus   第二模型复读每一"合格"行
+  → verify      此时行上已有共识旁证
+  → canary      金丝雀论文必须 PASS 且无漂移
+  → split       accepted.jsonl / quarantine.jsonl
+  → gbdb_export 只读 accepted.jsonl（门控模式）
+```
+
+```bash
+python production/run_release.py work/manifests/matches.jsonl \
+    --table-occ work/manifests/matches_table_occ.jsonl \
+    --policy strict --profile-b "DeepSeek" \
+    --prep-dir /path/to/gbdb_prep --out-dir work/release
+# 第二模型中途崩了可从任一步续跑：--resume-from consensus
+```
+
+放行规则（`rlpe.verify.EMISSION_RULES`）按**通道证明了什么**计数，不按通道个数：
+
+| 通道 | 证明的是什么 | 在规则里的作用 |
+|---|---|---|
+| `consensus` | 这块图板 / 这个表格单元格画的是种 X（第二模型独立复读） | **种名证据**——任何策略都必须有 |
+| `readback` | 印在图板上的编号属于这块图板 | 硬通道；`strict` 必须有 |
+| `authority` | 这个名称是 PBDB 里的真实分类单元 | 硬通道；`strict` 必须有 |
+| `temporal` / `stratigraphic` / `geographic` | 行的时代、地层、坐标自洽 | 只能否决，**不计入放行** |
+
+- `standard`：`consensus` 确认 + 至少一个硬通道确认。
+- `strict`：`consensus` + `readback` + `authority` 全部确认（PBDB 不可达即零放行）。
+- 第二模型给出**同属的另一个种**是矛盾，不是"部分同意"——图版上相邻图影常为
+  同属，这正是最常见的错配形态。
+- 表格型（range chart）行没有图板图像，`readback` 不适用：第二模型改读图表
+  图像确认该单元格，`strict` 要求 `consensus` + `authority`。
+
+仍然只能由人做的事：第一次在真实批次上启用之前先测触发率
+（`production/verify_matches.py --policy annotate`，这是纪律而不是可选项）；
+金丝雀对"两个模型读了同一个错种"是盲的，抽验仍然需要人看原图；人工标定集
+仍然不够大。
+
+核查工作簿（`production/export_stage_format.py`）里的颜色含义见其"说明"
+sheet：绿色只给"本图板自己的文本里有这个取值"，浅绿底是"只在论文其他位置
+找到"。逐格判定请按 `KEY:<paper_id>|<figure_id>|<panel_id>` 落账
+（`production/apply_personal_verdicts.py`），并在判定文件里如实声明
+`reader.kind`——备注会照实写"AI阅读"或"人工"，不会替任何人写"本人"。
+
+---
+
 ## 已知限制
 
 | 问题 | 影响 | 状态 |
@@ -287,6 +350,9 @@ FastAPI 服务（`run_web_server.py`）端点清单见
 | **LLM API 依赖** | 物种提取质量完全依赖云端 API；500 风暴时降级 | 5xx 韧性已加强；本地后端质量未对标 |
 | 1 个 config 键无 CLI/GUI 生产者 | `grobid_no_probe`（2026-10-13 实测：`use_llm_first`/`resume`/`cross_figure_linker_enabled`/`fallback_llm_backend` 均已接入 CLI，旧记载已失实） | 仅 JSON config 可设 |
 | SSE/WS 无前端客户端 | 服务端实现完整且有测试，前端暂用轮询 | 功能无损 |
+| **自动放行尚未在真实批次上发生过** | 发布链与按主张计数的规则已就位（2026-11-24），但没有一个真实批次跑完过它，触发率与放行量未知；在第一个 enriched 批次上 `annotate` 测完之前，任何"已验证"的说法都不成立 | **待实测**（链条与规则由 136 个新测试钉住，含一次真实的 verify→canary→export 全链路） |
+| `pipeline.py` 仍是 12k 行的单体类 | `_process_region` 1,214 行、110 处宽泛 `except Exception`；多数是"记日志后带着部分数据继续" | 未拆分（重构风险大于收益；周边的 fail-closed 缺口已补：引擎构成统计、行级溯源、闸门接线） |
+| `matches_v1_final_gated.jsonl` 的生成步骤不在库内 | 旧上传包的输入来自生产机上的一步手工操作，含义无从查证 | 未解决；发布链直接吃 `matches.jsonl` |
 
 审计轨迹：本仓库采用"审计 → 修复 → 源码守卫测试"闭环，历次审计
 （2026-08-01/02、09-01、09-04、09-05、09-06）的修复以
@@ -315,14 +381,15 @@ FastAPI 服务（`run_web_server.py`）端点清单见
 ## 开发与测试
 
 ```bash
-# 全量测试（非 GUI 实测 4,785 用例 = 4366 passed + 417 skipped + 1 xfailed + 1 failed；
-# GUI 测试在 PySide6≥6.11+py3.11 组合自动跳过）
+# 全量测试（2026-11-24 实测，Windows / conda env RLPE 3.11：4983 passed + 423 skipped
+# + 1 xfailed，0 failed，15.5 分钟。tests/test_e2e_real_pdf_smoke.py 在本机有 PaddleX
+# 原生偶发崩溃，单独跑：最终代码上 2/2 通过）
 # 注意：需 Python ≥3.11 环境（conda env RLPE，3.11.16）；dev 环境 3.10 会 ImportError
 PYTHONPATH=src python -m pytest tests/ -q
 
-# 单项质量门（与 GitHub Actions 一致）
-python -m ruff check src/ tests/ scripts/
-python -m ruff format --check src/ tests/ scripts/
+# 单项质量门（与 GitHub Actions 一致；2026-11-24 起 production/ 也在 lint 范围内）
+python -m ruff check src/ tests/ scripts/ production/
+python -m ruff format --check src/ tests/ scripts/   # 另加 production/ 下的发布链文件，清单见 ci.yml
 PYTHONPATH=src python -m mypy src/rlpe/ --ignore-missing-imports --no-strict-optional
 
 # eval 冒烟门（注意：当前对冻结快照为已知红，见 work/ 与 ci.yml 注释）
@@ -336,7 +403,7 @@ commit message 用 `fix(scope): 描述 [audit 日期 标签]` 格式。
 ## 文档索引
 
 - 输出 schema 详解：[SCHEMA.md](SCHEMA.md)（机器可读：
-  `schemas/rlpe-v1.3.0.json`）
+  `schemas/rlpe-v1.4.0.json`）
 - 评估方法史：[EVALUATION.md](EVALUATION.md)
 - 可复现性协议：[REPRODUCIBILITY.md](REPRODUCIBILITY.md)
 - Web 架构：[WEB_ARCHITECTURE.md](WEB_ARCHITECTURE.md)、

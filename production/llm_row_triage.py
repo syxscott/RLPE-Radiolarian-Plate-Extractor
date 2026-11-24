@@ -7,12 +7,10 @@
 - 输出: production/row_llm_verdicts.json (断点续跑)
 """
 import json
-import os
 import re
 import sys
 import time
 from pathlib import Path
-from concurrent.futures import ThreadPoolExecutor, as_completed
 
 sys.path.insert(0, "/home/user/shenyaxuan/RLPE-Radiolarian-Plate-Extractor/src")
 from rlpe.llm_backends import AnthropicCompatBackend
@@ -30,8 +28,8 @@ LINNAEAN = [
     rf"^{GENUS_RE}(?:\s+{SUBGENUS_RE})?\s+[a-z][a-z\?\-]*(?:\s+[a-z][a-z\?\-]*)?$",
     rf"^{GENUS_RE}(?:\s+{SUBGENUS_RE})?\s+(?:{SP_TOKEN}\.?\s*(?:[a-z\-]+|\?|[A-Z])?(?:\s+[a-z\-]+)?)?$",
     rf"^{GENUS_RE}(?:\s+{SUBGENUS_RE})?$",
-    rf"^[A-Z]\.\s*[a-z][a-z\-]+$",
-    rf"^(?:cf|aff|sp)\.?\s+[a-z][a-z\?\-]*$",
+    r"^[A-Z]\.\s*[a-z][a-z\-]+$",
+    r"^(?:cf|aff|sp)\.?\s+[a-z][a-z\?\-]*$",
     rf"^{GENUS_RE}\?\s+[a-z][a-z\-]*$",
     rf"^{GENUS_RE}\s+[a-z][a-z\-]*\?$",
 ]
@@ -77,13 +75,15 @@ def collect_targets():
     with open(SRC, encoding='utf-8') as f:
         for line in f:
             line = line.strip()
-            if not line: continue
+            if not line:
+                continue
             try:
                 r = json.loads(line)
             except ValueError:
                 continue
             sp = r.get('species') or ''
-            if not sp: continue
+            if not sp:
+                continue
             md = r.get('metadata') or {}
             em = md.get('extraction_method') or ''
             nr = bool(md.get('needs_review'))
@@ -101,13 +101,15 @@ def collect_targets():
 
                 # T2c: 物种合法 + 无图 + caption_parse_incomplete / unresolved_unit_age
                 pp = r.get('panel_path')
-                if pp: continue
+                if pp:
+                    continue
                 reasons = set(md.get('review_reasons') or [])
                 if not (reasons & {'caption_parse_incomplete', 'unresolved_unit_age', 'non_paleontological_paper'}):
                     continue
                 # 物种合法(结构+词典)
                 toks = sp.split()
-                if not toks: continue
+                if not toks:
+                    continue
                 genus = toks[0].split('(')[0].rstrip('?').lower()
                 st_ok = any(re.match(pat, sp.strip()) for pat in LINNAEAN)
                 if not (st_ok and genus in vocab):
