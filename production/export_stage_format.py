@@ -860,6 +860,11 @@ def write_workbook(rows, papers, stats, stage_src, mapping):
     cache_dir = Path(PDF_CACHE)
     pend = defaultdict(list)
     for rv in rows:
+        # CI 教训(2026-11-24):没有映射到 PDF 的论文跳过 —— load_pdf_text
+        # 对它们只能返回空串,而它写缓存时会创建默认缓存目录,在别的机器上
+        # 那个路径可能不可写。
+        if rv["pid"] not in reverse:
+            continue
         need = [
             c
             for c in VF.PDF_COLS
