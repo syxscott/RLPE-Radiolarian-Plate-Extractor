@@ -27,8 +27,8 @@ LINNAEAN = [
     rf"^{GENUS_RE}(?:\s+{SUBGENUS_RE})?\s+[a-z][a-z\?\-]*(?:\s+[a-z][a-z\?\-]*)?$",
     rf"^{GENUS_RE}(?:\s+{SUBGENUS_RE})?\s+(?:{SP_TOKEN}\.?\s*(?:[a-z\-]+|\?|[A-Z])?(?:\s+[a-z\-]+)?)?$",
     rf"^{GENUS_RE}(?:\s+{SUBGENUS_RE})?$",
-    rf"^[A-Z]\.\s*[a-z][a-z\-]+$",
-    rf"^(?:cf|aff|sp)\.?\s+[a-z][a-z\?\-]*$",
+    r"^[A-Z]\.\s*[a-z][a-z\-]+$",
+    r"^(?:cf|aff|sp)\.?\s+[a-z][a-z\?\-]*$",
     rf"^{GENUS_RE}\?\s+[a-z][a-z\-]*$",
     rf"^{GENUS_RE}\s+[a-z][a-z\-]*\?$",
 ]
@@ -182,10 +182,10 @@ def main():
                 print(f"  ... {n} 行, {time.time()-t0:.0f}s", flush=True)
 
     print(f"\n完成: {n} 行, 用时 {time.time()-t0:.0f}s")
-    print(f"\nspecies_tier 分布:")
+    print("\nspecies_tier 分布:")
     for k, v in tier_counts.most_common():
         print(f"  {v:7} ({v/n*100:5.1f}%)  {k}")
-    print(f"\nreview_tier 分布:")
+    print("\nreview_tier 分布:")
     for k, v in review_counts.most_common():
         print(f"  {v:7} ({v/n*100:5.1f}%)  {k}")
     print(f"\n输出: {OUT}")

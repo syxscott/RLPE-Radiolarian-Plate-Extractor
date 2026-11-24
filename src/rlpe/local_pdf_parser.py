@@ -3,8 +3,14 @@ using only ``pdfplumber`` / ``pypdf`` (already in the environment).
 
 This module parses a radiolarian / palaeontology PDF into the same
 data shape GROBID would produce, so the rest of the pipeline can be
-source-agnostic. It is the **default** extractor on environments
-without GROBID / OCR / TaxoNERD installed (i.e. our dev box).
+source-agnostic.
+
+Status (2026-11-24): NOT wired into the pipeline. No module in ``rlpe``
+imports this parser — the earlier docstring called it "the default
+extractor on environments without GROBID", which was not true. It is kept
+for the caption helpers its tests exercise; the pipeline's GROBID-less
+frontends are OpenDataLoader (``opendataloader_extractor``) and the local
+layout path in ``pipeline.py``.
 """
 
 from __future__ import annotations

@@ -7,6 +7,12 @@ name/rank/source, GBDB formation early_intervals, review_reasons
 stamps — after the audit found the original tests encoded keys nothing
 in the repo writes (tests green, channels 100% dead). Regression tests
 added for every round-8 fix.
+
+2026-11-24 (claim-aware gate): the emission rule no longer counts
+channels interchangeably — consensus is the only identity evidence,
+field channels (temporal/stratigraphic/geographic) can only veto, and a
+second model naming a congener is a contradiction. The mis-association
+scenarios that auto-accepted under the old rule are pinned below.
 """
 
 from __future__ import annotations
@@ -21,6 +27,7 @@ from rlpe.verify import (
     CONFIRMED,
     CONTRADICTED,
     QUARANTINE,
+    TABLE_ROW,
     UNKNOWN,
     check_authority,
     check_consensus,
@@ -31,6 +38,7 @@ from rlpe.verify import (
     check_temporal,
     decide,
     summarize,
+    taxon_parts,
     verify_row,
     verify_rows,
 )
@@ -307,12 +315,135 @@ class TestConsensusChannel:
         row = _row(consensus={"models": ["A", "B"], "species": ["Other minor"]})
         assert check_consensus(row).state == CONTRADICTED
 
-    def test_same_genus_unknown(self):
+    def test_same_genus_different_epithet_contradicts(self):
+        # 2026-11-24: a second model naming a CONGENER used to score
+        # unknown, so a figure-number mis-association inside a plate
+        # (the commonest kind — neighbours on a plate are often
+        # congeneric) ended in the same band as full agreement.
         row = _row(consensus={"models": ["A", "B"], "species": ["Genus alia"]})
+        v = check_consensus(row)
+        assert v.state == CONTRADICTED
+        assert "same genus" in v.reason
+
+    def test_genus_only_second_model_is_unknown(self):
+        # "Genus sp." from the second model cannot confirm an epithet,
+        # but it is not a contradiction either.
+        row = _row(consensus={"models": ["A", "B"], "species": ["Genus sp."]})
+        assert check_consensus(row).state == UNKNOWN
+
+    def test_genus_level_row_confirms_on_genus_agreement(self):
+        row = _row(species="Genus sp.", consensus={"models": ["A", "B"], "species": ["Genus alia"]})
+        assert check_consensus(row).state == CONFIRMED
+
+    def test_qualifiers_and_authors_are_ignored(self):
+        row = _row(
+            species="Canoptum cf. poissoni",
+            consensus={
+                "models": ["A", "B"],
+                "species": ["Canoptum poissoni (Nakaseko & Nishimura, 1980)"],
+            },
+        )
+        assert check_consensus(row).state == CONFIRMED
+
+    def test_capitalised_epithet_is_not_read_as_an_author(self):
+        # "Canoptum Poissoni" (OCR caps) must NOT degrade to genus-level:
+        # that would make it agree with any congener the second model names.
+        row = _row(
+            species="Canoptum Poissoni",
+            consensus={"models": ["A", "B"], "species": ["Canoptum urna"]},
+        )
+        assert check_consensus(row).state == CONTRADICTED
+
+    def test_letter_designations_are_epithets(self):
+        agree = _row(
+            species="Albaillella sp. G",
+            consensus={"models": ["A", "B"], "species": ["Albaillella sp. G"]},
+        )
+        differ = _row(
+            species="Albaillella sp. G",
+            consensus={"models": ["A", "B"], "species": ["Albaillella sp. B"]},
+        )
+        assert check_consensus(agree).state == CONFIRMED
+        assert check_consensus(differ).state == CONTRADICTED
+
+    def test_caption_dump_is_not_an_identification(self):
+        # A second model that lists the whole caption must not confirm
+        # the row "by inclusion".
+        row = _row(
+            consensus={
+                "models": ["A", "B"],
+                "species": ["Genus species", "Genus alia", "Genus tertia", "Other quart"],
+            }
+        )
+        v = check_consensus(row)
+        assert v.state == UNKNOWN
+        assert "caption dump" in v.reason
+
+    def test_low_second_model_confidence_is_unknown(self):
+        row = _row(
+            consensus={"models": ["A", "B"], "species": ["Genus species"], "confidence": 0.2}
+        )
         assert check_consensus(row).state == UNKNOWN
 
     def test_no_sidecar_unknown(self):
         assert check_consensus(_row()).state == UNKNOWN
+
+
+class TestTableCellConsensus:
+    """Range-chart rows have no panel image: the second model reads the
+    species' range off the chart image (run_consensus --select eligible)."""
+
+    @staticmethod
+    def _table_row(**cons):
+        return _row(
+            occurrence_source="range_chart",
+            table_occ={"section": "S", "biozone": "Zone"},
+            consensus={"models": ["A", "B"], "kind": "table_cell", **cons},
+        )
+
+    def test_present_confirms(self):
+        v = check_consensus(self._table_row(present=True, zones=["Zone"]))
+        assert v.state == CONFIRMED
+        assert v.evidence.get("zones") == ["Zone"]
+
+    def test_absent_contradicts(self):
+        assert check_consensus(self._table_row(present=False)).state == CONTRADICTED
+
+    def test_unreadable_unknown(self):
+        assert check_consensus(self._table_row(present=None)).state == UNKNOWN
+
+    def test_error_is_fail_closed_unknown(self):
+        v = check_consensus(self._table_row(error="HTTPError 503"))
+        assert v.state == UNKNOWN
+        assert v.evidence.get("fail_closed") is True
+
+    def test_panel_style_sidecar_does_not_confirm_a_table_row(self):
+        row = _row(
+            occurrence_source="range_chart",
+            table_occ={"section": "S"},
+            consensus={"models": ["A", "B"], "species": ["Genus species"]},
+        )
+        assert check_consensus(row).state == UNKNOWN
+
+
+class TestTaxonParts:
+    @pytest.mark.parametrize(
+        ("name", "expected"),
+        [
+            ("Canoptum poissoni", ("canoptum", "poissoni")),
+            ("Canoptum cf. poissoni Nakaseko & Nishimura, 1980", ("canoptum", "poissoni")),
+            ("Canoptum poissoni (Nakaseko & Nishimura, 1980)", ("canoptum", "poissoni")),
+            ("Hegleria (?) sp.", ("hegleria", "")),
+            ("Albaillella sp. G", ("albaillella", "g")),
+            ("Canoptum Poissoni", ("canoptum", "poissoni")),
+            ("Albaillella sp. Kozur & Mostler, 1981", ("albaillella", "")),
+            ("", ("", "")),
+            (None, ("", "")),
+            ("12 fig", ("fig", "")),  # first alphabetic token is the genus
+        ],
+    )
+    def test_parts(self, name, expected):
+        assert taxon_parts(name) == expected
 
 
 class TestReviewDenylistChannel:
@@ -351,13 +482,30 @@ class TestReviewDenylistChannel:
 
 
 class TestEmissionPolicy:
-    def test_standard_two_confirmed_passes(self):
+    def test_standard_requires_identity_evidence(self):
+        # 2026-11-24: readback + authority used to be enough ("any 2
+        # confirmed"). Neither speaks to whether the PANEL depicts the
+        # species, so a mis-associated row shipped.
         row = _row(
             association_method="printed_number_ocr_readback",
             paleodb={
                 "taxonomy": {"name": "Genus species", "rank": "species", "source": "paleodb"},
                 "looked_up": True,
             },
+        )
+        _, verif = verify_rows([row], policy="standard")
+        assert verif[0].emit_band == QUARANTINE
+        assert "missing:identity(consensus)" in verif[0].reasons
+        row["metadata"]["consensus"] = {"models": ["A", "B"], "species": ["Genus species"]}
+        _, verif = verify_rows([row], policy="standard")
+        assert verif[0].emit_band == AUTO_ACCEPT
+
+    def test_standard_accepts_consensus_plus_one_hard_channel(self):
+        # a new species absent from PBDB (authority unknown) can still
+        # pass on consensus + readback
+        row = _row(
+            association_method="printed_number_ocr_readback",
+            consensus={"models": ["A", "B"], "species": ["Genus species"]},
         )
         _, verif = verify_rows([row], policy="standard")
         assert verif[0].emit_band == AUTO_ACCEPT
@@ -369,6 +517,7 @@ class TestEmissionPolicy:
                 "taxonomy": {"name": "Genus species", "rank": "species", "source": "paleodb"},
                 "looked_up": True,
             },
+            consensus={"models": ["A", "B"], "species": ["Genus species"]},
             geology_summary={
                 "modern_latitude": -40.0,
                 "modern_longitude": 138.0,
@@ -379,10 +528,15 @@ class TestEmissionPolicy:
         assert verif[0].emit_band == QUARANTINE
         assert "geographic" in verif[0].contradicted
 
-    def test_strict_requires_hard_channel(self):
-        # two soft confirms (temporal+stratigraphic) without readback/authority
+    def test_field_channels_never_count_toward_acceptance(self):
+        # temporal + stratigraphic + geographic all confirm (3 >= the
+        # old "any 2" bar) and not one of them is about the species.
         row = _row(
-            paleodb={"occurrences": [{"max_ma": 205.0, "min_ma": 195.0}]},
+            paleodb={
+                "taxonomy": {"name": "Genus species", "rank": "species", "source": "paleodb"},
+                "occurrences": [{"max_ma": 205.0, "min_ma": 195.0}],
+                "looked_up": True,
+            },
             geology_summary={
                 "ma_top": 201.4,
                 "ma_base": 174.7,
@@ -393,21 +547,146 @@ class TestEmissionPolicy:
         )
         # add a GBDB formation overlap so stratigraphic confirms too
         row["metadata"]["gbdb"] = {"formation": {"name": "F", "early_intervals": ["Pliensbachian"]}}
-        _, verif = verify_rows([row], policy="strict")
+        for policy in ("standard", "strict"):
+            _, verif = verify_rows([row], policy=policy)
+            assert verif[0].emit_band == QUARANTINE, policy
+            assert {"temporal", "stratigraphic", "geographic"} <= set(verif[0].confirmed)
+            assert "insufficient_confirmations:need_2_have_1" in verif[0].reasons
+            assert "missing:identity(consensus)" in verif[0].reasons
+
+    def test_min_confirmed_counts_identity_and_hard_only(self):
+        row = _row(
+            consensus={"models": ["A", "B"], "species": ["Genus species"]},
+            paleodb={
+                "taxonomy": {"name": "Genus species", "rank": "species", "source": "paleodb"},
+                "occurrences": [{"max_ma": 205.0, "min_ma": 195.0}],
+                "looked_up": True,
+            },
+            geology_summary={"ma_top": 201.4, "ma_base": 174.7},
+        )
+        _, verif = verify_rows([row], policy="standard", min_confirmed=3)
+        # 3 channels confirm (consensus, authority, temporal) but only
+        # two testify about the taxon
         assert verif[0].emit_band == QUARANTINE
-        assert any(r == "strict_requires_hard_channel" for r in verif[0].reasons)
+        assert "insufficient_confirmations:need_3_have_2" in verif[0].reasons
+
+    def test_strict_panel_row_requires_readback_and_authority(self):
+        base = {
+            "consensus": {"models": ["A", "B"], "species": ["Genus species"]},
+            "paleodb": {
+                "taxonomy": {"name": "Genus species", "rank": "species", "source": "paleodb"},
+                "looked_up": True,
+            },
+        }
+        _, verif = verify_rows([_row(**base)], policy="strict")  # positional fallback
+        assert verif[0].emit_band == QUARANTINE
+        assert "missing:strict:readback" in verif[0].reasons
+        _, verif = verify_rows(
+            [_row(association_method="printed_number_ocr_readback", **base)], policy="strict"
+        )
+        assert verif[0].emit_band == AUTO_ACCEPT
 
     def test_fail_closed_authority_outage_under_strict(self):
-        # readback confirmed, authority unreachable (503), geographic
-        # has no country to check -> 1 confirmed total: quarantine.
+        # readback + consensus confirmed, authority unreachable (503):
+        # strict needs all three legs -> quarantine.
         row = _row(
             association_method="printed_number_ocr_readback",
+            consensus={"models": ["A", "B"], "species": ["Genus species"]},
             paleodb={"error": "HTTPError: 503", "looked_up": False},
             geology_summary={"modern_latitude": 36.0, "modern_longitude": 138.0},
         )
         _, verif = verify_rows([row], policy="strict")
-        assert verif[0].emit_band == QUARANTINE  # only 1 confirmed < 2
+        assert verif[0].emit_band == QUARANTINE
         assert "authority" not in verif[0].confirmed
+        assert "missing:strict:authority" in verif[0].reasons
+        # standard tolerates the outage: consensus + readback suffice
+        _, verif = verify_rows([row], policy="standard")
+        assert verif[0].emit_band == AUTO_ACCEPT
+
+    def test_table_row_strict_needs_consensus_and_authority(self):
+        # no printed label exists on a range-chart cell: readback is
+        # structurally impossible, the cell confirmation carries it.
+        base = {
+            "occurrence_source": "range_chart",
+            "table_occ": {"section": "S", "biozone": "Zone"},
+            "consensus": {"models": ["A", "B"], "kind": "table_cell", "present": True},
+        }
+        _, verif = verify_rows([_row(**base)], policy="standard")
+        assert verif[0].emit_band == QUARANTINE  # no hard channel
+        assert "missing:hard(readback|authority)" in verif[0].reasons
+        pbdb = {
+            **base,
+            "paleodb": {
+                "taxonomy": {"name": "Genus species", "rank": "species", "source": "paleodb"},
+                "looked_up": True,
+            },
+        }
+        _, verif = verify_rows([_row(**pbdb)], policy="strict")
+        assert verif[0].row_kind == TABLE_ROW
+        assert verif[0].emit_band == AUTO_ACCEPT
+        _, verif = verify_rows([_row(**base)], policy="strict")
+        assert "missing:strict:authority" in verif[0].reasons
+
+
+def _misassociated_row(method="positional_fallback", pbdb=True, cons=None, country="Japan"):
+    """A panel the extractor mis-assigned: the caption reads
+    '1,2,4. Canoptum poissoni; 3,5. Canoptum urna' and panel 3 was
+    given 'Canoptum poissoni'."""
+    md = {
+        "association_method": method,
+        "geology_summary": {
+            "ma_top": 234.0,
+            "ma_base": 237.0,
+            "modern_latitude": 34.5,
+            "modern_longitude": 133.0,
+            "country": country,
+        },
+    }
+    if pbdb:
+        md["paleodb"] = {
+            "taxonomy": {"name": "Canoptum poissoni", "rank": "species", "source": "paleodb"},
+            "occurrences": [{"max_ma": 237.0, "min_ma": 234.0}],
+            "looked_up": True,
+        }
+    if cons is not None:
+        md["consensus"] = {"models": ["model-a", "model-b"], "species": cons}
+    return {
+        "paper_id": "demo",
+        "figure_id": "od_plate_demo_p10_pl1",
+        "panel_id": "3",
+        "species": "Canoptum poissoni",
+        "metadata": md,
+    }
+
+
+class TestMisassociationScenarios:
+    """The seven scenarios from the 2026-11-24 review probe. Before the
+    claim-aware rule A, C and F auto-accepted under strict, and F was
+    indistinguishable from full agreement (G)."""
+
+    @pytest.mark.parametrize(
+        ("title", "row"),
+        [
+            ("A", _misassociated_row()),
+            ("B", _misassociated_row(pbdb=False)),
+            ("C", _misassociated_row(method="printed_number_ocr_readback")),
+            ("D", _misassociated_row(country="Italy")),
+            ("E", _misassociated_row(cons=["Follicucullus scholasticus"])),
+            ("F", _misassociated_row(cons=["Canoptum urna"])),
+        ],
+    )
+    def test_wrong_species_never_auto_accepts(self, title, row):
+        for policy in ("standard", "strict"):
+            assert verify_row(row, policy=policy).emit_band == QUARANTINE, (title, policy)
+
+    def test_agreement_is_the_only_way_in(self):
+        ok = _misassociated_row(method="printed_number_ocr_readback", cons=["Canoptum poissoni"])
+        assert verify_row(ok, policy="strict").emit_band == AUTO_ACCEPT
+        # ...and a congener, not only another genus, closes it again
+        bad = _misassociated_row(method="printed_number_ocr_readback", cons=["Canoptum urna"])
+        v = verify_row(bad, policy="strict")
+        assert v.emit_band == QUARANTINE
+        assert "consensus" in v.contradicted
 
     def test_annotate_policy_never_bands(self):
         row = _row(association_method="printed_number_ocr_readback")
@@ -440,6 +719,12 @@ class TestSummarize:
         assert s["n_rows"] == 2
         assert s["per_channel"]["readback"][CONFIRMED] == 0.5
         assert math.isclose(sum(s["per_channel"]["readback"].values()), 1.0)
+        # 2026-11-24: claim-aware rates — the annotate baseline must show
+        # how many rows could ever clear the identity requirement
+        assert s["hard_confirmed_rate"] == 0.5
+        assert s["identity_confirmed_rate"] == 0.0
+        assert s["consensus_eligible_rate"] == 0.5
+        assert s["row_kinds"] == {"panel": 2}
 
     def test_denylist_channel_in_summary(self):
         rows = [_row(review_reasons=["epithet_not_in_text"]), _row()]
@@ -458,8 +743,9 @@ class TestBatchFile:
                     "taxonomy": {"name": "Genus species", "rank": "species", "source": "paleodb"},
                     "looked_up": True,
                 },
+                consensus={"models": ["A", "B"], "species": ["Genus species"]},
             ),
-            _row(association_method="printed_number_ocr_readback"),  # 1 confirm only
+            _row(association_method="printed_number_ocr_readback"),  # no identity evidence
             _row(),
         ]
         src.write_text(

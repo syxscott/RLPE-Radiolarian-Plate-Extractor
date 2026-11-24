@@ -251,6 +251,9 @@ class TestVerifyMatchesEntrypoint:
                 "species": "Genus species",
                 "metadata": {
                     "association_method": "printed_number_ocr_readback",
+                    # 2026-11-24: readback + authority alone no longer
+                    # auto-accept — the identity evidence is required.
+                    "consensus": {"models": ["A", "B"], "species": ["Genus species"]},
                     "paleodb": {
                         "taxonomy": {
                             "name": "Genus species",

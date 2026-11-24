@@ -947,7 +947,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--llm-enhanced-mode",
         action="store_true",
         default=None,
-        help="Enable LLM 5-stage semantic engine (default: ON for LLM backend)",
+        help="Enable the LLM 5-stage semantic engine (opt-in: off unless this flag is given or an LLM vision flag such as --llm-per-panel / --use-llm-stage-3 / --llm-multi-plate-enrich implies it; --no-llm-enhanced-mode wins)",
     )
     p.add_argument(
         "--llm-disable-stage",

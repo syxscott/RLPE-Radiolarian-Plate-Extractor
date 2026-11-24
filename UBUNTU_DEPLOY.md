@@ -341,3 +341,88 @@ conda run -n RLPE python scripts/paddle_health.py
 2. `pip install 'paddlepaddle>=3.0,<4' 'paddleocr>=3.0,<4'`（requirements.txt 上界内需先放宽——C1 一致性测试会拦，属预期）；
 3. 探针复跑；4) `RLPE_SKIP_NATIVE_E2E` 三个测试类去掉开关跑全量；
 5. 3.x 返回结构不同（rec_texts/dt_polys）——`src/rlpe/ocr.py` 的 Phase 38 双结构分支已兼容，探针的 `n_texts` 字段验证。
+
+## 15. 发布链（2026-11-24 新增）：上传包只能从这里出
+
+**变化**：`gbdb_export.py` 现在默认只收验证层放行（`emit_band == auto_accept`）
+的行。`run_gbdb_pipeline.sh` 不再从未验证的 `matches_v1_final_gated.jsonl` 导出——
+找不到发布链的 `accepted.jsonl` 就直接退出。旧数据重导可用
+`gbdb_export.py ... --allow-unverified`，它写出的 README 会标明"未经独立验证"。
+
+### 15.1 全流程（一条命令，任何一步失败即停）
+
+```bash
+cd /home/user/shenyaxuan/RLPE-Radiolarian-Plate-Extractor
+PY=/home/user/anaconda3/envs/RLPE/bin/python
+
+# 表格型论文的 occurrence 行（有 range chart 的批次才需要）
+$PY production/emit_table_occurrences.py \
+    /home/user/shenyaxuan/Radiolaria_Production/work/run_output.json \
+    --out /home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches_table_occ.jsonl
+
+$PY production/run_release.py \
+    /home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches.jsonl \
+    --table-occ /home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches_table_occ.jsonl \
+    --policy strict \
+    --profile-b "<第二供应商在 ~/.rlpe/llm_api.json 里的名字>" \
+    --prep-dir /home/user/shenyaxuan/Radiolaria_Production/work/gbdb_prep \
+    --out-dir work/release
+```
+
+步骤：verify → consensus（第二模型复读）→ verify → canary → split → gbdb_export。
+产出在 `work/release/`：`04_band/accepted.jsonl`、`04_band/quarantine.jsonl`、
+`GBDB_上传包/`、`release_manifest.json`（每一步的命令、退出码、行数、输出哈希）、
+`logs/`。第二模型中途崩了：加 `--resume-from consensus`（或之后任一步）续跑。
+
+前置条件（缺一个链条就停，这是设计）：
+- `matches.jsonl` 是**带 `--use-paleodb` 的新批次**：authority 通道没有 PBDB 载荷就
+  永远 unknown，`strict` 下零放行。旧批次（11 月之前的）没有这些载荷。
+- 批次里含金丝雀论文（`data/gold_manual/` 那 9 篇），且放行行里至少 73 条计分
+  ——零错误时 Wilson 下界是 n/(n+3.84)，不到 73 条到不了 0.95。
+- `~/.rlpe/llm_api.json` 里配好第二供应商的 profile。
+
+### 15.2 第一次启用：先测触发率
+
+```bash
+$PY production/verify_matches.py \
+    /home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches.jsonl \
+    --policy annotate --out work/annotate_baseline.jsonl
+```
+
+看输出里的 `identity_confirmed_rate` / `hard_confirmed_rate` /
+`consensus_eligible_rate`：`hard_confirmed_rate` 就是值得花第二模型调用的比例，
+它接近 0 说明这批数据没有 PBDB/GBDB 富化，或 readback 戳记缺失。在拿到这个
+数字之前，不要把任何批次当成"可发布"。
+
+### 15.3 核查工作簿与逐格判定
+
+```bash
+# 默认全部行入表（人工复核用）；备注列有「门控:」注明每行是否已被自动放行
+$PY production/export_stage_format.py \
+    /home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches.jsonl \
+    "/home/user/shenyaxuan/Radiolaria_Export_20260928/放射虫提取数据库.xlsx" \
+    --prep-dir /home/user/shenyaxuan/Radiolaria_Production/work/gbdb_prep
+# 只要自动放行的行（上传底稿）：加 --band auto_accept
+
+# 逐格判定落账（按备注里的 KEY 定位；定位不到一律拒写并记台账）
+$PY production/apply_personal_verdicts.py
+```
+
+判定文件（`work/personal_verify/verdicts/*.json`）格式与动词见
+`production/personal_ledger.py` 的文件头。**请如实写 `reader.kind`**（`"ai"` 或
+`"human"`）：备注会照实写"AI阅读"或"人工"。11-17 及之前落账的行，备注一律写着
+"本人逐页读PDF"，而判定来自 AI 会话读页面；工作簿在工作机之外时可用
+`--relabel 旧串 新串` 更正（两种旧格式各一条）：
+
+```bash
+# 批1:  "亲验批1(2026-11-17,本人逐页读PDF核对)"
+$PY production/apply_personal_verdicts.py \
+    --relabel "亲验批1(2026-11-17,本人逐页读PDF核对)" "核验:批1(AI阅读,2026-11-17)"
+# 二三叠纪窗口战役:  "亲验:<批次>(本人逐页读PDF:<pdf> <页>)"
+$PY production/apply_personal_verdicts.py \
+    --relabel "(本人逐页读PDF:" "(AI阅读,阅读者原文件未声明模型;PDF:"
+```
+
+环境变量 `RLPE_PROD_ROOT` / `RLPE_EXPORT_ROOT` 可覆盖脚本里的默认根路径；
+`run_gbdb_pipeline.sh` 另支持 `PREP` / `REPO` / `PY` / `ACCEPTED` / `EXPORT_ROOT`。
+新增依赖（`pip install xlsxwriter openpyxl rapidfuzz`，已在 requirements.txt 里）。

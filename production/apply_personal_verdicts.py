@@ -1,90 +1,105 @@
 #!/usr/bin/env python3
-"""亲验判定落账器(二三叠纪窗口战役)。
-我只写判定 JSON(work/personal_verify/verdicts/*.json,逐篇一份,
-每格: [动词, 值, 亲读依据]),本脚本只做机械记账:改值/改色/备注/台账。
-动词: SET=依原文改补(红) GREEN=亲读确认(绿) REDBG=确认有误但无法改(黑字红底)
-用法: python apply_personal_verdicts.py [一个或多个verdict.json]
+"""亲验判定落账(二三叠纪窗口战役)—— production/personal_ledger.py 的命令行入口。
+
+判定文件(work/personal_verify/verdicts/*.json)由阅读者逐篇给出;本脚本只做
+机械记账:按稳定键定位、校验论文、改值 / 涂色 / 备注 / 台账,并把文中鉴定列的
+判定导出成金标准 JSONL。定位规则、判定文件格式与动词见 personal_ledger.py。
+
+2026-11-24:此前本脚本按 sheet 名 + Excel 行号直接改格 —— 行号一旦错位,判定
+就写到别的论文的行上;paper_id 校验只用来决定要不要追加备注;备注一律写
+"本人逐页读PDF核对"。现在定位失败一律拒写,备注写判定文件声明的阅读者
+(未声明则写"阅读者未声明")。
+
+用法:
+    python apply_personal_verdicts.py [一个或多个 verdict.json] [选项]
+        不带文件 = 处理 verdicts 目录下全部 *.json(跳过 _ 开头的状态文件)
+      --xlsx PATH          工作簿
+      --verdicts DIR       判定文件目录(默认 $RLPE_PROD_ROOT/work/personal_verify/verdicts)
+      --gold-out DIR       金标准导出目录(默认 <verdicts>/gold)
+      --relabel OLD NEW    只更正备注里的口径,不落判定(例如把早先一律写入的
+                           "本人逐页读PDF核对"改成实际阅读者)
 """
+
+from __future__ import annotations
+
+import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
-import openpyxl
-from openpyxl.styles import Font, PatternFill
+PROD = Path(__file__).resolve().parent
+sys.path.insert(0, str(PROD))
+import personal_ledger as PL  # noqa: E402
 
-XLSX = Path("/home/user/shenyaxuan/Radiolaria_Export_20260928/放射虫提取数据库.xlsx")
+_PROD_ROOT = Path(os.environ.get("RLPE_PROD_ROOT", "/home/user/shenyaxuan/Radiolaria_Production"))
+_EXPORT_ROOT = Path(
+    os.environ.get("RLPE_EXPORT_ROOT", "/home/user/shenyaxuan/Radiolaria_Export_20260928")
+)
+XLSX = _EXPORT_ROOT / "放射虫提取数据库.xlsx"
+VD = _PROD_ROOT / "work" / "personal_verify" / "verdicts"
 LEDGER = XLSX.parent / "查验台账_二三叠纪窗口.csv"
-VD = Path("/home/user/shenyaxuan/Radiolaria_Production/work/personal_verify/verdicts")
-TNR = "Times New Roman"
-F_GREEN = Font(name=TNR, size=11, color="008000")
-F_RED = Font(name=TNR, size=11, color="C00000")
-F_BLACK = Font(name=TNR, size=11)
-FILL_RED = PatternFill("solid", fgColor="FF8080")
-HDRS = ["Modified stage", "Original stage", "Biozone", "Ref", "Country", "State",
-        "Section", "样品号/层位", "经度", "纬度", "lng", "lat", "Lithology",
-        "Formation", "Tectonic belt", "文中鉴定", "修改鉴定", "Genus", "Family",
-        "Order", "Figure", "备注"]
 
 
-def main(files):
-    wb = openpyxl.load_workbook(XLSX)
-    ledger_new = []
-    done = []
-    state_f = VD / "_processed.json"
-    processed = set()
-    if state_f.exists():
-        processed = set(json.loads(state_f.read_text(encoding="utf-8")))
-    todo = [f for f in files if Path(f).name not in processed]
-    skip_note = f"跳过已处理 {len(files) - len(todo)} 篇" if len(todo) < len(files) else ""
-    files = todo
-    for fp in files:
-        v = json.loads(Path(fp).read_text(encoding="utf-8"))
-        paper = v["paper"]
-        pdf = v.get("pdf", "")
-        pages = v.get("pages", "")
-        for vd in v["verdicts"]:
-            sheet, row = vd["sheet"], vd["row"]
-            if sheet not in wb.sheetnames:
-                ledger_new.append([paper, pdf, pages, sheet, row, "?", "SKIP",
-                                   "sheet 不存在"])
-                continue
-            ws = wb[sheet]
-            note = ws.cell(row=row, column=22).value
-            pid_ok = f"ID:{paper}" in str(note)
-            for col, (verb, val, ev) in vd.get("cells", {}).items():
-                cell = ws.cell(row=row, column=int(col) + 1)
-                if verb == "SET":
-                    cell.value = val
-                    cell.font = F_RED
-                elif verb == "GREEN":
-                    cell.font = F_GREEN
-                elif verb == "REDBG":
-                    cell.font = F_BLACK
-                    cell.fill = FILL_RED
-                ledger_new.append([paper, pdf, pages, sheet, row, HDRS[int(col)],
-                                   verb, str(val)[:40], str(ev)[:120]])
-            mark = f"亲验:{v.get('batch','')}(本人逐页读PDF:{pdf} {pages})"
-            if pid_ok and mark not in str(note):
-                ws.cell(row=row, column=22).value = f"{note}; {mark}"
-        done.append(str(Path(fp).name))
-    wb.save(XLSX)
-    processed |= {Path(fp).name for fp in files}
-    if files:
-        state_f.write_text(json.dumps(sorted(processed), ensure_ascii=False), encoding="utf-8")
-    new_file = not LEDGER.exists()
-    with open(LEDGER, "a", encoding="utf-8-sig", newline="") as f:
-        w = csv.writer(f)
-        if new_file:
-            w.writerow(["论文", "PDF", "亲读页", "sheet", "Excel行", "字段",
-                        "判定", "值", "亲读依据"])
-        w.writerows(ledger_new)
-    print(f"落账完成: {len(done)} 篇判定文件, {len(ledger_new)} 格{('; ' + skip_note) if skip_note else ''}; 已处理: {done}")
+def merge_gold(path: Path, records: list[dict]) -> int:
+    """金标准文件是累积的:同一 KEY 以最新判定为准。返回写出的记录数。"""
+    by_key: dict[str, dict] = {}
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                rec = json.loads(line)
+                by_key[rec["key"]] = rec
+    for rec in records:
+        by_key[rec["key"]] = rec
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        for rec in by_key.values():
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    return len(by_key)
 
 
-import csv
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="把逐格判定落进核查工作簿")
+    parser.add_argument("files", nargs="*", help="verdict.json(默认:verdicts 目录下全部)")
+    parser.add_argument("--xlsx", type=Path, default=XLSX)
+    parser.add_argument("--verdicts", type=Path, default=VD)
+    parser.add_argument("--gold-out", type=Path, default=None)
+    parser.add_argument("--relabel", nargs=2, metavar=("OLD", "NEW"), help="只做备注口径更正")
+    args = parser.parse_args(argv)
+
+    if args.relabel:
+        n = PL.relabel_notes(args.xlsx, old=args.relabel[0], new=args.relabel[1])
+        print(f"备注口径更正:{n} 行 | {args.xlsx}")
+        return 0
+
+    files = [Path(f) for f in args.files]
+    if not files:
+        files = [
+            p for p in sorted(Path(args.verdicts).glob("*.json")) if not p.name.startswith("_")
+        ]
+    if not files:
+        print(f"没有判定文件:{args.verdicts}", file=sys.stderr)
+        return 2
+    result = PL.apply_docs(
+        args.xlsx, files, LEDGER, state_path=Path(args.verdicts) / "_processed.json"
+    )
+    n = result["counts"]
+    gold_out = args.gold_out or (Path(args.verdicts) / "gold")
+    n_gold = (
+        merge_gold(gold_out / "personal_verdicts.gold.jsonl", result["gold"])
+        if result["gold"]
+        else 0
+    )
+    print(
+        f"落账完成:处理 {n['files']} 个文件(未变动 {n['unchanged']}),写入 {n['applied']} 格,"
+        f"拒写 {n['skipped']},搬 sheet {n['moved']};金标准累计 {n_gold} 条"
+    )
+    print(f"工作簿: {args.xlsx} | 台账: {LEDGER} | 金标准: {gold_out}")
+    if n["skipped"]:
+        print("有判定未能定位(多为行号错位或论文不符),明细见台账的 SKIP 行", file=sys.stderr)
+        return 3
+    return 0
+
 
 if __name__ == "__main__":
-    args = sys.argv[1:]
-    if not args:
-        args = [str(p) for p in sorted(VD.glob("*.json")) if not p.name.startswith("_")]
-    main(args)
+    raise SystemExit(main())

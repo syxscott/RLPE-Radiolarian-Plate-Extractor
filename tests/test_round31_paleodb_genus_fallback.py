@@ -280,10 +280,23 @@ def test_lookup_species_unchanged_by_phase31():
 
 
 def test_paleodb_class_unchanged():
-    """``PaleoDB.__init__`` signature must be unchanged (Phase 31 only
-    adds ``lookup_genus``)."""
+    """``PaleoDB.__init__`` keeps the Phase 31 parameters, in order, and any
+    later addition is an optional keyword with a default (existing call
+    sites must keep working).
+
+    2026-11-24: ``cache_ttl_days`` was added (cached answers now expire,
+    ``DEFAULT_CACHE_TTL_DAYS``). It is the one deliberate extension since
+    Phase 31; the first six parameters are unchanged.
+    """
     import inspect
 
     sig = inspect.signature(PaleoDB.__init__)
     params = list(sig.parameters.keys())
-    assert params == ["self", "endpoint", "cache_dir", "min_interval", "timeout", "offline"]
+    assert params[:6] == ["self", "endpoint", "cache_dir", "min_interval", "timeout", "offline"]
+    extra = [name for name in params[6:] if name != "cache_ttl_days"]
+    assert extra == [], f"unexpected new PaleoDB.__init__ parameters: {extra}"
+    ttl = sig.parameters["cache_ttl_days"]
+    assert ttl.default is None and ttl.kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
+    # the historical call shapes still bind
+    sig.bind(None, "https://x", Path("c"), 2.0, 20.0, False)
+    sig.bind(None, endpoint="https://x", cache_dir=Path("c"), offline=True)

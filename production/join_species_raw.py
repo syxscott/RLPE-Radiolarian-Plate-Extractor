@@ -17,7 +17,6 @@ None,原始行 species 也为 None → raw 为空是真实状态,非 join 失败
 反过拟合:纯键值 join,零规则。
 """
 import json
-import sys
 from pathlib import Path
 
 ROOT = Path("/home/user/shenyaxuan/Radiolaria_Production")

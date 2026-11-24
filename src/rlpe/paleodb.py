@@ -37,6 +37,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -50,6 +51,13 @@ DEFAULT_ENDPOINT = "https://paleobiodb.org/data1.2"
 
 # Default cache dir
 DEFAULT_CACHE_DIR = Path.home() / ".cache" / "rlpe" / "paleodb"
+
+# 2026-11-24: cached answers expire after this many days. PBDB is a live
+# database — taxa get synonymised, reclassified and added — and until now
+# an answer was cached forever with no retrieval date, so an "authority
+# confirmed" verdict could not say WHICH PBDB it was confirmed against.
+# <= 0 disables expiry (the pre-2026-11-24 behaviour).
+DEFAULT_CACHE_TTL_DAYS = 30.0
 
 
 def _stable_cache_key(s: str) -> str:
@@ -205,6 +213,7 @@ class PaleoDB:
         min_interval: float = 2.0,
         timeout: float = 20.0,
         offline: bool = False,
+        cache_ttl_days: float | None = None,
     ) -> None:
         self.endpoint = (endpoint or DEFAULT_ENDPOINT).rstrip("/")
         self.cache_dir: Path | None
@@ -217,6 +226,12 @@ class PaleoDB:
         self.min_interval = float(min_interval)
         self.timeout = float(timeout)
         self.offline = bool(offline)
+        self.cache_ttl_days = (
+            DEFAULT_CACHE_TTL_DAYS if cache_ttl_days is None else float(cache_ttl_days)
+        )
+        # Provenance of the last answer served (source / fetch time / cache
+        # age) — the pipeline copies it next to the payload it attaches.
+        self.last_meta: dict[str, Any] = {}
         self._limiter = _RateLimiter(min_interval=self.min_interval)
         self._user_agent = os.environ.get(
             "RLPE_PBDB_UA",
@@ -275,19 +290,46 @@ class PaleoDB:
 
     # ------------------------------------------------------------------ HTTP
 
-    def _http_get_json(
-        self, url: str, params: dict[str, Any], cache_key: str
-    ) -> dict[str, Any] | None:
-        cached = self._read_cache(cache_key)
-        if cached is not None:
-            # 2026-10-25 (round-6 P3): the WRITE path stamps
-            # "_source": "paleodb" into the cached payload, so
-            # setdefault never fired — every cache hit was reported as
-            # a live API call. Provenance must reflect the READ path.
-            cached["_source"] = "cache"
-            return cached
-        if self.offline:
+    def _cache_age(self, key: str, cached: dict[str, Any]) -> float | None:
+        """Seconds since the cached answer was fetched.
+
+        The fetch time is stamped into new entries (``_fetched_at``).
+        Entries written before 2026-11-24 carry none; their file mtime is
+        the next best estimate and avoids re-querying every name in a
+        recently built cache on the first run after the upgrade.
+        """
+        fetched = cached.get("_fetched_at")
+        if isinstance(fetched, (int, float)) and not isinstance(fetched, bool):
+            return max(0.0, time.time() - float(fetched))
+        path = self._cache_path(key)
+        if path is None:
             return None
+        try:
+            return max(0.0, time.time() - path.stat().st_mtime)
+        except OSError:
+            return None
+
+    def _is_stale(self, key: str, cached: dict[str, Any]) -> bool:
+        if self.cache_ttl_days <= 0:
+            return False
+        age = self._cache_age(key, cached)
+        return age is None or age > self.cache_ttl_days * 86400.0
+
+    def _stale_fallback(self, key: str, cached: dict[str, Any] | None) -> dict[str, Any] | None:
+        """Serve an expired answer when it cannot be refreshed, and say so.
+
+        PBDB's last word on a taxon beats "no answer": an offline run or
+        a failed refresh returns the expired entry with its age attached
+        instead of reporting the taxon as unknown.
+        """
+        if cached is None:
+            return None
+        age = self._cache_age(key, cached)
+        cached["_source"] = "cache_stale"
+        cached["_cache_age_days"] = round(age / 86400.0, 1) if age is not None else None
+        return cached
+
+    def _fetch_json(self, url: str, params: dict[str, Any]) -> dict[str, Any] | None:
         qs = urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})
         full = f"{url}?{qs}" if qs else url
         self._limiter.wait()
@@ -323,9 +365,52 @@ class PaleoDB:
         except json.JSONDecodeError:
             logger.warning("PBDB returned non-JSON for %s (first 200 chars: %r)", full, raw[:200])
             return None
-        payload["_source"] = "paleodb"
-        self._write_cache(cache_key, payload)
         return payload
+
+    def _http_get_json(
+        self, url: str, params: dict[str, Any], cache_key: str
+    ) -> dict[str, Any] | None:
+        cached = self._read_cache(cache_key)
+        if cached is not None and not self._is_stale(cache_key, cached):
+            # 2026-10-25 (round-6 P3): the WRITE path stamps
+            # "_source": "paleodb" into the cached payload, so
+            # setdefault never fired — every cache hit was reported as
+            # a live API call. Provenance must reflect the READ path.
+            cached["_source"] = "cache"
+            self._note_meta(cached, cache_key)
+            return cached
+        if self.offline:
+            stale = self._stale_fallback(cache_key, cached)
+            self._note_meta(stale, cache_key)
+            return stale
+        payload = self._fetch_json(url, params)
+        if payload is None:
+            # The live refresh failed: an expired answer is still PBDB's
+            # last word on this name — serve it, with its age attached.
+            stale = self._stale_fallback(cache_key, cached)
+            self._note_meta(stale, cache_key)
+            return stale
+        payload["_source"] = "paleodb"
+        payload["_fetched_at"] = time.time()
+        self._write_cache(cache_key, payload)
+        self._note_meta(payload, cache_key)
+        return payload
+
+    def _note_meta(self, payload: dict[str, Any] | None, key: str) -> None:
+        """Record where the last answer came from (``self.last_meta``)."""
+        if not isinstance(payload, dict):
+            self.last_meta = {}
+            return
+        fetched = payload.get("_fetched_at")
+        iso = None
+        if isinstance(fetched, (int, float)) and not isinstance(fetched, bool):
+            iso = datetime.fromtimestamp(float(fetched), tz=UTC).isoformat(timespec="seconds")
+        age = self._cache_age(key, payload)
+        self.last_meta = {
+            "source": str(payload.get("_source") or ""),
+            "fetched_at": iso,
+            "cache_age_days": round(age / 86400.0, 1) if age is not None else None,
+        }
 
     def close(self) -> None:
         """Phase 38: release the pooled HTTP opener. Callers should

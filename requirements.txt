@@ -57,6 +57,16 @@ scikit-learn>=1.5.0,<2
 scipy>=1.13.0,<2
 
 # -------------------------
+# Production export tools (production/)
+# 2026-11-24: never declared before — the review workbook, the verdict
+# ledger and the three-colour engine imported them from whatever happened
+# to be installed on the production machine.
+# -------------------------
+xlsxwriter>=3.2.0,<4    # stage-format workbook / GBDB package workbook
+openpyxl>=3.1.0,<4      # verdict ledger (reads the workbook back)
+rapidfuzz>=3.9.0,<4     # OCR-tolerant token matching in verify_stage_format
+
+# -------------------------
 # YOLO figure detection (optional)
 # Brings ~150 MB of torch + ultralytics dependencies.
 # Enable via Settings tab or --use-yolo-figures flag.

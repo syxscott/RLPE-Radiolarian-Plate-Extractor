@@ -23,7 +23,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-SCHEMA_VERSION = "1.3.0"
+SCHEMA_VERSION = "1.4.0"
 
 # Strict mode for exported records. ``extra="forbid"`` means a JSONL
 # record with an unknown field is rejected, which protects downstream
@@ -632,6 +632,21 @@ class PanelMetadata(BaseModel):
     # and dropped on every run. Default empty list so legacy records
     # remain valid.
     matched_location: list[dict[str, Any]] = Field(default_factory=list)
+    # 2026-11-24 (schema 1.4.0): fields that until now lived only in the
+    # raw matches.jsonl. PanelMetadata is extra="forbid" and the converter
+    # mapped only declared fields, so the canonical data package silently
+    # dropped the authority / GBDB payloads, the request id and the
+    # verification stamps — the evidence the production gates are built on.
+    llm_request_id: str | None = None
+    llm_prompt_version: str | None = None
+    rlpe_version: str | None = None
+    git_commit: str | None = None
+    association_method: str | None = None
+    paleodb: dict[str, Any] | None = None
+    gbdb: dict[str, Any] | None = None
+    consensus: dict[str, Any] | None = None
+    verification: dict[str, Any] | None = None
+    emit_band: str | None = None
 
 
 class PanelRecord(BaseModel):
@@ -756,6 +771,12 @@ class RunOutput(BaseModel):
     knowledge_graphs: list[dict[str, Any]] = Field(default_factory=list)
     range_charts: list[dict[str, Any]] = Field(default_factory=list)
     warnings: list[WarningRecord] = Field(default_factory=list)
+    # 2026-11-24 (schema 1.4.0): batch-level engine composition
+    # (``rlpe.engine_mix``): {"n_rows", "by_engine", "classical_share",
+    # "unstamped_share"}. An LLM outage degrades rows to the classical
+    # engine with only a per-row label; this is the batch-level signal.
+    # Free-form dict, default empty for legacy records.
+    engine_mix: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="wrap")  # type: ignore[arg-type]
     def _enforce_unique_ids(

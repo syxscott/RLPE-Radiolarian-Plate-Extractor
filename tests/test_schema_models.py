@@ -824,7 +824,17 @@ class TestProductDataPackage:
         ``RunOutput.schema_version`` echoed by ``validate_run_output``
         is a contract break and must fail this test.
         """
-        assert SCHEMA_VERSION == "1.3.0"
+        # 2026-11-24: 1.4.0 (PanelMetadata enrichment / verification
+        # fields, RunOutput.engine_mix). The pin is deliberate — a bump
+        # must be acknowledged here — and the published schema for the
+        # pinned version must exist: the drift guard SKIPS when the file
+        # is missing, so this is the only place that catches a bump
+        # without an emitted schema.
+        assert SCHEMA_VERSION == "1.4.0"
+        published = (
+            Path(__file__).resolve().parent.parent / "schemas" / f"rlpe-v{SCHEMA_VERSION}.json"
+        )
+        assert published.is_file(), f"schema for v{SCHEMA_VERSION} was not emitted: {published}"
         prov = ProvenanceRecord(**build_provenance().to_dict())
         ro = validate_run_output(
             {
@@ -833,4 +843,4 @@ class TestProductDataPackage:
                 "panels": [],
             }
         )
-        assert ro.schema_version == "1.3.0"
+        assert ro.schema_version == "1.4.0"

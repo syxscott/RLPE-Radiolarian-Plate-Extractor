@@ -13,24 +13,37 @@
   Collection = (论文, 上下文, 年代地层)  Occurrence = 组合内归一后分类单元(presence)
 上传分层:tier1 = clean+属名权威可解(直接上传);tier2 = 待复核但属名可解+双
 信号之一(抽验后上传);tier0 = 其余(不上传,原因计数)。
-用法: gbdb_export.py [SRC.jsonl] [OUT_DIR]
+
+门控(2026-11-24,默认 fail-closed):本脚本此前只按 tier 规则筛行,验证层
+(rlpe.verify)盖的 ``metadata.emit_band`` 在这里不起任何作用 —— 真正的上传包
+绕开了闸门。现在默认只收 ``emit_band == "auto_accept"`` 的行(且仍须不是
+tier0:两道门都过),其余行计数跳过;输入没有验证戳记时导出为空并以退出码 2
+结束。``--allow-unverified`` 恢复旧的 tier-only 行为(仅供历史数据重导,
+README 会记下这一事实)。
+用法: gbdb_export.py [SRC.jsonl] [OUT_DIR] [--prep-dir DIR] [--allow-unverified]
 """
 
+import argparse
 import csv
 import hashlib
 import json
+import os
 import re
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-PREP = Path("/home/user/shenyaxuan/Radiolaria_Production/work/gbdb_prep")
-SRC = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(
-    "/home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches_v1_final_gated.jsonl"
+# 机器相关的根路径只在这两处出现;环境变量可覆盖,命令行参数优先。
+# 模块级常量保留(测试按路径加载后重定向到沙箱),main(argv) 再按参数覆盖。
+_PROD_ROOT = Path(os.environ.get("RLPE_PROD_ROOT", "/home/user/shenyaxuan/Radiolaria_Production"))
+_EXPORT_ROOT = Path(
+    os.environ.get("RLPE_EXPORT_ROOT", "/home/user/shenyaxuan/Radiolaria_Export_20260928")
 )
-OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(
-    "/home/user/shenyaxuan/Radiolaria_Export_20260928/GBDB_上传包"
-)
+PREP = _PROD_ROOT / "work" / "gbdb_prep"
+SRC = _PROD_ROOT / "work" / "manifests" / "matches_v1_final_gated.jsonl"
+OUT = _EXPORT_ROOT / "GBDB_上传包"
+ALLOW_UNVERIFIED = False
+AUTO_ACCEPT = "auto_accept"
 
 QUAL_RE = re.compile(r"\b(cf|aff)\b\.?|\?+", re.I)
 
@@ -69,7 +82,32 @@ def fmt_ma(vals):
     return min(xs), max(xs), ";".join(str(x) for x in xs)
 
 
-def main():
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="GBDB 上传包导出(默认只收已验证放行的行)")
+    parser.add_argument("src", nargs="?", type=Path, help="matches JSONL(默认见模块常量 SRC)")
+    parser.add_argument("out_dir", nargs="?", type=Path, help="输出目录(默认见模块常量 OUT)")
+    parser.add_argument("--prep-dir", type=Path, help="含 mapping_final.json 的目录")
+    parser.add_argument(
+        "--allow-unverified",
+        action="store_true",
+        help="恢复旧的 tier-only 筛选,不要求 emit_band == auto_accept "
+        "(仅限历史数据重导;README 会记下)",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    global PREP, SRC, OUT, ALLOW_UNVERIFIED
+    if argv is not None:
+        args = parse_args(argv)
+        if args.src:
+            SRC = args.src
+        if args.out_dir:
+            OUT = args.out_dir
+        if args.prep_dir:
+            PREP = args.prep_dir
+        ALLOW_UNVERIFIED = bool(args.allow_unverified)
+    gated = not ALLOW_UNVERIFIED
     OUT.mkdir(parents=True, exist_ok=True)
     mapping = json.loads((PREP / "mapping_final.json").read_text(encoding="utf-8"))["mapping"]
     UPLOADABLE = {"exact", "authority", "resolved_radiolarian"}
@@ -85,12 +123,27 @@ def main():
         return v or "unknown", "", ""
 
     refs = {}
-    sec_acc = defaultdict(lambda: {
-        "paper_id": "", "ctx_id": "", "fields": defaultdict(Counter), "lat": [], "lon": [],
-        "precision": Counter(), "scope": Counter(),
-    })
-    coll_acc = defaultdict(lambda: {"section_key": "", "chrono": Counter(), "age": Counter(),
-                                    "top": [], "base": [], "n_rows": 0})
+    sec_acc = defaultdict(
+        lambda: {
+            "paper_id": "",
+            "ctx_id": "",
+            "fields": defaultdict(Counter),
+            "lat": [],
+            "lon": [],
+            "precision": Counter(),
+            "scope": Counter(),
+        }
+    )
+    coll_acc = defaultdict(
+        lambda: {
+            "section_key": "",
+            "chrono": Counter(),
+            "age": Counter(),
+            "top": [],
+            "base": [],
+            "n_rows": 0,
+        }
+    )
     occ = {}
     stats = Counter()
     tier2_gate = {"resolved_radiolarian", "kept_original"}
@@ -103,8 +156,17 @@ def main():
                 continue
             stats["rows_total"] += 1
             md = r.get("metadata", {})
+            if not isinstance(md, dict):
+                md = {}
             pm = r.get("paper_metadata", {}) or {}
             pid = r.get("paper_id") or ""
+
+            # —— 闸门:未经独立验证放行的行不得进入上传包 ——
+            # 没有戳记的旧数据等同于未验证(fail-closed)。
+            band = str(md.get("emit_band") or "")
+            if gated and band != AUTO_ACCEPT:
+                stats[f"row_skipped_band_{band or 'unstamped'}"] += 1
+                continue
 
             if pid and pid not in refs:
                 refs[pid] = {
@@ -132,9 +194,19 @@ def main():
                 default={},
             )
             has_geo = bool(ctx or gs.get("locality") or primary.get("locality"))
-            lat = fnum(md.get("geo_lat")) or fnum(gs.get("modern_latitude")) or fnum(primary.get("modern_latitude"))
-            lon = fnum(md.get("geo_lon")) or fnum(gs.get("modern_longitude")) or fnum(primary.get("modern_longitude"))
-            chrono = (gs.get("chronostratigraphy") or primary.get("chronostratigraphy") or "").strip()
+            lat = (
+                fnum(md.get("geo_lat"))
+                or fnum(gs.get("modern_latitude"))
+                or fnum(primary.get("modern_latitude"))
+            )
+            lon = (
+                fnum(md.get("geo_lon"))
+                or fnum(gs.get("modern_longitude"))
+                or fnum(primary.get("modern_longitude"))
+            )
+            chrono = (
+                gs.get("chronostratigraphy") or primary.get("chronostratigraphy") or ""
+            ).strip()
             ma_top = fnum(gs.get("ma_top")) or fnum(primary.get("ma_top"))
             ma_base = fnum(gs.get("ma_base")) or fnum(primary.get("ma_base"))
             age_text = (gs.get("age") or "").strip()
@@ -142,7 +214,9 @@ def main():
             if ctx:
                 seckey = f"{pid}|{ctx}"
             elif has_geo:
-                h = hashlib.md5(f"{gs.get('locality')}|{gs.get('country')}".encode()).hexdigest()[:8]
+                h = hashlib.md5(f"{gs.get('locality')}|{gs.get('country')}".encode()).hexdigest()[
+                    :8
+                ]
                 seckey = f"{pid}|raw{h}"
             else:
                 seckey = f"{pid}|paper"
@@ -193,9 +267,7 @@ def main():
             # own tier: species + section/ma/biozone present, no image
             # verification semantics apply.
             tocc = md.get("table_occ") or {}
-            is_table_row = md.get("occurrence_source") == "range_chart" and isinstance(
-                tocc, dict
-            )
+            is_table_row = md.get("occurrence_source") == "range_chart" and isinstance(tocc, dict)
             if is_table_row:
                 tier = 3
             elif nr is False and gv == "resolved_radiolarian":
@@ -209,9 +281,7 @@ def main():
             if is_table_row:
                 # anchor: named section and/or numeric Ma / biozone
                 t_sec = str(tocc.get("section") or "").strip()
-                t_ma = tocc.get("range_top_ma") is not None or tocc.get(
-                    "range_base_ma"
-                ) is not None
+                t_ma = tocc.get("range_top_ma") is not None or tocc.get("range_base_ma") is not None
                 t_zone = str(tocc.get("biozone") or "").strip()
                 if not (t_sec and (t_ma or t_zone)):
                     stats["row_table_no_anchor"] += 1
@@ -231,9 +301,17 @@ def main():
             binom_norm, bverdict, bsrc = "", "genus_level", ""
             if len(toks) >= 2:
                 if bm.get("verdict") == "species_verified":
-                    binom_norm, bverdict, bsrc = bm.get("accepted") or sp, "species_verified", bm.get("source") or ""
+                    binom_norm, bverdict, bsrc = (
+                        bm.get("accepted") or sp,
+                        "species_verified",
+                        bm.get("source") or "",
+                    )
                 else:
-                    binom_norm, bverdict, bsrc = "", "species_unverified", ";".join(bm.get("flags") or [])
+                    binom_norm, bverdict, bsrc = (
+                        "",
+                        "species_unverified",
+                        ";".join(bm.get("flags") or []),
+                    )
             qual = QUAL_RE.findall(sp)
             collkey = f"{seckey}|{chrono or 'undated'}"
             cacc = coll_acc[collkey]
@@ -262,7 +340,10 @@ def main():
                 occ[okey] = {
                     "tier": tier,
                     "genus_raw": sp,
-                    "gv": gv, "gsrc": gsrc, "bv": bverdict, "bsrc": bsrc,
+                    "gv": gv,
+                    "gsrc": gsrc,
+                    "bv": bverdict,
+                    "bsrc": bsrc,
                     "qualifier": ";".join(sorted(set(q.strip() for q in qual if q.strip()))),
                     "panels": [],
                     "n_rows": 0,
@@ -270,74 +351,188 @@ def main():
             else:
                 stats["n_occ_rows_merged"] += 1
             occ[okey]["n_rows"] += 1
-            occ[okey]["panels"].append(f"{r.get('figure_id','')}/{r.get('panel_id','')}")
+            occ[okey]["panels"].append(f"{r.get('figure_id', '')}/{r.get('panel_id', '')}")
             stats[f"row_tier{tier}"] += 1
 
     # —— 写四表 ——
     with open(OUT / "References.csv", "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["reference_id(=paper_id)", "论文标题", "第一作者", "全部作者", "年份", "期刊", "卷", "页码", "DOI"])
+        w.writerow(
+            [
+                "reference_id(=paper_id)",
+                "论文标题",
+                "第一作者",
+                "全部作者",
+                "年份",
+                "期刊",
+                "卷",
+                "页码",
+                "DOI",
+            ]
+        )
         for pid, v in refs.items():
-            w.writerow([pid, v["title"], v["first_author"], v["authors"], v["year"], v["journal"], v["volume"], v["pages"], v["doi"]])
+            w.writerow(
+                [
+                    pid,
+                    v["title"],
+                    v["first_author"],
+                    v["authors"],
+                    v["year"],
+                    v["journal"],
+                    v["volume"],
+                    v["pages"],
+                    v["doi"],
+                ]
+            )
 
     with open(OUT / "Sections.csv", "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["section_key", "reference_id", "上下文ID", "产地(locality)", "产地变体数", "国家",
-                    "剖面类型", "剖面标题", "地层组(formation)", "地层组变体数", "群(group)", "段(member)",
-                    "岩性", "岩性变体数", "古环境", "纬度", "经度", "坐标精度", "坐标精度分布", "地质范围"])
+        w.writerow(
+            [
+                "section_key",
+                "reference_id",
+                "上下文ID",
+                "产地(locality)",
+                "产地变体数",
+                "国家",
+                "剖面类型",
+                "剖面标题",
+                "地层组(formation)",
+                "地层组变体数",
+                "群(group)",
+                "段(member)",
+                "岩性",
+                "岩性变体数",
+                "古环境",
+                "纬度",
+                "经度",
+                "坐标精度",
+                "坐标精度分布",
+                "地质范围",
+            ]
+        )
         for k, acc in sections_sorted(sec_acc):
-            def maj(field):
-                c = acc["fields"].get(field)
-                if not c:
-                    return "", 0
-                vals = list(c.items())
-                vals.sort(key=lambda kv: -kv[1])
-                variants = sum(1 for _, n in vals if n)
-                return vals[0][0], len(vals)
-            loc, nv = maj("locality"); cou, _ = maj("country"); st, _ = maj("section_type")
-            stt, _ = maj("section_title"); fo, nfo = maj("formation"); gr, _ = maj("group")
-            me, _ = maj("member"); li, nli = maj("lithology"); pe, _ = maj("paleoenvironment")
+            loc, nv = _majority(acc, "locality")
+            cou, _ = _majority(acc, "country")
+            st, _ = _majority(acc, "section_type")
+            stt, _ = _majority(acc, "section_title")
+            fo, nfo = _majority(acc, "formation")
+            gr, _ = _majority(acc, "group")
+            me, _ = _majority(acc, "member")
+            li, nli = _majority(acc, "lithology")
+            pe, _ = _majority(acc, "paleoenvironment")
             lat = min(acc["lat"]) if acc["lat"] else ""
             lon = min(acc["lon"]) if acc["lon"] else ""
             prec_dist = ";".join(f"{p}:{n}" for p, n in acc["precision"].most_common())
-            w.writerow([k, acc["paper_id"], acc["ctx_id"], loc, nv, cou, st, stt, fo, nfo, gr, me,
-                        li, nli, pe, lat, lon, acc["precision"].most_common(1)[0][0] if acc["precision"] else "",
-                        prec_dist, acc["scope"].most_common(1)[0][0] if acc["scope"] else ""])
+            w.writerow(
+                [
+                    k,
+                    acc["paper_id"],
+                    acc["ctx_id"],
+                    loc,
+                    nv,
+                    cou,
+                    st,
+                    stt,
+                    fo,
+                    nfo,
+                    gr,
+                    me,
+                    li,
+                    nli,
+                    pe,
+                    lat,
+                    lon,
+                    acc["precision"].most_common(1)[0][0] if acc["precision"] else "",
+                    prec_dist,
+                    acc["scope"].most_common(1)[0][0] if acc["scope"] else "",
+                ]
+            )
 
     with open(OUT / "Collections.csv", "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["collection_key", "section_key", "年代地层(chronostratigraphy)", "原文时代(age)",
-                    "年代上限_Ma", "年代下限_Ma", "时代值冲突(原始值列表)", "源行数"])
+        w.writerow(
+            [
+                "collection_key",
+                "section_key",
+                "年代地层(chronostratigraphy)",
+                "原文时代(age)",
+                "年代上限_Ma",
+                "年代下限_Ma",
+                "时代值冲突(原始值列表)",
+                "源行数",
+            ]
+        )
         for k, cacc in sorted(coll_acc.items()):
             top, top2, tconf = fmt_ma(cacc["top"])
             base, base2, bconf = fmt_ma(cacc["base"])
             # ma_top 取最大(最年轻),ma_base 取最小(最老)= 该组合所有行共同覆盖的最小区间
-            w.writerow([
-                k, cacc["section_key"],
-                cacc["chrono"].most_common(1)[0][0] if cacc["chrono"] else "",
-                "; ".join(sorted(a for a, _ in cacc["age"].most_common(5))),
-                max(cacc["top"]) if cacc["top"] else "",
-                min(cacc["base"]) if cacc["base"] else "",
-                ("top[" + tconf + "] " if tconf else "") + ("base[" + bconf + "]" if bconf else ""),
-                cacc["n_rows"],
-            ])
+            w.writerow(
+                [
+                    k,
+                    cacc["section_key"],
+                    cacc["chrono"].most_common(1)[0][0] if cacc["chrono"] else "",
+                    "; ".join(sorted(a for a, _ in cacc["age"].most_common(5))),
+                    max(cacc["top"]) if cacc["top"] else "",
+                    min(cacc["base"]) if cacc["base"] else "",
+                    ("top[" + tconf + "] " if tconf else "")
+                    + ("base[" + bconf + "]" if bconf else ""),
+                    cacc["n_rows"],
+                ]
+            )
 
     with open(OUT / "Occurrences.csv", "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["collection_key", "属(归一)", "种(归一,空=属级记录)", "原始物种名", "属名判定", "属名来源",
-                    "种名判定", "种名来源", "限定词(cf/aff)", "上传层(tier)", "源图版行", "源行数"])
+        w.writerow(
+            [
+                "collection_key",
+                "属(归一)",
+                "种(归一,空=属级记录)",
+                "原始物种名",
+                "属名判定",
+                "属名来源",
+                "种名判定",
+                "种名来源",
+                "限定词(cf/aff)",
+                "上传层(tier)",
+                "源图版行",
+                "源行数",
+            ]
+        )
         for key, v in sorted(occ.items()):
             # key 可能是 3 元组(种加词已验证)或 4 元组(未验证种 + 行内
             # 区分标识);输出列只取前三项,区分标识不落盘。
             collkey, g, b = key[0], key[1], key[2]
-            w.writerow([collkey, g, b, v["genus_raw"], v["gv"], v["gsrc"], v["bv"], v["bsrc"],
-                        v["qualifier"], v["tier"],
-                        " | ".join(v["panels"][:20]) + ("…" if len(v["panels"]) > 20 else ""),
-                        v["n_rows"]])
+            w.writerow(
+                [
+                    collkey,
+                    g,
+                    b,
+                    v["genus_raw"],
+                    v["gv"],
+                    v["gsrc"],
+                    v["bv"],
+                    v["bsrc"],
+                    v["qualifier"],
+                    v["tier"],
+                    " | ".join(v["panels"][:20]) + ("…" if len(v["panels"]) > 20 else ""),
+                    v["n_rows"],
+                ]
+            )
 
     # —— README(数据保真声明)——
+    gate_note = (
+        "本包只含验证层(`rlpe.verify`)判定 `auto_accept` 的行:种名经第二模型独立复读"
+        "确认、且无任何通道反证。生成命令未加 `--allow-unverified`。"
+        if gated
+        else "**警告:本包以 `--allow-unverified` 生成,行未经独立验证层放行,"
+        "仅按旧 tier 规则筛选。不得作为已验证数据提交。**"
+    )
     (OUT / "README.md").write_text(
-        """# GBDB 上传包 — 数据保真声明与字段说明
+        f"""# GBDB 上传包 — 数据保真声明与字段说明
+
+## 验证闸门
+{gate_note}
 
 ## 数据保真声明(学术诚信底线)
 1. 所有分类单元名称、产地、时代均提取自对应文献;每条 Occurrence 记录
@@ -351,22 +546,31 @@ def main():
 5. 7,814 个经 LLM 判定为非放射虫的属已排除;归一全表见 `种名归一映射.csv`,
    含判定、规范名、权威来源(PBDB/GBIF)与标记,可审计、可撤销。
 
-## 上传分层
-- tier1:needs_review=False 且属名经权威源解析 —— 可直接提交;
-- tier2:待复核行但属名可解且图像可信/LLM 溯源支持 —— 建议专家抽验后提交;
+## 上传分层(tier 列,门控之外的辅助标注)
+- 入表前提:门控模式下每行都已 `auto_accept`;以下 tier 只说明它同时满足
+  哪条旧规则,不再是放行条件。
+- tier1:needs_review=False 且属名经权威源解析;
+- tier2:待复核行但属名可解且图像可信/LLM 溯源支持;
+- tier3:表格型(range chart)产出,带剖面与时代/生物带锚点;
 - tier0:未入表(属名无法解析/非放射虫属/无产地/复核未过),原因见导出日志。
 
 ## 提交前必做
-本包是**提交候选**,非已提交数据。实际向 GBDB 提交前请由古生物专业人员
-(1)抽验 Occurrences 与原文图版;(2)复核 tier2;(3)确认引用字段
-(标题/作者来自 OCR,可能有噪声)。""",
+本包是**提交候选**,非已提交数据。自动放行的是"机器验证通过"的行;
+实际向 GBDB 提交前请由古生物专业人员(1)按金丝雀抽验结果复核
+Occurrences 与原文图版;(2)确认引用字段(标题/作者来自 OCR,可能有噪声)。""",
         encoding="utf-8",
     )
 
     print("== 导出统计 ==")
+    if gated:
+        print("== 门控模式:仅 emit_band == auto_accept 的行入表 ==")
+    else:
+        print("== 警告: --allow-unverified —— 未经独立验证的行可入表 ==")
     for k, v in stats.most_common():
         print(f"  {k}: {v}")
-    print(f"References {len(refs)} | Sections {len(sec_acc)} | Collections {len(coll_acc)} | Occurrences {len(occ)}")
+    print(
+        f"References {len(refs)} | Sections {len(sec_acc)} | Collections {len(coll_acc)} | Occurrences {len(occ)}"
+    )
     # 2026-10-21 (B3 fix): 落盘行数与源行数口径对齐 —— 被折叠掉多少行
     # 直接可见,不能再出现"报 3 行、实际落 1 行"的不可见损失。
     n_occ_src_rows = sum(v["n_rows"] for v in occ.values())
@@ -375,6 +579,26 @@ def main():
         f"| 被折叠行 {stats['n_occ_rows_merged']}"
     )
     print(f"输出目录: {OUT}")
+    n_band_skipped = sum(v for k, v in stats.items() if k.startswith("row_skipped_band_"))
+    if gated and n_band_skipped and not occ:
+        # 输入未经验证(或整批被隔离):一个空包"成功退出"是最危险的
+        # 静默失败 —— 用非零退出码把链条拦在这里。
+        print(
+            f"!! 门控拦截:{n_band_skipped} / {stats['rows_total']} 行没有 auto_accept 戳记,"
+            " 0 条 occurrence 入表。请先运行 production/run_release.py。",
+            file=sys.stderr,
+        )
+        return 2
+    return 0
+
+
+def _majority(acc, field):
+    """(most common value, number of distinct values) of a section field."""
+    counts = acc["fields"].get(field)
+    if not counts:
+        return "", 0
+    vals = sorted(counts.items(), key=lambda kv: -kv[1])
+    return vals[0][0], len(vals)
 
 
 def sections_sorted(sec_acc):
@@ -382,4 +606,4 @@ def sections_sorted(sec_acc):
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main(sys.argv[1:]))

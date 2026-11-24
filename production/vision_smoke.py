@@ -6,14 +6,14 @@
   2. 能否读出面板下方印刷的物种标签
   3. 返回质量(与文本层模糊对照)
 """
-import json
 import glob
+import json
 import os
 import sys
-import re
 
 sys.path.insert(0, "/home/user/shenyaxuan/RLPE-Radiolarian-Plate-Extractor/src")
 from PIL import Image
+
 from rlpe.llm_backends import AnthropicCompatBackend
 from rlpe.llm_settings import load_llm_settings
 
@@ -60,14 +60,18 @@ def pick_images(n):
     old = set()
     with open("/home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches_final.jsonl", encoding="utf-8") as f:
         for line in f:
-            try: r = json.loads(line)
-            except Exception: continue
+            try:
+                r = json.loads(line)
+            except Exception:
+                continue
             old.add(r.get("paper_id"))
     cur = set()
     with open("/home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches.jsonl", encoding="utf-8") as f:
         for line in f:
-            try: r = json.loads(line)
-            except Exception: continue
+            try:
+                r = json.loads(line)
+            except Exception:
+                continue
             md = r.get("metadata") or {}
             if md.get("extraction_source") in ("zero_rows", "od_failed", "stub"):
                 continue
@@ -76,9 +80,11 @@ def pick_images(n):
     still = sorted((od_pids - old) & done - cur)
     taken = 0
     for pid in still:
-        if taken >= 2: break
+        if taken >= 2:
+            break
         dirs = glob.glob(f"{ROOT}/{pid}/*_images")
-        if not dirs or not os.listdir(dirs[0]): continue
+        if not dirs or not os.listdir(dirs[0]):
+            continue
         files = sorted(os.listdir(dirs[0]))
         for f in files[:2]:
             picks.append((pid[:10], os.path.join(dirs[0], f)))

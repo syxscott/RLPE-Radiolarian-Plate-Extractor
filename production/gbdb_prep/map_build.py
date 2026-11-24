@@ -19,8 +19,6 @@
 
 import json
 import sqlite3
-import urllib.parse
-import urllib.request
 from collections import Counter
 from pathlib import Path
 

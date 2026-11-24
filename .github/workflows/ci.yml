@@ -127,11 +127,24 @@ jobs:
         # 0.12.x left alone). Keep in sync with pyproject [tool.ruff].
         run: python -m pip install "ruff==0.13.0"
       - name: Lint
+        # 2026-11-24: production/ joined the lint gate. It is the directory
+        # that produces the published data and was the only one CI never
+        # looked at (41 findings, among them a name bound to ``{`` two lines
+        # before the real class was imported under it).
         run: |
-          ruff check src/ tests/ scripts/
+          ruff check src/ tests/ scripts/ production/
       - name: Format check
+        # The release-chain files under production/ (rewritten 2026-11-24)
+        # are format-gated like the rest; the one-off scripts there keep
+        # their own style and are lint-only.
         run: |
-          ruff format --check src/ tests/ scripts/
+          ruff format --check src/ tests/ scripts/ \
+            production/run_release.py production/personal_ledger.py \
+            production/apply_personal_verdicts.py production/personal_verify_batch1.py \
+            production/personal_verify_batch1b.py production/verify_stage_format.py \
+            production/export_stage_format.py production/run_consensus.py \
+            production/emit_table_occurrences.py production/verify_matches.py \
+            production/export_accepted_band.py production/gbdb_prep/gbdb_export.py
 
   typecheck:
     name: typecheck (mypy)

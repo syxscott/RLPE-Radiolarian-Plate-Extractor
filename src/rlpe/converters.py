@@ -236,11 +236,36 @@ def panel_metadata_from_match(match: MatchResult) -> PanelMetadata:
     # metadata so the DwC-A exporter can fill kingdom…family (the
     # columns were hard-coded empty because PanelRecord never carried
     # the PBDB payload).
-    pbdb_tax = (meta.get("paleodb") or {}).get("taxonomy")
+    _pbdb = meta.get("paleodb")
+    # 2026-11-24: a corrupted non-dict ``paleodb`` used to raise here and
+    # take the whole run_output.json export down with it.
+    pbdb_tax = _pbdb.get("taxonomy") if isinstance(_pbdb, dict) else None
     if not isinstance(pbdb_tax, dict):
         pbdb_tax = None
+
+    def _opt_dict(key: str) -> dict[str, Any] | None:
+        value = meta.get(key)
+        return dict(value) if isinstance(value, dict) and value else None
+
+    def _opt_str(key: str) -> str | None:
+        value = meta.get(key)
+        return str(value) if value is not None and str(value) != "" else None
+
     return PanelMetadata(
         paleodb_taxonomy=pbdb_tax,
+        # 2026-11-24 (schema 1.4.0): these lived only in raw matches.jsonl —
+        # the model forbids extra keys and nothing mapped them, so the
+        # canonical package lost the payloads the production gates read.
+        llm_request_id=_opt_str("llm_request_id"),
+        llm_prompt_version=_opt_str("llm_prompt_version"),
+        rlpe_version=_opt_str("rlpe_version"),
+        git_commit=_opt_str("git_commit"),
+        association_method=_opt_str("association_method"),
+        paleodb=_opt_dict("paleodb"),
+        gbdb=_opt_dict("gbdb"),
+        consensus=_opt_dict("consensus"),
+        verification=_opt_dict("verification"),
+        emit_band=_opt_str("emit_band"),
         panel_score=meta.get("panel_score"),
         ocr_count=int(meta.get("ocr_count", 0) or 0),
         taxon_count=int(meta.get("taxon_count", 0) or 0),
@@ -1172,6 +1197,7 @@ def run_output_from_provenance(
     paper_morphologies: list[dict[str, Any]] | None = None,
     paper_knowledge_graphs: list[dict[str, Any]] | None = None,
     paper_range_charts: list[dict[str, Any]] | None = None,
+    engine_mix: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a JSON-serializable RunOutput dict from a provenance and a
     list of ``MatchResult`` instances. Use this before writing the
@@ -1294,6 +1320,8 @@ def run_output_from_provenance(
         "knowledge_graphs": knowledge_graphs_dump,
         "range_charts": range_charts_dump,
         "warnings": warnings_dump,
+        # 2026-11-24 (schema 1.4.0): batch-level engine composition
+        "engine_mix": dict(engine_mix) if isinstance(engine_mix, dict) else {},
     }
 
 

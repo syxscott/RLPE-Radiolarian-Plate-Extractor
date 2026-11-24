@@ -28,6 +28,7 @@ import socket
 import subprocess
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+from functools import lru_cache
 
 # Compat shim: ``datetime.UTC`` was added in Python 3.11; on 3.10
 # (and earlier) the canonical spelling is ``datetime.timezone.utc``.
@@ -324,6 +325,52 @@ def _fallback_walk(config: Any) -> dict[str, Any]:
             continue
         out[k] = v
     return out
+
+
+@lru_cache(maxsize=1)
+def row_provenance_stamps(repo_root: Path | None = None) -> dict[str, str]:
+    """The provenance every EMITTED row carries (2026-11-24).
+
+    ``run_output.json`` records the code version once per run, but a
+    matches.jsonl published or merged on its own could not say which
+    version produced a given row — and that file is what the production
+    exports consume. Each row therefore carries ``rlpe_version`` and the
+    short ``git_commit``. Computed once per process; "unknown" outside a
+    git checkout (the same sentinel ``build_provenance`` uses).
+    """
+    if repo_root is None:
+        repo_root = Path(__file__).resolve().parents[3]
+    commit, _dirty = _git_commit_and_dirty(repo_root)
+    return {"rlpe_version": PIPELINE_VERSION, "git_commit": commit}
+
+
+def stamp_row(row: Any) -> Any:
+    """Add the row-level provenance stamps in place (``setdefault`` — a
+    resumed or re-merged row keeps the stamps of the run that produced it)."""
+    md = row.get("metadata")
+    if not isinstance(md, dict):
+        return row
+    for key, value in row_provenance_stamps().items():
+        md.setdefault(key, value)
+    return row
+
+
+def config_hash(config: Any) -> str | None:
+    """Stable 16-hex digest of the (redacted) resolved configuration.
+
+    ``manifest.json`` has carried ``config_hash: None`` since it was
+    added: the field read a ``_config_hash`` attribute that nothing in
+    the repo ever defined. Two manifests can now be told apart by the
+    configuration that produced them without opening run_output.json.
+    """
+    try:
+        snapshot = _config_snapshot(config)
+        if not snapshot:
+            return None
+        payload = json.dumps(snapshot, sort_keys=True, ensure_ascii=False, default=str)
+    except Exception:  # noqa: BLE001 — a manifest must never fail on its own digest
+        return None
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
 def build_provenance(

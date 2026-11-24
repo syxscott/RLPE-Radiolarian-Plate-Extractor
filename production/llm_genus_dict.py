@@ -6,7 +6,6 @@
 - 断点续跑: 已有 verdicts 的属名跳过, 不重复调 LLM
 """
 import json
-import os
 import re
 import sys
 import time
@@ -29,8 +28,8 @@ LINNAEAN = [
     rf"^{GENUS_RE}(?:\s+{SUBGENUS_RE})?\s+[a-z][a-z\?\-]*(?:\s+[a-z][a-z\?\-]*)?$",
     rf"^{GENUS_RE}(?:\s+{SUBGENUS_RE})?\s+(?:{SP_TOKEN}\.?\s*(?:[a-z\-]+|\?|[A-Z])?(?:\s+[a-z\-]+)?)?$",
     rf"^{GENUS_RE}(?:\s+{SUBGENUS_RE})?$",
-    rf"^[A-Z]\.\s*[a-z][a-z\-]+$",
-    rf"^(?:cf|aff|sp)\.?\s+[a-z][a-z\?\-]*$",
+    r"^[A-Z]\.\s*[a-z][a-z\-]+$",
+    r"^(?:cf|aff|sp)\.?\s+[a-z][a-z\?\-]*$",
     rf"^{GENUS_RE}\?\s+[a-z][a-z\-]*$",
     rf"^{GENUS_RE}\s+[a-z][a-z\-]*\?$",
 ]
@@ -61,8 +60,9 @@ def species_tier_raw(sp):
 def collect_suspect_genera():
     """收集结构合法但属名不在典的唯一属名(含行数以便排序优先级)。"""
     vocab = set(json.load(open(VOCAB_PATH)))
-    genera = Counter = {}
     from collections import Counter
+
+    genera: dict = {}
     genera_count = Counter()
     with open(DISTINCT_PATH) as f:
         for line in f:
@@ -142,7 +142,8 @@ def main():
     backend = make_backend()
     batches = [todo[i:i+BATCH_SIZE] for i in range(0, len(todo), BATCH_SIZE)]
     t0 = time.time()
-    ok_calls = 0; fail_calls = 0
+    ok_calls = 0
+    fail_calls = 0
 
     for bi, batch in enumerate(batches):
         verdicts_batch = batch_judge(backend, batch)

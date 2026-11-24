@@ -388,7 +388,10 @@ class TestRunOutputPaperLevelViews:
     def test_run_output_schema_accepts_new_fields(self):
         from rlpe.schema_models import SCHEMA_VERSION, RunOutput
 
-        assert SCHEMA_VERSION == "1.3.0"
+        # 2026-11-24: bumped to 1.4.0 (PanelMetadata enrichment/verification
+        # fields, RunOutput.engine_mix); the knowledge-graph fields below
+        # are what this test is about and are unchanged.
+        assert SCHEMA_VERSION == "1.4.0"
         # knowledge_graphs / range_charts default to empty lists.
         assert "knowledge_graphs" in RunOutput.model_fields
         assert "range_charts" in RunOutput.model_fields

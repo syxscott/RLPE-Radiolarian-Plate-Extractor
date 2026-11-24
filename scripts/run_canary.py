@@ -9,11 +9,13 @@ bound — plus drift detection from the accumulated control log.
 
 Decision rule (fail-closed):
   * extract the batch's rows for canary papers (paper_id match)
-  * score with the standard evaluator against the manual gold
-  * PASS iff observed species precision's Wilson LOWER bound
-    >= --min-precision (default 0.99) AND at least --min-rows
-    scored — otherwise FAIL (the batch's accepted band must not
-    ship until the cause is fixed)
+  * score with the standard evaluator against the manual gold; the
+    scored set is the rows that would SHIP (emit_band auto_accept /
+    annotate_only) — tp/fp are summed over the per-paper metrics
+  * PASS iff point precision >= --min-precision (default 0.99) AND its
+    Wilson LOWER bound >= --min-wilson-lower (default 0.95) AND at least
+    --min-rows scored — otherwise FAIL (the batch's accepted band must
+    not ship until the cause is fixed). An empty scored batch FAILS.
   * every run appends to the control log (--log) with the per-channel
     contradiction rate so successive batches form an SPC chart; a
     rate jump > --drift-sigma * running sigma sets `drift: true`
@@ -22,9 +24,12 @@ Decision rule (fail-closed):
 Usage:
     python scripts/run_canary.py batch_matches_verified.jsonl \
         --gold-manual data/gold_manual \
-        --canary-papers data/gold_manual  \
-        --min-precision 0.99 --min-rows 50 \
+        --min-precision 0.99 --min-wilson-lower 0.95 --min-rows 50 \
         --log work/canary_control_log.jsonl
+
+(The canary papers are the papers in --gold-manual; there is no separate
+selector. --min-rows 50 is a floor, not a promise: with zero errors the
+Wilson lower bound is n/(n+3.84), so 0.95 needs >= 73 scored rows.)
 """
 
 from __future__ import annotations
@@ -67,8 +72,9 @@ def main() -> int:
         default=0.95,
         help="Wilson LOWER-bound floor. The old hard 0.99 lower bound "
         "needs n>=381 scored species even at zero errors (unsatisfiable "
-        "for small canary slices -> permanently red gate); 0.95 is "
-        "achievable at n>=60 with zero errors. Round-8 P2-1.",
+        "for small canary slices -> permanently red gate). With zero "
+        "errors the lower bound is n/(n+3.84), so 0.95 needs n>=73 "
+        "scored rows; --min-rows below that cannot pass. Round-8 P2-1.",
     )
     parser.add_argument("--min-rows", type=int, default=50)
     parser.add_argument("--log", type=Path, default=Path("work/canary_control_log.jsonl"))
@@ -108,9 +114,12 @@ def main() -> int:
         if (r.get("metadata") or {}).get("emit_band") in ("auto_accept", "annotate_only")
     ]
     report = evaluate(accepted, gold)
-    agg = report.aggregate
-    tp = int(agg.get("species_tp", 0))
-    fp = int(agg.get("species_fp", 0))
+    # 2026-11-24: tp/fp live on the PER-PAPER metrics; ``report.aggregate``
+    # carries rates only (species_precision / species_recall / ...). The
+    # earlier ``agg.get("species_tp", 0)`` was therefore always 0 — the
+    # gate scored an empty batch every time and could never PASS.
+    tp = sum(m.species_tp for m in report.papers.values())
+    fp = sum(m.species_fp for m in report.papers.values())
     n_scored = tp + fp
     precision = tp / n_scored if n_scored else None
     lower = wilson_lower(tp, n_scored)
