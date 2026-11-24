@@ -954,6 +954,10 @@ def load_pdf_text(pid, reverse_map, cache_dir):
     if cache.exists():
         return cache.read_text(encoding="utf-8", errors="ignore")
     files = reverse_map.get(pid) or []
+    if not files:
+        # 没有映射到 PDF:返回空,且不碰缓存目录(创建一个默认路径下的目录
+        # 曾在不可写的机器上炸掉整个导出 —— CI 2026-11-24)
+        return ""
     parts = []
     for fp in files:
         try:
@@ -965,8 +969,12 @@ def load_pdf_text(pid, reverse_map, cache_dir):
         except Exception:  # noqa: BLE001
             continue
     txt = "\n".join(parts)[:PDF_TEXT_MAX_CHARS]
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    cache.write_text(txt, encoding="utf-8", errors="ignore")
+    try:
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text(txt, encoding="utf-8", errors="ignore")
+    except OSError as exc:
+        # 缓存目录不可写 / 不是目录:放弃缓存(下次重读全文),核查本身继续
+        print(f"note: pdf text cache disabled ({type(exc).__name__}: {exc})", file=sys.stderr)
     return txt
 
 

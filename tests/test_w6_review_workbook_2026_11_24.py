@@ -301,6 +301,29 @@ class TestCoordinateDetection:
             "the old 500k-truncated cache format is not reused"
         )
 
+    def test_unwritable_cache_disables_caching_not_the_reader(self, vf, tmp_path):
+        # CI regression (2026-11-24): the exporter crashed the whole
+        # workbook when the cache path was not writable (/home/user on a
+        # GitHub runner). A failed cache write must only cost the cache.
+        fitz = pytest.importorskip("fitz")
+        doc = fitz.open()
+        doc.new_page().insert_text((72, 72), "Sasayama section, bedded chert")
+        pdf = tmp_path / "p.pdf"
+        doc.save(str(pdf))
+        doc.close()
+        blocker = tmp_path / "cache"
+        blocker.write_text("this is a file, not a directory", encoding="utf-8")
+        assert "Sasayama" in vf.load_pdf_text("pid2", {"pid2": [str(pdf)]}, blocker)
+
+    def test_unmapped_papers_never_touch_the_cache_dir(self, vf, tmp_path):
+        # CI regression (2026-11-24): load_pdf_text used to create the
+        # DEFAULT cache directory even for a paper with no mapped PDF —
+        # on the CI runner that path (/home/user/...) is unwritable and
+        # the PermissionError killed the whole workbook export.
+        cache_dir = tmp_path / "never-created"
+        assert vf.load_pdf_text("ghost", {}, cache_dir) == ""
+        assert not cache_dir.exists()
+
 
 # ---------------------------------------------------------------------------
 # export_stage_format
