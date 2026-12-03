@@ -356,7 +356,7 @@ def _stable_id(prefix: str, *parts: Any) -> str:
     # a locality at lat=0.0/lon=0.0 hashed identically to one with no
     # coordinates, breaking locality_id joins. Distinguish only None.
     raw = "|".join("" if p is None else str(p) for p in parts)
-    digest = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
+    digest = hashlib.sha1(raw.encode("utf-8"), usedforsecurity=False).hexdigest()[:12]
     return f"{prefix}_{digest}"
 
 
@@ -564,10 +564,11 @@ def _taxon_parts(species: str | None) -> dict[str, str | None]:
     # is an authority citation, not a subgenus.
     postfix_m = re.search(r"\s\(([A-Z][\w\-']+)\)\s*$", working)
     if postfix_m:
-        prefix_tokens = working[: postfix_m.start()].strip().split()
+        # astroid loses the str narrowing of `working` across the guards above
+        prefix_tokens = working[: postfix_m.start()].strip().split()  # pylint: disable=unsubscriptable-object
         if len(prefix_tokens) >= 2:
             generic_name = postfix_m.group(1).strip()
-            working = working[: postfix_m.start()].rstrip()
+            working = working[: postfix_m.start()].rstrip()  # pylint: disable=unsubscriptable-object
 
     # M2 (authority in parens): ``(Haeckel, 1887)`` or ``(Smith)``.
     # Require either a 4-digit year OR a leading capitalised
@@ -890,14 +891,14 @@ def _extract_authorship(species: str | None) -> tuple[str | None, str | None, st
         )
         if not looks_like_subgenus:
             authorship = paren_bare.group(0).strip()
-            rest = name[: paren_bare.start()].strip()
+            rest = name[: paren_bare.start()].strip()  # pylint: disable=unsubscriptable-object
 
     # 1. Parenthesised authority e.g. ``(Smith, 1900)``
     if authorship is None:
         m = re.search(r"\(([^()]+(?:,\s*\d{4}[a-z]?))\)\s*$", name)
         if m:
             authorship = m.group(1).strip()
-            rest = name[: m.start()].strip()
+            rest = name[: m.start()].strip()  # pylint: disable=unsubscriptable-object
 
     # 2. Trailing ``, 1900`` style (Smith, 1900) without parens — only
     # when there's no parenthesised match above.
@@ -905,7 +906,7 @@ def _extract_authorship(species: str | None) -> tuple[str | None, str | None, st
         m = re.search(r"([A-Z][\w\-']*(?:,\s*\d{4}[a-z]?))\s*$", name)
         if m:
             authorship = m.group(1).strip()
-            rest = name[: m.start()].strip()
+            rest = name[: m.start()].strip()  # pylint: disable=unsubscriptable-object
 
     # 3. Subgenus in parentheses e.g. ``Podocyrtis (Podocyrtites) species``
     if rest:

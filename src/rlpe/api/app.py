@@ -1337,7 +1337,10 @@ def _load_existing_jobs_from_disk() -> int:
         # Synthesize a stable job_id from a hash of the path so it can be referenced.
         import hashlib
 
-        jid = "cli_" + hashlib.md5(str(cli_work.resolve()).encode()).hexdigest()[:12]
+        jid = (
+            "cli_"
+            + hashlib.md5(str(cli_work.resolve()).encode(), usedforsecurity=False).hexdigest()[:12]
+        )
         roots.append((cli_work, jid))
 
     for root, jid in roots:
@@ -2878,7 +2881,7 @@ def _row_id(job_id: str, row: dict[str, Any]) -> str:
     import hashlib
 
     blob = repr(sorted(row.items())).encode("utf-8")
-    digest = hashlib.sha1(blob).hexdigest()[:12]
+    digest = hashlib.sha1(blob, usedforsecurity=False).hexdigest()[:12]
     return f"{job_id}:{row.get('paper_id', '')}:{row.get('figure_id', '')}:hash:{digest}"
 
 

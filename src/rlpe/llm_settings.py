@@ -121,7 +121,10 @@ def _migrate_v1(raw: dict) -> dict:
     # save persists the v2 layout, so repeated in-memory migrations must
     # produce the SAME id or the current pointer would drift.
     digest = hashlib.sha1(
-        "\x00".join(str(raw.get(k) or "") for k in ("base_url", "api_key", "model")).encode("utf-8")
+        "\x00".join(str(raw.get(k) or "") for k in ("base_url", "api_key", "model")).encode(
+            "utf-8"
+        ),
+        usedforsecurity=False,
     ).hexdigest()[:12]
     provider = {
         "id": digest,

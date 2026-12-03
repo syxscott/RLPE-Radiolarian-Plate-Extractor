@@ -333,7 +333,9 @@ class NeuralGraphMatcher:
                     )
                 except TypeError:
                     # Older PyTorch (<1.13) doesn't accept weights_only.
-                    ckpt = torch.load(checkpoint_path, map_location=self.device)
+                    # nosec B614 - operator-supplied LOCAL checkpoint; the primary
+                    # path above already loads with weights_only=True.
+                    ckpt = torch.load(checkpoint_path, map_location=self.device)  # nosec B614
                 state = ckpt.get("state_dict", ckpt)
                 self.model.load_state_dict(state, strict=False)
                 self.is_trained = True
@@ -386,7 +388,12 @@ class NeuralGraphMatcher:
         with torch.inference_mode():
             feat_dim = panel_feats.shape[1]
             if has_labels and has_taxa:
-                logits_pl, logits_ps = self.model(panel_feats, label_feats, species_feats)
+                # both tensors are assigned above under the same flags
+                logits_pl, logits_ps = self.model(
+                    panel_feats,  # pylint: disable=possibly-used-before-assignment
+                    label_feats,  # pylint: disable=possibly-used-before-assignment
+                    species_feats,  # pylint: disable=possibly-used-before-assignment
+                )
                 probs_pl = logits_pl.softmax(dim=-1).detach().cpu().numpy()
                 probs_ps = logits_ps.softmax(dim=-1).detach().cpu().numpy()
             elif has_labels and not has_taxa:

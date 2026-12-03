@@ -1,21 +1,32 @@
 name: bot-review
 
-# 2026-12-03 (user request): a squad of bug-hunting bots over the repo.
-# All jobs are NON-BLOCKING for now (continue-on-error) — the first run is
-# for discovery; after triage, promote the trustworthy ones to blocking.
+# 2026-12-03 (user request): the bug-hunting bot squad. Blocking since the
+# first (non-blocking, discovery) pass was triaged to zero findings —
+# see commit "fix(bots): triage".
 #
-#   codeql   GitHub's semantic analysis. PRIVATE repos need Advanced
-#            Security — if it fails on licensing, drop the job; nothing
-#            else depends on it.
 #   semgrep  pattern-level bug / security / secrets scanning
 #   bandit   Python security sniffing (medium+ severity)
 #   pylint   errors-only (-E): astroid inference catches things ruff/mypy
-#            do not (import-error / no-member disabled — without the full
-#            dependency stack they are pure noise)
+#            do not
+#
+# CodeQL was dropped: this repo is PRIVATE and code scanning needs
+# Advanced Security (the analyze step failed with "Code scanning is not
+# enabled for this repository"). If the plan ever includes GHAS, restore
+# the codeql job (github/codeql-action init+analyze, python).
+#
+# Deliberate semgrep rule exclusions (documented, bandit still guards the
+# same code with per-site usedforsecurity=False — auditable at each site):
+#   insecure-hash-algorithm-sha1/md5 — every SHA1/MD5 use in the repo is a
+#     cache key / stable id where STABILITY beats collision resistance:
+#     stable_id() IS paper_id, so switching to SHA256 would orphan every
+#     join against existing production data.
+#   dynamic-urllib-use-detected — the URLs come from operator config
+#     (PBDB endpoint, GROBID base URL, localhost API), never from
+#     untrusted input.
 
 on:
   push:
-    branches: [main, "chore/**"]
+    branches: [main, "chore/**", "fix/**"]
   pull_request:
   schedule:
     # weekly, Monday 03:23 UTC — off the hour to dodge runner contention
@@ -26,32 +37,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  codeql:
-    continue-on-error: true
-    runs-on: ubuntu-latest
-    permissions:
-      security-events: write
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - uses: github/codeql-action/init@v3
-        with:
-          languages: python
-      - uses: github/codeql-action/analyze@v3
-
   semgrep:
-    continue-on-error: true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install semgrep
-        run: python -m pip install "semgrep>=1.90,<2"
+      - name: Install semgrep (pinned — findings must be deterministic)
+        run: python -m pip install "semgrep==1.131.0"
       - name: Scan (python + security-audit + secrets rulesets)
         run: |
           semgrep scan \
@@ -60,23 +54,23 @@ jobs:
             --config p/secrets \
             --metrics=off \
             --exclude "tests/" \
+            --exclude-rule python.lang.security.insecure-hash-algorithms.insecure-hash-algorithm-sha1 \
+            --exclude-rule python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected \
             --quiet
 
   bandit:
-    continue-on-error: true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install bandit
-        run: python -m pip install "bandit>=1.7,<2"
+      - name: Install bandit (pinned — findings must be deterministic)
+        run: python -m pip install "bandit==1.9.4"
       - name: Scan src + production (medium+ severity)
         run: bandit -r src production -ll --quiet
 
   pylint:
-    continue-on-error: true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -89,7 +83,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e ".[schema]"
-          python -m pip install pylint
+          # pinned — astroid inference differs between versions and between
+          # releases; determinism beats novelty here (ruff==0.13.0 precedent)
+          python -m pip install "pylint==3.3.9"
       - name: Pylint errors-only (inference-level bugs)
         # no-member / import-error are noise without the full dependency
         # stack; everything else at error level is a real candidate

@@ -156,7 +156,7 @@ def _infer_section_type(title: str) -> str:
 def _stable_id(pdf_path: Path) -> str:
     import hashlib
 
-    h = hashlib.sha1()
+    h = hashlib.sha1(usedforsecurity=False)
     h.update(str(pdf_path.resolve()).encode("utf-8"))
     try:
         h.update(str(pdf_path.stat().st_size).encode())

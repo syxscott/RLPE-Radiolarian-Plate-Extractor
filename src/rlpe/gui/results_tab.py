@@ -117,7 +117,8 @@ def _fmt_float(v: Any, fmt: str) -> str | None:
 # callers pass ``allow_local=True`` from the dev defaults path. Any
 # URL loaded from QSettings is rejected on loopback unless the
 # caller explicitly opts in.
-_LOOPBACK_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"})
+# nosec B104 - DENY-LIST entries: these hosts are REJECTED for loaded URLs
+_LOOPBACK_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"})  # nosec B104
 
 # Caption snippet truncation length for the detail pane. Phase F-3
 # NIT fix: the magic number 280 was repeated twice on the same line.
@@ -354,7 +355,7 @@ class _FlipVerifiedWorker(QThread):
                     headers={"Content-Type": "application/json"},
                     method="POST",
                 )
-                with urllib.request.urlopen(req, timeout=10) as fh:  # noqa: S310
+                with urllib.request.urlopen(req, timeout=10) as fh:  # noqa: S310  # nosec B310 - localhost POST to the operator's own backend
                     fh.read()
             if self._cancelled:
                 return

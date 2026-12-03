@@ -3,12 +3,14 @@ from __future__ import annotations
 import re
 import xml.etree.ElementTree as ET
 
+from defusedxml.ElementTree import fromstring as _defused_fromstring
+
 
 def parse_tei(xml_text: str) -> ET.Element | None:
     if not xml_text.strip():
         return None
     try:
-        return ET.fromstring(xml_text)
+        return _defused_fromstring(xml_text)
     except ET.ParseError:
         return None
 

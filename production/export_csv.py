@@ -128,7 +128,7 @@ def image_name(r):
     if len(name.encode("utf-8")) > 200:
         import hashlib
 
-        h = hashlib.md5(pp.encode("utf-8")).hexdigest()[:12]
+        h = hashlib.md5(pp.encode("utf-8"), usedforsecurity=False).hexdigest()[:12]
         keep = max(0, 200 - len(pid.encode("utf-8")) - 16)
         name = f"{pid}__{stem[:keep]}_{h}{ext}"
     return name

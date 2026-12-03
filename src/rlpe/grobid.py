@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import requests
+from defusedxml.ElementTree import fromstring as _defused_fromstring
 
 from .layout import extract_figure_number
 from .types import CaptionEntity, CaptionRecord, PaperMetadata
@@ -164,7 +165,7 @@ class GrobidClient:
                 f"{self.server_url}/api/isalive",
                 headers={"User-Agent": "RLPE/1.0 (+probe)"},
             )
-            with urllib.request.urlopen(req, timeout=probe_timeout) as resp:
+            with urllib.request.urlopen(req, timeout=probe_timeout) as resp:  # nosec B310 - probes the operator's configured GROBID base URL
                 return 200 <= resp.status < 300
         except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError):
             return False
@@ -327,7 +328,7 @@ def parse_captions_from_tei(
     if not tei_xml.strip():
         return []
     try:
-        root = ET.fromstring(tei_xml)
+        root = _defused_fromstring(tei_xml)
     except ET.ParseError as exc:
         # Audit 2026-08-01 W2 / D18: previously swallowed the parse
         # error and returned ``[]``, which hid torn writes and
@@ -478,7 +479,7 @@ def parse_fulltext_sections_from_tei(tei_xml: str) -> list[dict[str, str]]:
     if not tei_xml.strip():
         return []
     try:
-        root = ET.fromstring(tei_xml)
+        root = _defused_fromstring(tei_xml)
     except ET.ParseError as exc:
         # Audit 2026-08-01 W2 / D18: see parse_captions_from_tei —
         # raise instead of silently returning ``[]`` so the operator
@@ -584,7 +585,7 @@ def parse_paper_metadata_from_tei(tei_xml: str) -> PaperMetadata:
     if not tei_xml or not tei_xml.strip():
         return meta
     try:
-        root = ET.fromstring(tei_xml)
+        root = _defused_fromstring(tei_xml)
     except ET.ParseError:
         return meta
 

@@ -747,7 +747,12 @@ class JobsTab(QWidget):
         if cli_work.exists() and cli_work.resolve() != service_work.resolve():
             import hashlib
 
-            jid = "cli_" + hashlib.md5(str(cli_work.resolve()).encode()).hexdigest()[:12]
+            jid = (
+                "cli_"
+                + hashlib.md5(str(cli_work.resolve()).encode(), usedforsecurity=False).hexdigest()[
+                    :12
+                ]
+            )
             mp = cli_work / "output" / "manifests" / "matches.jsonl"
             if mp.exists():
                 pending.append(
@@ -851,7 +856,12 @@ class JobsTab(QWidget):
                         # same jid (and the JobsTab dedupes rows).
                         import hashlib as _hl
 
-                        _jid = "user_" + _hl.md5(str(_mp.resolve()).encode()).hexdigest()[:12]
+                        _jid = (
+                            "user_"
+                            + _hl.md5(
+                                str(_mp.resolve()).encode(), usedforsecurity=False
+                            ).hexdigest()[:12]
+                        )
                         pending.append(
                             _PendingDiskScan(
                                 jid=_jid,
@@ -866,7 +876,10 @@ class JobsTab(QWidget):
                         import hashlib as _hl
 
                         _jid = (
-                            "user_batch_" + _hl.md5(str(_batch.resolve()).encode()).hexdigest()[:12]
+                            "user_batch_"
+                            + _hl.md5(
+                                str(_batch.resolve()).encode(), usedforsecurity=False
+                            ).hexdigest()[:12]
                         )
                         pending.append(
                             _PendingDiskScan(

@@ -3388,7 +3388,8 @@ def _extract_fulltext_sections(data: dict[str, Any]) -> list[dict[str, str]]:
         elif etype == "paragraph" and current_section is not None:
             content = kid.get("content", "")
             if content:
-                current_section["text"] += content + "\n"
+                # astroid cannot narrow dict | None here; the guard above does
+                current_section["text"] += content + "\n"  # pylint: disable=unsupported-assignment-operation
 
     if current_section and current_section.get("text"):
         sections.append(current_section)

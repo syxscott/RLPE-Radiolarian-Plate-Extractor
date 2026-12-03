@@ -30,6 +30,7 @@ dependencies:
   - pip:
       # 核心 web / 推理
       - pymupdf>=1.24
+      - defusedxml>=0.7
       - fastapi>=0.111
       - uvicorn[standard]>=0.30   # 包含 httptools / uvloop
       - pydantic>=2.8

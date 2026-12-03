@@ -214,9 +214,9 @@ def main(argv: list[str] | None = None) -> int:
             if ctx:
                 seckey = f"{pid}|{ctx}"
             elif has_geo:
-                h = hashlib.md5(f"{gs.get('locality')}|{gs.get('country')}".encode()).hexdigest()[
-                    :8
-                ]
+                h = hashlib.md5(
+                    f"{gs.get('locality')}|{gs.get('country')}".encode(), usedforsecurity=False
+                ).hexdigest()[:8]
                 seckey = f"{pid}|raw{h}"
             else:
                 seckey = f"{pid}|paper"
