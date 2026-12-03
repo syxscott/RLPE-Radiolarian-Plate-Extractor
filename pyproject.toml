@@ -15,8 +15,12 @@ dependencies = [
   "requests>=2.31,<3",
   "numpy>=1.26,<3",
   "opencv-python>=4.9,<5",
-  "pymupdf>=1.24,<2",
-  "pandas>=2.2,<3",
+    "pymupdf>=1.24,<2",
+    # 2026-12-03 (bot review): TEI parsing of GROBID output — the stdlib
+    # ElementTree is XXE/billion-laughs exposed (bandit B314 / semgrep
+    # use-defused-xml)
+    "defusedxml>=0.7,<0.8",
+    "pandas>=2.2,<3",
   "tqdm>=4.66,<5",
   "scikit-image>=0.22,<0.26",
 ]

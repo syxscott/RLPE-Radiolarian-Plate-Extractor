@@ -5,6 +5,7 @@
       {pdf_link_name: paper_id}
 8 并发流式 SHA1,~全量 PDF 一次读盘。
 """
+
 import hashlib
 import json
 import os
@@ -16,7 +17,7 @@ OUT = Path("/home/user/shenyaxuan/Radiolaria_Production/work/paper_pdf_map.json"
 
 
 def stable_id(path: Path) -> str:
-    h = hashlib.sha1()
+    h = hashlib.sha1(usedforsecurity=False)
     h.update(f"{path.stat().st_size}:".encode("ascii"))
     with path.open("rb") as f:
         while True:

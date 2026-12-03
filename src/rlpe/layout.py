@@ -319,7 +319,9 @@ def detect_figure_regions_yolo(
                 try:
                     _loaded_model = YOLO(str(model_path))  # type: ignore[call-arg]
                 except TypeError:
-                    _loaded_model = YOLO(str(model_path), device=device)  # type: ignore[call-arg]
+                    # deliberate ultralytics<8.3 fallback (see comment above);
+                    # the TypeError guard is the compatibility mechanism
+                    _loaded_model = YOLO(str(model_path), device=device)  # type: ignore[call-arg]  # pylint: disable=unexpected-keyword-arg
             except Exception as exc:
                 raise RuntimeError(
                     f"YOLO model failed to load from {model_path}: {exc}. "

@@ -139,12 +139,12 @@ def paper_id_from_path(pdf_path: Path) -> str:
     We re-implement here to avoid a circular import (gui imports
     pipeline which imports utils — keeping gui self-contained).
     """
-    h = hashlib.sha1(str(pdf_path).encode("utf-8", errors="ignore"))
+    h = hashlib.sha1(str(pdf_path).encode("utf-8", errors="ignore"), usedforsecurity=False)
     return h.hexdigest()[:16]
 
 
 def short_hash(text: str, length: int = 8) -> str:
-    return hashlib.sha1(text.encode("utf-8")).hexdigest()[:length]
+    return hashlib.sha1(text.encode("utf-8"), usedforsecurity=False).hexdigest()[:length]
 
 
 # ============================================================

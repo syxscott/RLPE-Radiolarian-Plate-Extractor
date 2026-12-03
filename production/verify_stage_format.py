@@ -586,29 +586,29 @@ _SAME_METHOD_RE = re.compile(r"regex|caption[_-]?pars|parser", re.I)
 
 
 def caption_assignment(caption, label):
-    """正则图注解析器给图号 ``label`` 归的名称列表;无法解析时 None。
+    """正则图注解析器给图号 ``label`` 归的名称列表;没有归属时返回空列表。
 
     这是与 LLM 不同的一种读法(确定性的正则),所以它把本图号归给同一
     名称时,"归属"这件事有了第二个证人 —— 比"名字出现在图注里"强得多。
     只作正面证据:解析器给出不同名称时不标红底(正则对复杂图注会失手)。
     """
     if not caption or not label:
-        return None
+        return []
     try:
         from rlpe.semantic_engine import _regex_parse_caption
     except Exception:  # noqa: BLE001 — 解析器不可用时退回词元证据
-        return None
+        return []
     try:
         pairs = _regex_parse_caption(caption)
     except Exception:  # noqa: BLE001
-        return None
+        return []
     want = str(label).strip().lower()
     out = []
     for cp in pairs:
         if any(str(lb).strip().lower() == want for lb in (cp.labels or [])):
             if cp.species:
                 out.append(cp.species)
-    return out or None
+    return out
 
 
 def _name_tokens_in(sp, genus, toks):

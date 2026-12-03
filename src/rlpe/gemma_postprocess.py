@@ -268,11 +268,13 @@ def load_gemma4_model(
 
     # Try multimodal path first.
     try:
-        processor = transformers.AutoProcessor.from_pretrained(model_path, trust_remote_code=True)
+        processor = transformers.AutoProcessor.from_pretrained(  # nosec B615
+            model_path, trust_remote_code=True
+        )  # nosec B615 - model id from operator config; unpinned on purpose
         mm_cls = getattr(transformers, "AutoModelForImageTextToText", None)
         if mm_cls is None:
             raise RuntimeError("AutoModelForImageTextToText not available in current Transformers.")
-        model = mm_cls.from_pretrained(
+        model = mm_cls.from_pretrained(  # nosec B615 - see above
             model_path,
             device_map=device_map,
             torch_dtype=dtype,
@@ -289,8 +291,10 @@ def load_gemma4_model(
 
     # Fallback: text-only model
     try:
-        tokenizer = transformers.AutoTokenizer.from_pretrained(model_path, trust_remote_code=True)
-        model = transformers.AutoModelForCausalLM.from_pretrained(
+        tokenizer = transformers.AutoTokenizer.from_pretrained(  # nosec B615 - see above
+            model_path, trust_remote_code=True
+        )
+        model = transformers.AutoModelForCausalLM.from_pretrained(  # nosec B615 - see above
             model_path,
             device_map=device_map,
             torch_dtype=dtype,

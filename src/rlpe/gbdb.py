@@ -780,7 +780,8 @@ class GBDB:
             return []
         qmarks = ",".join("?" * len(fold_keys))
         rows = self.conn.execute(
-            f"SELECT fold_key, name FROM formations WHERE fold_key IN ({qmarks})",
+            # "?" placeholders only; the values are bound parameters
+            f"SELECT fold_key, name FROM formations WHERE fold_key IN ({qmarks})",  # nosec B608
             fold_keys,
         ).fetchall()
         by_fold = {r["fold_key"]: r["name"] for r in rows}

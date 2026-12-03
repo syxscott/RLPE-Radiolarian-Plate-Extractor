@@ -61,7 +61,7 @@ DEFAULT_CACHE_TTL_DAYS = 30.0
 
 
 def _stable_cache_key(s: str) -> str:
-    return hashlib.sha1(s.encode("utf-8", errors="ignore")).hexdigest()[:16]
+    return hashlib.sha1(s.encode("utf-8", errors="ignore"), usedforsecurity=False).hexdigest()[:16]
 
 
 @dataclass(slots=True)
@@ -344,7 +344,9 @@ class PaleoDB:
             # set, so tests that monkeypatch ``urllib.request.urlopen``
             # keep working.
             if self._opener is None:
-                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                with urllib.request.urlopen(  # nosec B310 - https PBDB endpoint from operator config
+                    req, timeout=self.timeout
+                ) as resp:
                     raw = resp.read().decode("utf-8", errors="replace")
             else:
                 with self._opener.open(req, timeout=self.timeout) as resp:

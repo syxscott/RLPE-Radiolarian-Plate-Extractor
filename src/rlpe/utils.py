@@ -198,7 +198,7 @@ def stable_id(path: Path | str) -> str:
             # size prefix prevents the (vanishingly rare) SHA1 collision
             # between two PDFs of the same content length, and makes
             # the id clearly content-derived.
-            h = hashlib.sha1()
+            h = hashlib.sha1(usedforsecurity=False)
             h.update(f"{size}:".encode("ascii"))
             with p.open("rb") as f:
                 for chunk in iter(lambda: f.read(1024 * 1024), b""):
@@ -206,7 +206,9 @@ def stable_id(path: Path | str) -> str:
             return h.hexdigest()[:16]
     except OSError:
         pass
-    return hashlib.sha1(str(path).encode("utf-8", errors="ignore")).hexdigest()[:16]
+    return hashlib.sha1(
+        str(path).encode("utf-8", errors="ignore"), usedforsecurity=False
+    ).hexdigest()[:16]
 
 
 def _json_default(obj: Any) -> Any:

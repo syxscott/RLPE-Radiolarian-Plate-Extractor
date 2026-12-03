@@ -222,7 +222,7 @@ def _pdf_title_fingerprint(pdf_path: Path | str) -> str | None:
         return None
     if not chunks:
         return None  # scanned image-only PDF — no text layer, cannot judge
-    return _hashlib.sha1("|".join(chunks).encode("utf-8")).hexdigest()
+    return _hashlib.sha1("|".join(chunks).encode("utf-8"), usedforsecurity=False).hexdigest()
 
 
 def _pdf_page_count(pdf_path: Path | str) -> int | None:
@@ -5015,7 +5015,8 @@ class RadiolarianPipeline:
                     continue
                 lab = int(norm)
                 if lab in wanted_labels and lab not in claimed_labels:
-                    if best is None or t.confidence > best[0]:
+                    # astroid cannot correlate the `best is None` guard with the union
+                    if best is None or t.confidence > best[0]:  # pylint: disable=unsubscriptable-object
                         best = (float(t.confidence), lab, text)
             if best is not None:
                 conf, lab, text = best
@@ -11966,7 +11967,8 @@ def _merge_panel_hints(
         best: tuple[float, PanelBox] | None = None
         for mp in llm_panels:
             score = _iou(cp.bbox, mp.bbox)
-            if score >= iou_match and (best is None or score > best[0]):
+            # astroid cannot correlate the `best is None` guard with the union
+            if score >= iou_match and (best is None or score > best[0]):  # pylint: disable=unsubscriptable-object
                 best = (score, mp)
         if best is not None:
             mp = best[1]
