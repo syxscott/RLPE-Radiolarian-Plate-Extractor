@@ -1,0 +1,98 @@
+name: bot-review
+
+# 2026-12-03 (user request): a squad of bug-hunting bots over the repo.
+# All jobs are NON-BLOCKING for now (continue-on-error) — the first run is
+# for discovery; after triage, promote the trustworthy ones to blocking.
+#
+#   codeql   GitHub's semantic analysis. PRIVATE repos need Advanced
+#            Security — if it fails on licensing, drop the job; nothing
+#            else depends on it.
+#   semgrep  pattern-level bug / security / secrets scanning
+#   bandit   Python security sniffing (medium+ severity)
+#   pylint   errors-only (-E): astroid inference catches things ruff/mypy
+#            do not (import-error / no-member disabled — without the full
+#            dependency stack they are pure noise)
+
+on:
+  push:
+    branches: [main, "chore/**"]
+  pull_request:
+  schedule:
+    # weekly, Monday 03:23 UTC — off the hour to dodge runner contention
+    - cron: "23 3 * * 1"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  codeql:
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: python
+      - uses: github/codeql-action/analyze@v3
+
+  semgrep:
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install semgrep
+        run: python -m pip install "semgrep>=1.90,<2"
+      - name: Scan (python + security-audit + secrets rulesets)
+        run: |
+          semgrep scan \
+            --config p/python \
+            --config p/security-audit \
+            --config p/secrets \
+            --metrics=off \
+            --exclude "tests/" \
+            --quiet
+
+  bandit:
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install bandit
+        run: python -m pip install "bandit>=1.7,<2"
+      - name: Scan src + production (medium+ severity)
+        run: bandit -r src production -ll --quiet
+
+  pylint:
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install the package core (so imports resolve)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[schema]"
+          python -m pip install pylint
+      - name: Pylint errors-only (inference-level bugs)
+        # no-member / import-error are noise without the full dependency
+        # stack; everything else at error level is a real candidate
+        run: >
+          pylint -E src/rlpe production
+          --disable=import-error,no-member,no-name-in-module,not-callable
