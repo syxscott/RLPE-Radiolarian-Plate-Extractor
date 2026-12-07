@@ -24,7 +24,9 @@ from pathlib import Path
 from typing import Any
 
 from ..converters import _extract_authorship, _taxon_parts
+from ..export import _atomic_write_binary, _sanitise_csv_cell
 from ..schema_models import PanelRecord, RunOutput
+from ..xml_utils import quote_xml_attr
 
 
 @dataclass(slots=True)
@@ -110,7 +112,9 @@ def _occurrence_row(panel: PanelRecord) -> dict[str, str]:
         panel.figure_id or "(unknown)",
         panel.panel_id or "_",
     ]
-    occ_id = ":".join(parts)
+    # Escape the separator itself so ``a:b`` + ``c`` cannot collide with
+    # ``a`` + ``b:c``. Ordinary IDs keep their historical readable form.
+    occ_id = ":".join(p.replace("%", "%25").replace(":", "%3A") for p in parts)
     media = panel.panel_path or ""
     # Phase 58 Plan 1.2 (Bug 1.2): prefer modern_latitude/longitude when
     # present, fall back to legacy latitude/longitude. Round 25+
@@ -355,24 +359,30 @@ def _build_meta_xml(opts: DwCAOptions) -> str:
     validators that compare the declared delimiter against the file's
     real bytes would reject the archive. We now read the values off
     ``opts`` (whose defaults are real ``\t`` / ``\n`` since EXP-2) and
-    serialise them via ``xml.sax.saxutils.quoteattr`` so any tab /
+    serialise them via ``rlpe.xml_utils.quote_xml_attr`` so any tab /
     newline character is correctly escaped into XML attribute syntax
     (e.g. ``&#9;`` / ``&#10;``) — this is what a strict validator
     expects.
+
+    Audit 2026-12-07: the helper used to be ``xml.sax.saxutils.quoteattr``
+    imported inside this function. The stdlib ``xml`` package is banned by
+    the CI semgrep gate (``use-defused-xml``), even though quoting an
+    attribute value never parses XML, so the behaviour now lives in
+    ``rlpe.xml_utils`` — byte-for-byte identical output, no stdlib
+    ``xml`` import.
     """
-    from xml.sax.saxutils import quoteattr
 
     fields_xml_lines: list[str] = []
     for idx, (_field, uri) in enumerate(DWC_FIELDS, start=1):
         fields_xml_lines.append(f'    <field index="{idx}" term="{uri}"/>')
     fields_xml = "\n".join(fields_xml_lines)
-    ftb = quoteattr(opts.fields_terminated_by)
-    ltb = quoteattr(opts.lines_terminated_by)
-    feb = quoteattr(opts.fields_enclosed_by)
+    ftb = quote_xml_attr(opts.fields_terminated_by)
+    ltb = quote_xml_attr(opts.lines_terminated_by)
+    feb = quote_xml_attr(opts.fields_enclosed_by)
     return (
-        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        f'<?xml version="1.0" encoding="{opts.encoding}"?>\n'
         '<archive xmlns="http://rs.tdwg.org/dwc/text/" metadata="eml.xml">\n'
-        f'  <core encoding="UTF-8" fieldsTerminatedBy={ftb} '
+        f'  <core encoding="{opts.encoding}" fieldsTerminatedBy={ftb} '
         f"linesTerminatedBy={ltb} fieldsEnclosedBy={feb} "
         'ignoreHeaderLines="1"'
         ' rowType="http://rs.tdwg.org/dwc/terms/Occurrence">\n'
@@ -492,28 +502,43 @@ def write_dwca_zip(
             "or pass DwCAOptions(include_unmatched=False) to drop empty rows."
         )
 
-    # Build occurrence.txt in-memory
-    buf = io.StringIO()
+    # Build occurrence.txt in-memory using the same dialect declared in
+    # meta.xml. Numeric DwC fields stay numeric-looking strings; free-text
+    # cells go through the shared formula-injection sanitiser.
+    buf = io.StringIO(newline="")
+    quotechar = options.fields_enclosed_by or None
     w = csv.DictWriter(
         buf,
         fieldnames=field_names,
-        delimiter="\t",
+        delimiter=options.fields_terminated_by,
+        quotechar=quotechar,
+        quoting=csv.QUOTE_MINIMAL if quotechar else csv.QUOTE_NONE,
+        escapechar="\\" if not quotechar else None,
         extrasaction="ignore",
-        lineterminator="\n",
+        lineterminator=options.lines_terminated_by,
     )
     w.writeheader()
+    numeric_fields = {
+        "decimalLatitude",
+        "decimalLongitude",
+        "earliestAgeOrLowestAge",
+        "latestAgeOrHighestAge",
+        "year",
+    }
     for r in rows:
-        w.writerow(r)
+        w.writerow({k: (v if k in numeric_fields else _sanitise_csv_cell(v)) for k, v in r.items()})
     occurrence_txt = buf.getvalue()
 
-    # Build meta.xml and eml.xml
+    # Build meta.xml and eml.xml. Every text member uses the declared
+    # archive encoding, including the XML declaration itself.
     meta_xml = _build_meta_xml(options)
     eml_xml = _build_eml_xml(run)
-
-    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("meta.xml", meta_xml)
-        zf.writestr("eml.xml", eml_xml)
-        zf.writestr("occurrence.txt", occurrence_txt)
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("meta.xml", meta_xml.encode(options.encoding))
+        zf.writestr("eml.xml", eml_xml.encode(options.encoding))
+        zf.writestr("occurrence.txt", occurrence_txt.encode(options.encoding))
+    _atomic_write_binary(target, out.getvalue())
     return len(rows)
 
 

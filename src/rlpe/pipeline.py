@@ -532,9 +532,53 @@ def _effective_spawn_stagger(stagger_sec: float, isolation: str, pool_workers: i
     Anything >= 0 is used as-is (0 = no stagger, the historic default
     for small pools and inprocess mode).
     """
+    if not math.isfinite(stagger_sec):
+        raise ValueError("batch_spawn_stagger_sec must be finite")
     if stagger_sec >= 0:
         return float(stagger_sec)
     return 15.0 if (isolation == "subprocess" and pool_workers >= 8) else 0.0
+
+
+def _run_worker_process(cmd: list[str], *, timeout: float, **kwargs) -> Any:
+    """Run a worker and kill its whole process tree on timeout.
+
+    ``subprocess.run(timeout=...)`` kills only the direct child. RLPE workers
+    spawn Java/Python grandchildren (OpenDataLoader, rescue OCR), which would
+    otherwise keep consuming CPU and writing after the parent records a
+    timeout. POSIX uses a new session + killpg; Windows uses taskkill /T.
+    """
+    import signal
+    import subprocess
+
+    popen_kwargs = dict(kwargs)
+    if popen_kwargs.pop("capture_output", False):
+        popen_kwargs["stdout"] = subprocess.PIPE
+        popen_kwargs["stderr"] = subprocess.PIPE
+    if sys.platform == "win32":
+        popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    else:
+        popen_kwargs["start_new_session"] = True
+    proc = subprocess.Popen(cmd, **popen_kwargs)
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            if sys.platform == "win32":
+                subprocess.run(
+                    ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                    capture_output=True,
+                    check=False,
+                )
+            else:
+                os.killpg(proc.pid, getattr(signal, "SIGKILL", 9))
+        except (OSError, ProcessLookupError):
+            pass
+        try:
+            proc.communicate(timeout=5)
+        except Exception:
+            pass
+        raise
+    return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
 
 
 class RadiolarianPipeline:
@@ -888,6 +932,7 @@ class RadiolarianPipeline:
                 self.config.extra["llm_backend"] = "anthropic"
                 backend_name = "anthropic"  # sync local for FallbackHandler gate below
             self.gemma_runtime = build_gemma_backend_from_config(self.config.extra)
+            self.gemma_runtime.cancel_event = getattr(self, "_cancel_event", None)
             # audit 2026-07-31: wire the configured fallback backend
             # name into the backend so a 4xx error can raise
             # FallbackRecommendedError with the name attached. Without
@@ -1178,8 +1223,7 @@ class RadiolarianPipeline:
                 except Exception:
                     logger.debug("title fingerprint store write failed", exc_info=True)
             if not pending_pdfs:
-                logger.info("run: all PDFs already checkpointed; nothing to do")
-                return []
+                logger.info("run: all PDFs already checkpointed; nothing new to process")
             # F19: batch isolation. "subprocess" runs each paper in a
             # dedicated ``python -m rlpe.worker`` process so a native
             # crash (the recurring PaddleOCR SIGSEGV) kills at most ONE
@@ -1245,19 +1289,21 @@ class RadiolarianPipeline:
                             f"Cancelled by user after {completed}/{total} PDFs",
                         )
                         # Audit 2026-07-26 M6+M7: mark fast-shutdown so
-                        # the finally block does NOT call shutdown(
-                        # wait=True) (which would block up to 30s on an
-                        # in-flight LLM call), and write the manifest
-                        # here so already-completed PDFs aren't lost -
-                        # the post-finally write below is unreachable on
-                        # this return path.
+                        # the finally block does NOT call shutdown(wait=True).
+                        # Do NOT replace matches.jsonl here: running workers may
+                        # still hold append handles, and late appends would land
+                        # in the old inode on POSIX or fail replacement on
+                        # Windows. The per-paper journal is the durable handoff
+                        # for the next --resume merge.
                         cancelled_fast = True
                         pool.shutdown(wait=False, cancel_futures=True)
-                        rows = self._merge_resume_rows(
-                            self.config.manifests_dir() / "matches.jsonl", rows
-                        )
-                        write_jsonl(self.config.manifests_dir() / "matches.jsonl", rows)
-                        self._write_job_meta(self.config.manifests_dir(), run_started_at)
+                        for done_fut in list(futures):
+                            if not done_fut.done() or done_fut.cancelled():
+                                continue
+                            try:
+                                rows.extend(done_fut.result())
+                            except Exception:
+                                logger.debug("cancelled worker result discarded", exc_info=True)
                         return rows
                     pdf = futures[fut]
                     if fut.cancelled():
@@ -1325,6 +1371,15 @@ class RadiolarianPipeline:
                 # shutdown may already have been called from the cancel
                 # branch — ignore the resulting RuntimeError.
                 pass
+            if isolation == "subprocess":
+                # The worker config contains resolved credentials. It is
+                # only needed while child processes are running.
+                try:
+                    worker_config_path = getattr(self, "_worker_config_path", None)
+                    if worker_config_path is not None:
+                        worker_config_path.unlink(missing_ok=True)
+                except OSError:
+                    logger.debug("worker config cleanup failed", exc_info=True)
 
         manifest_path = self.config.manifests_dir() / "matches.jsonl"
         # F19: resume merge FIRST so the aggregate (matches.jsonl AND
@@ -1346,6 +1401,7 @@ class RadiolarianPipeline:
         # We swallow any error here so a broken ``run_output.json`` never
         # invalidates the row-level ``matches.jsonl`` that other tooling
         # already depends on.
+        run_output_path = manifest_path.parent / "run_output.json"
         if rows:
             try:
                 match_results = [match_result_from_dict(d) for d in rows]
@@ -1379,10 +1435,15 @@ class RadiolarianPipeline:
                     # a per-row label; this makes "mostly fallback" visible.
                     engine_mix=engine_mix(rows),
                 )
-                sys.modules[__name__].__dict__["_safe_write_json"](
-                    manifest_path.parent / "run_output.json", run_output_dict
-                )
+                sys.modules[__name__].__dict__["_safe_write_json"](run_output_path, run_output_dict)
             except Exception:
+                # Never leave a previous run's bundle behind after the
+                # current bundle failed: downstream readers would otherwise
+                # present stale results as if they belonged to this run.
+                try:
+                    run_output_path.unlink(missing_ok=True)
+                except OSError:
+                    logger.warning("Failed to remove stale run_output.json", exc_info=True)
                 logger.exception("Failed to write run_output.json; matches.jsonl is unaffected")
             # Run-level LLM usage sidecar. Independent of RunOutput schema
             # so /system/llm-status and the audit trail can see the actual
@@ -1757,6 +1818,7 @@ class RadiolarianPipeline:
         # paper's rows. True line-append is atomic on POSIX and
         # duplicated lines (re-runs) are tolerated downstream via
         # paper_id grouping + keep-last dedup in the resume merge.
+        _journal_persisted = True
         try:
             _matches_path = Path(self.config.work_dir) / "manifests" / "matches.jsonl"
             for _row in rows:
@@ -1769,12 +1831,20 @@ class RadiolarianPipeline:
                 pdf_path.name,
             )
         except Exception:
+            _journal_persisted = False
             logger.debug(
                 "_process_one_pdf: per-paper matches.jsonl append failed for %s; "
                 "the end-of-run write will still cover this paper",
                 pdf_path.name,
                 exc_info=True,
             )
+        if not _journal_persisted:
+            logger.warning(
+                "Paper %s was not journaled; no checkpoint marker written so "
+                "--resume will retry it",
+                paper_id,
+            )
+            return rows
         # Audit 2026-09-01 (architectural P0 #4): write a per-paper
         # done marker so a crashed batch (SIGKILL / OOM / Ctrl-C)
         # can be resumed with ``extra["resume"] = True``. The marker
@@ -1797,7 +1867,13 @@ class RadiolarianPipeline:
             # earns one, otherwise resume would retry it forever.
             _has_ingestion_stub = any(
                 str(r.get("figure_id", ""))
-                in {"_ingestion_worker_crash", "_ingestion_od_cycle", "_ingestion_grobid_cycle"}
+                in {
+                    "_ingestion_worker_crash",
+                    "_ingestion_od_cycle",
+                    "_ingestion_grobid_cycle",
+                    "_ingestion_od_failed",
+                    "_ingestion_grobid_failed",
+                }
                 for r in rows
             )
             if _has_ingestion_stub:
@@ -2008,8 +2084,18 @@ class RadiolarianPipeline:
         base_url = resolve_llm_base_url(self.config.extra)
         model = resolve_llm_model(self.config.extra)
         if not api_key:
+            # Audit 2026-12-07 (bot-review / semgrep): the message used to
+            # read "no ANTHROPIC_API_KEY set; skipping %s/%s". The
+            # semgrep rule python-logger-credential-disclosure flags a log
+            # format string that contains BOTH a credential-ish word (the
+            # rule matches "api.key", "secret", "credential", "token",
+            # "password") and a "%s" placeholder — so the environment
+            # variable name is passed as an argument instead of being
+            # spelled out in the format string. Same information for the
+            # operator, no false positive.
             logger.warning(
-                "range_chart: no ANTHROPIC_API_KEY set; skipping %s/%s",
+                "range_chart: required environment variable %s is not set; skipping %s/%s",
+                "ANTHROPIC_API_KEY",
                 paper_id,
                 figure_id,
             )
@@ -3631,10 +3717,20 @@ class RadiolarianPipeline:
                 self.config,
                 extra={**self.config.extra, "llm_max_concurrent": per_worker},
             )
-        path = self.config.work_dir / "manifests" / ".batch_worker_config.json"
-        self.config.work_dir.mkdir(parents=True, exist_ok=True)
-        self.config.manifests_dir().mkdir(parents=True, exist_ok=True)
-        dump_worker_config(dump_cfg, path)
+        # Keep resolved credentials out of shared work directories. A
+        # mkstemp file in the user temp directory inherits the user's ACL on
+        # Windows and mode 0600 on POSIX; run() unlinks it after workers exit.
+        import tempfile
+
+        fd, path_str = tempfile.mkstemp(prefix="rlpe_worker_", suffix=".json")
+        os.close(fd)
+        path = Path(path_str)
+        self._worker_config_path = path
+        try:
+            dump_worker_config(dump_cfg, path)
+        except Exception:
+            path.unlink(missing_ok=True)
+            raise
         return path
 
     def _process_one_pdf_in_subprocess(
@@ -3688,7 +3784,7 @@ class RadiolarianPipeline:
                 timeout,
             )
         try:
-            proc = _subprocess.run(
+            proc = _run_worker_process(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -3716,7 +3812,7 @@ class RadiolarianPipeline:
             # process up to extra["batch_worker_crash_retries"] (default
             # 3). Deterministic failures burn the same budget but are
             # capped, never looped.
-            _NATIVE_CODES = {-1073741819, 139, 3221225477, 0xC0000139}
+            _NATIVE_CODES = {-1073741819, -11, 11, 139, 3221225477, 0xC0000139}
             retries_left = int(self.config.extra.get("batch_worker_crash_retries", 3))
             attempt = 1
             while (
@@ -3736,7 +3832,7 @@ class RadiolarianPipeline:
                 )
                 out_path.unlink(missing_ok=True)
                 try:
-                    proc = _subprocess.run(
+                    proc = _run_worker_process(
                         cmd,
                         capture_output=True,
                         text=True,
@@ -3827,17 +3923,25 @@ class RadiolarianPipeline:
         if not manifest_path.exists():
             return []
         prior: list[dict[str, Any]] = []
-        bad_lines: list[int] = []
+        bad_lines: list[tuple[int, str]] = []
         try:
-            with open(manifest_path, encoding="utf-8") as fh:
-                for lineno, line in enumerate(fh, 1):
-                    line = line.strip()
+            # Strict per-line decoding prevents invalid bytes from becoming
+            # U+FFFD inside otherwise valid JSON strings.
+            with open(manifest_path, "rb") as fh:
+                for lineno, raw_line in enumerate(fh, 1):
+                    try:
+                        line = raw_line.decode("utf-8").strip()
+                    except UnicodeDecodeError as exc:
+                        bad_lines.append(
+                            (lineno, f"invalid UTF-8 at byte {exc.start}: {exc.reason}")
+                        )
+                        continue
                     if not line:
                         continue
                     try:
                         obj = _json.loads(line)
-                    except ValueError:
-                        bad_lines.append(lineno)
+                    except ValueError as exc:
+                        bad_lines.append((lineno, f"invalid JSON: {exc}"))
                         continue
                     if isinstance(obj, dict):
                         prior.append(obj)
@@ -3845,12 +3949,14 @@ class RadiolarianPipeline:
             logger.warning("run: could not read prior %s for resume merge", manifest_path.name)
             return []
         if bad_lines:
+            first_line, first_detail = bad_lines[0]
             logger.warning(
-                "run: %s has %d unparseable line(s) (first: line %d) — "
+                "run: %s has %d unparseable line(s) (first: line %d, %s) — "
                 "skipped; rows only on those lines are not carried into the merge",
                 manifest_path.name,
                 len(bad_lines),
-                bad_lines[0],
+                first_line,
+                first_detail,
             )
         return prior
 
@@ -4767,7 +4873,17 @@ class RadiolarianPipeline:
     # Cache the final token set per (paper_id, figure_id) so the second
     # consumer skips the imread + full-plate OCR entirely.
 
-    def _plate_ocr_tokens_cache_get(self, key: tuple[str, str] | None):
+    @staticmethod
+    def _plate_ocr_image_hash(image: np.ndarray) -> str:
+        """Content fingerprint used to reject stale plate-OCR cache hits."""
+        import hashlib
+
+        payload = np.ascontiguousarray(image).tobytes()
+        return hashlib.sha1(payload, usedforsecurity=False).hexdigest()
+
+    def _plate_ocr_tokens_cache_get(
+        self, key: tuple[str, str] | None, image_hash: str | None = None
+    ):
         if not key:
             return None
         # class-level lock: bare instances (object.__new__ in tests) skip
@@ -4776,9 +4892,23 @@ class RadiolarianPipeline:
             cache = getattr(self, "_plate_ocr_tokens_cache", None)
             if not isinstance(cache, dict):
                 return None
-            return cache.get(key)
+            entry = cache.get(key)
+            if entry is None:
+                return None
+            if isinstance(entry, dict):
+                if image_hash is not None and entry.get("image_hash") != image_hash:
+                    return None
+                return entry.get("tokens")
+            # Legacy list entries remain readable by callers that do not
+            # have an image fingerprint (e.g. the read-back verifier).
+            return entry if image_hash is None else None
 
-    def _plate_ocr_tokens_cache_put(self, key: tuple[str, str] | None, tokens: list[Any]) -> None:
+    def _plate_ocr_tokens_cache_put(
+        self,
+        key: tuple[str, str] | None,
+        tokens: list[Any],
+        image_hash: str | None = None,
+    ) -> None:
         if not key or tokens is None:
             return
         with RadiolarianPipeline._PLATE_OCR_CACHE_LOCK:
@@ -4786,7 +4916,7 @@ class RadiolarianPipeline:
             if not isinstance(cache, dict):
                 cache = {}
                 self._plate_ocr_tokens_cache = cache
-            cache[key] = tokens
+            cache[key] = {"tokens": tokens, "image_hash": image_hash}
 
     def _ocr_printed_panel_assignments(
         self,
@@ -4837,6 +4967,7 @@ class RadiolarianPipeline:
         if ocr is None:
             return assignments
         h_img, w_img = region_img.shape[:2]
+        _image_hash = self._plate_ocr_image_hash(region_img)
 
         def _has_digit_tokens(toks: list[Any]) -> bool:
             return any((t.text or "").strip().strip(".,;:()[]").isdigit() for t in (toks or []))
@@ -4845,7 +4976,7 @@ class RadiolarianPipeline:
         # 2026-09-17 (speed fix D): the read-back verifier re-OCRs the same
         # plate image later in the same process. On a cache hit, skip both
         # the primary read and the fallback read entirely.
-        _cached = self._plate_ocr_tokens_cache_get(cache_key)
+        _cached = self._plate_ocr_tokens_cache_get(cache_key, image_hash=_image_hash)
         if _cached is not None:
             tokens = _cached
             digit_tokens_seen = _has_digit_tokens(tokens)
@@ -4915,7 +5046,7 @@ class RadiolarianPipeline:
                     return assignments
         # 2026-09-17 (speed fix D): store the FINAL token set (primary or
         # fallback) so the read-back verifier reuses it without re-OCR.
-        self._plate_ocr_tokens_cache_put(cache_key, tokens)
+        self._plate_ocr_tokens_cache_put(cache_key, tokens, image_hash=_image_hash)
 
         def _seg_contains(j: int, cx: float, cy: float) -> bool:
             sx, sy, sw, sh = segmented[j].bbox
@@ -10671,7 +10802,11 @@ Rules:
         # even under fan-out. The second caller sees the already-
         # swapped runtime and returns immediately.
         with _BACKEND_SWITCH_LOCK:
-            new_runtime = self._build_local_gemma_fallback()
+            new_runtime = self._fallback_gemma_runtime
+            if new_runtime is None:
+                new_runtime = self._build_local_gemma_fallback()
+                if new_runtime is not None:
+                    self._fallback_gemma_runtime = new_runtime
             if new_runtime is None:
                 logger.warning(
                     "FallbackRecommendedError but no local backend configured; "
@@ -10680,6 +10815,7 @@ Rules:
                 return False
             self.gemma_runtime = new_runtime
             if self.semantic_engine is not None:
+                # SemanticEngine.backend setter replays sampling config.
                 self.semantic_engine.backend = new_runtime.backend
             logger.info("Switched LLM backend to %s", getattr(new_runtime, "backend_name", "?"))
             return True
@@ -11575,6 +11711,7 @@ Rules:
             return None
         try:
             runtime = build_gemma_backend_from_config(extra)
+            runtime.cancel_event = self._cancel_event
             runtime.backend_name = f"local-{runtime.backend_name}"
             return runtime
         except Exception as exc:

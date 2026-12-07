@@ -43,27 +43,18 @@ from typing import Any
 _NUM_RE = re.compile(r"^\d{1,3}[A-Za-z]?$")
 
 
-def _parse_int_token(tok: str) -> int | None:
-    """Parse an OCR token into the integer panel label it represents.
+def _normalize_label_token(tok: str) -> str | None:
+    """Normalize a numeric or alphanumeric OCR panel label.
 
-    Audit 2026-10-21 (B2): the previous code called ``int(tok)``
-    directly on every ``_NUM_RE``-matching token. ``_NUM_RE`` accepts
-    an optional trailing letter ("7a", "12b"), so ``int("7a")`` raised
-    ``ValueError`` and aborted the whole check with a traceback.
-    Returns ``None`` for a token that is not a pure number so the
-    caller can skip it instead of crashing.
-
-    Audit 2026-10-21 (B1): the parsed value is compared against the
-    predicted ``panel_id`` (a string), so the comparison normalises
-    both sides to a string.
+    Panel labels may include a trailing letter (``7a``, ``12b``).
+    Normalize the numeric part so ``07`` and ``7`` compare equal while
+    preserving the suffix instead of silently discarding it.
     """
     cleaned = str(tok).strip().rstrip(".,:;")
-    if not cleaned.isdigit():
+    match = re.fullmatch(r"(\d{1,3})([A-Za-z])?", cleaned)
+    if match is None:
         return None
-    try:
-        return int(cleaned)
-    except ValueError:  # pragma: no cover — isdigit() already guards
-        return None
+    return f"{int(match.group(1))}{match.group(2) or ''}".casefold()
 
 
 @dataclass(slots=True)
@@ -218,6 +209,10 @@ def run_image_label_check(
         cache_key = panel_path or str(resolved)
         cached_entry = cache.get(cache_key)
         nums: list[str] | None = None
+        # A cache hit only restores numeric tokens. Use those as the
+        # current image's token list instead of leaking tokens from the
+        # previous image in the loop.
+        tokens: list[str] = []
         try:
             stat = resolved.stat()
             current_meta = [stat.st_size, stat.st_mtime_ns]
@@ -229,7 +224,11 @@ def run_image_label_check(
             and cached_entry[0] == current_meta[0]
             and cached_entry[1] == current_meta[1]
         ):
-            nums = cached_entry[2]
+            nums = list(cached_entry[2])
+            # New cache entries retain the full OCR token list so scale
+            # bars remain identifiable on cache hits. Legacy entries only
+            # stored numeric tokens and still remain readable.
+            tokens = list(cached_entry[3]) if len(cached_entry) > 3 else list(nums)
             n_cache_hits += 1
         if nums is None:
             try:
@@ -246,9 +245,9 @@ def run_image_label_check(
             # code dropped them and then had no way to tell
             # "100µm" apart from "100".
             tokens = [t[1].strip() for t in _ocr_tokens]
-            nums = [t for t in tokens if _NUM_RE.match(t)]
+            nums = [t for t in tokens if _NUM_RE.fullmatch(t.rstrip(".,:;"))]
             if current_meta is not None:
-                cache[cache_key] = current_meta + [nums]
+                cache[cache_key] = current_meta + [nums, tokens]
         if not nums:
             continue
         st.n_ocr_has_label += 1
@@ -267,29 +266,26 @@ def run_image_label_check(
         # has a scale-bar unit ("µm"/"mm"/"cm"), drop the unit and use
         # the next-to-last number. This handles both single-number
         # panels ("3") and dual-number panels ("100µm 3").
-        if (
-            "tokens" in locals()
-            and len(tokens) >= 2
-            and any(u in " ".join(tokens).lower() for u in ("µm", "mm", "cm", "μm"))
+        if len(tokens) >= 2 and any(
+            u in " ".join(tokens).lower() for u in ("µm", "mm", "cm", "μm")
         ):
-            # Walk back from the right; the first numeric token that
-            # is NOT followed by a unit glyph is the panel label.
+            # Exclude both the unit token and a separate magnitude token
+            # immediately before it ("100", "µm"). The scale bar may appear
+            # before or after the panel label depending on the plate layout.
             unit_set = ("µm", "mm", "cm", "μm")
-            last_unit_idx = max(
-                (i for i, tok in enumerate(tokens) if any(u in tok.lower() for u in unit_set)),
-                default=-1,
-            )
-            # Find the first pure-numeric token to the LEFT of the
-            # scale-bar position.
-            # 2026-10-21 (B2): tokens that are not pure numbers ("7a")
-            # are skipped instead of crashing the whole check.
-            candidate_nums = [
-                n
-                for n in (
-                    _parse_int_token(tok) for tok in tokens[:last_unit_idx] if _NUM_RE.match(tok)
-                )
-                if n is not None
-            ]
+            scale_indices: set[int] = set()
+            for i, tok in enumerate(tokens):
+                if any(u in tok.lower() for u in unit_set):
+                    scale_indices.add(i)
+                    if i > 0 and _NUM_RE.fullmatch(tokens[i - 1].rstrip(".,:;")):
+                        scale_indices.add(i - 1)
+            candidate_nums: list[str] = []
+            for i, tok in enumerate(tokens):
+                if i in scale_indices:
+                    continue
+                normalized = _normalize_label_token(tok)
+                if normalized is not None:
+                    candidate_nums.append(normalized)
             if candidate_nums:
                 first = candidate_nums[-1]
             else:
@@ -302,7 +298,7 @@ def run_image_label_check(
             # ``int(nums[0])`` pair raised ValueError on tokens like
             # "7a"; those are now skipped and the remaining numeric
             # tokens are used.
-            parsed_nums = [n for n in (_parse_int_token(t) for t in nums) if n is not None]
+            parsed_nums = [n for n in (_normalize_label_token(t) for t in nums) if n is not None]
             if not parsed_nums:
                 continue
             first = parsed_nums[-1]
@@ -312,7 +308,8 @@ def run_image_label_check(
         # ``image_label_match_rate`` was always 0.0. Normalise both
         # sides to a string before comparing.
         pred_label = str(p.get("panel_id") or "").strip()
-        if str(first) == pred_label:
+        normalized_pred = _normalize_label_token(pred_label) or pred_label.casefold()
+        if str(first) == normalized_pred:
             st.n_image_label_match += 1
         elif len(st.mismatches) < max_mismatches_per_paper:
             st.mismatches.append(

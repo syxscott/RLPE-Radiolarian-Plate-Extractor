@@ -107,6 +107,11 @@ class ApiTab(QWidget):
 
         try:
             if list_providers():
+                # A provider already exists, so there is nothing to
+                # migrate.  Still remove stale plaintext credentials from
+                # QSettings; otherwise upgrades from pre-F18 builds leave
+                # the old API key in the Windows registry forever.
+                self._qsettings_legacy_remove(self.LEGACY_QSETTINGS_KEYS)
                 return
             key = str(
                 self._qsettings_legacy_value("MiniMax_api_key")

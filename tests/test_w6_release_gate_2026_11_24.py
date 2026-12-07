@@ -61,6 +61,21 @@ def _read_jsonl(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
 
 
+def _write_resume_manifest(release_mod, rel: Path, src: Path) -> None:
+    """Seed the audit trail required by the fail-closed resume contract."""
+    (rel / "release_manifest.json").write_text(
+        json.dumps(
+            {
+                "status": "running",
+                "source_sha256": release_mod.sha256_file(src),
+                "merged_sha256": release_mod.sha256_file(rel / "00_merged.jsonl"),
+                "steps": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
 def _verified_row(panel: str = "1", **md_extra) -> dict:
     """A panel row that is auto_accept under strict: readback + authority
     + a second model agreeing on the binomial."""
@@ -610,6 +625,7 @@ class TestReleaseEndToEnd:
         _write_jsonl(rel / "00_merged.jsonl", unconsensused)
         _write_jsonl(rel / "01_verified.jsonl", unconsensused)
         _write_jsonl(rel / "02_consensus.jsonl", rows)
+        _write_resume_manifest(m, rel, src)
         gold = tmp_path / "gold"
         _write_jsonl(
             gold / "cafe001.jsonl",
@@ -694,6 +710,7 @@ class TestReleaseEndToEnd:
         _write_jsonl(rel / "00_merged.jsonl", rows)
         _write_jsonl(rel / "01_verified.jsonl", rows)
         _write_jsonl(rel / "02_consensus.jsonl", rows)
+        _write_resume_manifest(m, rel, src)
         gold = tmp_path / "gold"
         _write_jsonl(
             gold / "cafe001.jsonl",

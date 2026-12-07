@@ -166,7 +166,7 @@ def test_real_bandini_od_output_detects_plates_1_through_9():
     od_path = Path("/tmp/llm9/bandini2011/output/od_output/4f1bf415485765b8/bandini2011.json")
     if not od_path.exists():
         pytest.skip("bandini2011 OD JSON not present at /tmp/llm9/...")
-    data = json.loads(od_path.read_text())
+    data = json.loads(od_path.read_text(encoding="utf-8"))
     kids = data["kids"]
     captions = _find_plate_captions(kids)
     detected_numbers = sorted({c["plate_number"] for c in captions})

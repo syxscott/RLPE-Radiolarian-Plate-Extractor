@@ -495,6 +495,10 @@ _POLAR_PLATES = frozenset({"Antarctica"})
 # Only these may be labelled "Seton 2012" in exported records — the
 # embedded tables are coarse approximations, not the published file.
 _EXTERNAL_MODEL_PLATES: set[str] = set()
+# Path of an explicitly configured rotation source that failed to load.
+# Keeping the path (rather than a bare boolean) makes the state ignore
+# stale environment changes and keeps unconfigured runs deterministic.
+_FAILED_ROTATION_SOURCE_PATH: str | None = None
 
 _MODEL_LABEL_EMBEDDED = "embedded-approximate"
 _MODEL_LABEL_SETON = "Seton 2012"
@@ -513,22 +517,47 @@ def ensure_rotation_source() -> int:
     """Load an operator-supplied Seton 2012 rotation file if configured.
 
     Reads ``RLPE_SETON2012_ROT`` (path to a GPlates ``.rot`` file).
-    No-op when unset/missing. Idempotent — a second call after a
-    successful load returns 0. Returns the number of plates merged.
+    No-op when unset. When a path is explicitly configured but cannot
+    load any plates, approximate reconstruction is disabled instead of
+    silently falling back. Idempotent after a successful load.
+    Returns the number of plates merged.
     """
+    global _FAILED_ROTATION_SOURCE_PATH
     path = os.environ.get("RLPE_SETON2012_ROT")
     if not path:
+        _FAILED_ROTATION_SOURCE_PATH = None
         return 0
     if _EXTERNAL_MODEL_PLATES:
+        _FAILED_ROTATION_SOURCE_PATH = None
         return 0
     merged = _load_seton2012_from_external(path)
     if merged:
+        _FAILED_ROTATION_SOURCE_PATH = None
         logger.info(
             "paleo_reconstruction: %d plate(s) now use real Seton 2012 "
             "rotations from RLPE_SETON2012_ROT",
             merged,
         )
+    else:
+        _FAILED_ROTATION_SOURCE_PATH = path
+        logger.warning(
+            "paleo_reconstruction: configured rotation source %s loaded "
+            "0 plates; approximate reconstruction is disabled",
+            path,
+        )
     return merged
+
+
+def _configured_rotation_failure() -> str | None:
+    """Return the configured path when no usable rotation source exists."""
+    path = os.environ.get("RLPE_SETON2012_ROT")
+    if not path:
+        return None
+    if _FAILED_ROTATION_SOURCE_PATH == path:
+        return path
+    if not _EXTERNAL_MODEL_PLATES and not Path(path).is_file():
+        return path
+    return None
 
 
 def _resolve_deprecated_plate(plate_id: str) -> str:
@@ -905,6 +934,8 @@ def explain_paleo_status(plate_id: str | None, age_ma: float | None) -> str:
         return "age_unknown"
     if not plate_id:
         return "plate_unknown"
+    if _configured_rotation_failure() is not None:
+        return "rotation_source_unavailable"
     plate = _PLATE_ALIAS.get(plate_id, plate_id)
     plate = _resolve_deprecated_plate(plate)
     poles = EULER_POLES.get(plate or "")
@@ -937,6 +968,8 @@ def reconstruct_paleo_position(
     if modern_lat is None or modern_lon is None:
         return None, None
     if age_ma is None or age_ma < 0:
+        return None, None
+    if _configured_rotation_failure() is not None:
         return None, None
     # 2026-10-25 (round-6 P1): the docstring promised plate inference
     # when ``plate_id`` is None, but the code passed ``plate_id or ""``

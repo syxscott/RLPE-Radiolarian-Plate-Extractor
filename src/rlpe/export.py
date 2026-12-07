@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import filecmp
 import json
 import math
 import os
@@ -21,6 +22,28 @@ from .utils import ensure_dir
 # lives here in ``export`` and is re-used by both ``export._csv_cell``
 # and ``exporters.analysis._sanitise_csv_cell``.
 _CSV_DANGER_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _atomic_write_binary(path: Path, data: bytes) -> None:
+    """Write ``data`` to ``path`` atomically (tmp file + fsync + replace)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=path.name + ".",
+        suffix=".tmp",
+        dir=str(path.parent),
+    )
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 
 def _atomic_write_text(path: Path, text: str, encoding: str = "utf-8") -> None:
@@ -374,6 +397,30 @@ def copy_assets(
             src_path = Path(src)
             if src_path.exists():
                 dst_path = dst_dir / src_path.name
+                if dst_path.exists():
+                    # Re-exporting identical assets is idempotent. Different
+                    # content with the same name still gets a suffix so an
+                    # existing export is never silently overwritten. Reuse a
+                    # matching suffixed copy on later exports as well.
+                    reuse_existing = filecmp.cmp(src_path, dst_path, shallow=False)
+                    if not reuse_existing:
+                        index = 2
+                        while True:
+                            candidate = dst_path.with_name(
+                                f"{dst_path.stem}_{index}{dst_path.suffix}"
+                            )
+                            if not candidate.exists():
+                                dst_path = candidate
+                                break
+                            if filecmp.cmp(src_path, candidate, shallow=False):
+                                dst_path = candidate
+                                reuse_existing = True
+                                break
+                            index += 1
+                    if reuse_existing:
+                        new_row[key] = str(dst_path)
+                        copied.append(new_row)
+                        continue
                 shutil.copy2(src_path, dst_path)
                 new_row[key] = str(dst_path)
         copied.append(new_row)

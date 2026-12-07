@@ -444,7 +444,7 @@ class TestM7InterpolateEulerFallback:
         unreachable-loop exit, not another ``return poles[0][1:]``."""
         import re
 
-        src = (_SRC / "rlpe" / "paleo_reconstruction.py").read_text()
+        src = (_SRC / "rlpe" / "paleo_reconstruction.py").read_text(encoding="utf-8")
         # Extract just the ``_interpolate_euler`` body so the
         # ``poles[0][1:]`` check at the single-entry branch
         # (lines earlier in the function) doesn't false-positive.
@@ -527,7 +527,7 @@ class TestSourceGuard:
     fixes by searching the source for the load-bearing lines."""
 
     def test_anatolia_bucket_present(self):
-        src = (_SRC / "rlpe" / "paleo_reconstruction.py").read_text()
+        src = (_SRC / "rlpe" / "paleo_reconstruction.py").read_text(encoding="utf-8")
         assert "Anatolia" in src, (
             "paleo_reconstruction.py must contain 'Anatolia' (the new bucket added by Phase 3D LLM)"
         )
@@ -543,7 +543,7 @@ class TestSourceGuard:
         )
 
     def test_classify_after_window_present(self):
-        src = (_SRC / "rlpe" / "geology_extraction.py").read_text()
+        src = (_SRC / "rlpe" / "geology_extraction.py").read_text(encoding="utf-8")
         # The function must read text AFTER the coord end. The
         # audit-3D implementation slices
         # ``text[match_end : min(len(text), match_end + 400)]``.
@@ -555,7 +555,7 @@ class TestSourceGuard:
         )
 
     def test_geo_coords_brackets_present(self):
-        src = (_SRC / "rlpe" / "geo_coords.py").read_text()
+        src = (_SRC / "rlpe" / "geo_coords.py").read_text(encoding="utf-8")
         # Both regexes must contain the optional bracket
         # wrappers. We accept either order of the bracket char
         # and either half-width or full-width or both.

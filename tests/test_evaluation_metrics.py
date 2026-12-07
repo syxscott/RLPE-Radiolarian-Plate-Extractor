@@ -318,7 +318,7 @@ class TestReports:
             },
         )
         out = write_markdown_report(report, tmp_path / "r.md", title="Test")
-        text = out.read_text()
+        text = out.read_text(encoding="utf-8")
         assert "# Test" in text
         assert "p1" in text
         assert "Species F1" in text
@@ -327,7 +327,7 @@ class TestReports:
         m = PaperMetrics(paper_id="p1", n_gold=5, species_tp=3)
         report = EvaluationReport(papers={"p1": m}, aggregate={"n_papers": 1})
         out = write_json_report(report, tmp_path / "r.json")
-        data = json.loads(out.read_text())
+        data = json.loads(out.read_text(encoding="utf-8"))
         assert "p1" in data["papers"]
         assert "aggregate" in data
 

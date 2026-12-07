@@ -108,6 +108,10 @@ def main(argv: list[str] | None = None) -> int:
             PREP = args.prep_dir
         ALLOW_UNVERIFIED = bool(args.allow_unverified)
     gated = not ALLOW_UNVERIFIED
+    with SRC.open(encoding="utf-8") as _fh:
+        if not any(line.strip() for line in _fh):
+            print("!! 输入 JSONL 为空，拒绝生成 GBDB 上传包", file=sys.stderr)
+            return 2
     OUT.mkdir(parents=True, exist_ok=True)
     mapping = json.loads((PREP / "mapping_final.json").read_text(encoding="utf-8"))["mapping"]
     UPLOADABLE = {"exact", "authority", "resolved_radiolarian"}

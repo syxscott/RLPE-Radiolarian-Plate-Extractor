@@ -404,6 +404,7 @@ class PipelineWorker(QThread):
             "paleodb_endpoint": str(s.get("paleodb_endpoint") or "https://paleobiodb.org/data1.2"),
             "llm_max_retries": int(s.get("llm_max_retries", 3)),
             "llm_timeout_sec": int(s.get("llm_timeout_sec", 60)),
+            "llm_max_output_tokens": int(s.get("llm_max_output_tokens", 2048)),
             "llm_thinking_budget_tokens": int(
                 s.get("llm_thinking_budget", s.get("MiniMax_thinking_budget", 1024))
             ),
@@ -459,16 +460,22 @@ class PipelineWorker(QThread):
         # input dir must never silently add papers to a run.
         import shutil
 
+        source_resolved = self._pdf_path.resolve()
+        target = in_dir / self._pdf_path.name
         for stale in in_dir.iterdir():
             try:
+                # The selected PDF may already live in work/input.  It is
+                # the source, not a stale input, so never delete it before
+                # the same-path check below skips the copy.
+                if stale.resolve() == source_resolved:
+                    continue
                 if stale.is_file():
                     stale.unlink()
                 elif stale.is_dir():
                     shutil.rmtree(stale)
             except OSError:
                 pass
-        target = in_dir / self._pdf_path.name
-        if target.resolve() != self._pdf_path.resolve():
+        if target.resolve() != source_resolved:
             shutil.copy2(self._pdf_path, target)
         return cfg
 

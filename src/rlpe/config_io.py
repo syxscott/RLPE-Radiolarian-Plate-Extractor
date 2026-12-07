@@ -199,9 +199,9 @@ def load_config(path: Path) -> PipelineConfig:
             f"config_io: top-level JSON in {path} must be an object, got {type(payload).__name__}"
         )
     return PipelineConfig(
-        pdf_dir=Path(payload["pdf_dir"]),
-        work_dir=Path(payload["work_dir"]),
-        output_dir=Path(payload["output_dir"]) if payload.get("output_dir") else None,
+        pdf_dir=Path(payload["pdf_dir"]).expanduser(),
+        work_dir=Path(payload["work_dir"]).expanduser(),
+        output_dir=Path(payload["output_dir"]).expanduser() if payload.get("output_dir") else None,
         grobid_url=_coerce(
             "grobid_url",
             payload.get("grobid_url", "http://localhost:8070"),
@@ -291,7 +291,8 @@ def dump_worker_config(config: PipelineConfig, path: Path) -> Path:
     try:
         with _os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(payload, f, ensure_ascii=False, indent=2)
-        _os.chmod(tmp_name, 0o600)
+        if _os.name != "nt":
+            _os.chmod(tmp_name, 0o600)
         _os.replace(tmp_name, path)
     except Exception:
         try:

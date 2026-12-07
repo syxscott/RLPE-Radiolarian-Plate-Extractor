@@ -3578,6 +3578,18 @@ class SemanticEngine:
     >>> final = engine.apply_critiques(matches, critiques)
     """
 
+    @property
+    def backend(self) -> Any:
+        return self._backend
+
+    @backend.setter
+    def backend(self, value: Any) -> None:
+        self._backend = value
+        # pipeline._switch_to_fallback_backend() replaces this attribute;
+        # replay the configured sampling knobs on the new backend.
+        if hasattr(self, "_sampling_lock"):
+            self._apply_config_sampling_params()
+
     def __init__(
         self,
         backend: Any,
@@ -3726,6 +3738,12 @@ class SemanticEngine:
         # guards against a stray negative arg from upstream.
         return evt.wait(timeout=max(0.0, float(seconds)))
 
+    def _raise_if_cancelled(self, phase: str) -> None:
+        """Abort before/after real inference when cancellation is requested."""
+        evt = self._cancel_event
+        if evt is not None and evt.is_set():
+            raise PipelineCancelledError(f"cancelled during {phase}")
+
     def _call_api(
         self,
         kind: str,
@@ -3764,8 +3782,13 @@ class SemanticEngine:
         last_exc: Exception | None = None
         while attempt < max(1, int(max_retries)):
             try:
-                return invoke(*args, **kwargs)
+                result = invoke(*args, **kwargs)
+                self._raise_if_cancelled(f"{kind} inference")
+                return result
+            except PipelineCancelledError:
+                raise
             except Exception as exc:  # noqa: BLE001 — surface to caller
+                self._raise_if_cancelled(f"{kind} inference")
                 last_exc = exc
                 # Don't sleep before the last attempt: a cancel that
                 # arrives after the final try should propagate via
@@ -3841,12 +3864,12 @@ class SemanticEngine:
         )
         raw = self._infer_text(system_prompt, prompt)
         if not raw or raw.get("fallback_used"):
-            return []
+            return _regex_parse_caption(caption_text)
         try:
             data = _safe_json_loads(raw.get("raw_text", ""))
         except Exception as exc:
             logger.warning("Stage 1 JSON parse failed: %s", exc)
-            return []
+            return _regex_parse_caption(caption_text)
         pairs: list[CaptionPair] = []
         if not isinstance(data, list):
             return []
@@ -4006,6 +4029,8 @@ class SemanticEngine:
             try:
                 raw = self._infer_text(system, user)
                 parsed = _safe_json_loads(raw.get("raw_text", "") or "")
+            except PipelineCancelledError:
+                raise
             except Exception:
                 parsed = None
             by_id: dict[str, list[dict]] = {}
@@ -4599,6 +4624,7 @@ class SemanticEngine:
         return tel
 
     def _infer_text(self, system_prompt: str, user_prompt: str) -> dict[str, Any]:
+        self._raise_if_cancelled("text inference")
         if self.backend is None:
             return {
                 "fallback_used": True,
@@ -4627,6 +4653,8 @@ class SemanticEngine:
             start = time.time()
             try:
                 res = self.backend.infer_text(system_prompt=system_prompt, user_prompt=user_prompt)
+            except PipelineCancelledError:
+                raise
             except FallbackRecommendedError:
                 # audit 2026-07-31: mirror _infer_vision — the backend
                 # asked us to switch to the configured fallback; swallowing
@@ -4677,6 +4705,9 @@ class SemanticEngine:
                     "error": str(exc),
                     "_telemetry": self._make_telemetry(start=start, llm_error="other"),
                 }
+            finally:
+                self._raise_if_cancelled("text inference")
+        self._raise_if_cancelled("text inference")
         # Stamp telemetry on the successful first-attempt response so
         # downstream code can see model / prompt_version / latency /
         # timestamp without re-walking the raw dict.
@@ -4692,16 +4723,20 @@ class SemanticEngine:
             with self._thinking_retry_lock, self._thinking_gate.write():
                 saved = self.backend.enable_thinking
                 try:
+                    self._raise_if_cancelled("text retry")
                     self.backend.enable_thinking = False
                     res2 = self.backend.infer_text(
                         system_prompt=system_prompt,
                         user_prompt=user_prompt,
                     )
+                except PipelineCancelledError:
+                    raise
                 except Exception as exc:
                     logger.warning("LLM text retry failed: %s", exc)
                     res2 = res
                 finally:
                     self.backend.enable_thinking = saved
+                    self._raise_if_cancelled("text retry")
             if (res2.get("raw_text") or "").strip():
                 res = dict(res2)
                 # Phase 4E: re-stamp telemetry to reflect the total
@@ -4733,6 +4768,7 @@ class SemanticEngine:
             backends (e.g. ``LlamaCppGemmaBackend``) silently drop the
             second image after recording an explanatory prompt note.
         """
+        self._raise_if_cancelled("vision inference")
         if self.backend is None:
             return {
                 "fallback_used": True,
@@ -4764,6 +4800,8 @@ class SemanticEngine:
                     user_prompt=user_prompt,
                     extra_image=extra_image,
                 )
+            except PipelineCancelledError:
+                raise
             except FallbackRecommendedError:
                 # Phase 61 Plan 4 (Bug 4.10): FallbackRecommendedError carries
                 # ``recommended_backend`` - let it propagate to the pipeline
@@ -4806,6 +4844,9 @@ class SemanticEngine:
                     "error": str(exc),
                     "_telemetry": self._make_telemetry(start=start, llm_error="other"),
                 }
+            finally:
+                self._raise_if_cancelled("vision inference")
+        self._raise_if_cancelled("vision inference")
         # Stamp telemetry on the first-attempt success path so callers
         # see model / prompt_version / latency / timestamp without
         # re-walking the raw dict. Phase 4E Task 2.
@@ -4837,8 +4878,9 @@ class SemanticEngine:
             # keeps *first* attempts on other workers out of this window.
             with self._thinking_retry_lock, self._thinking_gate.write():
                 saved = self.backend.enable_thinking
-                self.backend.enable_thinking = False
                 try:
+                    self._raise_if_cancelled("vision retry")
+                    self.backend.enable_thinking = False
                     res2 = self.backend.infer_panel(
                         panel_image=image,
                         caption_text="",
@@ -4847,11 +4889,14 @@ class SemanticEngine:
                         user_prompt=user_prompt,
                         extra_image=extra_image,
                     )
+                except PipelineCancelledError:
+                    raise
                 except Exception as exc:
                     logger.warning("LLM retry without thinking failed: %s", exc)
                     res2 = res
                 finally:
                     self.backend.enable_thinking = saved
+                    self._raise_if_cancelled("vision retry")
             if (res2.get("raw_text") or "").strip():
                 res = dict(res2)
                 # Phase 4E: re-stamp telemetry to reflect the total

@@ -26,11 +26,7 @@ build
 *~
 
 # Local work artefacts — these are large and per-machine
-work/**/output
-work/**/uploads
-work/**/service_work
-work/**/cache
-work/**/tmp
+work/
 
 # Big data files
 data/raw

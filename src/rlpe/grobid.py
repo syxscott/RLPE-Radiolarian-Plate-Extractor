@@ -6,17 +6,18 @@ import re
 import tempfile
 import threading
 import time
-import xml
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 
 import requests
+from defusedxml.common import DefusedXmlException
+from defusedxml.ElementTree import ParseError
 from defusedxml.ElementTree import fromstring as _defused_fromstring
 
 from .layout import extract_figure_number
 from .types import CaptionEntity, CaptionRecord, PaperMetadata
 from .utils import ensure_dir, stable_id
+from .xml_utils import XmlElement
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +34,7 @@ class GrobidParseError(Exception):
     """Raised when a GROBID TEI response cannot be parsed as XML.
 
     Audit 2026-08-01 W2 / D18: previously the parse functions in this
-    module caught ``ET.ParseError`` and silently returned an empty list,
+    module caught ``ParseError`` and silently returned an empty list,
     which masked both torn-write corruption (because the atomic-write
     helper was not used) and genuine server-side malformed responses.
     Callers now see the failure and can decide whether to retry,
@@ -180,6 +181,10 @@ class GrobidClient:
         pipeline so it can pick the right fallback (OD vs. visual
         stub) and so operators can grep the log for the category.
         """
+        # ConnectTimeout is both ConnectionError and Timeout; classify the
+        # more specific timeout first so operators do not see a false refusal.
+        if isinstance(exc, (requests.Timeout, TimeoutError)):
+            return "timeout"
         # requests.ConnectionError wraps socket errors; the more
         # specific ConnectionRefusedError bubbles up in Py3.10+ as
         # ``ConnectionRefusedError(111, ...)`` inside the wrapped
@@ -196,8 +201,6 @@ class GrobidClient:
             }:
                 return "connection_refused"
             return "connection_refused"
-        if isinstance(exc, (requests.Timeout, TimeoutError)):
-            return "timeout"
         if isinstance(exc, requests.HTTPError):
             status = getattr(getattr(exc, "response", None), "status_code", 0) or 0
             if 500 <= status < 600:
@@ -206,7 +209,7 @@ class GrobidClient:
                 return "http_4xx"
             return "unknown"
         # XML parse error (raised by callers of parse_captions_from_tei)
-        if isinstance(exc, (ET.ParseError, xml.etree.ElementTree.ParseError)):
+        if isinstance(exc, (ParseError, DefusedXmlException)):
             return "parse_error"
         # Audit 2026-08-01 W2 / D18: GrobidParseError is now raised by
         # the parse helpers in this module; classify it the same way
@@ -329,14 +332,14 @@ def parse_captions_from_tei(
         return []
     try:
         root = _defused_fromstring(tei_xml)
-    except ET.ParseError as exc:
+    except (ParseError, DefusedXmlException) as exc:
         # Audit 2026-08-01 W2 / D18: previously swallowed the parse
         # error and returned ``[]``, which hid torn writes and
         # genuine malformed-TEI responses from operators. Now log
         # the source for forensics and raise so the caller can
         # classify / retry / fall back explicitly.
         logger.warning(
-            "parse_captions_from_tei: ET.ParseError for paper_id=%s source=%s: %s",
+            "parse_captions_from_tei: ParseError for paper_id=%s source=%s: %s",
             paper_id,
             source_xml,
             exc,
@@ -369,7 +372,7 @@ def parse_captions_from_tei(
     return captions
 
 
-def extract_figure_caption(fig: ET.Element, ns: dict[str, str]) -> str:
+def extract_figure_caption(fig: XmlElement, ns: dict[str, str]) -> str:
     parts: list[str] = []
     for tag in ("head", "figDesc", "note", "label"):
         node = fig.find(f"tei:{tag}", ns) if ns.get("tei") else fig.find(tag)
@@ -480,12 +483,12 @@ def parse_fulltext_sections_from_tei(tei_xml: str) -> list[dict[str, str]]:
         return []
     try:
         root = _defused_fromstring(tei_xml)
-    except ET.ParseError as exc:
+    except (ParseError, DefusedXmlException) as exc:
         # Audit 2026-08-01 W2 / D18: see parse_captions_from_tei —
         # raise instead of silently returning ``[]`` so the operator
         # and pipeline can see the failure.
         logger.warning(
-            "parse_fulltext_sections_from_tei: ET.ParseError: %s",
+            "parse_fulltext_sections_from_tei: ParseError: %s",
             exc,
         )
         raise GrobidParseError(f"Malformed GROBID TEI: {exc}") from exc
@@ -586,13 +589,13 @@ def parse_paper_metadata_from_tei(tei_xml: str) -> PaperMetadata:
         return meta
     try:
         root = _defused_fromstring(tei_xml)
-    except ET.ParseError:
+    except (ParseError, DefusedXmlException):
         return meta
 
     ns_raw = root.tag.split("}")[0].strip("{") if root.tag.startswith("{") else ""
     ns = {"tei": ns_raw} if ns_raw else {}
 
-    def find(path: str) -> ET.Element | None:
+    def find(path: str) -> XmlElement | None:
         return root.find(path, ns) if ns else root.find(path.replace("tei:", ""))
 
     # Title: <titleStmt>/<title> (level="a" preferred for article title)
@@ -613,7 +616,7 @@ def parse_paper_metadata_from_tei(tei_xml: str) -> PaperMetadata:
         ".//tei:analytic/tei:author",
         ".//tei:author",
     ]
-    author_elements: list[ET.Element] = []
+    author_elements: list[XmlElement] = []
     for path in author_paths:
         nodes = root.findall(path, ns) if ns else root.findall(path.replace("tei:", ""))
         if nodes:

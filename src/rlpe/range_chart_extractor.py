@@ -1012,6 +1012,20 @@ def _parse_extraction_response(
                 raw_base_ma = None
         except (TypeError, ValueError):
             raw_base_ma = None
+        # Ma ages increase into the past: the top of a range must be
+        # younger than or equal to its base. Discard an inverted pair
+        # rather than publishing a negative-duration interval.
+        if raw_top_ma is not None and raw_base_ma is not None and raw_top_ma > raw_base_ma:
+            logger.warning(
+                "range_chart %s/%s: inverted Ma bounds for %r "
+                "(top=%s, base=%s); dropping numeric interval",
+                paper_id,
+                figure_id,
+                sp.get("species", ""),
+                raw_top_ma,
+                raw_base_ma,
+            )
+            raw_top_ma = raw_base_ma = None
         result.species_ranges.append(
             SpeciesRange(
                 species=str(sp.get("species", "")),

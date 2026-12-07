@@ -114,6 +114,10 @@ def merge_llm_usage(summaries: list[dict[str, Any] | None]) -> dict[str, Any] | 
             continue
         for key in _COUNTER_KEYS:
             val = s.get(key)
+            if not isinstance(val, (int, float)):
+                # ``collect_llm_usage`` emits total_* names when it falls
+                # back to backend counters instead of ``cost_summary()``.
+                val = s.get(f"total_{key}")
             if isinstance(val, (int, float)):
                 merged[key] = merged.get(key, 0) + val
         for key in ("backend", "model"):

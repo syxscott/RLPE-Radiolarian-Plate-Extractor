@@ -1462,7 +1462,6 @@ class MainWindow(QMainWindow):
             self._batch_pdfs = []
             return
         pdf = self._batch_pdfs[self._batch_index]
-        self._batch_index += 1
         # Use the existing Run tab mechanism to start a job
         self._run_tab._set_pdf_path(pdf)
         # audit 2026-07-31: each batch job MUST get its own output
@@ -1480,7 +1479,8 @@ class MainWindow(QMainWindow):
         # The Run tab has a private _on_start(); we emulate it
         # by setting the path, settings, and calling _on_start.
         # For simplicity we directly call:
-        self._run_tab._on_start()
+        if self._run_tab._on_start():
+            self._batch_index += 1
 
     def _export_batch_xlsx(self) -> None:
         """Phase F-2 (M-25): export a single workbook combining all

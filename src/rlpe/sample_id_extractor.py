@@ -201,6 +201,10 @@ _SAMPLE_STOPWORDS: frozenset[str] = frozenset(
         "listed",
         "shown",
         "occur",
+        "description",
+        "descriptions",
+        "size",
+        "sizes",
     }
 )
 
@@ -533,7 +537,9 @@ def extract_sample_ids(caption: str) -> list[SampleID]:
 
     # 2026-10-24: deep-sea Site/Hole identity (kind="sample" so the value
     # joins the same downstream channel as other sample tokens).
-    for m in _SITE_KEYWORD_RE.finditer(caption):
+    site_matches = list(_SITE_KEYWORD_RE.finditer(caption))
+    site_spans = [m.span() for m in site_matches]
+    for m in site_matches:
         site, hole_letter, hole = m.group(1), m.group(2), m.group(3)
         value = f"{site}{hole_letter or ''}{hole or ''}".strip()
         if not value:
@@ -545,6 +551,10 @@ def extract_sample_ids(caption: str) -> list[SampleID]:
         out.append(SampleID(kind="sample", value=value, confidence=0.9))
     for pattern in (_HOLE_KEYWORD_RE, _BARE_HOLE_RE):
         for m in pattern.finditer(caption):
+            # A bare U#### code inside "Site U####, Hole X" is the same
+            # sample as the richer site+hole token, not a second sample.
+            if any(m.start() < end and m.end() > start for start, end in site_spans):
+                continue
             value = m.group(1).strip()
             if not value:
                 continue
@@ -593,6 +603,10 @@ _SAMPLE_CODE_STOPWORDS = frozenset(
         "listed",
         "shown",
         "occur",
+        "description",
+        "descriptions",
+        "size",
+        "sizes",
     }
 )
 

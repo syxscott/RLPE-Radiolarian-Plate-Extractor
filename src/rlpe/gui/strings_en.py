@@ -195,6 +195,7 @@ STRINGS = {
     "restab.col.species": "Species (Latin)",
     "restab.col.panel_id": "Panel ID",
     "restab.col.confidence": "Confidence",
+    "restab.col.confidence_pct": "Confidence (%)",
     # Phase 55 audit fix: key renamed from caption_snip → caption_snippet
     # to match the pipeline's field name (constants.py:66).
     "restab.col.caption_snippet": "Caption snippet",
@@ -204,6 +205,7 @@ STRINGS = {
     "restab.col.biozone": "Biozone",
     "restab.col.coord": "Lat / Lon",
     "restab.detail.confidence": "Confidence",
+    "restab.detail.needs_review": "Needs review",
     "restab.detail.page": "Page",
     "restab.detail.figure": "Figure",
     "restab.detail.bbox": "Panel bbox",

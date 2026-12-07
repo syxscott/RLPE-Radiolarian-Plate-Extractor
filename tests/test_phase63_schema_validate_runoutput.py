@@ -140,7 +140,7 @@ def test_run_output_validates_against_published_schema():
         pytest.skip("jsonschema not installed; cannot validate end-to-end")
     if not SCHEMA_PATH.exists():
         pytest.skip(f"{SCHEMA_PATH} not yet emitted")
-    schema = json.loads(SCHEMA_PATH.read_text())
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
     validator = Draft202012Validator(schema)
     run = _rich_run_output()
     payload = run.model_dump()
@@ -159,7 +159,7 @@ def test_run_output_from_provenance_validates():
         pytest.skip("jsonschema not installed")
     if not SCHEMA_PATH.exists():
         pytest.skip(f"{SCHEMA_PATH} not yet emitted")
-    schema = json.loads(SCHEMA_PATH.read_text())
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
     validator = Draft202012Validator(schema)
     # Build a non-empty run via the converters path
     run_pydantic = _rich_run_output()

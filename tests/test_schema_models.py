@@ -272,7 +272,7 @@ class TestSchemaDump:
         out = emit_json_schema(target)
         assert out == target
         assert out.exists()
-        data = json.loads(out.read_text())
+        data = json.loads(out.read_text(encoding="utf-8"))
         assert "properties" in data
         assert "panels" in data["properties"]
         assert "provenance" in data["properties"]
@@ -281,7 +281,7 @@ class TestSchemaDump:
     def test_emit_includes_nested_definitions(self, tmp_path):
         target = tmp_path / "schema.json"
         emit_json_schema(target)
-        data = json.loads(target.read_text())
+        data = json.loads(target.read_text(encoding="utf-8"))
         defs = data.get("$defs", {})
         assert "PanelRecord" in defs
         assert "ProvenanceRecord" in defs
@@ -291,9 +291,9 @@ class TestSchemaDump:
     def test_emit_idempotent(self, tmp_path):
         target = tmp_path / "schema.json"
         emit_json_schema(target)
-        first = target.read_text()
+        first = target.read_text(encoding="utf-8")
         emit_json_schema(target)
-        second = target.read_text()
+        second = target.read_text(encoding="utf-8")
         assert first == second
 
 

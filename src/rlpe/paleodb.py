@@ -256,8 +256,11 @@ class PaleoDB:
         if path is None or not path.exists():
             return None
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError(f"expected a JSON object, got {type(payload).__name__}")
+            return payload
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
             # Corrupted cache is functionally "cache miss" — fall
             # through to the live request — but it should be visible
             # in logs so the operator can clean up. Distinguish I/O
@@ -366,6 +369,13 @@ class PaleoDB:
             payload = json.loads(raw)
         except json.JSONDecodeError:
             logger.warning("PBDB returned non-JSON for %s (first 200 chars: %r)", full, raw[:200])
+            return None
+        if not isinstance(payload, dict):
+            logger.warning(
+                "PBDB returned non-object JSON for %s (got %s); treating as failure",
+                full,
+                type(payload).__name__,
+            )
             return None
         return payload
 
@@ -629,9 +639,19 @@ class PaleoDB:
             page_params = {**params, "limit": page_limit, "offset": offset}
             page_key = cache_key + f"_off{offset}_lim{page_limit}"
             payload = self._http_get_json(f"{self.endpoint}/occs/list.json", page_params, page_key)
-            if not payload:
-                break
+            if payload is None:
+                self.last_meta = {
+                    "source": "error",
+                    "error": f"PBDB occurrence page failed at offset {offset}",
+                }
+                return []
             page_records = payload.get("records") or []
+            if not isinstance(page_records, list):
+                self.last_meta = {
+                    "source": "error",
+                    "error": f"PBDB occurrence page at offset {offset} has invalid records",
+                }
+                return []
             if not page_records:
                 break
             for rec in page_records:

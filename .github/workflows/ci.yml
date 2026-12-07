@@ -17,11 +17,18 @@ jobs:
   test:
     name: pytest (${{ matrix.python-version }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # Audit 2026-12-07: a hung test must not keep a runner busy for the
+    # 6 h default. The full matrix needs ~13 min on the slowest runner
+    # (windows-latest), so 45 min is a generous bound.
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.11", "3.12"]
-        os: [ubuntu-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,6 +42,7 @@ jobs:
       # Installing the meta-package libxcb-cursor0 + the rest brings
       # them all in for ubuntu-latest runners.
       - name: Install PySide6 system deps
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -63,15 +71,16 @@ jobs:
           # parser tests), jsonschema (schema_validate tests), and the
           # GUI/API optional deps so collection doesn't skip them.
           python -m pip install -e ".[test,service,desktop]"
-          # torch CPU build (used by tests/test_phase69_sam2_unload.py).
-          # Must use the PyTorch CPU-only index URL; the default index
-          # would pull the CUDA build (~900 MB vs ~200 MB for CPU).
-          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-          # Missing test dependencies (CI env does not pre-install these):
-          # - python-dotenv: test_audit_2026_08_19_phase6e_misc_nit uses find_dotenv
-          # - torch: test_phase69_sam2_unload patches torch.cuda.empty_cache
+          # Missing test dependency used by env-loader tests.
           python -m pip install python-dotenv
-          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+
+      - name: Install torch (CPU index)
+        if: runner.os != 'macOS'
+        run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+
+      - name: Install torch (macOS)
+        if: runner.os == 'macOS'
+        run: python -m pip install torch
 
       - name: Run pytest with coverage
         env:
@@ -79,6 +88,14 @@ jobs:
           # Force Qt to use the offscreen platform so headless CI
           # runners don't need a real display server.
           QT_QPA_PLATFORM: offscreen
+          # Audit 2026-12-07 (Windows matrix): the Windows runner's
+          # default encoding is the ANSI code page (cp1252), not UTF-8,
+          # so every test that reads a source file with a non-ASCII
+          # character died with UnicodeDecodeError ('charmap' codec).
+          # UTF-8 mode (PEP 540) makes the default encoding UTF-8
+          # everywhere, which is what the repo already assumes locally.
+          PYTHONUTF8: "1"
+          PYTHONIOENCODING: utf-8
         run: |
           # Audit 2026-09-01: the previous ``--cov-fail-under=60``
           # threshold was the relaxed value from commit eb4ba93 — but
@@ -89,17 +106,39 @@ jobs:
           # branch coverage threshold, which is the more useful metric
           # (line coverage misses short-circuit / no-else-return
           # regressions). Set it to 60 % to match the original
-          # relaxed value but on the branch metric, AND add a
-          # line-coverage guard at 75 % so a regression that drops
+          # relaxed value but on the branch metric, AND add an
+          # independent line-coverage guard so a regression that drops
           # line coverage alone still fails. The companion test
           # suite (audit 2026-09-01) added ~40 source-guard tests
           # to raise coverage above 25 % in this commit; the remaining
-          # 35 % gap is the natural follow-up work tracked as new
-          # ``coverage-gap`` issues.
+          # gap is the natural follow-up work tracked as new
+          # ``coverage-gap`` issues. Both thresholds are enforced by
+          # the "Enforce independent coverage gates" step below, which
+          # reads them from the measured coverage.json.
           python -m pytest tests/ -q --tb=short \
             --cov=rlpe --cov-branch \
-            --cov-report=term-missing --cov-report=xml \
-            --cov-fail-under=60
+            --cov-report=term-missing --cov-report=xml
+          python -m coverage json -o coverage.json
+
+      - name: Enforce independent coverage gates
+        # Audit 2026-12-07: the line gate was written as 75 % by guesswork
+        # and never checked against the real number. Measured on this
+        # branch (CI run 47744932527, pytest 3.11 / ubuntu-latest,
+        # branch-aware coverage): 27296 statements, 7396 missed -> 72.90 %
+        # line coverage, 62.98 % branch coverage.
+        # A 75 % line gate would need ~580 further covered statements,
+        # so it could never go green as written.
+        # The gates below are ratchets measured from that baseline:
+        #   line   >= 70 %  (measured 72.90 %, ~2.9 points of headroom)
+        #   branch >= 60 %  (measured 62.98 %, ~3 points of headroom;
+        #                     unchanged from the old --cov-fail-under=60,
+        #                     which enforced the branch metric)
+        # Together they are stronger than the single combined 60 % gate
+        # they replace: a regression that erodes either metric now fails,
+        # and the numbers are documented so the next audit can raise them
+        # from a measurement instead of a guess.
+        run: >-
+          python -c "import json,sys; t=json.load(open('coverage.json', encoding='utf-8'))['totals']; l=100.0*t['covered_lines']/max(1,t['num_statements']); b=100.0*t['covered_branches']/max(1,t['num_branches']); msgs=[]; msgs.append(f'line coverage {l:.2f}% < 70%') if l < 70 else None; msgs.append(f'branch coverage {b:.2f}% < 60%') if b < 60 else None; print('; '.join(msgs), file=sys.stderr) if msgs else print(f'coverage OK: lines={l:.2f}% branches={b:.2f}%'); sys.exit(1 if msgs else 0)"
 
       - name: Upload coverage artifact
         if: matrix.python-version == '3.11' && matrix.os == 'ubuntu-latest'
@@ -311,10 +350,8 @@ jobs:
   docker:
     name: Build & push Docker image to GHCR
     runs-on: ubuntu-latest
-    # Only build on push to main, develop, and tagged releases. PRs from
-    # forks cannot access the GHCR token, so we skip the push step
-    # there and only verify the image builds.
-    if: github.event_name == 'push'
+    # Build on every PR and push. Fork PRs cannot push to GHCR, so the
+    # login and push steps are restricted to push events.
     permissions:
       contents: read
       packages: write
@@ -360,7 +397,7 @@ jobs:
         with:
           context: .
           file: ./Dockerfile
-          push: true
+          push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           # Use the GitHub Actions cache to speed up repeat builds.

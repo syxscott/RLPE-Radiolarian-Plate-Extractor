@@ -323,7 +323,7 @@ class TestJobsElapsedDisplay:
 
         manifests = tmp_path / "manifests"
         RadiolarianPipeline._write_job_meta(manifests, started_at=100.0)
-        meta = json.loads((manifests / "job_meta.json").read_text())
+        meta = json.loads((manifests / "job_meta.json").read_text(encoding="utf-8"))
         assert meta["started_at"] == 100.0
         assert meta["elapsed_sec"] >= 0
 

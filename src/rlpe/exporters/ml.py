@@ -17,6 +17,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..export import _atomic_write_text
 from ..schema_models import PanelRecord, RunOutput
 
 
@@ -78,16 +79,12 @@ def write_ml_split(
     options = options or MLOptions()
     target_dir.mkdir(parents=True, exist_ok=True)
     counts = {"train": 0, "validation": 0, "test": 0}
-    files = {split: target_dir / f"{split}.jsonl" for split in counts}
-    handles = {split: open(files[split], "w", encoding="utf-8") for split in counts}
-    try:
-        for p in run.panels:
-            split = _split_for_paper(p.paper_id, options)
-            rec = _to_ml_record(p, split)
-            handles[split].write(json.dumps(rec, ensure_ascii=False))
-            handles[split].write("\n")
-            counts[split] += 1
-    finally:
-        for h in handles.values():
-            h.close()
+    buffers: dict[str, list[str]] = {split: [] for split in counts}
+    for p in run.panels:
+        split = _split_for_paper(p.paper_id, options)
+        rec = _to_ml_record(p, split)
+        buffers[split].append(json.dumps(rec, ensure_ascii=False) + "\n")
+        counts[split] += 1
+    for split in counts:
+        _atomic_write_text(target_dir / f"{split}.jsonl", "".join(buffers[split]), encoding="utf-8")
     return counts

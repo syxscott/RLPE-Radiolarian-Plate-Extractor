@@ -149,7 +149,8 @@ class TestGuiSourceGuards:
 
     def test_cancelled_not_a_failure_dialog(self):
         src = (_GUI / "run_tab.py").read_text(encoding="utf-8")
-        assert 'cancelled" in (error or "").lower()' in src
+        assert "was_cancelled()" in src
+        assert '"取消" in (error or "")' not in src
 
     def test_settings_validate_before_write(self):
         src = (_GUI / "settings_tab.py").read_text(encoding="utf-8")

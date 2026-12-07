@@ -540,6 +540,11 @@ class JobsTab(QWidget):
         # so it doesn't get GC'd mid-flight; ``shutdown()`` clears it
         # after a graceful interrupt + wait.
         self._disk_scan_worker: _DiskScanWorker | None = None
+        # Keep a strong reference to EVERY in-flight export.  A single
+        # ``_export_worker`` slot loses older workers as soon as a second
+        # export starts, allowing Qt to destroy a live QThread.
+        self._export_workers: list[_JobsExportWorker] = []
+        self._export_worker: _JobsExportWorker | None = None
         self._build_ui()
         # Register as an i18n listener so column headers, context menus,
         # and status labels auto-translate on language switch. Using a bound
@@ -1401,15 +1406,31 @@ class JobsTab(QWidget):
         AND surface a popup to the user.
         """
         worker = _JobsExportWorker(fmt, run_output, path)
-        # Keep the worker alive so it isn't GC'd mid-flight (PySide6 footgun).
+        # Keep every worker alive until ITS OWN terminal signal arrives.
+        self._export_workers.append(worker)
+        # Backwards-compatible alias for callers/tests that inspect the
+        # most recently started export.
         self._export_worker = worker
 
+        discarded = False
+
+        def _discard_worker() -> None:
+            nonlocal discarded
+            if discarded:
+                return
+            discarded = True
+            if worker in self._export_workers:
+                self._export_workers.remove(worker)
+            if getattr(self, "_export_worker", None) is worker:
+                self._export_worker = self._export_workers[-1] if self._export_workers else None
+            worker.deleteLater()
+
         def _on_success(saved_path: str) -> None:
-            self._export_worker = None
+            _discard_worker()
             self._log.info("Export succeeded: %s → %s", fmt, saved_path)
 
         def _on_error(msg: str) -> None:
-            self._export_worker = None
+            _discard_worker()
             # M-26: log AND popup — same pattern as results_tab.
             self._log.error(
                 "Export failed (%s → %s): %s",
@@ -1427,7 +1448,8 @@ class JobsTab(QWidget):
 
         worker.finished_ok.connect(_on_success)
         worker.failed.connect(_on_error)
-        worker.finished.connect(worker.deleteLater)
+        # Also covers cancellation before run() emits a terminal signal.
+        worker.finished.connect(_discard_worker)
         worker.start()
 
     def _build_run_output(self, job: JobRecord) -> dict[str, Any]:
@@ -1951,54 +1973,54 @@ class JobsTab(QWidget):
         self._disk_scan_worker = None
 
     def _shutdown_export_worker(self) -> None:
-        """Cancel + wait for the ``_JobsExportWorker`` (idempotent).
+        """Cancel + wait for all ``_JobsExportWorker`` instances (idempotent).
 
         audit 2026-10-22 (defect 2) — see :meth:`shutdown`. The export
         worker cannot be interrupted mid-write (the XLSX/JSON writer
         owns the file), so the only lever is the cancellation flag
         (checked before the write starts) plus the 30 s wait.
         """
-        worker = getattr(self, "_export_worker", None)
-        if worker is None:
-            return
-        try:
-            running = worker.isRunning()
-        except RuntimeError as exc:
-            self._log.debug(
-                "shutdown: export worker C++ already deleted (%s); dropping ref",
-                exc,
-            )
-            self._export_worker = None
-            return
-        if not running:
-            self._export_worker = None
-            return
-        try:
-            worker.cancel()
-        except Exception as exc:
-            self._log.warning("shutdown: export worker cancel() raised: %s", exc)
-        try:
-            finished = wait_for_thread(worker, 30000, label="_JobsExportWorker")
-        except RuntimeError as exc:
-            self._log.debug("shutdown: export worker wait() raised: %s", exc)
-            self._export_worker = None
-            return
-        except Exception as exc:
-            self._log.warning("shutdown: export worker wait() raised: %s", exc)
-            self._export_worker = None
-            return
-        if not finished:
-            # Detach it: a QThread must never be destroyed while it is
-            # still running (that aborts the process with 0xC0000409).
-            # ``detach_thread`` keeps a module-level reference and
-            # drains the thread at process exit.
-            self._log.warning(
-                "shutdown: _JobsExportWorker did not exit within 30s; "
-                "detaching it from the widget tree and draining it at "
-                "process exit"
-            )
-            detach_thread(worker, log=self._log, label="_JobsExportWorker")
-            return
+        workers = list(getattr(self, "_export_workers", []) or [])
+        # Include the legacy singular slot for objects created by older
+        # callers or tests that predate the worker list.
+        current = getattr(self, "_export_worker", None)
+        if current is not None and not any(worker is current for worker in workers):
+            workers.append(current)
+        for worker in workers:
+            try:
+                running = worker.isRunning()
+            except RuntimeError as exc:
+                self._log.debug(
+                    "shutdown: export worker C++ already deleted (%s); dropping ref",
+                    exc,
+                )
+                continue
+            if not running:
+                continue
+            try:
+                worker.cancel()
+            except Exception as exc:
+                self._log.warning("shutdown: export worker cancel() raised: %s", exc)
+            try:
+                finished = wait_for_thread(worker, 30000, label="_JobsExportWorker")
+            except RuntimeError as exc:
+                self._log.debug("shutdown: export worker wait() raised: %s", exc)
+                continue
+            except Exception as exc:
+                self._log.warning("shutdown: export worker wait() raised: %s", exc)
+                continue
+            if not finished:
+                # Detach it: a QThread must never be destroyed while it is
+                # still running (that aborts the process with 0xC0000409).
+                # ``detach_thread`` keeps a module-level reference and
+                # drains the thread at process exit.
+                self._log.warning(
+                    "shutdown: _JobsExportWorker did not exit within 30s; "
+                    "detaching it from the widget tree and draining it at "
+                    "process exit"
+                )
+                detach_thread(worker, log=self._log, label="_JobsExportWorker")
+        self._export_workers = []
         self._export_worker = None
 
     def closeEvent(self, event) -> None:  # noqa: N802

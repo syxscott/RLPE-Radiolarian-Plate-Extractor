@@ -233,6 +233,19 @@ class ReviewFlagRecord(BaseModel):
     reviewer_status: str | None = None
 
 
+def _validate_bbox_corners(v: list[int] | None) -> list[int] | None:
+    """Validate the published corner-form bbox contract."""
+    if v is None:
+        return None
+    if len(v) != 4:
+        raise ValueError(f"bbox must be exactly 4 ints [x1, y1, x2, y2]; got {v!r}")
+    if any(int(x) < 0 for x in v):
+        raise ValueError(f"bbox must not contain negative coordinates; got {v!r}")
+    if v[2] <= v[0] or v[3] <= v[1]:
+        raise ValueError(f"bbox corners must satisfy x2 > x1 and y2 > y1; got {v!r}")
+    return [int(x) for x in v]
+
+
 class FigureRecord(BaseModel):
     """A figure/plate/map/range-chart detected in a paper."""
 
@@ -274,19 +287,7 @@ class FigureRecord(BaseModel):
     @field_validator("bbox")
     @classmethod
     def _validate_bbox(cls, v: list[int] | None) -> list[int] | None:
-        if v is None:
-            return v
-        if len(v) != 4:
-            raise ValueError(
-                f"bbox must be exactly 4 ints [x, y, w, h] or [x1, y1, x2, y2]; got {v!r}"
-            )
-        if any(int(x) < 0 for x in v):
-            raise ValueError(f"bbox must not contain negative coordinates; got {v!r}")
-        if v[2] <= 0 or v[3] <= 0:
-            # Treat ``[x, y, w, h]`` form (zero width/height) and
-            # ``[x1, y1, x2, y2]`` form (x2 <= x1) uniformly.
-            raise ValueError(f"bbox must have positive width AND height (or x2 > x1); got {v!r}")
-        return [int(x) for x in v]
+        return _validate_bbox_corners(v)
 
     scale_bar: ScaleBarRecord | None = None
     panel_ids: list[str] = Field(default_factory=list)
@@ -686,6 +687,12 @@ class PanelRecord(BaseModel):
         description="Panel bbox in corner form [x1, y1, x2, y2] "
         "(dataset standard since F4); legacy [x, y, w, h] tolerated on input.",
     )
+
+    @field_validator("bbox")
+    @classmethod
+    def _validate_bbox(cls, v: list[int] | None) -> list[int] | None:
+        return _validate_bbox_corners(v)
+
     confidence: float
     label_text: str | None = None
     caption_snippet: str | None = None
@@ -852,10 +859,30 @@ class RunOutput(BaseModel):
             lambda f: (f.paper_id, f.figure_id),
             "FigureRecord",
         )
-        # Dedup panels by (paper_id, figure_id, panel_id).
+
+        # Dedup panels by (paper_id, figure_id, panel_id). When the panel
+        # id is absent, include observation identity so distinct no-id rows
+        # are not collapsed into one bucket.
+        def _panel_key(p: PanelRecord) -> tuple:
+            base = (p.paper_id, p.figure_id, p.panel_id)
+            if p.panel_id is not None:
+                return base
+            return (
+                *base,
+                p.panel_path,
+                p.figure_image_path,
+                p.species,
+                tuple(p.bbox or ()),
+                p.pipeline_panel_index,
+                p.caption_panel_id,
+                p.printed_panel_id,
+                p.canonical_panel_id,
+                p.sample_id,
+            )
+
         validated.panels = _dedup_keep_first(
             validated.panels,
-            lambda p: (p.paper_id, p.figure_id, p.panel_id),
+            _panel_key,
             "PanelRecord",
         )
         return validated

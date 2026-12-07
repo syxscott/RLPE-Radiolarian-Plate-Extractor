@@ -271,14 +271,28 @@ def extract_scale_from_ocr_text(ocr_text: str) -> ScaleInfo:
     if not ocr_text:
         return ScaleInfo()
     m = None
+    val = 0.0
+    unit = ""
     for cand in SCALE_PATTERN.finditer(ocr_text):
-        if _is_real_scale_match(ocr_text, cand):
-            m = cand
-            break
+        if not _is_real_scale_match(ocr_text, cand):
+            continue
+        cand_val = float(cand.group(1))
+        cand_unit = normalize_unit(cand.group(3))
+        # OCR frequently invents an enormous first number. Keep scanning
+        # until a candidate survives the same sanity gate used below.
+        if not _value_in_sanity_range(cand_val, cand_unit):
+            logger.debug(
+                "scale ocr: skipping out-of-range candidate value=%s unit=%r",
+                cand_val,
+                cand_unit,
+            )
+            continue
+        m = cand
+        val = cand_val
+        unit = cand_unit
+        break
     if not m:
         return ScaleInfo()
-    val = float(m.group(1))
-    unit = normalize_unit(m.group(3))
     # Phase 62 Plan 5 (Bug 5.2): sanity-check the value (see
     # ``_value_in_sanity_range`` docstring). OCR text is even
     # noisier than captions so this gate fires more often.
@@ -362,7 +376,8 @@ def detect_scale_bar_length_px(image: np.ndarray) -> float | None:
     # than 85% of the image is treated as a frame/grid line and
     # excluded from the scale-bar candidates.
     img_w = int(image.shape[1])
-    for x1, y1, x2, y2 in lines:
+    line_rows: Any = lines
+    for x1, y1, x2, y2 in line_rows:
         dx = abs(x2 - x1)
         dy = abs(y2 - y1)
         if dy > 6:  # 倾斜较大的线段过滤

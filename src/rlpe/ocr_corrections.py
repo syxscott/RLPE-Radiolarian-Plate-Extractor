@@ -253,7 +253,10 @@ _CORRECTION_RE = _build_correction_regex()
 #     handles those via ``greek_or_capital_pattern``; mixing them
 #     here would double-correct.
 
-_DIGIT_ONE_RE = re.compile(r"(?<=[A-Za-z])1")
+# Repair a digit following a lowercase letter (including word-final
+# "Sponguru1" → "Spongurul"). Upper-case panel labels such as "F1" /
+# "A1" are identifiers and must remain unchanged.
+_DIGIT_ONE_RE = re.compile(r"(?<=[a-z])1")
 _CAPITAL_I_RE = re.compile(r"(?<=[a-z])I(?=[a-z])")
 _LONG_VOWEL_MAP = str.maketrans(
     {

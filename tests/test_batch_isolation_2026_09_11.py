@@ -63,7 +63,7 @@ class TestSubprocessWrapper:
             out.write_text(json.dumps(expected))
             return _DoneProc(0)
 
-        with mock.patch.object(subprocess, "run", side_effect=run_writes_out):
+        with mock.patch("rlpe.pipeline._run_worker_process", side_effect=run_writes_out):
             rows = pipe._process_one_pdf_in_subprocess(pdf, cfg_path)
         assert rows == expected
         # The per-paper rows temp file must be consumed (deleted).
@@ -75,7 +75,7 @@ class TestSubprocessWrapper:
         def run_crash(cmd, **kw):
             return _DoneProc(-11, stderr="Segmentation fault (core dumped)")
 
-        with mock.patch.object(subprocess, "run", side_effect=run_crash):
+        with mock.patch("rlpe.pipeline._run_worker_process", side_effect=run_crash):
             rows = pipe._process_one_pdf_in_subprocess(pdf, cfg_path)
         assert len(rows) == 1
         stub = rows[0]
@@ -91,7 +91,7 @@ class TestSubprocessWrapper:
         def run_hang(cmd, **kw):
             raise subprocess.TimeoutExpired(cmd, 5)
 
-        with mock.patch.object(subprocess, "run", side_effect=run_hang):
+        with mock.patch("rlpe.pipeline._run_worker_process", side_effect=run_hang):
             rows = pipe._process_one_pdf_in_subprocess(pdf, cfg_path)
         assert rows[0]["figure_id"] == "_ingestion_worker_crash"
         assert "timeout after 5s" in rows[0]["metadata"]["ingestion_error"]
@@ -109,7 +109,7 @@ class TestSubprocessWrapper:
         # bit, so stat reports 0o666 regardless of the requested 0600.
         if os.name != "nt":
             assert mode == 0o600
-        payload = json.loads(path.read_text())
+        payload = json.loads(path.read_text(encoding="utf-8"))
         assert payload["extra"]["llm_api_key"] == "sk-secret-parent"
 
 
@@ -194,7 +194,7 @@ class TestWorkerSubprocessEndToEnd:
             env=env,
         )
         assert proc.returncode == 0, proc.stderr[-800:]
-        rows = json.loads(out_path.read_text())
+        rows = json.loads(out_path.read_text(encoding="utf-8"))
         assert isinstance(rows, list)
         # The stub PDF fails both extractors → an ingestion stub row is
         # the deterministic outcome.
@@ -220,7 +220,7 @@ class TestIncrementalJournal:
         j = tmp_path / "matches.jsonl"
         _append_jsonl(j, [{"paper_id": "a", "row": 1}])
         _append_jsonl(j, [{"paper_id": "b", "row": 2}])
-        lines = [json.loads(l) for l in j.read_text().splitlines()]
+        lines = [json.loads(l) for l in j.read_text(encoding="utf-8").splitlines()]
         assert [r["paper_id"] for r in lines] == ["a", "b"]
 
     def test_resume_merge_recovers_journal_only_papers(self, pipe, tmp_path):
