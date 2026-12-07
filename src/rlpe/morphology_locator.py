@@ -224,8 +224,14 @@ def locate_morphology_context(
     # like "Triassocampe sp." still matches when "Triassocampe" and
     # "sp." are separated by a hyphen that we've normalised away.
     anchor_tokens = [t for t in anchor.split() if t]
+    # Qualifier punctuation is inconsistent between captions and OCR:
+    # "Genus sp." must also anchor "Genus sp Description".
+    token_patterns = [
+        re.escape(tok)[:-2] + r"\.?" if tok.endswith(".") else re.escape(tok)
+        for tok in anchor_tokens
+    ]
     anchor_re = re.compile(
-        r"\b" + r"\s+".join(re.escape(tok) for tok in anchor_tokens) + r"\b",
+        r"\b" + r"\s+".join(token_patterns) + r"\b",
         re.IGNORECASE,
     )
     for sec in candidates:

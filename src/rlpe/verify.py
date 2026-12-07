@@ -728,7 +728,7 @@ def check_consensus(row: dict[str, Any]) -> Verdict:
             evidence={"models": models},
         )
 
-    if cons.get("kind") == "table_cell":
+    if cons.get("kind") == "table_cell" and is_table_row(md):
         present = cons.get("present")
         evidence: dict[str, Any] = {"models": models, "kind": "table_cell"}
         for key in ("zone", "zones", "range_top_ma", "range_base_ma"):
@@ -1022,7 +1022,10 @@ def verify_rows(
     verifications: list[RowVerification] = []
     for row in rows:
         v = verify_row(row, channels=channels, policy=policy, min_confirmed=min_confirmed)
-        md = row.setdefault("metadata", {})
+        md = row.get("metadata")
+        if md is None:
+            md = {}
+            row["metadata"] = md
         md["verification"] = v.to_dict()
         md["emit_band"] = v.emit_band if policy != "annotate" else "annotate_only"
         verifications.append(v)

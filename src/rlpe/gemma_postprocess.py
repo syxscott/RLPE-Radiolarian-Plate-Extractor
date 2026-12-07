@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import random
+import threading
+from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -14,6 +16,7 @@ except Exception:  # pragma: no cover - optional local Gemma dependency
 from PIL import Image
 from tqdm import tqdm
 
+from .grobid import PipelineCancelledError
 from .llm_backends import (
     BaseLLMBackend,
     LlamaCppGemmaBackend,
@@ -229,6 +232,14 @@ def _pick_field(payload: dict[str, Any], candidates: tuple[str, ...]) -> Any:
 class GemmaRuntime:
     backend: BaseLLMBackend
     backend_name: str
+    cancel_event: threading.Event | None = None
+
+
+def _raise_if_cancelled(runtime: GemmaRuntime, phase: str) -> None:
+    """Cooperatively cancel before/after a real Gemma backend call."""
+    event = getattr(runtime, "cancel_event", None)
+    if event is not None and event.is_set() is True:
+        raise PipelineCancelledError(f"cancelled during {phase}")
 
 
 def set_global_seed(seed: int = 42) -> None:
@@ -385,6 +396,7 @@ def gemma_match_panel(
     temperature: float = 0.10,
     top_p: float = 0.90,
 ) -> dict[str, Any]:
+    _raise_if_cancelled(runtime, "Gemma panel inference")
     # Audit 2026-08-19 Phase 4C (Bug M-10): prefer the LLM ``match_panel``
     # prompt over the legacy ``GEMMA_SYSTEM_PROMPT_ZH`` so the Gemma
     # fallback after an LLM failure uses the SAME JSON contract LLM was
@@ -420,19 +432,26 @@ def gemma_match_panel(
         "请判断该panel最可能对应的label与拉丁学名。严格输出JSON，不要输出其他文本。"
     )
 
-    return runtime.backend.infer_panel(
-        panel_image=panel_image,
-        caption_text=caption_text,
-        ocr_labels=ocr_labels,
-        system_prompt=prompt,
-        user_prompt=user_prompt,
-    )
+    try:
+        return runtime.backend.infer_panel(
+            panel_image=panel_image,
+            caption_text=caption_text,
+            ocr_labels=ocr_labels,
+            system_prompt=prompt,
+            user_prompt=user_prompt,
+        )
+    finally:
+        _raise_if_cancelled(runtime, "Gemma panel inference")
 
 
 def gemma_extract_text_json(
     runtime: GemmaRuntime, system_prompt: str, user_prompt: str
 ) -> dict[str, Any]:
-    return runtime.backend.infer_text(system_prompt=system_prompt, user_prompt=user_prompt)
+    _raise_if_cancelled(runtime, "Gemma text inference")
+    try:
+        return runtime.backend.infer_text(system_prompt=system_prompt, user_prompt=user_prompt)
+    finally:
+        _raise_if_cancelled(runtime, "Gemma text inference")
 
 
 def apply_gemma_to_matches(
@@ -475,6 +494,7 @@ def apply_gemma_to_matches(
             )
         prompt = llm_prompt
     for match in matches:
+        _raise_if_cancelled(runtime, "Gemma match postprocess")
         if not match.panel_path:
             continue
         panel_path = Path(match.panel_path)
@@ -493,6 +513,8 @@ def apply_gemma_to_matches(
                     ocr_labels=ocr_labels,
                     system_prompt=prompt,
                 )
+        except PipelineCancelledError:
+            raise
         except Exception as exc:
             match.metadata["gemma_used"] = False
             match.metadata["gemma_error"] = str(exc)
@@ -636,7 +658,8 @@ def batch_gemma_postprocess_rows(
         prompt = llm_prompt
     out_rows: list[dict[str, Any]] = []
     for row in tqdm(rows, desc="Gemma postprocess"):
-        new_row = dict(row)
+        _raise_if_cancelled(runtime, "Gemma batch postprocess")
+        new_row = deepcopy(row)
         panel_path = new_row.get("panel_path")
         if not panel_path or not Path(panel_path).exists():
             new_row["gemma_used"] = False
@@ -655,6 +678,8 @@ def batch_gemma_postprocess_rows(
                     ocr_labels=new_row.get("ocr_labels", []),
                     system_prompt=prompt,
                 )
+        except PipelineCancelledError:
+            raise
         except Exception as exc:
             new_row["gemma_used"] = False
             new_row["gemma_error"] = str(exc)
@@ -691,29 +716,35 @@ def batch_gemma_postprocess_rows(
         # fallback verdicts — the batch writer must honour the same
         # contract instead of promoting a fallback_used payload.
         if new_row["gemma_confidence"] >= conf_threshold and not result.get("fallback_used"):
-            new_row["panel_id"] = result.get("label") or new_row.get("panel_id")
             # 2026-09-26 (production audit P1): same is_radiolarian
             # contract as the per-match writer — a high-confidence
             # refusal must not write the verdict text into the species.
-            if not _safe_bool(result.get("is_radiolarian"), default=True):
+            if "is_radiolarian" not in result:
+                # Missing verdict is not consent. Preserve the caller's
+                # species and make the schema drift visible.
+                new_row["gemma_verdict_missing"] = True
+            elif not _safe_bool(result.get("is_radiolarian"), default=True):
                 new_row["species"] = None
                 new_row["llm_rejected_non_radiolarian"] = True
+                new_row["label_text"] = result.get("label") or new_row.get("label_text")
+                new_row["gemma_used"] = True
             else:
+                new_row["panel_id"] = result.get("label") or new_row.get("panel_id")
                 # Audit 2026-08-19 Phase 4C (Bug M-11): prefer the
                 # fallback-aware species resolution (verbatim_name /
                 # raw_name / name / taxon) before the bare ``species`` key.
                 new_row["species"] = species_raw or result.get("species") or new_row.get("species")
-            new_row["label_text"] = result.get("label") or new_row.get("label_text")
-            new_row["gemma_used"] = True
-            # Round-6 P1: batch-path epithet attestation, mirroring the
-            # per-match writer above.
-            from .semantic_engine import stamp_epithet_attestation
+                new_row["label_text"] = result.get("label") or new_row.get("label_text")
+                new_row["gemma_used"] = True
+                # Round-6 P1: batch-path epithet attestation, mirroring the
+                # per-match writer above.
+                from .semantic_engine import stamp_epithet_attestation
 
-            stamp_epithet_attestation(
-                new_row.get("metadata"),
-                new_row.get("species"),
-                new_row.get("caption_text") or new_row.get("caption_snippet"),
-            )
+                stamp_epithet_attestation(
+                    new_row.get("metadata"),
+                    new_row.get("species"),
+                    new_row.get("caption_text") or new_row.get("caption_snippet"),
+                )
         else:
             new_row["gemma_used"] = False
             new_row["gemma_fallback"] = True

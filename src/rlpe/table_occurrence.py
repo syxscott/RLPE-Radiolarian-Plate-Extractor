@@ -58,7 +58,7 @@ def _ma(value: Any) -> float | None:
         return None
     # Plausible Phanerozoic window; chart axes in ka (e.g. 12500) or
     # mixed-up units are rejected rather than mis-stamped.
-    if not 0.0 < f <= 5500.0:
+    if not 0.0 <= f <= 5500.0:
         return None
     return f
 
@@ -217,7 +217,7 @@ def to_gbdb_shape(row: dict[str, Any]) -> dict[str, Any]:
         "RefJournalOrBookTitle": _clean(paper.get("journal")),
         # RLPE extensions kept alongside (GBDB has no slot for these;
         # they ride in the submission package's audit columns):
-        "_rlpe_age_ma": [top_ma, base_ma] if top_ma or base_ma else None,
+        "_rlpe_age_ma": ([top_ma, base_ma] if top_ma is not None or base_ma is not None else None),
         "_rlpe_age_text": age_text,
         "_rlpe_source_figure_id": md.get("source_figure_id", ""),
         "_rlpe_occurrence_id": row.get("figure_id", ""),

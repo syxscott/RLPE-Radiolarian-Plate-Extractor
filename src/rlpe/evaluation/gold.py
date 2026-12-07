@@ -34,6 +34,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..export import _atomic_write_text
+
 GOLD_SCHEMA_VERSION = "1.0.0"
 
 # ---------------------------------------------------------------------------
@@ -151,6 +153,12 @@ _OCR_CONFUSION_TRANSLATION = str.maketrans(
         "—": "-",
         "−": "-",
         "µ": "u",  # OCR frequently renders µm as "u m"
+        "Æ": "AE",
+        "æ": "ae",
+        "Œ": "OE",
+        "œ": "oe",
+        "Ø": "O",
+        "ø": "o",
     }
 )
 
@@ -181,14 +189,13 @@ def _normalize_panel_id(s: str) -> str:
         stripped,
         flags=re.IGNORECASE,
     )
-    # Audit 2026-09-01 BL-29: the previous ``NFKD + encode("ascii",
-    # "ignore")`` round-trip folded legitimate Nordic / French
-    # diacritics ("Æ" / "Ø" / "Œ") into their ASCII lookalikes
-    # ("AE" / "O" / "OE"), which then silently mismatched a
-    # properly-spelled gold panel_id (e.g. gold="Æ", pred="Ae" → FN).
-    # Restrict the fold to the OCR-only confusion set (curly quotes
-    # / micro sign / minus sign variants) so author and taxon names
-    # with diacritics keep their identity.
+    # Numeric panel labels are identities, not strings: "01" and "1"
+    # identify the same printed panel. Normalise before Unicode folding.
+    if stripped.isdigit():
+        stripped = str(int(stripped))
+    # Restrict Unicode folding to the known OCR-confusion table. This
+    # includes ligatures/slashed O that OCR commonly emits as ASCII
+    # lookalikes while preserving unrelated diacritics.
     ocr_safe = stripped.translate(_OCR_CONFUSION_TRANSLATION)
     ascii_folded = unicodedata.normalize("NFKD", ocr_safe).encode("ascii", "ignore").decode("ascii")
     return ascii_folded.lower()
@@ -213,7 +220,7 @@ class GoldPanel:
         }
 
 
-def load_gold(path: Path) -> list[GoldPanel]:
+def load_gold(path: Path, default_source: str | None = None) -> list[GoldPanel]:
     out: list[GoldPanel] = []
     with open(path, encoding="utf-8") as f:
         for line in f:
@@ -227,7 +234,7 @@ def load_gold(path: Path) -> list[GoldPanel]:
                     figure_id=str(d["figure_id"]),
                     panel_id=d.get("panel_id"),
                     species=d.get("species"),
-                    source=d.get("source", "caption-parsed"),
+                    source=d.get("source") or default_source or "caption-parsed",
                 )
             )
     return out
@@ -244,21 +251,17 @@ def load_gold_dir(path: Path, default_source: str | None = None) -> list[GoldPan
     """
     out: list[GoldPanel] = []
     for gold_path in sorted(Path(path).glob("*.jsonl")):
-        for panel in load_gold(gold_path):
-            if default_source is not None and panel.source == "caption-parsed":
-                panel.source = default_source
-            out.append(panel)
+        out.extend(load_gold(gold_path, default_source=default_source))
     return out
 
 
 def write_gold(panels: Iterable[GoldPanel], path: Path) -> int:
-    path.parent.mkdir(parents=True, exist_ok=True)
     n = 0
-    with open(path, "w", encoding="utf-8") as f:
-        for p in panels:
-            f.write(json.dumps(p.to_dict(), ensure_ascii=False))
-            f.write("\n")
-            n += 1
+    lines: list[str] = []
+    for p in panels:
+        lines.append(json.dumps(p.to_dict(), ensure_ascii=False) + "\n")
+        n += 1
+    _atomic_write_text(path, "".join(lines), encoding="utf-8")
     return n
 
 
