@@ -109,20 +109,14 @@ def test_coverage_gate_enforces_independent_line_and_branch_thresholds(
     """The gate must fail below either threshold and pass at both."""
     line_threshold, branch_threshold = _gate_thresholds()
 
-    at_threshold = _run_coverage_gate(
-        tmp_path, lines=line_threshold, branches=branch_threshold
-    )
+    at_threshold = _run_coverage_gate(tmp_path, lines=line_threshold, branches=branch_threshold)
     assert at_threshold.returncode == 0, at_threshold.stdout + at_threshold.stderr
 
     if metric == "lines":
-        below = _run_coverage_gate(
-            tmp_path, lines=line_threshold - 1, branches=branch_threshold
-        )
+        below = _run_coverage_gate(tmp_path, lines=line_threshold - 1, branches=branch_threshold)
         assert "line coverage" in below.stderr
     else:
-        below = _run_coverage_gate(
-            tmp_path, lines=line_threshold, branches=branch_threshold - 1
-        )
+        below = _run_coverage_gate(tmp_path, lines=line_threshold, branches=branch_threshold - 1)
         assert "branch coverage" in below.stderr
     assert below.returncode == 1, below.stdout + below.stderr
 
