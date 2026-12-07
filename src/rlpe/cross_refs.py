@@ -113,7 +113,13 @@ def parse_cross_refs(
                     self_num = m3.group(2).lstrip("0") or "0"
     out: list[CrossRef] = []
     for m in _PATTERN.finditer(caption_text):
-        target_num = m.group(1).lstrip("0") or "0"
+        target_num = m.group(1)
+        # Figure suffixes are canonical uppercase (Fig. 3a == Fig. 3A).
+        # Without this, OCR/lowercase captions fail to match an uppercase
+        # figure_number stamped by the pipeline.
+        if target_num[-1:].isalpha():
+            target_num = target_num[:-1] + target_num[-1].upper()
+        target_num = target_num.lstrip("0") or "0"
         # Build canonical "Fig. N" or "Pl. N" form
         kind_raw = m.group(0).split()[0].rstrip(".").lower()
         if kind_raw.startswith("plat") or kind_raw == "pl":
