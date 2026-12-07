@@ -93,14 +93,13 @@ def test_b1_label_check_hit_rate_is_not_structurally_zero(tmp_path: Path) -> Non
     assert out["aggregate"]["image_label_match_rate"] == 1.0, out["aggregate"]
 
 
-def test_b2_label_check_non_numeric_token_does_not_crash(tmp_path: Path) -> None:
-    """B2: ``int(tok.rstrip(...))`` raised ValueError on "7a" and killed
-    the whole check. The token must be skipped instead."""
+def test_b2_label_check_alphanumeric_token_does_not_crash(tmp_path: Path) -> None:
+    """B2: alphanumeric panel labels such as "7a" remain comparable."""
     from rlpe.evaluation.image_label_check import run_image_label_check
 
     img = _make_panel_image(tmp_path)
 
-    # "7a" alone: no crash, no match (the token is not a pure number).
+    # "7a" alone: no crash, and the alphanumeric label matches.
     preds = [
         {
             "paper_id": "p1",
@@ -110,10 +109,9 @@ def test_b2_label_check_non_numeric_token_does_not_crash(tmp_path: Path) -> None
         }
     ]
     out = run_image_label_check(preds, tmp_path, reader=_FakeReader(["7a"]))
-    assert out["aggregate"]["n_image_label_match"] == 0, out["aggregate"]
+    assert out["aggregate"]["n_image_label_match"] == 1, out["aggregate"]
 
-    # Mixed tokens: the unparseable one is skipped, the numeric one is
-    # still used for the comparison.
+    # Mixed tokens: the last valid panel label is still used.
     preds2 = [
         {
             "paper_id": "p1",
@@ -122,7 +120,7 @@ def test_b2_label_check_non_numeric_token_does_not_crash(tmp_path: Path) -> None
             "panel_path": str(img),
         }
     ]
-    out2 = run_image_label_check(preds2, tmp_path, reader=_FakeReader(["3", "7a"]))
+    out2 = run_image_label_check(preds2, tmp_path, reader=_FakeReader(["7a", "3"]))
     assert out2["aggregate"]["n_image_label_match"] == 1, out2["aggregate"]
 
 

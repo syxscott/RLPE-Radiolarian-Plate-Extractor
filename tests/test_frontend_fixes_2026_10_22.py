@@ -938,7 +938,7 @@ class TestThreadLifecycle:
         )
 
     def test_thread_lifecycle_leaves_the_process_when_a_thread_is_stuck(self) -> None:
-        """行为守卫：被 detach 的线程赖着不走时，进程也必须干净退出（退出码 0）。
+        """行为守卫：被 detach 的线程赖着不走时，进程不得 abort，且必须暴露失败（退出码 1）。
 
         事故记录（2026-10-22，offscreen 实测）：detach + atexit drain 只在
         线程于 drain 窗口内结束时才有效。线程赖着不走时，解释器收尾照样会
@@ -983,8 +983,9 @@ class TestThreadLifecycle:
             f"{proc.returncode}）—— 线程收尾方案仍有漏洞\n"
             f"stdout: {proc.stdout}\nstderr: {proc.stderr}"
         )
-        assert proc.returncode == 0, (
-            f"期望干净退出 0，实际 {proc.returncode}\nstderr: {proc.stderr}"
+        assert proc.returncode == 1, (
+            f"期望失败退出 1（不得用 0 掩盖未退出线程），实际 {proc.returncode}\n"
+            f"stderr: {proc.stderr}"
         )
 
 

@@ -226,11 +226,10 @@ def _isolate_qsettings(tmp_path_factory, monkeypatch):
     ``io/last_export_dir`` to empty strings and breaking the GUI's
     on-restart disk scan (Phase 49).
 
-    We redirect BOTH redirection mechanisms Qt consults on Linux:
-      * ``QSettings.setPath(NativeFormat/IniFormat, UserScope, …)`` —
-        the documented per-scope path override;
-      * ``XDG_CONFIG_HOME`` — the environment variable the native
-        (Linux INI) backend resolves the config root from.
+    We redirect the documented Qt path/environment hooks and normalize
+    organization/application constructors to a per-test INI file. The latter
+    is required on Windows, where ``QSettings(org, app)`` always selects the
+    registry-backed NativeFormat and cannot be redirected with setPath().
 
     The redirect dir comes from ``tmp_path_factory`` (NOT the test's
     own ``tmp_path``): tests that enumerate their tmp_path contents
@@ -239,7 +238,7 @@ def _isolate_qsettings(tmp_path_factory, monkeypatch):
     isolated from each other. Autouse so no test can opt out.
     """
     try:
-        from PySide6.QtCore import QSettings
+        from PySide6.QtCore import QCoreApplication, QSettings
     except ImportError:
         # No PySide6 → no QSettings anywhere in this run; nothing to
         # isolate.
@@ -251,17 +250,128 @@ def _isolate_qsettings(tmp_path_factory, monkeypatch):
     qt_conf_dir.mkdir(parents=True, exist_ok=True)
     xdg_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg_dir))
-    # ``QSettings(org, app)`` constructs with the *NativeFormat* enum,
-    # which on Linux is a DIFFERENT enum value from IniFormat even
-    # though both are INI-backed — register the redirect for both so
-    # every construction path is covered.
+    # Cover explicit scope/format constructors as well as the no-arg
+    # default. Organization/application constructors are normalized below.
     QSettings.setPath(QSettings.Format.NativeFormat, QSettings.Scope.UserScope, str(qt_conf_dir))
     QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, str(qt_conf_dir))
     QSettings.setDefaultFormat(QSettings.Format.IniFormat)
+
+    # QSettings(org, app) always selects NativeFormat, regardless of
+    # setDefaultFormat(). On Windows NativeFormat is the real user registry
+    # and setPath() cannot redirect it. Normalize organization/application
+    # constructors to a per-test INI file so tests can never read or write
+    # the operator's persisted language, paths, geometry, or API settings.
+    import hashlib
+
+    original_init = QSettings.__init__
+
+    def _isolated_init(self, *args) -> None:
+        parent = None
+        if args and isinstance(args[0], QSettings.Format):
+            # QSettings(format, scope, organization[, application][, parent])
+            _, _, org = args[:3]
+            app = args[3] if len(args) > 3 else ""
+            parent = args[4] if len(args) > 4 else None
+        elif args and isinstance(args[0], QSettings.Scope):
+            # QSettings(scope[, organization[, application]][, parent])
+            _, org = args[:2]
+            app = args[2] if len(args) > 2 else ""
+            parent = args[3] if len(args) > 3 else None
+        elif args and isinstance(args[0], str):
+            if len(args) > 1 and isinstance(args[1], QSettings.Format):
+                # QSettings(fileName, format[, parent]): explicit INI paths
+                # are already test-owned. NativeFormat still means registry.
+                if args[1] != QSettings.Format.NativeFormat:
+                    original_init(self, *args)
+                    return
+                org, app = "explicit-file", args[0]
+                parent = args[2] if len(args) > 2 else None
+            else:
+                # QSettings(organization[, application][, parent])
+                org = args[0]
+                app = args[1] if len(args) > 1 else ""
+                parent = args[2] if len(args) > 2 else None
+        else:
+            # QSettings([parent])
+            parent = args[0] if args else None
+            core_app = QCoreApplication.instance()
+            org = core_app.organizationName() if core_app is not None else "pytest"
+            app = core_app.applicationName() if core_app is not None else "rlpe-tests"
+
+        digest = hashlib.sha1(f"{org}\0{app}".encode()).hexdigest()
+        settings_file = qt_conf_dir / f"{digest}.ini"
+        settings_file.parent.mkdir(parents=True, exist_ok=True)
+        if parent is None:
+            original_init(self, str(settings_file), QSettings.Format.IniFormat)
+        else:
+            original_init(self, str(settings_file), QSettings.Format.IniFormat, parent)
+
+    monkeypatch.setattr(QSettings, "__init__", _isolated_init)
     yield
     # No teardown restore: the NEXT test's fixture run re-points the
     # (process-global) path at its own tmp dir, and the real pytest
     # process never writes user settings outside a test.
+
+
+def _valid_i18n_qt_object(obj) -> bool:
+    """Return whether *obj* is safe to keep in an i18n global registry."""
+    try:
+        import shiboken6
+        from PySide6.QtCore import QObject
+    except ImportError:
+        return True
+    return not isinstance(obj, QObject) or shiboken6.isValid(obj)
+
+
+def _valid_i18n_listener(fn) -> bool:
+    """Check Qt objects captured by a listener's bound self or closure."""
+    refs = [getattr(fn, "__self__", None)]
+    for cell in getattr(fn, "__closure__", None) or ():
+        try:
+            refs.append(cell.cell_contents)
+        except ValueError:
+            continue
+    return all(_valid_i18n_qt_object(obj) for obj in refs)
+
+
+def _prune_i18n_qt_state(i18n, i18n_widgets) -> None:
+    """Drop listeners/menu actions whose C++ Qt objects were deleted."""
+    i18n._LISTENERS[:] = [fn for fn in i18n._LISTENERS if _valid_i18n_listener(fn)]
+    i18n_widgets._MENU_ACTIONS[:] = [
+        item for item in i18n_widgets._MENU_ACTIONS if _valid_i18n_qt_object(item[0])
+    ]
+
+
+def _restore_i18n_baseline(i18n, i18n_widgets, registry, listeners, menu_actions) -> None:
+    """Restore the valid baseline set and drop everything added by a test."""
+    i18n._REGISTRY[:] = registry
+    # Replace rather than merge: keeping non-baseline entries would strongly
+    # retain MainWindow/RunTab/etc. instances across tests. Baseline entries
+    # are filtered again because a module-scoped fixture may have deleted
+    # their C++ objects after setup.
+    i18n._LISTENERS[:] = [fn for fn in listeners if _valid_i18n_listener(fn)]
+    i18n_widgets._MENU_ACTIONS[:] = [
+        item for item in menu_actions if _valid_i18n_qt_object(item[0])
+    ]
+
+
+@pytest.fixture(autouse=True)
+def _isolate_i18n_state():
+    """Restore i18n registries after each test without stale Qt objects."""
+    try:
+        from rlpe.gui import i18n, i18n_widgets
+    except ImportError:
+        yield
+        return
+
+    # A prior module-scoped fixture may already have deleted its widgets.
+    # Prune those before taking this test's baseline.
+    _prune_i18n_qt_state(i18n, i18n_widgets)
+    registry = list(i18n._REGISTRY)
+    listeners = list(i18n._LISTENERS)
+    menu_actions = list(i18n_widgets._MENU_ACTIONS)
+    yield
+    _restore_i18n_baseline(i18n, i18n_widgets, registry, listeners, menu_actions)
 
 
 @pytest.fixture(autouse=True)

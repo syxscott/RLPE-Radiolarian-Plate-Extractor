@@ -11,8 +11,8 @@ scan (Phase 49) because the saved user_roots list became empty.
 
 Fixes under test:
   * a session-wide autouse fixture in ``tests/conftest.py`` redirects
-    QSettings (IniFormat/UserScope + XDG_CONFIG_HOME) into the pytest
-    tmp dir, so test writes can never reach ``~/.config``;
+    QSettings into the pytest tmp dir on every platform, including the
+    Windows registry-backed NativeFormat construction path;
   * ``MainWindow._flush_settings`` writes ONLY the two canonical
     ``io/``-prefixed directory keys — the old ``for key, value in
     self._settings.items(): setValue(key, value)`` dumped every bare
@@ -39,19 +39,6 @@ except ImportError:
 
 pytestmark = [
     pytest.mark.skipif(not _HAS_PYSIDE6, reason="PySide6 not installed"),
-    # audit 2026-10-13 (Windows portability): the file-level isolation
-    # assertions below look for ``*.conf`` files. On Windows, Qt's
-    # default NativeFormat is the registry, not an INI file, so the
-    # "write lands in a .conf under the tmp redirect" premise does not
-    # hold (the conftest fixture's setDefaultFormat(IniFormat) covers
-    # most construction paths, but this test's own QSettings(org, app)
-    # call can still resolve to the registry backend). The isolation
-    # fixture itself is platform-independent; this file's INI-specific
-    # assertions are POSIX-only.
-    pytest.mark.skipif(
-        sys.platform == "win32",
-        reason="QSettings NativeFormat is the registry on Windows; no .conf file is written",
-    ),
 ]
 
 
@@ -106,16 +93,22 @@ class TestQSettingsRedirected:
                 "test QSettings write leaked into the user's real config file"
             )
 
-        # 2. The write must have landed inside the pytest tmp redirect
-        # (a sibling dir issued by tmp_path_factory, NOT the user's
-        # home and NOT inside this test's own tmp_path — fixture dirs
-        # must not pollute tests that enumerate their tmp_path).
+        # 2. Every QSettings construction path must use the isolated INI
+        # backend. QSettings(org, app) otherwise selects NativeFormat even
+        # after setDefaultFormat(IniFormat); on Windows that is the real
+        # user registry, so setPath() cannot redirect it.
+        from PySide6.QtCore import QSettings
+
         redirect_root = tmp_path.parent
-        conf_files = [
-            p for p in redirect_root.rglob("*.conf") if marker in p.read_text(errors="ignore")
-        ]
-        assert conf_files, "QSettings write must land in the tmp redirect, not the user config"
-        assert not any(marker in p.read_text(errors="ignore") for p in tmp_path.rglob("*.conf"))
+        settings_file = Path(qs.fileName())
+        assert qs.format() == QSettings.Format.IniFormat
+        assert settings_file.is_relative_to(redirect_root), (
+            f"QSettings write escaped the pytest redirect: {settings_file}"
+        )
+        assert settings_file.is_file()
+        assert marker in settings_file.read_text(encoding="utf-8", errors="ignore")
+        # Fixture dirs must not pollute tests that enumerate their own tmp_path.
+        assert not settings_file.is_relative_to(tmp_path)
 
 
 # ----------------------------------------------------------------------

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import functools
+import re
 from pathlib import Path
 from typing import Any
 
@@ -860,14 +861,14 @@ class RunTab(QWidget):
         else:
             self.setStyleSheet("")
 
-    def _on_start(self) -> None:
+    def _on_start(self) -> bool:
         # Start. Without this guard, two PipelineWorker threads could
         # be created, the second overwriting self._worker and leaking
         # the first. QThread can only be started() once; re-starting
         # raises RuntimeError which we surface to the user.
         if self._worker is not None and self._worker.isRunning():
             self._log.warning("Start clicked while another job is running; ignored.")
-            return
+            return False
         pdf = self._path_edit.text().strip()
         out_dir = self._out_edit.text().strip()
         # M-19: validate PDF path (must be a real .pdf file)
@@ -875,14 +876,14 @@ class RunTab(QWidget):
         if pdf_error:
             QMessageBox.critical(self, i18n._tr("runtab.prompt.no_pdf.title"), pdf_error)
             self._log.warning("Invalid PDF path: %s", pdf)
-            return
+            return False
         if not out_dir:
             QMessageBox.warning(
                 self,
                 i18n._tr("runtab.prompt.no_outdir.title"),
                 i18n._tr("runtab.prompt.no_outdir.body"),
             )
-            return
+            return False
         # M-19: validate GROBID URL format
         if not self._grobid_edit.hasAcceptableInput():
             QMessageBox.critical(
@@ -891,7 +892,7 @@ class RunTab(QWidget):
                 i18n._tr("runtab.error.invalid_grobid_url"),
             )
             self._log.warning("Invalid GROBID URL: %s", self._grobid_edit.text())
-            return
+            return False
         out_path = Path(out_dir)
         work_dir = out_path / "work"
         # M-17: both mkdir calls in the same try/except so OSError from
@@ -908,7 +909,7 @@ class RunTab(QWidget):
             )
             self._start_btn.setEnabled(bool(self._path_edit.text().strip()))
             self._status_label.setText(i18n._tr("runtab.status.idle"))
-            return
+            return False
         self._settings["last_export_dir"] = str(out_path)
         self._settings["last_pdf_dir"] = str(Path(pdf).parent)
         # Audit 2026-09-03 (Agent B): persist the output dir so the
@@ -984,6 +985,7 @@ class RunTab(QWidget):
         output_dir = str(out_path / "work")
         self.job_started.emit(self._current_job_id, pdf, output_dir)
         self._worker.start()
+        return True
 
     def _on_cancel(self) -> None:
         if self._worker is None:
@@ -1002,12 +1004,10 @@ class RunTab(QWidget):
     def _wait_worker(self, worker: PipelineWorker, timeout_ms: int) -> bool:
         """Wait for ``worker`` to finish while keeping the GUI responsive.
 
-        audit 2026-10-22 (defect 2): a single blocking
-        ``worker.wait(30000)`` froze the whole window for half a minute
-        with no feedback whatsoever. The wait is sliced into 100 ms
-        chunks and the event loop is pumped in between, so the status
-        bar keeps painting and the operator can see that the app is
-        waiting for the pipeline to stop.
+        audit 2026-10-22 (defect 2): a blocking ``worker.wait(30000)``
+        on the GUI thread froze the window.  The shared helper performs
+        one bounded wait in a helper thread while this thread pumps the
+        Qt event loop, so the status bar keeps painting without spinning.
 
         Returns True when the thread is no longer running.
         """
@@ -1155,8 +1155,15 @@ class RunTab(QWidget):
         self.job_cancelled.emit(jid, payload)
 
     def _on_failed(self, error: str) -> None:
-        # M-22: mark terminal outcome so _on_thread_done knows this failed/cancelled
-        cancelled = "cancelled" in (error or "").lower() or "取消" in (error or "")
+        # M-22: mark terminal outcome so _on_thread_done knows this failed/cancelled.
+        # The worker's explicit cancellation flag is authoritative.  Text is
+        # only a legacy fallback when no worker is available; substring checks
+        # misclassify real errors such as "无法取消" (cannot cancel).
+        worker = getattr(self, "_worker", None)
+        if worker is not None and hasattr(worker, "was_cancelled"):
+            cancelled = bool(worker.was_cancelled())
+        else:
+            cancelled = bool(re.search(r"\bcancelled\b|\bcanceled\b", error or "", re.IGNORECASE))
         self._pending_outcome = "cancelled" if cancelled else "failed"
         self._log.error("Job %s failed: %s", self._current_job_id, error)
         # audit 2026-10-14 (GUI-F1): propagate the terminal outcome to
