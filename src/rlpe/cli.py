@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import io
 import json
 import logging
+import math
 import os
 import sys
 from typing import Any
@@ -385,8 +387,47 @@ def _apply_llm_profile_to_extra(extra: dict[str, Any], profile: Any) -> None:
         extra["llm_model"] = profile.model or None
 
 
+class _CLIArgumentParser(argparse.ArgumentParser):
+    """ArgumentParser that records which options were explicitly supplied."""
+
+    def parse_args(self, args=None, namespace=None) -> argparse.Namespace:  # type: ignore[override]
+        parsed = super().parse_args(args, namespace)
+        argv = sys.argv[1:] if args is None else list(args)
+
+        # Seed every destination with a sentinel so argparse only replaces
+        # values for options actually present in argv. This second pass is
+        # side-effect-free for the current actions and avoids inferring
+        # explicitness from whether a value equals the parser default.
+        class _AppendSeed(list[Any]):
+            supplied = False
+
+            def append(self, value: Any) -> None:
+                self.supplied = True
+                super().append(value)
+
+        unset = object()
+        explicit = argparse.Namespace(
+            **{
+                action.dest: (
+                    _AppendSeed(copy.deepcopy(action.default) or [])
+                    if isinstance(action, argparse._AppendAction)
+                    else unset
+                )
+                for action in self._actions
+                if action.dest != argparse.SUPPRESS
+            }
+        )
+        super().parse_args(argv, explicit)
+        parsed._explicit_cli_args = {
+            dest
+            for dest, value in vars(explicit).items()
+            if (value.supplied if isinstance(value, _AppendSeed) else value is not unset)
+        }
+        return parsed
+
+
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
+    p = _CLIArgumentParser(
         prog="rlpe",
         description="Radiolarian plate extraction pipeline",
     )
@@ -727,7 +768,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--batch-spawn-stagger-sec",
         dest="batch_spawn_stagger_sec",
-        type=float,
+        type=_finite_float,
         default=-1.0,
         help="Seconds between the initial wave of subprocess spawns. "
         "-1 = auto (15s when 8+ workers, else 0) so N torch/OCR/SAM2 "
@@ -1140,6 +1181,11 @@ def _validate_args(args: argparse.Namespace) -> None:
         _val = getattr(args, _attr, None)
         if isinstance(_val, str) and _val.startswith("~"):
             setattr(args, _attr, Path(os.path.expanduser(_val)))
+    # Missing paths are user/usage errors, not AttributeError tracebacks.
+    if args.pdf_dir is None:
+        raise UserError("--pdf-dir is required unless supplied by --config")
+    if args.work_dir is None:
+        raise UserError("--work-dir is required unless supplied by --config")
     # --pdf-dir must exist; a typo shouldn't silently produce zero
     # rows and an exit-0 that looks like success.
     if not args.pdf_dir.exists():
@@ -1173,6 +1219,7 @@ def _maybe_load_config(args: argparse.Namespace) -> dict | None:
     """
 
     config_path: Path | None = getattr(args, "config", None)
+    explicit_config = config_path is not None
     if config_path is None:
         # Honour the convention without forcing the user to type it.
         config_path = default_config_path()
@@ -1192,25 +1239,23 @@ def _maybe_load_config(args: argparse.Namespace) -> dict | None:
     try:
         cfg = _load_config(config_path)
     except (ValueError, OSError, KeyError) as exc:
-        # Corrupt config must not block the CLI. Warn and continue.
-        # Audit 2026-09-06: KeyError added — config_io indexes
-        # payload["pdf_dir"]/["work_dir"] directly, so a config missing
-        # those keys escaped as a raw traceback instead of the
-        # designed warn-and-continue path.
+        # An explicitly requested config is a hard input contract: silently
+        # ignoring it can run with the wrong paths, model, or credentials.
+        # The auto-discovered default remains best-effort so a corrupt user
+        # template does not make every invocation unusable.
+        if explicit_config:
+            raise UserError(f"--config {config_path} could not be loaded: {exc}") from exc
         _flush_print(
             f"WARNING: --config {config_path} could not be loaded (ignoring): {exc}",
             file=sys.stderr,
         )
         return None
-    # Merge top-level scalars into the namespace. CLI flags win, so
-    # the caller (``main``) handles the "user did not pass it" check.
-    payload: dict[str, object] = {}
-    if cfg.pdf_dir is not None:
-        payload["pdf_dir"] = cfg.pdf_dir
-    if cfg.work_dir is not None:
-        payload["work_dir"] = cfg.work_dir
-    if cfg.output_dir is not None:
-        payload["output_dir"] = cfg.output_dir
+    # Preserve every top-level config field. The previous payload kept
+    # only paths + extra, silently discarding num_workers/grobid_url/OCR
+    # settings and running with defaults instead of the saved config.
+    from dataclasses import asdict
+
+    payload: dict[str, object] = asdict(cfg)
     payload["_config_extra"] = dict(cfg.extra or {})
     return payload
 
@@ -1227,14 +1272,25 @@ def _prepare_run(args: argparse.Namespace) -> int | None:
     # example on disk even if their CLI invocation has a typo.
     config_payload = _maybe_load_config(args)
     if config_payload is not None:
-        # CLI flags always win: only fill in fields the user did
-        # not supply on the command line.
-        if (not getattr(args, "pdf_dir", None)) and "pdf_dir" in config_payload:
-            args.pdf_dir = config_payload["pdf_dir"]
-        if (not getattr(args, "work_dir", None)) and "work_dir" in config_payload:
-            args.work_dir = config_payload["work_dir"]
-        if (not getattr(args, "output_dir", None)) and "output_dir" in config_payload:
-            args.output_dir = config_payload["output_dir"]
+        # CLI flags always win, including an explicit value that happens
+        # to equal the parser default. The parser records actual option
+        # presence separately from the resolved Namespace values.
+        explicit_cli_args: set[str] = getattr(args, "_explicit_cli_args", set())
+        arg_map = {
+            "yolo_conf_threshold": "yolo_conf",
+            "yolo_iou_threshold": "yolo_iou",
+            "llm_stage3_enabled": "use_llm_stage3",
+            "llm_multi_plate_enrich_enabled": "llm_multi_plate_enrich",
+            "llm_per_panel_enabled": "llm_per_panel",
+        }
+        for key, value in config_payload.items():
+            if key.startswith("_"):
+                continue
+            arg_name = arg_map.get(key, key)
+            if not hasattr(args, arg_name):
+                continue
+            if arg_name not in explicit_cli_args:
+                setattr(args, arg_name, value)
         # Stash config-extra for _run_pipeline to merge.
         args._config_extra = config_payload.get("_config_extra", {})
     _validate_args(args)
@@ -1348,6 +1404,14 @@ def _run_dry(args: argparse.Namespace) -> None:
 # the corresponding ``type=`` validator.
 MAX_NUM_WORKERS = 32
 MIN_NUM_WORKERS = 1
+
+
+def _finite_float(value: str) -> float:
+    """argparse type that rejects NaN/Inf before they reach time.sleep()."""
+    parsed = float(value)
+    if not math.isfinite(parsed):
+        raise argparse.ArgumentTypeError("must be a finite number")
+    return parsed
 
 
 def _run_pipeline(args: argparse.Namespace) -> int:
@@ -1699,6 +1763,18 @@ def _run_pipeline(args: argparse.Namespace) -> int:
     _flush_print(
         f"processed={len(list(cfg.pdf_dir.glob('*.pdf')))} rows={len(rows)} output={cfg.resolved_output_dir()}"
     )
+    failed_papers = {
+        str(r.get("paper_id") or "")
+        for r in rows
+        if isinstance(r, dict) and RadiolarianPipeline._is_stub_row(r)
+    }
+    if failed_papers:
+        _flush_print(
+            f"ERROR: {len(failed_papers)} paper(s) failed during processing: "
+            + ", ".join(sorted(failed_papers)),
+            file=sys.stderr,
+        )
+        return 1
     return 0
 
 

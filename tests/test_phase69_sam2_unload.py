@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from types import ModuleType
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -46,6 +47,39 @@ class TestUnloadSam2:
         # Must not raise (no torch, no CUDA, no predictor).
         seg.unload_sam2()
         assert seg._predictor is None
+
+    def test_failed_init_can_retry_after_unload(self):
+        """A failed SAM2 init must not permanently disable later attempts."""
+        seg = PanelSegmenter()
+        model = MagicMock(name="SAM2Model")
+        fake_predictor = MagicMock(name="SAM2ImagePredictor")
+        build_sam2 = MagicMock(side_effect=[RuntimeError("init failed"), model])
+        predictor_cls = MagicMock(return_value=fake_predictor)
+
+        sam2_pkg = ModuleType("sam2")
+        sam2_pkg.__path__ = []
+        build_module = ModuleType("sam2.build_sam")
+        build_module.build_sam2 = build_sam2
+        predictor_module = ModuleType("sam2.sam2_image_predictor")
+        predictor_module.SAM2ImagePredictor = predictor_cls
+
+        with patch.dict(
+            sys.modules,
+            {
+                "sam2": sam2_pkg,
+                "sam2.build_sam": build_module,
+                "sam2.sam2_image_predictor": predictor_module,
+            },
+        ):
+            assert seg._lazy_init_sam2() is None
+            assert seg._sam2_init_failed is True
+
+            seg.unload_sam2()
+            retried_predictor = seg._lazy_init_sam2()
+
+        assert build_sam2.call_count == 2
+        assert retried_predictor is fake_predictor
+        assert seg._sam2_init_failed is False
 
     def test_drops_predictor_after_initialisation(self):
         """After unload, _predictor is None so the next segment call

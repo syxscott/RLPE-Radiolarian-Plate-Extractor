@@ -39,7 +39,25 @@ _COCO_YOLO_BASENAMES = {
 #   - "cuda"      : any CUDA-capable GPU
 #   - "mps"       : Apple Silicon GPU
 #   - "0".."7"    : specific GPU index
-_VALID_YOLO_DEVICES = frozenset({"auto", "cpu", "cuda", "mps"} | {str(i) for i in range(8)})
+_VALID_YOLO_DEVICES = frozenset({"", "auto", "cpu", "cuda", "mps"} | {str(i) for i in range(8)})
+
+
+def _coerce_bool(value: object, *, field: str) -> bool:
+    """Parse booleans from YAML/JSON without treating ``"false"`` as truthy."""
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return False
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        normalized = value.strip().casefold()
+        if normalized in {"true", "1", "yes", "on"}:
+            return True
+        if normalized in {"false", "0", "no", "off", ""}:
+            return False
+    raise ValueError(f"{field} must be a boolean, got {value!r}")
+
 
 # Recognised extra-config keys; any key outside this set triggers a warning.
 _KNOWN_EXTRA_KEYS = {
@@ -487,9 +505,9 @@ class PipelineConfig:
         # flag still wins because it assigns the typed field after
         # construction.
         if self.extra.get("llm_stage_6") is not None:
-            self.llm_stage_6 = bool(self.extra["llm_stage_6"])
+            self.llm_stage_6 = _coerce_bool(self.extra["llm_stage_6"], field="llm_stage_6")
         try:
-            self.llm_stage_6 = bool(self.llm_stage_6)
+            self.llm_stage_6 = _coerce_bool(self.llm_stage_6, field="llm_stage_6")
             self.llm_morphology_max_species_per_paper = int(
                 self.llm_morphology_max_species_per_paper
             )
