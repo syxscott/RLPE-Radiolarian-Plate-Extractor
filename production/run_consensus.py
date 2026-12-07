@@ -49,9 +49,29 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
+import tempfile
+from contextlib import contextmanager
 from pathlib import Path
+
+
+@contextmanager
+def _atomic_text_writer(path: Path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            yield fh
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
@@ -303,9 +323,12 @@ def main() -> int:
     _ = _backend_from_profile(args.profile_a)  # validates profile-a exists
 
     out_path = args.out or args.src.with_name(args.src.stem + "_consensus" + args.src.suffix)
+    if args.src.resolve() == out_path.resolve():
+        print("--out must not be the same file as the input", file=sys.stderr)
+        return 2
     n_rows = n_eligible = n_checked = n_panel = n_table = 0
     states = {CONFIRMED: 0, CONTRADICTED: 0}
-    with args.src.open(encoding="utf-8") as fin, out_path.open("w", encoding="utf-8") as fout:
+    with args.src.open(encoding="utf-8") as fin, _atomic_text_writer(out_path) as fout:
         for line in fin:
             line = line.strip()
             if not line:
