@@ -63,7 +63,9 @@ class TestGrobidRetry:
     behaviour: one retry's elapsed wall-clock is bounded by ``delay``
     (plus scheduling overhead), not ``2 * delay``."""
 
-    def test_retry_backoff_does_not_double_sleep(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_retry_backoff_does_not_double_sleep(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
         """Total elapsed for one retry must be ~``delay``, not ~``2 * delay``.
 
         We construct a client with ``retry_backoff=0.1`` and
@@ -99,11 +101,11 @@ class TestGrobidRetry:
             retry_backoff=0.1,
             cancel_event=threading.Event(),
         )
-        pdf = Path("/tmp/__audit_w2_m24_pdf__.pdf")
+        pdf = tmp_path / "__audit_w2_m24_pdf__.pdf"
         if not pdf.exists():
             pdf.write_bytes(b"%PDF-1.4\n%EOF\n")
         try:
-            r = client.process_pdf(pdf, Path("/tmp/__audit_w2_m24_out__"))
+            r = client.process_pdf(pdf, tmp_path / "__audit_w2_m24_out__")
             assert r.success is False
         finally:
             pdf.unlink(missing_ok=True)
@@ -125,7 +127,7 @@ class TestGrobidRetry:
             f"got {backoff_calls[0][0]!r}"
         )
 
-    def test_cancel_event_short_circuits_retry(self) -> None:
+    def test_cancel_event_short_circuits_retry(self, tmp_path: Path) -> None:
         """A pre-set cancel_event must abort the retry loop on the very
         first iteration — well before the backoff sleep would
         otherwise elapse. Without M24's wait() removal this still has
@@ -151,7 +153,7 @@ class TestGrobidRetry:
                 retry_backoff=0.1,  # would be ~0.1s (not 0.2s) post-M24
                 cancel_event=cancel,
             )
-            pdf = Path("/tmp/__audit_w2_m24_cancel_pdf__.pdf")
+            pdf = tmp_path / "__audit_w2_m24_cancel_pdf__.pdf"
             if not pdf.exists():
                 pdf.write_bytes(b"%PDF-1.4\n%EOF\n")
             try:
@@ -161,7 +163,7 @@ class TestGrobidRetry:
 
             start = time.monotonic()
             with pytest.raises(PipelineCancelledError):
-                c.process_pdf(pdf, Path("/tmp/__audit_w2_m24_cancel_out__"))
+                c.process_pdf(pdf, tmp_path / "__audit_w2_m24_cancel_out__")
             elapsed = time.monotonic() - start
             # The pre-set cancel aborts BEFORE the first request even
             # goes out, so elapsed should be sub-second.
@@ -170,7 +172,7 @@ class TestGrobidRetry:
             )
         finally:
             grobid_mod.requests.post = original_post
-            Path("/tmp/__audit_w2_m24_cancel_pdf__.pdf").unlink(missing_ok=True)
+            pdf.unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------------------

@@ -47,7 +47,7 @@ def test_grobid_client_accepts_cancel_event_kwarg() -> None:
     )
 
 
-def test_grobid_cancel_breaks_retry_loop(monkeypatch) -> None:
+def test_grobid_cancel_breaks_retry_loop(monkeypatch, tmp_path: Path) -> None:
     """Bug 2.2 fix: pre-set cancel_event short-circuits the retry loop.
 
     Without the fix, ``process_pdf`` sleeps ``max_retries * timeout``
@@ -76,7 +76,7 @@ def test_grobid_cancel_breaks_retry_loop(monkeypatch) -> None:
             retry_backoff=0.0,
             cancel_event=cancel,
         )
-        pdf = Path("/tmp/__grobid_cancel_pdf__.pdf")
+        pdf = tmp_path / "__grobid_cancel_pdf__.pdf"
         if not pdf.exists():
             pdf.write_bytes(b"%PDF-1.4\n%EOF\n")
         # Audit 2026-08-21: catch ``BaseException`` rather than the
@@ -89,7 +89,7 @@ def test_grobid_cancel_breaks_retry_loop(monkeypatch) -> None:
         start = time.monotonic()
         raised: BaseException | None = None
         try:
-            c.process_pdf(pdf, Path("/tmp/__grobid_cancel_out__"))
+            c.process_pdf(pdf, tmp_path / "__grobid_cancel_out__")
         except BaseException as exc:  # noqa: BLE001
             raised = exc
         elapsed = time.monotonic() - start
@@ -113,10 +113,10 @@ def test_grobid_cancel_breaks_retry_loop(monkeypatch) -> None:
         assert elapsed < 1.0, f"cancel_event must short-circuit within 1s; took {elapsed:.2f}s"
     finally:
         monkeypatch.undo()
-        Path("/tmp/__grobid_cancel_pdf__.pdf").unlink(missing_ok=True)
+        pdf.unlink(missing_ok=True)
 
 
-def test_grobid_cancel_during_retry_loop_aborts(monkeypatch) -> None:
+def test_grobid_cancel_during_retry_loop_aborts(monkeypatch, tmp_path: Path) -> None:
     """Bug 2.2 fix: cancel set mid-loop aborts on the next iteration.
 
     The first attempt fails normally; the cancel event is set during
@@ -152,7 +152,7 @@ def test_grobid_cancel_during_retry_loop_aborts(monkeypatch) -> None:
             retry_backoff=0.5,  # non-zero so the backoff sleep path is exercised
             cancel_event=cancel,
         )
-        pdf = Path("/tmp/__grobid_cancel_during__.pdf")
+        pdf = tmp_path / "__grobid_cancel_during__.pdf"
         if not pdf.exists():
             pdf.write_bytes(b"%PDF-1.4\n%EOF\n")
         # Audit 2026-08-20: catch the class object from rlpe.grobid
@@ -172,7 +172,7 @@ def test_grobid_cancel_during_retry_loop_aborts(monkeypatch) -> None:
         # has been observed to break the ``except SomeClass`` handler.
         raised2: BaseException | None = None
         try:
-            c.process_pdf(pdf, Path("/tmp/__grobid_cancel_during_out__"))
+            c.process_pdf(pdf, tmp_path / "__grobid_cancel_during_out__")
         except BaseException as exc:  # noqa: BLE001
             raised2 = exc
         assert raised2 is not None, "expected PipelineCancelledError after cancel during retry loop"
@@ -190,7 +190,7 @@ def test_grobid_cancel_during_retry_loop_aborts(monkeypatch) -> None:
         )
     finally:
         monkeypatch.undo()
-        Path("/tmp/__grobid_cancel_during__.pdf").unlink(missing_ok=True)
+        pdf.unlink(missing_ok=True)
 
 
 def test_grobid_pipeline_cancelled_error_exists() -> None:
@@ -205,7 +205,7 @@ def test_grobid_pipeline_cancelled_error_exists() -> None:
     assert issubclass(PipelineCancelledError, BaseException)
 
 
-def test_grobid_no_cancel_runs_to_completion() -> None:
+def test_grobid_no_cancel_runs_to_completion(tmp_path: Path) -> None:
     """Bug 2.2 backward-compat: with cancel_event=None, retry loop runs
     to completion as before (no regression).
     """
@@ -229,11 +229,11 @@ def test_grobid_no_cancel_runs_to_completion() -> None:
             retry_backoff=0.0,
             # cancel_event left as default (None)
         )
-        pdf = Path("/tmp/__grobid_no_cancel__.pdf")
+        pdf = tmp_path / "__grobid_no_cancel__.pdf"
         if not pdf.exists():
             pdf.write_bytes(b"%PDF-1.4\n%EOF\n")
         try:
-            r = c.process_pdf(pdf, Path("/tmp/__grobid_no_cancel_out__"))
+            r = c.process_pdf(pdf, tmp_path / "__grobid_no_cancel_out__")
             assert r.success is False
             assert r.retry_count == 3
             assert call_count["n"] == 3

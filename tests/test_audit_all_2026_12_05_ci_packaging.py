@@ -87,25 +87,44 @@ def test_pytest_coverage_collects_branch_data_without_a_combined_threshold() -> 
     assert "python -m coverage json -o coverage.json" in command
 
 
-@pytest.mark.parametrize(
-    ("lines", "branches", "expected_code", "expected_message"),
-    [
-        (75, 60, 0, ""),
-        (74, 60, 1, "line coverage"),
-        (75, 59, 1, "branch coverage"),
-    ],
-)
+def _gate_thresholds() -> tuple[int, int]:
+    """Read the line / branch thresholds out of the CI gate command.
+
+    The thresholds are retuned whenever the measured coverage moves, so
+    the test must not hardcode them: it derives them from the workflow
+    and probes one point below each.
+    """
+    command = " ".join(_coverage_gate_command())
+    line_match = re.search(r"line coverage \{l:\.2f\}% < (\d+)", command)
+    branch_match = re.search(r"branch coverage \{b:\.2f\}% < (\d+)", command)
+    assert line_match and branch_match, "coverage gate must declare both thresholds"
+    return int(line_match.group(1)), int(branch_match.group(1))
+
+
+@pytest.mark.parametrize("metric", ["lines", "branches"])
 def test_coverage_gate_enforces_independent_line_and_branch_thresholds(
     tmp_path: Path,
-    lines: int,
-    branches: int,
-    expected_code: int,
-    expected_message: str,
+    metric: str,
 ) -> None:
-    result = _run_coverage_gate(tmp_path, lines=lines, branches=branches)
-    assert result.returncode == expected_code, result.stdout + result.stderr
-    if expected_message:
-        assert expected_message in result.stderr
+    """The gate must fail below either threshold and pass at both."""
+    line_threshold, branch_threshold = _gate_thresholds()
+
+    at_threshold = _run_coverage_gate(
+        tmp_path, lines=line_threshold, branches=branch_threshold
+    )
+    assert at_threshold.returncode == 0, at_threshold.stdout + at_threshold.stderr
+
+    if metric == "lines":
+        below = _run_coverage_gate(
+            tmp_path, lines=line_threshold - 1, branches=branch_threshold
+        )
+        assert "line coverage" in below.stderr
+    else:
+        below = _run_coverage_gate(
+            tmp_path, lines=line_threshold, branches=branch_threshold - 1
+        )
+        assert "branch coverage" in below.stderr
+    assert below.returncode == 1, below.stdout + below.stderr
 
 
 def test_docker_build_runs_for_pr_but_pushes_only_on_push() -> None:
