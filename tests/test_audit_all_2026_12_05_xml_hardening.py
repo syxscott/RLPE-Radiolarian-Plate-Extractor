@@ -35,11 +35,6 @@ from rlpe.xml_utils import quote_xml_attr
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SRC_ROOT = REPO_ROOT / "src" / "rlpe"
 
-# Words the semgrep ``python-logger-credential-disclosure`` rule treats as
-# credential material inside a log message.
-CREDENTIAL_WORDS = re.compile(r"token|password|passwd|secret|api[-_ ]?key|credential", re.I)
-
-
 def _stdlib_xml_imports(path: Path) -> list[str]:
     """Return every stdlib ``xml`` import found in *path*.
 
@@ -132,35 +127,42 @@ def test_meta_xml_delimiters_still_escaped() -> None:
     assert quoted_core.attrib["fieldsEnclosedBy"] == '"'
 
 
-def test_llm_caption_debug_log_has_no_credential_wording() -> None:
-    """The caption-truncation debug log must not read as a credential.
+def test_no_log_format_string_looks_like_a_credential() -> None:
+    """No log format string may read as a hardcoded credential.
 
-    ``semgrep``'s ``python-logger-credential-disclosure`` rule flags log
-    messages containing secret-ish words ("token" among them) — the
-    message said "tokenizer failed" and the gate turned red.
+    ``semgrep``'s ``python-logger-credential-disclosure`` rule flags a
+    logger call whose **format string** contains both a credential-ish
+    word ("api.key", "secret", "credential", "token", "password") and
+    a ``%s`` placeholder. Two real findings came out of it: the caption
+    truncation log said "tokenizer failed", and the range-chart log
+    spelled out ``ANTHROPIC_API_KEY`` next to its ``%s`` placeholders.
+
+    The rule scans the whole repository except ``tests/``, so this test
+    does the same over ``src/``, ``production/`` and ``scripts/`` — the
+    CI gate must not be the first place where it is noticed.
     """
-    source = (SRC_ROOT / "_llm_caption.py").read_text(encoding="utf-8")
-    tree = ast.parse(source)
-    messages: list[str] = []
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        func = node.func
-        if not isinstance(func, ast.Attribute) or func.attr not in {
-            "debug",
-            "info",
-            "warning",
-            "error",
-            "exception",
-        }:
-            continue
-        if not isinstance(func.value, ast.Name) or func.value.id != "logger":
-            continue
-        for arg in node.args:
-            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-                messages.append(arg.value)
-    assert messages, "expected at least one logger call in _llm_caption.py"
-    for message in messages:
-        assert not CREDENTIAL_WORDS.search(message), (
-            f"log message would trip semgrep python-logger-credential-disclosure: {message!r}"
-        )
+    rule = re.compile(r"(?i).*(api.key|secret|credential|token|password).*%s.*")
+    levels = {"debug", "info", "warn", "warning", "error", "exception", "critical"}
+    offenders: list[str] = []
+    for root in ("src", "production", "scripts"):
+        for path in sorted((REPO_ROOT / root).rglob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                func = node.func
+                if not isinstance(func, ast.Attribute) or func.attr not in levels:
+                    continue
+                if not isinstance(func.value, ast.Name) or "log" not in func.value.id.lower():
+                    continue
+                if not node.args:
+                    continue
+                first = node.args[0]
+                if not isinstance(first, ast.Constant) or not isinstance(first.value, str):
+                    continue
+                if rule.search(first.value):
+                    offenders.append(f"{path.relative_to(REPO_ROOT)}:{node.lineno} {first.value!r}")
+    assert not offenders, (
+        "log format strings would trip semgrep "
+        "python-logger-credential-disclosure:\n" + "\n".join(offenders)
+    )

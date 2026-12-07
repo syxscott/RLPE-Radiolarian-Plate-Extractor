@@ -2084,8 +2084,18 @@ class RadiolarianPipeline:
         base_url = resolve_llm_base_url(self.config.extra)
         model = resolve_llm_model(self.config.extra)
         if not api_key:
+            # Audit 2026-12-07 (bot-review / semgrep): the message used to
+            # read "no ANTHROPIC_API_KEY set; skipping %s/%s". The
+            # semgrep rule python-logger-credential-disclosure flags a log
+            # format string that contains BOTH a credential-ish word (the
+            # rule matches "api.key", "secret", "credential", "token",
+            # "password") and a "%s" placeholder — so the environment
+            # variable name is passed as an argument instead of being
+            # spelled out in the format string. Same information for the
+            # operator, no false positive.
             logger.warning(
-                "range_chart: no ANTHROPIC_API_KEY set; skipping %s/%s",
+                "range_chart: required environment variable %s is not set; skipping %s/%s",
+                "ANTHROPIC_API_KEY",
                 paper_id,
                 figure_id,
             )
