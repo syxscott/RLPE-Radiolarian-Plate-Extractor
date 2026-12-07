@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import xml.etree.ElementTree as ET
 
+from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import fromstring as _defused_fromstring
 
 
@@ -11,7 +12,7 @@ def parse_tei(xml_text: str) -> ET.Element | None:
         return None
     try:
         return _defused_fromstring(xml_text)
-    except ET.ParseError:
+    except (ET.ParseError, DefusedXmlException):
         return None
 
 
