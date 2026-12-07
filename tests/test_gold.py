@@ -23,7 +23,7 @@ class TestGoldFiles:
     @pytest.mark.parametrize("paper", PAPERS)
     def test_gold_file_is_valid_jsonl(self, paper):
         path = GOLD_DIR / f"{paper}.jsonl"
-        lines = [ln for ln in path.read_text().splitlines() if ln.strip()]
+        lines = [ln for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
         for ln in lines:
             import json
 

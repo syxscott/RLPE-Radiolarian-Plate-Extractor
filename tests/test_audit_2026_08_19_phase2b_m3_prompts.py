@@ -717,7 +717,7 @@ class TestSourceGuards:
         silently bypassed."""
         from rlpe import semantic_engine
 
-        src = Path(semantic_engine.__file__).read_text()
+        src = Path(semantic_engine.__file__).read_text(encoding="utf-8")
         assert "_apply_geo_whitelist" in src
 
     def test_semantic_engine_defines_validate_ma_range(self):
@@ -730,7 +730,7 @@ class TestSourceGuards:
         extract_geology body so the filter cannot be silently bypassed."""
         from rlpe import semantic_engine
 
-        src = Path(semantic_engine.__file__).read_text()
+        src = Path(semantic_engine.__file__).read_text(encoding="utf-8")
         assert "_validate_ma_range" in src
 
     def test_semantic_engine_class_structure_intact(self):

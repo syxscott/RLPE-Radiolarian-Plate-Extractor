@@ -140,32 +140,24 @@ def test_ci_matrix_covers_linux_macos_and_windows() -> None:
     assert job["defaults"]["run"]["shell"] == "bash"
 
 
-def test_windows_matrix_leg_is_non_blocking_with_a_timeout() -> None:
-    """The Windows leg must not hold the PR hostage to a native-code hang.
+def test_windows_matrix_leg_runs_in_utf8_mode_with_a_timeout() -> None:
+    """The Windows leg must run in UTF-8 mode and must be time-bounded.
 
-    Audit 2026-12-07: on the Windows runner the pytest step ran for over
-    an hour without finishing, while the same commit is green on
-    ubuntu-latest (7 min) and macos-latest (10 min). The heavy part is
-    the real-pipeline e2e scope (test_e2e_real_pdf_smoke.py,
-    test_e2e_web_upload.py and the API upload-lifecycle class), which
-    spins the real OCR stack over the committed 16 MB PDF — the
-    PaddleX native crash / hang the repo already documents. Windows
-    therefore skips that scope and runs non-blocking; ubuntu-latest and
-    macos-latest stay blocking.
+    Audit 2026-12-07: on the Windows runner the default encoding is the
+    ANSI code page (cp1252), so every test that read a source file with a
+    non-ASCII character died with UnicodeDecodeError ('charmap' codec) —
+    23 failures in the first Windows run of this matrix. UTF-8 mode
+    (PEP 540) makes the default encoding UTF-8, which is what the repo
+    already assumes locally.
+
+    The job also carries a timeout so a hang cannot keep a runner busy
+    for the 6 h default.
     """
     job = _pipeline_test_job()
     assert job["timeout-minutes"] == 45
-    assert "continue-on-error" in job
-    windows = [
-        entry
-        for entry in job["strategy"]["matrix"]["include"]
-        if entry.get("os") == "windows-latest"
-    ]
-    assert windows, "windows-latest must be marked explicitly in the matrix"
-    assert all(entry.get("allow_failure") is True for entry in windows)
-    assert all(entry.get("skip_native_e2e") == "1" for entry in windows)
+    assert "continue-on-error" not in job, "every matrix leg must stay blocking"
     env = _step(job, "Run pytest with coverage")["env"]
-    assert "RLPE_SKIP_NATIVE_E2E" in env
+    assert env.get("PYTHONUTF8") == "1", "Windows needs UTF-8 mode (PEP 540)"
 
     linux_deps = _step(job, "Install PySide6 system deps")
     assert linux_deps["if"] == "runner.os == 'Linux'"

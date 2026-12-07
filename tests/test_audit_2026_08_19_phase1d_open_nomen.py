@@ -344,7 +344,7 @@ class TestSourceGuards:
         call site" regression."""
         from rlpe import llm_backends
 
-        src = Path(llm_backends.__file__).read_text()
+        src = Path(llm_backends.__file__).read_text(encoding="utf-8")
         # The function definition must still call the helper
         # inside _normalize_panel_dict.
         norm_panel_idx = src.find("def _normalize_panel_dict")
@@ -359,7 +359,7 @@ class TestSourceGuards:
         cannot be silently removed."""
         from rlpe import semantic_engine
 
-        src = Path(semantic_engine.__file__).read_text()
+        src = Path(semantic_engine.__file__).read_text(encoding="utf-8")
         # Locate the parse_caption function (it contains
         # ``_normalize_species`` call) — we just check the file
         # overall has the call.
