@@ -1,22 +1,24 @@
 from __future__ import annotations
 
 import re
-import xml.etree.ElementTree as ET
 
 from defusedxml.common import DefusedXmlException
+from defusedxml.ElementTree import ParseError
 from defusedxml.ElementTree import fromstring as _defused_fromstring
 
+from .xml_utils import XmlElement
 
-def parse_tei(xml_text: str) -> ET.Element | None:
+
+def parse_tei(xml_text: str) -> XmlElement | None:
     if not xml_text.strip():
         return None
     try:
         return _defused_fromstring(xml_text)
-    except (ET.ParseError, DefusedXmlException):
+    except (ParseError, DefusedXmlException):
         return None
 
 
-def tei_namespace(root: ET.Element | None) -> dict[str, str]:
+def tei_namespace(root: XmlElement | None) -> dict[str, str]:
     if root is None or not root.tag.startswith("{"):
         return {}
     return {"tei": root.tag.split("}")[0].strip("{")}
@@ -30,7 +32,7 @@ def normalize_xml_id(value: str | None, fallback: str) -> str:
     return value or fallback
 
 
-def get_figure_elements(root: ET.Element | None) -> list[ET.Element]:
+def get_figure_elements(root: XmlElement | None) -> list[XmlElement]:
     if root is None:
         return []
     ns = tei_namespace(root)
@@ -39,7 +41,7 @@ def get_figure_elements(root: ET.Element | None) -> list[ET.Element]:
     return root.findall(".//figure")
 
 
-def get_figure_caption(fig: ET.Element, root: ET.Element | None = None) -> str:
+def get_figure_caption(fig: XmlElement, root: XmlElement | None = None) -> str:
     ns = tei_namespace(root)
     parts: list[str] = []
     # Phase 62 Plan 5 (Bug 5.12): dedup by lowercased text.
