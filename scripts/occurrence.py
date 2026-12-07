@@ -36,7 +36,7 @@ def occurrence_group_id(paper_id: str | None, species: str | None) -> str:
     pid = (paper_id or "").strip()
     sp = _normalize_species_for_occurrence(species)
     raw = f"{pid}|{sp}".encode()
-    return "occ_" + hashlib.sha1(raw).hexdigest()[:6]
+    return "occ_" + hashlib.sha1(raw, usedforsecurity=False).hexdigest()[:6]
 
 
 def add_occurrence_groups(preds: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -764,9 +764,9 @@ class TestImageLabelCheckAvoidsScaleBar(unittest.TestCase):
             "image_label_check must recognise scale-bar unit glyphs (BL-33)",
         )
         self.assertIn(
-            "last_unit_idx",
+            "scale_indices",
             src,
-            "image_label_check must walk back from the last unit (BL-33)",
+            "image_label_check must exclude scale-bar magnitude/unit tokens (BL-33)",
         )
 
 
