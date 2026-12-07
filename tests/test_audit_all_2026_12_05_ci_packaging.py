@@ -1,0 +1,191 @@
+"""Regression tests for the 2026-12-05 CI/packaging audit fixes.
+
+These tests inspect local workflow and packaging manifests only. The coverage
+gate command is exercised against synthetic coverage JSON so the two thresholds
+are verified independently without running GitHub Actions.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10 development environment
+    import tomli as tomllib
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _read(relative_path: str) -> str:
+    return (ROOT / relative_path).read_text(encoding="utf-8")
+
+
+def _yaml(relative_path: str) -> dict:
+    return yaml.safe_load(_read(relative_path))
+
+
+def _step(job: dict, name: str) -> dict:
+    matches = [step for step in job["steps"] if step.get("name") == name]
+    assert len(matches) == 1, f"expected exactly one step named {name!r}"
+    return matches[0]
+
+
+def _requirement_name(requirement: str) -> str:
+    return re.split(r"[<>=!~ ;\[]", requirement.strip(), maxsplit=1)[0].lower()
+
+
+def _pipeline_test_job() -> dict:
+    return _yaml(".github/workflows/ci.yml")["jobs"]["test"]
+
+
+def _coverage_gate_command() -> list[str]:
+    step = _step(_pipeline_test_job(), "Enforce independent coverage gates")
+    command = shlex.split(step["run"])
+    assert command[:2] == ["python", "-c"], "coverage gate must run a Python command"
+    return command
+
+
+def _run_coverage_gate(tmp_path: Path, *, lines: int, branches: int) -> subprocess.CompletedProcess:
+    (tmp_path / "coverage.json").write_text(
+        json.dumps(
+            {
+                "totals": {
+                    "num_statements": 100,
+                    "covered_lines": lines,
+                    "num_branches": 100,
+                    "covered_branches": branches,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    command = _coverage_gate_command()
+    command[0] = sys.executable
+    return subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=False)
+
+
+def test_semgrep_scan_fails_on_findings() -> None:
+    job = _yaml(".github/workflows/bot_review.yml")["jobs"]["semgrep"]
+    scan = _step(job, "Scan (python + security-audit + secrets rulesets)")
+    assert "--error" in shlex.split(scan["run"]), "Semgrep findings must fail the job"
+
+
+def test_pytest_coverage_collects_branch_data_without_a_combined_threshold() -> None:
+    run = _step(_pipeline_test_job(), "Run pytest with coverage")["run"]
+    command = "\n".join(line for line in run.splitlines() if not line.lstrip().startswith("#"))
+    assert "--cov-branch" in command
+    assert "--cov-fail-under" not in command, "line and branch gates must be independent"
+    assert "python -m coverage json -o coverage.json" in command
+
+
+@pytest.mark.parametrize(
+    ("lines", "branches", "expected_code", "expected_message"),
+    [
+        (75, 60, 0, ""),
+        (74, 60, 1, "line coverage"),
+        (75, 59, 1, "branch coverage"),
+    ],
+)
+def test_coverage_gate_enforces_independent_line_and_branch_thresholds(
+    tmp_path: Path,
+    lines: int,
+    branches: int,
+    expected_code: int,
+    expected_message: str,
+) -> None:
+    result = _run_coverage_gate(tmp_path, lines=lines, branches=branches)
+    assert result.returncode == expected_code, result.stdout + result.stderr
+    if expected_message:
+        assert expected_message in result.stderr
+
+
+def test_docker_build_runs_for_pr_but_pushes_only_on_push() -> None:
+    job = _yaml(".github/workflows/ci.yml")["jobs"]["docker"]
+    assert "if" not in job, "Docker build must also run for pull_request events"
+
+    login = _step(job, "Log in to GHCR")
+    assert login["if"] == "github.event_name == 'push'"
+
+    build = _step(job, "Build and push")
+    assert build["with"]["push"] == "${{ github.event_name == 'push' }}"
+
+
+def test_ci_matrix_covers_linux_macos_and_windows() -> None:
+    job = _pipeline_test_job()
+    assert {"ubuntu-latest", "macos-latest", "windows-latest"} <= set(
+        job["strategy"]["matrix"]["os"]
+    )
+    assert job["defaults"]["run"]["shell"] == "bash"
+
+    linux_deps = _step(job, "Install PySide6 system deps")
+    assert linux_deps["if"] == "runner.os == 'Linux'"
+
+
+def test_torch_cpu_index_is_limited_to_platforms_that_provide_it() -> None:
+    job = _pipeline_test_job()
+    cpu = _step(job, "Install torch (CPU index)")
+    macos = _step(job, "Install torch (macOS)")
+    assert cpu["if"] == "runner.os != 'macOS'"
+    assert "--index-url https://download.pytorch.org/whl/cpu" in cpu["run"]
+    assert macos["if"] == "runner.os == 'macOS'"
+    assert "--index-url" not in macos["run"]
+
+
+def test_ocr_extra_declares_paddle_backend() -> None:
+    project = tomllib.loads(_read("pyproject.toml"))["project"]
+    names = {_requirement_name(req) for req in project["optional-dependencies"]["ocr"]}
+    assert "paddlepaddle" in names
+
+
+def test_desktop_extra_declares_anthropic_sdk() -> None:
+    project = tomllib.loads(_read("pyproject.toml"))["project"]
+    names = {_requirement_name(req) for req in project["optional-dependencies"]["desktop"]}
+    assert "anthropic" in names
+
+
+def test_requirements_declare_pyside6_and_python_multipart() -> None:
+    requirements = [
+        line.strip()
+        for line in _read("requirements.txt").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    names = {_requirement_name(req) for req in requirements}
+    assert {"pyside6", "python-multipart"} <= names
+
+
+def test_environment_declares_pyside6() -> None:
+    environment = yaml.safe_load(_read("environment.yml"))
+    pip_requirements = next(
+        dependency["pip"]
+        for dependency in environment["dependencies"]
+        if isinstance(dependency, dict) and "pip" in dependency
+    )
+    names = {_requirement_name(req) for req in pip_requirements}
+    assert "pyside6" in names
+
+
+def test_docker_examples_use_real_entrypoints() -> None:
+    dockerfile = _read("Dockerfile")
+    assert "rlpe:dev api" not in dockerfile
+    assert "rlpe:dev run " not in dockerfile
+    assert "rlpe:dev eval " not in dockerfile
+    assert "rlpe:dev rlpe --pdf-dir" in dockerfile
+    assert "rlpe:dev python scripts/evaluate.py" in dockerfile
+
+
+def test_dockerignore_excludes_the_entire_work_tree() -> None:
+    patterns = {
+        line.strip()
+        for line in _read(".dockerignore").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    }
+    assert "work/" in patterns
