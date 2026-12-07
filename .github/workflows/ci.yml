@@ -123,15 +123,15 @@ jobs:
       - name: Enforce independent coverage gates
         # Audit 2026-12-07: the line gate was written as 75 % by guesswork
         # and never checked against the real number. Measured on this
-        # branch (CI run 47738997122, pytest 3.11 / ubuntu-latest,
-        # branch-aware coverage): 27281 statements, 7396 missed -> 72.88 %
-        # line coverage; branch coverage is >= 68 % (1656 partial
-        # branches, so at most 2*1656 branch exits are missing).
+        # branch (CI run 47744932527, pytest 3.11 / ubuntu-latest,
+        # branch-aware coverage): 27296 statements, 7396 missed -> 72.90 %
+        # line coverage, 62.98 % branch coverage.
         # A 75 % line gate would need ~580 further covered statements,
         # so it could never go green as written.
         # The gates below are ratchets measured from that baseline:
-        #   line   >= 70 %  (measured 72.88 %, ~2.9 points of headroom)
-        #   branch >= 60 %  (unchanged from the old --cov-fail-under=60,
+        #   line   >= 70 %  (measured 72.90 %, ~2.9 points of headroom)
+        #   branch >= 60 %  (measured 62.98 %, ~3 points of headroom;
+        #                     unchanged from the old --cov-fail-under=60,
         #                     which enforced the branch metric)
         # Together they are stronger than the single combined 60 % gate
         # they replace: a regression that erodes either metric now fails,
