@@ -219,6 +219,11 @@ def test_config_top_level_fields_are_applied(tmp_path):
 
 
 def test_config_paths_expand_user(tmp_path, monkeypatch):
+    # Audit 2026-12-07 (CI matrix): only USERPROFILE was patched, which is
+    # the Windows home variable — on Linux/macOS ``Path.expanduser`` reads
+    # HOME, so the expansion used the real home directory and the test
+    # failed on ubuntu-latest / macos-latest. Patch both.
+    monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     (tmp_path / "papers").mkdir()
     cfg_path = tmp_path / "config.json"
