@@ -105,7 +105,9 @@ def find_caption_pages(
                 candidates.append(page)
     if candidates:
         return candidates
-    return pages[: min(len(pages), window + 1)]
+    # No caption hit is not a candidate set. Returning the first pages here
+    # made choose_best_page() stop before its whole-document fallbacks.
+    return []
 
 
 def detect_figure_regions(
@@ -588,7 +590,9 @@ def choose_best_page(
         cap_tokens = [t for t in re.findall(r"\w+", caption_text) if len(t) > 3]
         for page in pages:
             pt = (page.text or "").lower()
-            if any(t.lower() in pt for t in cap_tokens[:5]):
+            # One generic word (for example "caption") is not enough
+            # evidence to override the lowest-density fallback.
+            if sum(t.lower() in pt for t in cap_tokens[:5]) >= 2:
                 return page
     # Phase X: caption mentions a plate keyword but every normal candidate
     # has already been exhausted — the figure is likely on a、集中图版页

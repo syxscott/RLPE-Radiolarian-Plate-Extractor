@@ -188,6 +188,9 @@ class OpenDataLoaderExtractor:
                 error="opendataloader-pdf not installed",
             )
 
+        before = {
+            path: (path.stat().st_mtime_ns, path.stat().st_size) for path in out.glob("*.json")
+        }
         try:
             self._run_opendataloader(pdf_path, out)
             json_path = self._find_json(out)
@@ -200,6 +203,16 @@ class OpenDataLoaderExtractor:
                     fulltext_sections=[],
                     success=False,
                     error="No JSON output produced by OpenDataLoader",
+                )
+            try:
+                after = (json_path.stat().st_mtime_ns, json_path.stat().st_size)
+            except OSError as exc:
+                raise RuntimeError(
+                    f"OpenDataLoader JSON disappeared during extraction: {exc}"
+                ) from exc
+            if before.get(json_path) == after:
+                raise RuntimeError(
+                    "OpenDataLoader did not produce a new JSON report; refusing to reuse stale output"
                 )
             data = _load_json(json_path)
             figures = self._extract_figures(data, out, paper_id) or []
@@ -721,8 +734,8 @@ class OpenDataLoaderExtractor:
             "-c",
             "import opendataloader_pdf; "
             "opendataloader_pdf.convert("
-            f"input_path=r'{str(pdf_path)}', output_dir=r'{str(output_dir)}', format='json', "
-            f"image_output='external', image_format=r'{self.image_format}', quiet=True"
+            f"input_path={str(pdf_path)!r}, output_dir={str(output_dir)!r}, format='json', "
+            f"image_output='external', image_format={self.image_format!r}, quiet=True"
             ")",
         ]
         try:
@@ -734,17 +747,22 @@ class OpenDataLoaderExtractor:
                 check=False,
             )
             if proc.returncode != 0:
+                detail = (proc.stderr or "").strip()[:500]
                 logger.warning(
                     "opendataloader-pdf subprocess exited %d: %s",
                     proc.returncode,
-                    (proc.stderr or "").strip()[:500],
+                    detail,
                 )
-        except subprocess.TimeoutExpired:
+                raise RuntimeError(f"OpenDataLoader subprocess exited {proc.returncode}: {detail}")
+        except subprocess.TimeoutExpired as exc:
             logger.warning(
-                "opendataloader-pdf timed out after %.0fs for %s; continuing with empty result set",
+                "opendataloader-pdf timed out after %.0fs for %s",
                 timeout_sec,
                 pdf_path,
             )
+            raise RuntimeError(
+                f"OpenDataLoader timed out after {timeout_sec:.0f}s for {pdf_path}"
+            ) from exc
         except FileNotFoundError:
             # ``sys.executable`` not on PATH or java missing — fall
             # back to in-process call. The cancel_event is still

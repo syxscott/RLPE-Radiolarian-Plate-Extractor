@@ -24,7 +24,7 @@ parented thread, no detach             -1073740791 (abort)
 detached, no atexit drain              -1073740791 (abort)
 detached + atexit drain                     0 (clean)
 detached, thread STUCK at drain       -1073740791 (abort)
-  + leave-without-teardown                   0 (clean)
+  + leave-without-teardown                   1 (failure)
 ===================================  ==========================
 
 So the fix is **detach and drain**, never terminate:
@@ -62,6 +62,7 @@ import atexit
 import logging
 import os
 import sys
+import threading
 import time
 from typing import Any
 
@@ -117,24 +118,39 @@ def wait_for_thread(
 ) -> bool:
     """Wait for ``thread`` to finish, keeping the Qt event loop alive.
 
-    A single blocking ``thread.wait(timeout_ms)`` freezes the whole
-    window for the whole timeout with no feedback whatsoever. Slicing
-    the wait into 100 ms chunks and pumping the event loop in between
-    keeps the UI painting and the status bar updating.
+    A single blocking ``thread.wait(timeout_ms)`` on the GUI thread
+    freezes the whole window for the whole timeout.  Run that one bounded
+    wait in a short-lived helper thread while the GUI thread pumps the Qt
+    event loop, so status updates keep painting without a busy-spin loop.
 
     Returns True when the thread is no longer running.
     """
-    from PySide6.QtCore import QElapsedTimer
     from PySide6.QtWidgets import QApplication
 
-    elapsed = QElapsedTimer()
-    elapsed.start()
-    while thread.isRunning() and elapsed.elapsed() < timeout_ms:
-        thread.wait(100)
-        app = QApplication.instance()
+    outcome: list[bool] = []
+    errors: list[Exception] = []
+
+    def _wait_once() -> None:
+        try:
+            outcome.append(bool(thread.wait(timeout_ms)))
+        except Exception as exc:  # propagated on the GUI thread below
+            errors.append(exc)
+
+    waiter = threading.Thread(
+        target=_wait_once,
+        name=f"rlpe-wait-{label}",
+        daemon=True,
+    )
+    waiter.start()
+    app = QApplication.instance()
+    deadline = time.monotonic() + max(0, timeout_ms) / 1000.0
+    while waiter.is_alive() and time.monotonic() < deadline:
         if app is not None:
             app.processEvents()
-    stopped = not thread.isRunning()
+        waiter.join(0.01)
+    if errors:
+        raise errors[0]
+    stopped = bool(outcome and outcome[0]) or not thread.isRunning()
     if not stopped and log is not None:
         log.warning("%s did not exit within %d ms", label, timeout_ms)
     return stopped
@@ -241,7 +257,11 @@ def _atexit_drain() -> None:
     """
     global _DRAIN_FROM_ATEXIT
     _DRAIN_FROM_ATEXIT = True
-    drain_detached_threads()
+    # A detached worker that is still running means shutdown did not
+    # complete cleanly.  CPython does not expose the pending SystemExit
+    # code to atexit callbacks, so use a generic failure status instead of
+    # letting os._exit(0) mask a non-zero process result as success.
+    drain_detached_threads(exit_code=1)
 
 
 def _leave_without_teardown(exit_code: int) -> None:

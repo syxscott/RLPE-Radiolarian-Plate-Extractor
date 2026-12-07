@@ -160,7 +160,7 @@ class TestDriverJsonlContract:
         with out_jsonl.open("w") as f:
             for r in rows:
                 f.write(json.dumps(r) + "\n")
-        parsed = [json.loads(l) for l in out_jsonl.read_text().splitlines()]
+        parsed = [json.loads(l) for l in out_jsonl.read_text(encoding="utf-8").splitlines()]
         assert len(parsed) == 1
         for key in (
             "pdf",

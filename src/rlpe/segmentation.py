@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,6 +13,8 @@ import numpy as np
 from .association import _iou  # noqa: F401 — re-exported for self._iou call sites
 from .preprocess import imread_unicode
 from .types import PanelCandidate
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(slots=True)
@@ -67,12 +70,13 @@ class PanelSegmenter:
         self.checkpoint = checkpoint
         self.model_cfg = model_cfg
         self._predictor = None
+        self._sam2_init_failed = False
         self._lock = threading.Lock()
 
     def _lazy_init_sam2(self):
         if self._predictor is not None:
             return self._predictor
-        if not self.config.use_sam2:
+        if not self.config.use_sam2 or self._sam2_init_failed:
             return None
         with self._lock:
             if self._predictor is not None:
@@ -96,6 +100,7 @@ class PanelSegmenter:
                     exc,
                 )
                 self._predictor = None
+                self._sam2_init_failed = True
         return self._predictor
 
     def segment(self, image_path: str | Path) -> list[PanelCandidate]:
@@ -128,9 +133,12 @@ class PanelSegmenter:
           plus the underlying model).
         - Calls ``torch.cuda.empty_cache()`` if torch is importable.
         - Safe to call when SAM2 was never initialised (no-op).
+        - Clears any prior init-failure marker so a later call can retry.
         - Thread-safe via ``self._lock`` (predictor was created under it).
         """
         with self._lock:
+            # A previous failed init must not permanently disable SAM2.
+            self._sam2_init_failed = False
             if self._predictor is None:
                 return
             # Drop the reference first so any subsequent
@@ -232,6 +240,15 @@ class PanelSegmenter:
         crop_bin = binary[y0 : y0 + h, x0 : x0 + w]
         if crop_bin.size == 0 or not np.any(crop_bin):
             return []
+        # A caller's bbox can include neighbouring background components.
+        # Watershed must only grow through the target (largest) CC; otherwise
+        # a small nearby speck is treated as unknown foreground and assigned
+        # to the nearest specimen seed.
+        n_cc, cc_labels, cc_stats, _ = cv2.connectedComponentsWithStats(crop_bin, connectivity=8)
+        if n_cc <= 1:
+            return []
+        largest_label = 1 + int(np.argmax(cc_stats[1:, cv2.CC_STAT_AREA]))
+        crop_bin = np.where(cc_labels == largest_label, crop_bin, 0).astype(np.uint8)
         # Crop the grayscale image too — cv2.watershed needs a 3-channel
         # 8-bit image (the standard recipe is to convert grayscale to BGR).
         crop_gray = gray[y0 : y0 + h, x0 : x0 + w]
@@ -279,6 +296,10 @@ class PanelSegmenter:
         # == 0) and unknown foreground (not yet covered by a seed)
         # both start at 0.
         markers = np.zeros(crop_bin.shape, dtype=np.int32)
+        # Watershed treats marker 0 as unknown and would grow the nearest
+        # seed into background pixels. Pin all out-of-component pixels to
+        # the watershed boundary label before inference.
+        markers[crop_bin == 0] = -1
         # P1-4 fix: use a separate marker counter so that skipping small
         # seeds (continue) does NOT create gaps in marker values.
         # Previously seed_idx+1 drifted from seed_stats[seed_idx] when
@@ -358,7 +379,8 @@ class PanelSegmenter:
                 candidates = self._deduplicate_candidates(candidates)
             candidates.sort(key=lambda c: (c.bbox[1], c.bbox[0]))
             return candidates or self._segment_with_opencv(image)
-        except Exception:
+        except Exception as exc:
+            logger.warning("SAM2 inference failed; falling back to OpenCV: %s", exc)
             return self._segment_with_opencv(image)
 
     def _masks_to_candidates(
@@ -372,7 +394,8 @@ class PanelSegmenter:
             ys, xs = np.where(mask)
             if len(xs) == 0 or len(ys) == 0:
                 continue
-            x0, y0, x1, y1 = int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())
+            x0, y0 = int(xs.min()), int(ys.min())
+            x1, y1 = int(xs.max()) + 1, int(ys.max()) + 1
             w, h = x1 - x0, y1 - y0
             if w * h < self.config.min_area:
                 continue
@@ -400,13 +423,18 @@ class PanelSegmenter:
         img_area = h * w
         for i in range(1, num_labels):
             x, y, bw, bh, area = stats[i]
-            if area < self.config.min_area * 0.5:
+            # Prompts are hypotheses for SAM2, not final panel accepts. Keep
+            # small components eligible so compact specimens are not lost
+            # before the model can refine them.
+            if area < max(1, int(self.config.min_area * 0.1)):
                 continue
             if area > img_area * 0.95:
                 continue
             cx, cy = centroids[i]
             point_prompts.append((float(cx), float(cy)))
-            box_prompts.append((float(x), float(y), float(x + bw), float(y + bh)))
+            # SAM2 expects an inclusive xyxy box; OpenCV stats store
+            # width/height, so the far edge is x + bw (and y + bh).
+            box_prompts.append((float(x), float(y), float(x + bw + 1), float(y + bh + 1)))
 
         # B. 自适应网格点（弥补连通域漏检）
         g = max(2, int(self.config.grid_size))

@@ -213,10 +213,14 @@ class TestFigureIdSchemaVariantMatching:
                 panel_id=g.get("panel_id"),
                 species=g.get("species"),
             )
-            for g in (json.loads(l) for l in gold_path.read_text().splitlines() if l.strip())
+            for g in (
+                json.loads(l)
+                for l in gold_path.read_text(encoding="utf-8").splitlines()
+                if l.strip()
+            )
         ]
         preds = []
-        for line in pred_path.read_text().splitlines():
+        for line in pred_path.read_text(encoding="utf-8").splitlines():
             if not line.strip():
                 continue
             d = json.loads(line)

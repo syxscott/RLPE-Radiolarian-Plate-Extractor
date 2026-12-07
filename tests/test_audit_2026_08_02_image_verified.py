@@ -70,7 +70,7 @@ class TestEvalJsonSchema:
     def report(self) -> dict:
         if not _EVAL_JSON.exists():
             pytest.skip(f"{_EVAL_JSON} not present; run image-verified eval first")
-        return json.loads(_EVAL_JSON.read_text())
+        return json.loads(_EVAL_JSON.read_text(encoding="utf-8"))
 
     def test_top_level_keys(self, report):
         assert "papers" in report
@@ -127,7 +127,7 @@ class TestEvalBaselineNumbers:
     def report(self) -> dict:
         if not _EVAL_JSON.exists():
             pytest.skip(f"{_EVAL_JSON} not present; run image-verified eval first")
-        return json.loads(_EVAL_JSON.read_text())
+        return json.loads(_EVAL_JSON.read_text(encoding="utf-8"))
 
     def test_string_match_rate_in_range(self, report):
         sm = report["aggregate"]["string_match_panel_id_rate"]
@@ -199,7 +199,7 @@ class TestEvalSmoke:
             f"eval script exited {result.returncode}; stderr:\n{result.stderr}"
         )
         assert out_json.exists()
-        report = json.loads(out_json.read_text())
+        report = json.loads(out_json.read_text(encoding="utf-8"))
         # Schema must be present even if all papers are blocked
         assert "aggregate" in report
         assert "papers" in report

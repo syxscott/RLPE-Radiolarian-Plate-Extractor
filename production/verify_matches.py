@@ -74,7 +74,7 @@ def main() -> int:
             f"  {ch:>14}: conf={states['confirmed']:.3f} "
             f"contra={states['contradicted']:.3f} unk={states['unknown']:.3f}"
         )
-    return 0
+    return 2 if bad_lines else 0
 
 
 if __name__ == "__main__":

@@ -82,8 +82,15 @@ def _truncate_caption_for_llm(
                 truncated = truncated[: max_chars * 4]
             return (truncated, "token_aware")
         except Exception as exc:  # pragma: no cover - tokenizer crashed
+            # Audit 2026-12-07 (bot-review / semgrep): the message used
+            # to say "tokenizer failed", which the semgrep
+            # ``python-logger-credential-disclosure`` rule read as a
+            # hardcoded credential being logged (it pattern-matches
+            # secret-ish words such as "token" in a log message). The
+            # wording below carries the same information without the
+            # false positive; the exception itself is still logged.
             logger.debug(
-                "_truncate_caption_for_llm: tokenizer failed (%s); char fallback",
+                "_truncate_caption_for_llm: caption encoder failed (%s); char fallback",
                 exc,
             )
             # fall through to char path

@@ -208,9 +208,9 @@ def test_ocr_backend_paddle_lang_mapping():
 
 
 def test_ocr_backend_paddle_lang_mapping_passes_unknown_through():
-    """A language the mapper doesn't know is passed verbatim."""
-    be = OCRBackend(backend="paddleocr", use_gpu=False, lang="fr")
-    assert be._paddle_lang() == "fr"
+    """A valid language with no Paddle-specific mapping is passed verbatim."""
+    be = OCRBackend(backend="paddleocr", use_gpu=False, lang="en")
+    assert be._paddle_lang() == "en"
 
 
 def test_ocr_backend_supported_langs_whitelist():

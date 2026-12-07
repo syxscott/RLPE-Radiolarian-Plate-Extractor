@@ -795,7 +795,7 @@ class TestSourceGuard:
         """``_normalize_panel_dict`` must reference ``_ALLOWED_PANEL_FIELDS``."""
         from rlpe.llm_backends import _normalize_panel_dict
 
-        src = Path(_normalize_panel_dict.__code__.co_filename).read_text()
+        src = Path(_normalize_panel_dict.__code__.co_filename).read_text(encoding="utf-8")
         assert "_ALLOWED_PANEL_FIELDS" in src
 
     def test_llamacpp_raises_new_exception_classes(self):
@@ -803,7 +803,9 @@ class TestSourceGuard:
         new exception classes so the M-23 routing works."""
         from rlpe.llm_backends import LlamaCppGemmaBackend
 
-        src = Path(LlamaCppGemmaBackend._chat_completion.__code__.co_filename).read_text()
+        src = Path(LlamaCppGemmaBackend._chat_completion.__code__.co_filename).read_text(
+            encoding="utf-8"
+        )
         for name in (
             "LLMAuthenticationError",
             "LLMNotFoundError",

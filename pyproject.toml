@@ -30,7 +30,7 @@ dependencies = [
 # paddleocr 2.7.x requires paddlepaddle 2.6.x (see the consistency
 # test in tests/test_w0_trust_2026_11_01.py, which enforces the
 # four-file agreement: pyproject / requirements / environment / README).
-ocr = ["paddleocr>=2.7,<2.8", "easyocr>=1.7.1,<2"]
+ocr = ["paddleocr>=2.7,<2.8", "paddlepaddle>=2.6,<2.7", "easyocr>=1.7.1,<2"]
 taxon = ["taxonerd>=1.5.3,<2", "spacy>=3.7,<3.8"]
 sam = ["sam2"]
 gemma = ["transformers>=4.45,<5", "accelerate>=0.33,<2", "bitsandbytes>=0.43,<1", "pillow>=10,<12"]
@@ -40,7 +40,7 @@ gemma = ["transformers>=4.45,<5", "accelerate>=0.33,<2", "bitsandbytes>=0.43,<1"
 service = ["fastapi>=0.111,<1", "uvicorn>=0.30,<1", "pydantic>=2.8,<3", "python-multipart>=0.0.9", "httpx>=0.27,<1"]
 # Phase 32+: PySide6 desktop GUI (Qt6 native widgets, ~400MB install).
 # Pin >=6.6 to ensure Qt6 ABI (Qt5 wheels are still common on Linux).
-desktop = ["PySide6>=6.6,<7", "Pillow>=10,<12"]
+desktop = ["PySide6>=6.6,<7", "Pillow>=10,<12", "anthropic>=0.40,<0.50"]
 queue = ["celery>=5.4,<6", "redis>=5,<7"]
 train = ["torch>=2.2,<3", "transformers>=4.45,<5", "datasets>=2.19,<4", "scikit-learn>=1.5,<2", "scipy>=1.13,<2"]
 opendataloader = ["opendataloader-pdf>=0.0.0"]

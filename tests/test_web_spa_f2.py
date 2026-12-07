@@ -19,7 +19,7 @@ WEB_JS = Path(__file__).resolve().parents[1] / "web" / "js" / "app.js"
 # -----------------------------------------------------------------------
 class TestCSPMeta:
     def test_csp_meta_in_html(self):
-        html = WEB_HTML.read_text()
+        html = WEB_HTML.read_text(encoding="utf-8")
         assert "Content-Security-Policy" in html, "web/index.html must contain a CSP <meta> tag"
         assert re.search(r'<meta[^>]+http-equiv=["\']Content-Security-Policy["\']', html), (
             "CSP meta tag not found — check web/index.html <head>"
@@ -69,7 +69,7 @@ class TestXFrameOptions:
 # -----------------------------------------------------------------------
 class TestFetchWithTimeout:
     def test_fetch_with_timeout_helper_exists(self):
-        js = WEB_JS.read_text()
+        js = WEB_JS.read_text(encoding="utf-8")
         assert "async function fetchWithTimeout(" in js, (
             "fetchWithTimeout helper must be defined in web/js/app.js"
         )
@@ -85,7 +85,7 @@ class TestFetchWithTimeout:
         recursive call passes the signal through), or fetch() calls on
         non-API URLs (none currently exist).
         """
-        js = WEB_JS.read_text()
+        js = WEB_JS.read_text(encoding="utf-8")
 
         # The only fetch() call that is allowed to be direct is the one
         # inside fetchWithTimeout itself (it wraps the actual network call).
@@ -167,7 +167,7 @@ class TestAddFilesSizeLimit:
 # -----------------------------------------------------------------------
 class TestToastReplacesAlert:
     def test_no_alert_in_app_js(self):
-        js = WEB_JS.read_text()
+        js = WEB_JS.read_text(encoding="utf-8")
         # alert( can legitimately appear in a string or comment; check lines
         alert_lines = [
             (i + 1, line)
@@ -179,10 +179,10 @@ class TestToastReplacesAlert:
         assert not alert_lines, f"alert() calls still present in app.js: {alert_lines}"
 
     def test_toast_container_in_html(self):
-        html = WEB_HTML.read_text()
+        html = WEB_HTML.read_text(encoding="utf-8")
         assert 'id="toast-container"' in html, "web/index.html must contain a #toast-container div"
         css = Path(__file__).resolve().parents[1] / "web" / "css" / "style.css"
-        css_text = css.read_text()
+        css_text = css.read_text(encoding="utf-8")
         assert ".toast" in css_text, "web/css/style.css must define .toast styles"
 
 
@@ -191,7 +191,7 @@ class TestToastReplacesAlert:
 # -----------------------------------------------------------------------
 class TestJSONParseTryCatch:
     def test_confirm_delete_job_ids_try_catch(self):
-        js = WEB_JS.read_text()
+        js = WEB_JS.read_text(encoding="utf-8")
         # The confirmDelete function should have a try/catch around JSON.parse
         confirm_delete_match = re.search(r"async function confirmDelete\s*\([^)]*\)\s*\{", js)
         assert confirm_delete_match, "confirmDelete function not found"
@@ -229,7 +229,7 @@ class TestJSONParseTryCatch:
 # -----------------------------------------------------------------------
 class TestTabFallbackClass:
     def test_tab_fallback_uses_active_class(self):
-        js = WEB_JS.read_text()
+        js = WEB_JS.read_text(encoding="utf-8")
         # The showTab fallback (or tab-switching fallback) must use .tab-btn
         # NOT .tab-button
         assert ".tab-button" not in js, (
@@ -243,7 +243,7 @@ class TestTabFallbackClass:
 # -----------------------------------------------------------------------
 class TestMutationObserverDisconnect:
     def test_observer_disconnect_in_app_js(self):
-        js = WEB_JS.read_text()
+        js = WEB_JS.read_text(encoding="utf-8")
         assert "observer.disconnect()" in js or "_costEstimateObserver" in js, (
             "MutationObserver must be disconnected on page unload"
         )

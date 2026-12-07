@@ -30,10 +30,12 @@ fallback for numeric lat/long).
 from __future__ import annotations
 
 import csv
+import io
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..export import _atomic_write_binary, _atomic_write_text
 from ..export import _sanitise_csv_cell as _shared_sanitise_csv_cell
 from ..schema_models import PanelRecord, RunOutput
 
@@ -105,7 +107,9 @@ def _to_analysis_row(panel: PanelRecord) -> dict[str, Any]:
     geo = panel.metadata.geology_links[0] if panel.metadata.geology_links else None
     sb = panel.metadata.scale_bar
     occurrence_id_parts = [panel.paper_id, panel.figure_id, panel.panel_id or "_"]
-    occurrence_id = ":".join(p for p in occurrence_id_parts if p)
+    occurrence_id = ":".join(
+        p.replace("%", "%25").replace(":", "%3A") for p in occurrence_id_parts if p
+    )
     # Phase 58 Plan 1.2 (Bug 1.2): prefer modern_latitude/longitude when
     # present, fall back to legacy latitude/longitude (Round 25+ convention).
     lat = (
@@ -196,21 +200,23 @@ def write_csv(
     options = options or AnalysisOptions()
     target.parent.mkdir(parents=True, exist_ok=True)
     rows = panels_to_rows(run, options)
-    with open(target, "w", encoding=options.csv_encoding, newline="") as f:
-        w = csv.DictWriter(
-            f,
-            fieldnames=CSV_COLUMNS,
-            delimiter=options.csv_delimiter,
-            extrasaction="ignore",
-        )
-        w.writeheader()
-        for r in rows:
-            # Round 15 audit: sanitise CSV cells against formula
-            # injection (CWE-1236). Excel/LibreOffice treat a cell
-            # starting with =, +, -, @, or tab as a formula; a paper
-            # title like ``=cmd|'/c calc'!A1`` would execute on open.
-            # Prefixing with a single quote neutralises the formula.
-            w.writerow({k: _sanitise_csv_cell(v) for k, v in r.items()})
+    buf = io.StringIO(newline="")
+    w = csv.DictWriter(
+        buf,
+        fieldnames=CSV_COLUMNS,
+        delimiter=options.csv_delimiter,
+        extrasaction="ignore",
+        lineterminator="\n",
+    )
+    w.writeheader()
+    for r in rows:
+        # Round 15 audit: sanitise CSV cells against formula
+        # injection (CWE-1236). Excel/LibreOffice treat a cell
+        # starting with =, +, -, @, or tab as a formula; a paper
+        # title like ``=cmd|'/c calc'!A1`` would execute on open.
+        # Prefixing with a single quote neutralises the formula.
+        w.writerow({k: _sanitise_csv_cell(v) for k, v in r.items()})
+    _atomic_write_text(target, buf.getvalue(), encoding=options.csv_encoding)
     return len(rows)
 
 
@@ -234,6 +240,14 @@ def write_parquet(
         raise ImportError(
             "Parquet export requires pyarrow. Install with: pip install pyarrow"
         ) from e
-    table = pa.Table.from_pylist(rows)
-    pq.write_table(table, target)
+    if rows:
+        table = pa.Table.from_pylist(rows)
+    else:
+        table = pa.Table.from_arrays(
+            [pa.array([], type=pa.string()) for _ in CSV_COLUMNS],
+            names=CSV_COLUMNS,
+        )
+    sink = pa.BufferOutputStream()
+    pq.write_table(table, sink)
+    _atomic_write_binary(target, sink.getvalue().to_pybytes())
     return len(rows)

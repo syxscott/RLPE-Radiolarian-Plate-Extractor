@@ -8,14 +8,15 @@
 #   docker build -t rlpe:dev .
 #
 # Run the API service:
-#   docker run --rm -p 8000:8000 rlpe:dev api
+#   docker run --rm -p 8000:8000 rlpe:dev
 #
 # Run a single paper via the CLI (mount your PDF in):
 #   docker run --rm -v "$PWD/work:/app/work" -v "$PWD/data:/app/data" \
-#     rlpe:dev run --pdf-dir /app/work/pdfs --work-dir /app/work/run --use-opendataloader
+#     rlpe:dev rlpe --pdf-dir /app/work/pdfs --work-dir /app/work/run --use-opendataloader
 #
 # Run the eval:
-#   docker run --rm -v "$PWD:/app" rlpe:dev eval \
+#   docker run --rm -v "$PWD/work:/app/work" -v "$PWD/data:/app/data" \
+#     rlpe:dev python scripts/evaluate.py \
 #     --pred /app/work/combined_9_v16_FINAL.jsonl \
 #     --gold /app/data/gold/ \
 #     --output /app/work/eval.json

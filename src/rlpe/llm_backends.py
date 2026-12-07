@@ -9,6 +9,7 @@ import math
 import os
 import random
 import re
+import socket
 import threading
 import time
 from collections.abc import Callable
@@ -353,6 +354,12 @@ def _last_balanced_json_object(text: str) -> str | None:
 # Set ``RLPE_LLM_ALLOW_ANY_HOST=1`` to disable the check entirely
 # (e.g. when running on a hardened network where the operator
 # controls the LLM host). The default is safe-by-default.
+_PRIVATE_LLM_V4_NETWORKS = tuple(
+    ipaddress.ip_network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+)
+_PRIVATE_LLM_V6_NETWORKS = tuple(ipaddress.ip_network(net) for net in ("fc00::/7",))
+
+
 def _validate_llm_host(host: str) -> str:
     """Return ``host`` unchanged if it passes the SSRF guard, else raise.
 
@@ -398,51 +405,55 @@ def _validate_llm_host(host: str) -> str:
             f"or its DNS hostname instead. Set RLPE_LLM_ALLOW_ANY_HOST=1 "
             f"to override."
         )
-    # Try to parse as an IP literal. If it isn't, the host is a DNS
-    # name and we can't enumerate its addresses without a DNS lookup
-    # (which itself can be an SSRF vector) — accept it and let the
-    # outbound connection handle the resolution. Operators who don't
-    # trust their DNS should set RLPE_LLM_ALLOW_ANY_HOST=0 explicitly
-    # (which is the default).
+    # IP literals can be judged directly. DNS names must be resolved and
+    # EVERY answer checked; accepting the name without inspection lets a DNS
+    # rebind / wildcard answer point at cloud metadata or other dangerous
+    # addresses. Loopback and private addresses remain allowed for local LLMs.
     try:
-        addr = ipaddress.ip_address(hostname)
+        addresses = [ipaddress.ip_address(hostname)]
     except ValueError:
-        return host
-    # Audit M10: also block IPv4-mapped IPv6 addresses whose IPv4
-    # payload is itself non-routable (e.g. ``::ffff:169.254.169.254``
-    # which is the AWS / GCP / Azure metadata endpoint). The previous
-    # check only flagged ``is_link_local`` / ``is_unspecified`` /
-    # ``is_multicast`` directly on the IPv6 object, which leaves a
-    # window for an IPv6 wrapper around a dangerous IPv4 address.
-    # We intentionally do NOT add ``is_private`` to the predicate —
-    # loopback (127.0.0.0/8) and RFC1918 (10/8, 172.16/12, 192.168/16)
-    # are legitimate local LLM hosts and the docstring promises
-    # they're allowed. ``is_reserved`` is also excluded from the
-    # main predicate because it would over-block ``[::1]`` (IPv6
-    # loopback); the reserved-range check is still applied to the
-    # inner IPv4 of an IPv4-mapped IPv6 wrapper below.
-    ipv4_mapped = getattr(addr, "ipv4_mapped", None)
-    if ipv4_mapped is not None:
-        # The host is an IPv4-mapped IPv6 literal. Reject if the
-        # inner IPv4 is one of the SSRF payloads (link-local,
-        # unspecified, multicast, or reserved).
-        if (
-            ipv4_mapped.is_link_local
-            or ipv4_mapped.is_unspecified
-            or ipv4_mapped.is_multicast
-            or ipv4_mapped.is_reserved
-        ):
+        try:
+            port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        except ValueError as exc:
+            raise ValueError(f"LLM host {host!r} has an invalid port.") from exc
+        try:
+            infos = socket.getaddrinfo(hostname, port, proto=socket.IPPROTO_TCP)
+        except OSError as exc:
+            raise ValueError(f"LLM host {hostname!r} could not be resolved.") from exc
+        if not infos:
+            raise ValueError(f"LLM host {hostname!r} could not be resolved.")
+        addresses = []
+        for info in infos:
+            try:
+                addresses.append(ipaddress.ip_address(info[4][0]))
+            except ValueError as exc:
+                raise ValueError(
+                    f"LLM host {host!r} resolved to an invalid address; "
+                    f"refusing to connect (SSRF guard)."
+                ) from exc
+
+    for addr in addresses:
+        # Judge IPv4-mapped IPv6 by its inner IPv4 payload.
+        mapped = getattr(addr, "ipv4_mapped", None)
+        checked = mapped if mapped is not None else addr
+        private_networks = (
+            _PRIVATE_LLM_V4_NETWORKS if checked.version == 4 else _PRIVATE_LLM_V6_NETWORKS
+        )
+        allowed_local = checked.is_loopback or any(
+            checked in network for network in private_networks
+        )
+        dangerous = (
+            checked.is_link_local
+            or checked.is_unspecified
+            or checked.is_multicast
+            or (not checked.is_global and not allowed_local)
+        )
+        if dangerous:
             raise ValueError(
-                f"LLM host {host!r} resolves to a non-routable address "
-                f"({addr} -> {ipv4_mapped}); refusing to connect (SSRF guard). "
+                f"LLM host {host!r} resolves to a blocked address "
+                f"({checked}); refusing to connect (SSRF guard). "
                 f"Set RLPE_LLM_ALLOW_ANY_HOST=1 to override."
             )
-    if addr.is_link_local or addr.is_unspecified or addr.is_multicast:
-        raise ValueError(
-            f"LLM host {host!r} resolves to a non-routable address "
-            f"({addr}); refusing to connect (SSRF guard). "
-            f"Set RLPE_LLM_ALLOW_ANY_HOST=1 to override."
-        )
     return host
 
 
@@ -2625,12 +2636,15 @@ class AnthropicCompatBackend(BaseLLMBackend):
         supporting prose that may include location/formation
         context the operator wants to keep private.
         """
-        if not text:
+        if not text or limit <= 0:
             return ""
         s = str(text)
         if len(s) <= limit:
             return s
-        return s[:limit] + " ...[truncated by api_redacted policy]"
+        marker = " ...[truncated by api_redacted policy]"
+        if len(marker) >= limit:
+            return s[:limit]
+        return s[: limit - len(marker)] + marker
 
     def _apply_outbound_policy(
         self, panel_image, caption_text: str, ocr_labels: list[str], user_prompt: str
@@ -2662,14 +2676,9 @@ class AnthropicCompatBackend(BaseLLMBackend):
                 "",  # caption dropped
                 [],  # ocr_labels dropped
             )
-        # api_redacted
-        # 2026-09-17 (IO review): the 200-char user_prompt cap was tuned
-        # for VISION calls (prompt ≈ boilerplate). For TEXT calls the
-        # prompt IS the payload — Stage-1 caption parsing embeds the full
-        # plate caption, and 200 chars silently dropped most label→species
-        # pairs on the default policy. Cap at 20000 (still bounded) so
-        # captions survive; secrets were never part of prompts, and the
-        # caption field stays dropped.
+        # api_redacted: outbound text is strictly capped at 200 characters,
+        # including the truncation marker. The separate caption field stays
+        # dropped; any caption embedded in user_prompt is bounded here too.
         # 2026-10-24 (live validation): ocr_labels are the OCR OF THE SAME
         # panel image this policy already transmits — passing their text
         # leaks nothing the image does not, but they arrive machine-readable
@@ -2677,7 +2686,7 @@ class AnthropicCompatBackend(BaseLLMBackend):
         # 60 chars so the payload stays small.
         return (
             self._redact_image(panel_image),
-            self._redact_text(user_prompt, limit=20000),
+            self._redact_text(user_prompt, limit=200),
             "",  # caption dropped — paper-private caption text
             [str(l)[:60] for l in (ocr_labels or [])[:20]],
         )

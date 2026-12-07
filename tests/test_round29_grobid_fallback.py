@@ -217,7 +217,7 @@ def test_grobid_result_default_retry_count_is_0():
     assert r.error_type == "none"
 
 
-def test_grobid_process_pdf_returns_retry_count_after_failure(monkeypatch):
+def test_grobid_process_pdf_returns_retry_count_after_failure(monkeypatch, tmp_path: Path):
     """When all retries fail, the GrobidResult carries ``retry_count=3``
     and the classified ``error_type``."""
     import requests
@@ -232,11 +232,11 @@ def test_grobid_process_pdf_returns_retry_count_after_failure(monkeypatch):
         max_retries=3,
         retry_backoff=0.0,  # no real sleep in tests
     )
-    pdf = Path("/tmp/__nonexistent__.pdf")
+    pdf = tmp_path / "__nonexistent__.pdf"
     if not pdf.exists():
         pdf.write_bytes(b"%PDF-1.4\n%EOF\n")
     try:
-        r = c.process_pdf(pdf, Path("/tmp/__grobid_out__"))
+        r = c.process_pdf(pdf, tmp_path / "__grobid_out__")
         assert r.success is False
         assert r.retry_count == 3
         assert r.error_type == "connection_refused"
@@ -244,7 +244,7 @@ def test_grobid_process_pdf_returns_retry_count_after_failure(monkeypatch):
         pdf.unlink(missing_ok=True)
 
 
-def test_grobid_process_pdf_succeeds_on_third_attempt(monkeypatch):
+def test_grobid_process_pdf_succeeds_on_third_attempt(monkeypatch, tmp_path: Path):
     """``retry_count=2`` when first two attempts fail and the third
     succeeds."""
     from unittest.mock import MagicMock
@@ -272,11 +272,11 @@ def test_grobid_process_pdf_succeeds_on_third_attempt(monkeypatch):
         max_retries=3,
         retry_backoff=0.0,
     )
-    pdf = Path("/tmp/__nonexistent2__.pdf")
+    pdf = tmp_path / "__nonexistent2__.pdf"
     if not pdf.exists():
         pdf.write_bytes(b"%PDF-1.4\n%EOF\n")
     try:
-        r = c.process_pdf(pdf, Path("/tmp/__grobid_out2__"))
+        r = c.process_pdf(pdf, tmp_path / "__grobid_out2__")
         assert r.success is True
         assert r.retry_count == 2  # 0-indexed: 2 failed + 1 success
         assert r.error_type == "none"

@@ -392,7 +392,7 @@ def _row_for_locality(paper_id: str, l: dict[str, Any]) -> list[Any]:
     return [
         paper_id,
         l.get("locality_id") or "",
-        l.get("name") or "",
+        l.get("name") or l.get("locality") or "",
         l.get("country") or "",
         l.get("region") or "",
         l.get("section_name") or "",
@@ -558,10 +558,30 @@ def write_xlsx(
     ws2 = wb.create_sheet("geology_contexts")
     _write_header(ws2, _GEOLOGY_HEADERS)
     geo_rows: list[list[Any]] = []
-    for p in panels:
-        paper_id = p.get("paper_id") or ""
-        for g in (p.get("metadata", {}) or {}).get("geology_links") or []:
-            geo_rows.append(_row_for_geology_context(paper_id, g))
+    surviving_paper_ids = (
+        {p.get("paper_id") for p in panels if p.get("paper_id")}
+        if panel_filter is not None
+        else None
+    )
+    if "geology_contexts" in run_output:
+        # RunOutput's top-level collection is the canonical, deduplicated
+        # geology truth. Panel metadata may contain stale per-panel links.
+        geo_source = [
+            (g.get("paper_id") or "", g)
+            for g in (run_output.get("geology_contexts") or [])
+            if isinstance(g, dict)
+        ]
+    else:
+        geo_source = [
+            (p.get("paper_id") or "", g)
+            for p in panels
+            for g in ((p.get("metadata", {}) or {}).get("geology_links") or [])
+            if isinstance(g, dict)
+        ]
+    for paper_id, g in geo_source:
+        if surviving_paper_ids is not None and paper_id not in surviving_paper_ids:
+            continue
+        geo_rows.append(_row_for_geology_context(paper_id, g))
     _write_rows(ws2, _GEOLOGY_HEADERS, geo_rows)
     _autosize_columns(ws2)
 
@@ -574,11 +594,6 @@ def write_xlsx(
     # panels (a panel filter implicitly narrows the universe of
     # paper_ids the operator wants). This keeps the workbook's
     # "panels" sheet and "localities" sheet consistent.
-    surviving_paper_ids = (
-        {p.get("paper_id") for p in panels if p.get("paper_id")}
-        if panel_filter is not None
-        else None
-    )
     for l in run_output.get("localities", []) or []:
         # audit 2026-07-26: guard None entries (same null risk as
         # geology_links) before calling .get() on the row.

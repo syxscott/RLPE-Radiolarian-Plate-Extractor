@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import io
 import logging
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -285,7 +286,12 @@ class TestVersionFlag:
             cwd=str(Path(__file__).resolve().parents[1]),
             capture_output=True,
             text=True,
-            env={"PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")},
+            env={
+                **os.environ,
+                "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")
+                + os.pathsep
+                + os.environ.get("PYTHONPATH", ""),
+            },
             timeout=120,
         )
         assert result.returncode == 0, (

@@ -66,8 +66,8 @@ def test_schema_file_is_in_sync():
         tmp = Path(f.name)
     try:
         emit_json_schema(tmp)
-        a = json.loads(SCHEMA_PATH.read_text())
-        b = json.loads(tmp.read_text())
+        a = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+        b = json.loads(tmp.read_text(encoding="utf-8"))
         assert a == b, "Published schema is out of sync. Run schema_dump."
     finally:
         if tmp.exists():
@@ -79,7 +79,7 @@ def test_run_output_validates_against_published_schema():
     """End-to-end: a fresh RunOutput validates against the published file."""
     if not SCHEMA_PATH.exists():
         pytest.skip(f"{SCHEMA_PATH} not yet emitted")
-    schema = json.loads(SCHEMA_PATH.read_text())
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
     validator = Draft202012Validator(schema)
     prov = ProvenanceRecord(**build_provenance().to_dict())
     out = RunOutput(provenance=prov, panels=[])

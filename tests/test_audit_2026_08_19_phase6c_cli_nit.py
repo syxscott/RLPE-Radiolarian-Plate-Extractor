@@ -492,7 +492,12 @@ class TestDryRun:
             cwd=str(Path(__file__).resolve().parents[1]),
             capture_output=True,
             text=True,
-            env={"PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")},
+            env={
+                **os.environ,
+                "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")
+                + os.pathsep
+                + os.environ.get("PYTHONPATH", ""),
+            },
             timeout=30,
         )
         assert result.returncode == 0, (

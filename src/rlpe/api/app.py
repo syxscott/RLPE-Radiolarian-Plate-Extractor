@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import binascii
 import hmac
 import ipaddress
 import json
@@ -148,6 +150,23 @@ def _resolve_job_root_for_read(job_id: str) -> Path:
     if not any(job_root.is_relative_to(base) for base in _job_base_dirs()):
         raise HTTPException(status_code=400, detail="Invalid job id.")
     return job_root
+
+
+def _safe_paleodb_cache_dir(value: str | None) -> str | None:
+    """Normalize an API-supplied PBDB cache path inside ``WORK_DIR``."""
+    if value is None:
+        return None
+    raw = str(value).strip()
+    if not raw:
+        return None
+    candidate = Path(raw)
+    if not candidate.is_absolute():
+        candidate = WORK_DIR / candidate
+    resolved = candidate.resolve()
+    work_root = WORK_DIR.resolve()
+    if not resolved.is_relative_to(work_root):
+        raise ValueError("paleodb_cache_dir must stay within the server work directory.")
+    return str(resolved)
 
 
 # ------------------------------------------------------------------
@@ -327,6 +346,79 @@ def _validate_outbound_url(url: str, *, what: str = "URL") -> str:
 # streaming chunk and the in-loop hard cap are still in place — this
 # just changes the *number*, not the streaming contract.
 MAX_UPLOAD_SIZE_MB = _env_int("RLPE_MAX_UPLOAD_MB", 100)
+
+
+class _RequestBodyTooLarge(HTTPException):
+    """Internal 413 signal raised while streaming an oversized request body."""
+
+
+class _UploadSizeLimitMiddleware:
+    """Stop oversized multipart uploads before FastAPI spools the whole body.
+
+    FastAPI resolves ``UploadFile`` parameters before entering the endpoint, so
+    the endpoint's own ``file.read()`` cap is too late for chunked requests:
+    Starlette may already have spooled the entire upload to a temporary file.
+    This ASGI wrapper enforces the same limit on the raw request stream.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http" or scope.get("path") != "/jobs/upload":
+            await self.app(scope, receive, send)
+            return
+
+        max_size = MAX_UPLOAD_SIZE_MB * 1024 * 1024
+        content_length = next(
+            (value for key, value in scope.get("headers", []) if key.lower() == b"content-length"),
+            None,
+        )
+        if content_length:
+            try:
+                declared_size = int(content_length)
+            except ValueError:
+                declared_size = None
+            if declared_size is not None and declared_size > max_size:
+                await self._reject(send)
+                return
+
+        total = 0
+
+        async def limited_receive():
+            nonlocal total
+            message = await receive()
+            if message.get("type") == "http.request":
+                total += len(message.get("body", b""))
+                if total > max_size:
+                    raise _RequestBodyTooLarge(
+                        status_code=413,
+                        detail=f"File exceeds {MAX_UPLOAD_SIZE_MB} MB limit.",
+                    )
+            return message
+
+        try:
+            await self.app(scope, limited_receive, send)
+        except _RequestBodyTooLarge:
+            await self._reject(send)
+
+    async def _reject(self, send) -> None:
+        body = json.dumps(
+            {"detail": f"File exceeds {MAX_UPLOAD_SIZE_MB} MB limit."},
+            ensure_ascii=False,
+        ).encode("utf-8")
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 413,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(body)).encode("ascii")),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": body})
+
 
 # audit 2026-08-19 phase 5e (M-26): default CORS origins — loopback
 # only. The previous wildcard ``allow_origins=["*"]`` advertised
@@ -850,6 +942,11 @@ class JobOptions(BaseModel):
         _validate_outbound_url(v, what="paleodb_endpoint")
         return v
 
+    @field_validator("paleodb_cache_dir")
+    @classmethod
+    def _validate_paleodb_cache_dir(cls, v: str | None) -> str | None:
+        return _safe_paleodb_cache_dir(v)
+
     @model_validator(mode="before")
     @classmethod
     def _log_unknown_fields(cls, values: Any) -> Any:
@@ -1006,6 +1103,7 @@ app.add_middleware(
     allow_methods=["GET", "POST", "DELETE", "PUT", "PATCH"],
     allow_headers=["X-API-Key", "Content-Type"],
 )
+app.add_middleware(_UploadSizeLimitMiddleware)
 
 
 # ------------------------------------------------------------------
@@ -1195,8 +1293,9 @@ async def _validation_error_handler(request: Request, exc: RequestValidationErro
 # The API runs a paid LLM LLM / Anthropic key and can spend real
 # money in minutes if anyone on the LAN can hit ``/jobs/upload`` or
 # ``/system/test-llm``. When ``RLPE_API_KEY`` is set in the server's
-# environment, every state-changing endpoint requires the same
-# string in the ``X-API-Key`` request header.
+# environment, every sensitive endpoint requires the same credential.
+# HTTP clients send it in the ``X-API-Key`` request header; browser
+# WebSocket clients use the ``rlpe-api-key`` subprotocol convention below.
 #
 # When ``RLPE_API_KEY`` is NOT set:
 #   * If the server is bound to a loopback interface (the
@@ -1243,7 +1342,9 @@ def require_api_key(
     SPA sends the header on every request (the "Settings -> API access
     key" input, localStorage key ``rlpe.apiAccessKey``).
     """
-    expected = os.environ.get("RLPE_API_KEY")
+    expected = os.environ.get("RLPE_API_KEY") or None
+    if expected is not None and not expected.strip():
+        expected = None
     if expected is None:
         if not _is_loopback_bind():
             # Audit 2026-09-03 (BLOCKER-#3): fail-secure on LAN-exposed bind.
@@ -1281,12 +1382,51 @@ def require_api_key(
             headers={"WWW-Authenticate": "ApiKey"},
         )
     # Constant-time comparison guards against timing side-channels.
-    if not hmac.compare_digest(str(x_api_key), str(expected)):
+    if not hmac.compare_digest(str(x_api_key).encode("utf-8"), str(expected).encode("utf-8")):
         raise HTTPException(
             status_code=403,
             detail="Invalid API key",
             headers={"WWW-Authenticate": "ApiKey"},
         )
+
+
+_WS_AUTH_PROTOCOL = "rlpe-api-key"
+
+
+def _websocket_api_key(websocket: WebSocket) -> tuple[str | None, str | None]:
+    """Return the WebSocket credential and the protocol to acknowledge.
+
+    Browsers cannot add ``X-API-Key`` to a WebSocket handshake. The SPA
+    therefore offers ``rlpe-api-key`` followed by a base64url-encoded key
+    as two subprotocol tokens. The server acknowledges only the marker,
+    never the credential-bearing token, and the key never appears in the
+    URL (so it cannot leak through URL/access logs). Non-browser clients
+    may still use the ordinary ``X-API-Key`` header.
+    """
+    offered = [
+        item.strip()
+        for item in websocket.headers.get("sec-websocket-protocol", "").split(",")
+        if item.strip()
+    ]
+    selected = _WS_AUTH_PROTOCOL if _WS_AUTH_PROTOCOL in offered else None
+
+    header_key = websocket.headers.get("x-api-key")
+    if header_key is not None:
+        return header_key, selected
+
+    if selected is None:
+        return None, None
+
+    marker_index = offered.index(selected)
+    if marker_index + 1 >= len(offered):
+        return None, selected
+    token = offered[marker_index + 1]
+    try:
+        padded = token + "=" * (-len(token) % 4)
+        raw = base64.b64decode(padded.encode("ascii"), altchars=b"-_", validate=True)
+        return raw.decode("utf-8"), selected
+    except (UnicodeEncodeError, UnicodeDecodeError, binascii.Error, ValueError):
+        return None, selected
 
 
 if WEB_DIR is not None:
@@ -1740,7 +1880,7 @@ async def upload_pdf(
 
 
 @app.get("/jobs/{job_id}/status", response_model=JobStatus)
-def job_status(job_id: str):
+def job_status(job_id: str, _auth: None = Depends(require_api_key)):
     with RESULT_LOCK:
         job = dict(RESULT_CACHE.get(job_id) or {})
     if not job:
@@ -1786,7 +1926,7 @@ def _job_status_payload(job_id: str) -> dict[str, Any] | None:
 
 
 @app.get("/jobs/{job_id}/stream")
-async def stream_job_progress(job_id: str):
+async def stream_job_progress(job_id: str, _auth: None = Depends(require_api_key)):
     """Server-Sent Events stream of job progress.
 
     audit 2026-08-19 phase 5e (M-25): the polling ``/jobs/{id}/status``
@@ -1816,7 +1956,7 @@ async def stream_job_progress(job_id: str):
         first_payload = {"job_id": job_id, "status": "not_found"}
         terminal_states = {"not_found"}
     else:
-        terminal_states = {"done", "failed", "cancelled", "not_found"}
+        terminal_states = {"done", "failed", "cancelled", "queued_timeout", "not_found"}
 
     async def _event_stream():
         # Audit 2026-09-01 CR-23: detect client disconnection and
@@ -1901,7 +2041,16 @@ async def websocket_job_progress(websocket: WebSocket, job_id: str):
     """
     import asyncio as _asyncio
 
-    await websocket.accept()
+    api_key, accepted_subprotocol = _websocket_api_key(websocket)
+    try:
+        require_api_key(x_api_key=api_key)
+    except HTTPException as exc:
+        close_code = 1008 if exc.status_code == 403 else 1011
+        reason = "invalid_api_key" if close_code == 1008 else "api_auth_unavailable"
+        await websocket.close(code=close_code, reason=reason)
+        return
+
+    await websocket.accept(subprotocol=accepted_subprotocol)
     try:
         payload = _job_status_payload(job_id)
         if payload is None:
@@ -1910,7 +2059,7 @@ async def websocket_job_progress(websocket: WebSocket, job_id: str):
             # this as "remove this tab" rather than "retry".
             await websocket.close(code=1008, reason="job_not_found")
             return
-        terminal_states = {"done", "failed", "cancelled", "not_found"}
+        terminal_states = {"done", "failed", "cancelled", "queued_timeout", "not_found"}
         await websocket.send_json(payload)
         if payload.get("status") in terminal_states:
             await websocket.close(code=1000)
@@ -1947,7 +2096,7 @@ async def websocket_job_progress(websocket: WebSocket, job_id: str):
 
 
 @app.get("/jobs")
-def list_jobs() -> list[JobStatus]:
+def list_jobs(_auth: None = Depends(require_api_key)) -> list[JobStatus]:
     """List all jobs with their current status."""
     with RESULT_LOCK:
         items = [(job_id, dict(job)) for job_id, job in RESULT_CACHE.items()]
@@ -2027,7 +2176,10 @@ def job_file(
 
 
 @app.get("/jobs/{job_id}/result")
-def job_result(job_id: str):
+def job_result(
+    job_id: str,
+    _auth: None = Depends(require_api_key),
+):
     job = RESULT_CACHE.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
@@ -2038,7 +2190,7 @@ def job_result(job_id: str):
     # 202 "not finished" and never closed the poll). Surfacing cancelled
     # here also lets the UI render a "this run was cancelled at X" view
     # instead of an infinite spinner.
-    if job["status"] not in {"done", "failed", "cancelled"}:
+    if job["status"] not in {"done", "failed", "cancelled", "queued_timeout"}:
         raise HTTPException(status_code=202, detail="Job not finished")
     # audit 2026-07-26: return a shallow copy so concurrent mutation
     # of the cached job dict (e.g. a worker finalising the result list)
@@ -2071,6 +2223,7 @@ def export_job_xlsx(
     species: str | None = None,
     panel_ids: str | None = None,
     search: str | None = None,
+    _auth: None = Depends(require_api_key),
 ):
     """Download a multi-sheet .xlsx for one job.
 
@@ -2595,8 +2748,10 @@ def get_llm_fallback(
     # dedicated background thread. The sweep is O(N) over the
     # ``FALLBACK_PENDING`` dict and runs under the same lock, so it's
     # safe and bounded by the number of jobs in flight.
+    # ``_purge_stale_fallback_pending`` acquires RESULT_LOCK itself. Calling
+    # it while already holding this non-reentrant lock deadlocked every poll.
+    _purge_stale_fallback_pending()
     with RESULT_LOCK:
-        _purge_stale_fallback_pending()
         pending = FALLBACK_PENDING.get(job_id)
         if not pending:
             return {"status": "none", "job_id": job_id}
@@ -2739,6 +2894,7 @@ def _flip_image_verified_in_cache(payload: ReviewCorrection) -> int:
 def get_results(
     limit: int = 500,
     offset: int = 0,
+    _auth: None = Depends(require_api_key),
 ) -> list[ResultRecord]:
     """Get all accumulated results from completed jobs.
 
@@ -3101,7 +3257,9 @@ def _mask_api_key(key: str | None) -> str | None:
 
 
 @app.get("/system/llm-status")
-def llm_status() -> dict[str, Any]:
+def llm_status(
+    _auth: None = Depends(require_api_key),
+) -> dict[str, Any]:
     """Report whether the Anthropic-compatible LLM API is configured.
 
     Resolution order (F17): saved settings (``~/.rlpe/llm_api.json``,
@@ -3650,6 +3808,17 @@ def _get_package_version() -> str:
     return "unknown"
 
 
+def _manifest_data_outbound_policy(cfg: Any) -> str:
+    """Return the policy actually stored on a ``PipelineConfig``."""
+    if cfg is None:
+        return "unknown"
+    extra = getattr(cfg, "extra", {}) or {}
+    policy = extra.get("data_outbound_policy") if isinstance(extra, dict) else None
+    if policy is None:
+        policy = getattr(cfg, "data_outbound_policy", None)
+    return str(policy or "unknown")
+
+
 def _safe_value(v: Any, _depth: int = 0) -> Any:
     """Recursively convert numpy / non-JSON-native types to Python builtins.
 
@@ -3930,6 +4099,10 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
         ):
             if key in options and options[key] is not None:
                 extra[key] = options[key]
+        # Re-check at the point of use as well as in JobOptions: this path
+        # may be reached by callers that bypassed Pydantic validation.
+        if options.get("paleodb_cache_dir"):
+            extra["paleodb_cache_dir"] = _safe_paleodb_cache_dir(str(options["paleodb_cache_dir"]))
         if options.get("use_gemma4"):
             extra["use_gemma4"] = True
         # Audit 2026-09-05 (tier3-D2): mirror the CLI's implicit
@@ -4258,11 +4431,7 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
                         import json as _json
 
                         _cfg_for_manifest = locals().get("cfg")
-                        _policy_used = (
-                            getattr(_cfg_for_manifest, "data_outbound_policy", "unknown")
-                            if _cfg_for_manifest is not None
-                            else "unknown"
-                        )
+                        _policy_used = _manifest_data_outbound_policy(_cfg_for_manifest)
                         (manifests_dir / "manifest.json").write_text(
                             _json.dumps(
                                 {

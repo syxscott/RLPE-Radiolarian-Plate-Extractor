@@ -8,6 +8,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -260,8 +261,15 @@ for k, v in rep_all.aggregate.items():
     else:
         print(f"  {k}: {v}")
 
-Path("/tmp/gold_eval_v4_preds.jsonl").write_text("\n".join(json.dumps(p) for p in all_preds))
-print("\npreds saved to /tmp/gold_eval_v4_preds.jsonl")
+# Audit 2026-12-07 (CI matrix): the output path used to be the
+# hardcoded POSIX "/tmp/...", which does not exist on Windows runners
+# (there "/tmp/x" resolves to "<drive>:\\tmp\\x") and made the whole
+# module fail at import time — the two test modules that import this
+# script failed during pytest collection on windows-latest. Use the
+# platform temp dir instead; on Linux/macOS this is still /tmp.
+PREDS_OUT_PATH = Path(tempfile.gettempdir()) / "gold_eval_v4_preds.jsonl"
+PREDS_OUT_PATH.write_text("\n".join(json.dumps(p) for p in all_preds))
+print(f"\npreds saved to {PREDS_OUT_PATH}")
 
 for k in ["ANTHROPIC_API_KEY"]:
     os.environ.pop(k, None)
