@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import requests
+from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import fromstring as _defused_fromstring
 
 from .layout import extract_figure_number
@@ -180,6 +181,10 @@ class GrobidClient:
         pipeline so it can pick the right fallback (OD vs. visual
         stub) and so operators can grep the log for the category.
         """
+        # ConnectTimeout is both ConnectionError and Timeout; classify the
+        # more specific timeout first so operators do not see a false refusal.
+        if isinstance(exc, (requests.Timeout, TimeoutError)):
+            return "timeout"
         # requests.ConnectionError wraps socket errors; the more
         # specific ConnectionRefusedError bubbles up in Py3.10+ as
         # ``ConnectionRefusedError(111, ...)`` inside the wrapped
@@ -196,8 +201,6 @@ class GrobidClient:
             }:
                 return "connection_refused"
             return "connection_refused"
-        if isinstance(exc, (requests.Timeout, TimeoutError)):
-            return "timeout"
         if isinstance(exc, requests.HTTPError):
             status = getattr(getattr(exc, "response", None), "status_code", 0) or 0
             if 500 <= status < 600:
@@ -206,7 +209,7 @@ class GrobidClient:
                 return "http_4xx"
             return "unknown"
         # XML parse error (raised by callers of parse_captions_from_tei)
-        if isinstance(exc, (ET.ParseError, xml.etree.ElementTree.ParseError)):
+        if isinstance(exc, (ET.ParseError, xml.etree.ElementTree.ParseError, DefusedXmlException)):
             return "parse_error"
         # Audit 2026-08-01 W2 / D18: GrobidParseError is now raised by
         # the parse helpers in this module; classify it the same way
@@ -329,7 +332,7 @@ def parse_captions_from_tei(
         return []
     try:
         root = _defused_fromstring(tei_xml)
-    except ET.ParseError as exc:
+    except (ET.ParseError, DefusedXmlException) as exc:
         # Audit 2026-08-01 W2 / D18: previously swallowed the parse
         # error and returned ``[]``, which hid torn writes and
         # genuine malformed-TEI responses from operators. Now log
@@ -480,7 +483,7 @@ def parse_fulltext_sections_from_tei(tei_xml: str) -> list[dict[str, str]]:
         return []
     try:
         root = _defused_fromstring(tei_xml)
-    except ET.ParseError as exc:
+    except (ET.ParseError, DefusedXmlException) as exc:
         # Audit 2026-08-01 W2 / D18: see parse_captions_from_tei —
         # raise instead of silently returning ``[]`` so the operator
         # and pipeline can see the failure.
@@ -586,7 +589,7 @@ def parse_paper_metadata_from_tei(tei_xml: str) -> PaperMetadata:
         return meta
     try:
         root = _defused_fromstring(tei_xml)
-    except ET.ParseError:
+    except (ET.ParseError, DefusedXmlException):
         return meta
 
     ns_raw = root.tag.split("}")[0].strip("{") if root.tag.startswith("{") else ""
