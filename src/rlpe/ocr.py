@@ -46,8 +46,9 @@ _PADDLE_LANG_MAP: dict[str, str] = {
     "ch_tra": "chinese_cht",
     "zh": "ch",  # zh (Simplified Chinese) -> ch for PaddleOCR
     "de": "german",
-    # Note: "en", "fr", "ko", "ru", "japan", "ch" all pass through
-    # unchanged (PaddleOCR accepts those spellings natively).
+    "fr": "french",
+    "ko": "korean",
+    "ru": "russian",
 }
 
 # Audit 2026-08-01 (Bug M25): accept PaddleOCR-native long spellings
@@ -63,6 +64,9 @@ _PADDOCR_LANG_ALIASES: dict[str, str] = {
     "chinese_chinese": "ch_sim",
     "chinese": "ch_sim",
     "german": "de",
+    "french": "fr",
+    "korean": "ko",
+    "russian": "ru",
 }
 
 
@@ -146,54 +150,37 @@ class OCRBackend:
                 return self._engine
             if self.backend == "paddleocr":
                 try:
+                    # PaddleOCR 2.7 accepts **kwargs and silently ignores the
+                    # 3.x-only options, so a TypeError-only fallback never
+                    # passes use_gpu=False. Detect the constructor contract
+                    # directly: 2.x exposes use_gpu, 3.x exposes device.
+                    import inspect
+
                     from paddleocr import PaddleOCR
 
-                    # ``use_angle_cls`` was deprecated in PaddleOCR 3.x
-                    # in favour of ``use_textline_orientation``. PaddleOCR
-                    # 3.x also removed ``use_gpu`` in favour of ``device``
-                    # (``"cpu"`` / ``"gpu"`` / ``"gpu:0"``). The legacy
-                    # 2.x form takes ``use_gpu=bool``; passing it to 3.x
-                    # raises ValueError. Pick the right kwarg name first,
-                    # fall back to the legacy combo on TypeError.
                     device_kw = "cpu" if not self.use_gpu else "gpu"
                     paddle_lang = self._paddle_lang()
-                    try:
-                        # 2026-09-16 (py-spy diagnosis): PaddleOCR 3.x runs the
-                        # PaddleX doc_preprocessor pipeline by default — its
-                        # image_unwarping stage burned multi-core CPU for HOURS
-                        # per huge scanned plate page (Ito/Tekin/Afanasieva/
-                        # Hollis all hit worker timeouts inside
-                        # doc_preprocessor.pipeline.predict). Panel labels are
-                        # flat print on flat scans; page-level dewarping is
-                        # pure overhead here. Disable both page-level models;
-                        # keep textline orientation (cheap, per-line).
+                    legacy_constructor = "use_gpu" in inspect.signature(PaddleOCR).parameters
+                    if legacy_constructor:
                         self._engine = PaddleOCR(
-                            use_doc_orientation_classify=False,
-                            use_doc_unwarping=False,
-                            use_textline_orientation=True,
+                            use_angle_cls=True,
                             lang=paddle_lang,
-                            device=device_kw,
+                            use_gpu=self.use_gpu,
                         )
-                    except TypeError as _te:
-                        # 2026-09-17 (IO review): paddle 2.x funnels unknown
-                        # kwargs through argparse, which raises SystemExit
-                        # (BaseException — an `except Exception` around this
-                        # block never sees it). Route it to the legacy form
-                        # like a TypeError; if the legacy form ALSO exits,
-                        # the outer handler disables OCR to easyocr.
-                        if not isinstance(_te, TypeError) and self._engine is None:
-                            try:
-                                self._engine = PaddleOCR(
-                                    use_angle_cls=True,
-                                    lang=paddle_lang,
-                                    use_gpu=self.use_gpu,
-                                )
-                            except Exception:
-                                self._engine = None
-                            if self._engine is None:
-                                raise
-                        else:
-                            # 2.x legacy form (real TypeError)
+                    else:
+                        try:
+                            # 2026-09-16 (py-spy diagnosis): PaddleOCR 3.x runs
+                            # page-level dewarping by default, which burned
+                            # hours on flat scans. Disable it; keep per-line
+                            # orientation (cheap).
+                            self._engine = PaddleOCR(
+                                use_doc_orientation_classify=False,
+                                use_doc_unwarping=False,
+                                use_textline_orientation=True,
+                                lang=paddle_lang,
+                                device=device_kw,
+                            )
+                        except (TypeError, ValueError):
                             self._engine = PaddleOCR(
                                 use_angle_cls=True,
                                 lang=paddle_lang,
@@ -490,9 +477,9 @@ class OCRBackend:
             # ``dt_polys`` for some lines; ``polys[i][0]`` would
             # raise TypeError on those. Skip defensively rather
             # than blowing up the whole OCR call.
-            if not isinstance(polys[i], (list, tuple)):
+            if not isinstance(polys[i], (list, tuple, np.ndarray)):
                 continue
-            box = polys[i]
+            box = polys[i].tolist() if isinstance(polys[i], np.ndarray) else polys[i]
             # rec_boxes is a 4-corner flat list [x1,y1,x2,y2,...]
             # dt_polys is a list of 4 points [[x,y], ...].
             # Normalize to 4-point list-of-lists.

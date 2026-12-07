@@ -680,24 +680,17 @@ def _is_real_prediction(p: dict[str, Any]) -> bool:
     ``return True`` for any non-placeholder matcher_type meant a
     typo (``synth-fallback``) silently bypassed the gate.
     """
-    if (p.get("species") or "").strip():
-        return True
     md = p.get("metadata") or {}
     mt = (md.get("matcher_type") or "").strip()
-    if mt in _PLACEHOLDER_MATCHER_TYPES:
+    # Placeholder/synthetic provenance invalidates the row even when a
+    # species string is present. Check it before the species shortcut so
+    # synthetic fallback rows can never inflate precision/recall.
+    if mt in _PLACEHOLDER_MATCHER_TYPES or mt.startswith("synthetic"):
         return False
-    if mt.startswith("synthetic"):
-        # Defence-in-depth: even if a future matcher_type variant
-        # (e.g. ``synthetic-rerank``) isn't in the explicit list,
-        # anything starting with ``synthetic`` is a synthetic fill-in
-        # and must not be counted as a real prediction.
-        return False
-    # Audit 2026-09-01 CR-29 follow-up: rows with empty species AND
-    # non-empty matcher_type but the matcher_type doesn't tell us the
-    # species was actually emitted (e.g. an OCR-only row with no
-    # taxon) used to slip through and inflate the denominator. Now
-    # require *both* non-empty species OR a matcher_type that has
-    # previously been observed to emit species (heuristic whitelist).
+    if (p.get("species") or "").strip():
+        return True
+    # Rows with empty species need a real matcher provenance to carry
+    # any signal at all.
     return bool(mt)
 
 
@@ -732,7 +725,7 @@ def evaluate(predictions: list[dict[str, Any]], gold: list[GoldPanel]) -> Evalua
     # treated as two distinct predictions. Without this, a single pred
     # "1" would falsely satisfy gold entries in every figure that
     # contains a panel labeled "1".
-    pred_groups: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    pred_groups: dict[tuple[str, str, str | None], list[dict[str, Any]]] = {}
     n_skipped = 0
     for p in predictions:
         if not _is_real_prediction(p):
@@ -743,10 +736,16 @@ def evaluate(predictions: list[dict[str, Any]], gold: list[GoldPanel]) -> Evalua
         # equality check ``pid != g.paper_id`` later in this function
         # succeed for Bragin.
         pid = _normalize_paper_id(p.get("paper_id"))
-        fid = p.get("figure_id") or ""
+        fid_value = p.get("figure_id")
+        # Legacy callers may omit figure_id entirely (historical wildcard
+        # behaviour). An explicitly empty figure_id is malformed output and
+        # must remain unmatchable so it is counted as a false positive.
+        fid = fid_value or ("\x00missing-figure\x00" if "figure_id" in p else "")
         plabel = p.get("panel_id")
-        if not pid or not plabel:
+        if not pid:
             continue
+        # Keep missing panel_ids as unmatched prediction groups. Dropping
+        # them here silently inflated precision.
         pred_groups.setdefault((pid, fid, plabel), []).append(p)
 
     def _best_pred(preds: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -770,7 +769,7 @@ def evaluate(predictions: list[dict[str, Any]], gold: list[GoldPanel]) -> Evalua
     # gold "5a" (prefix match), scoring 2 TP from a single
     # prediction and inflating recall/F1. Groups are consumed after
     # their first successful match.
-    consumed_pred_keys: set[tuple[str, str, str]] = set()
+    consumed_pred_keys: set[tuple[str, str, str | None]] = set()
 
     for g in gold:
         # Resolve the gold paper_id through the alias map at the per-
@@ -788,7 +787,7 @@ def evaluate(predictions: list[dict[str, Any]], gold: list[GoldPanel]) -> Evalua
         # Find a matching prediction. Restrict to predictions in the
         # same figure so panel labels in different figures don't collide.
         matched_pred: dict[str, Any] | None = None
-        matched_key: tuple[str, str, str] | None = None
+        matched_key: tuple[str, str, str | None] | None = None
         for (pid, fid, plabel), preds in pred_groups.items():
             if (pid, fid, plabel) in consumed_pred_keys:
                 continue
@@ -987,8 +986,9 @@ def load_predictions_jsonl(path: Path) -> list[dict[str, Any]]:
     We pass through ``metadata`` so :func:`_is_real_prediction` can
     filter out placeholder-caption rows when scoring, and ``figure_id``
     so predictions of the same panel label in different figures don't
-    collide in :func:`evaluate`. The full record is kept available for
-    downstream consumers.
+    collide in :func:`evaluate`. An omitted ``figure_id`` key is preserved
+    as omitted for legacy wildcard matching; an explicit ``None`` remains
+    malformed. The full record is kept available for downstream consumers.
     """
     out: list[dict[str, Any]] = []
     with open(path, encoding="utf-8") as f:
@@ -997,15 +997,16 @@ def load_predictions_jsonl(path: Path) -> list[dict[str, Any]]:
             if not line:
                 continue
             d = json.loads(line)
-            out.append(
-                {
-                    "paper_id": d.get("paper_id"),
-                    "figure_id": d.get("figure_id"),
-                    "panel_id": d.get("panel_id"),
-                    "species": d.get("species"),
-                    "metadata": d.get("metadata") or {},
-                }
-            )
+            row = {
+                "paper_id": d.get("paper_id"),
+                "panel_id": d.get("panel_id"),
+                "species": d.get("species"),
+                "confidence": d.get("confidence"),
+                "metadata": d.get("metadata") or {},
+            }
+            if "figure_id" in d:
+                row["figure_id"] = d["figure_id"]
+            out.append(row)
     return out
 
 
@@ -1130,11 +1131,11 @@ def compare_before_after(
         multi-column frame instead of a scalar Series.
         """
         try:
-            l = _norm_species(row.get(left) or "") or ""
+            l = _norm_species(normalize_species(row.get(left))) or ""
         except Exception:
             l = ""
         try:
-            r = _norm_species(row.get(right) or "") or ""
+            r = _norm_species(normalize_species(row.get(right))) or ""
         except Exception:
             r = ""
         return _species_compatible(l, r)
