@@ -81,9 +81,21 @@ def load_jsonl(path: Path) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     if not path.exists():
         return rows
-    with path.open("r", encoding="utf-8") as f:
-        for line_no, line in enumerate(f, start=1):
-            line = line.strip()
+    # Decode per line in strict mode: text-mode ``errors="replace"`` turns
+    # invalid bytes inside JSON strings into U+FFFD and silently corrupts rows.
+    with path.open("rb") as f:
+        for line_no, raw_line in enumerate(f, start=1):
+            try:
+                line = raw_line.decode("utf-8").strip()
+            except UnicodeDecodeError as exc:
+                logger.warning(
+                    "Skipping invalid UTF-8 JSONL line %d in %s at byte %d: %s",
+                    line_no,
+                    path,
+                    exc.start,
+                    exc.reason,
+                )
+                continue
             if not line:
                 continue
             try:

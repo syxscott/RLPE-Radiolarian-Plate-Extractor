@@ -16,6 +16,7 @@ UTF-8 wrap.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -76,7 +77,12 @@ def test_subprocess_import_with_fake_pytest_does_not_rewrap():
         [sys.executable, "-c", code],
         capture_output=True,
         text=True,
-        env={"PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")},
+        env={
+            **os.environ,
+            "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")
+            + os.pathsep
+            + os.environ.get("PYTHONPATH", ""),
+        },
         timeout=60,
     )
     assert result.returncode == 0, f"guard subprocess failed: {result.stderr}"

@@ -77,17 +77,27 @@ def _exclusive_file_lock(lock_path: Path, timeout: float = 120.0):
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + timeout
     if sys.platform != "win32":
-        fh = open(lock_path, "a+")
-        try:
-            import fcntl
+        import fcntl
 
-            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        fh = None
+        while True:
+            fh = open(lock_path, "a+")
             try:
-                yield
-            finally:
-                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                fh.close()
+                fh = None
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.05)
+        try:
+            yield
         finally:
-            fh.close()
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            finally:
+                fh.close()
         return
 
     import msvcrt
@@ -154,7 +164,7 @@ def _append_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
     if not rows:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    payload = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
+    payload = "".join(json.dumps(r, ensure_ascii=False, default=_json_default) + "\n" for r in rows)
     with _exclusive_file_lock(path.with_suffix(path.suffix + ".lock")):
         with open(path, "a", encoding="utf-8") as fh:
             fh.write(payload)
