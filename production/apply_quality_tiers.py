@@ -116,7 +116,10 @@ def main():
                     species_tier_final = "heuristic_suspect"
 
             elif em == "llm_first":
-                if not nr:
+                if st == "rejected":
+                    review_tier = "excluded"
+                    species_tier_final = "rejected"
+                elif not nr:
                     review_tier = "trusted"
                     species_tier_final = "verified" if st == "valid" else "suspect_genus"
                 else:

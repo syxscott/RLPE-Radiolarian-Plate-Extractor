@@ -213,7 +213,14 @@ def _apply_moves(wb, moves: list[tuple[str, int, str]], n: dict) -> None:
     """把行追加到目标 sheet,再从原 sheet 删除。按源 sheet 分组、行号降序删除,
     免得删一行之后其余行号错位。"""
     by_src: dict[str, list[tuple[int, str]]] = {}
+    seen: dict[tuple[str, int], str] = {}
     for sheet, row, target in moves:
+        key = (sheet, row)
+        if key in seen:
+            if seen[key] != target:
+                raise ValueError(f"conflicting move_to targets for {sheet}!{row}")
+            continue
+        seen[key] = target
         by_src.setdefault(sheet, []).append((row, target))
     for sheet, items in by_src.items():
         if sheet not in wb.sheetnames:

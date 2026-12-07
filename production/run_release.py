@@ -323,6 +323,44 @@ def main(argv: list[str] | None = None, runner=subprocess.run) -> int:
                 f"{merge_info['bad_lines']} unparsable line(s) in the input — "
                 "fix the data, a release never skips a corrupt line",
             )
+        manifest["merged_sha256"] = sha256_file(merged)
+        if args.table_occ:
+            manifest["table_occ_sha256"] = sha256_file(Path(args.table_occ))
+    else:
+        if not manifest_path.is_file():
+            return finish("failed", 2, "resume requested but no previous release manifest exists")
+        try:
+            previous = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            return finish("failed", 2, f"cannot read previous release manifest: {exc}")
+        if previous.get("source_sha256") != manifest["source_sha256"]:
+            return finish("failed", 2, "resume source hash does not match the previous release")
+        if previous.get("merged_sha256") != sha256_file(merged):
+            return finish(
+                "failed", 2, "resume merged-input hash does not match the previous release"
+            )
+        # Preserve each hash immediately after its own successful check so
+        # both successful and failed resumes keep the validated audit link.
+        manifest["merged_sha256"] = previous["merged_sha256"]
+        if args.table_occ:
+            if previous.get("table_occ_sha256") != sha256_file(Path(args.table_occ)):
+                return finish(
+                    "failed", 2, "resume table-occurrence hash does not match the previous release"
+                )
+            manifest["table_occ_sha256"] = previous["table_occ_sha256"]
+        elif previous.get("table_occ_sha256"):
+            # A resumed step does not re-read table occurrences, but the
+            # release manifest must retain the historical audit link.
+            manifest["table_occ"] = previous.get("table_occ")
+            manifest["table_occ_sha256"] = previous["table_occ_sha256"]
+        _, source_bad = load_jsonl(Path(args.src))
+        _, merged_bad = load_jsonl(merged)
+        if source_bad or merged_bad:
+            return finish(
+                "failed",
+                2,
+                f"resume input contains {source_bad + merged_bad} unparsable line(s)",
+            )
     rows, _ = load_jsonl(merged)
     if not rows:
         return finish("failed", 2, f"no rows in {merged}")

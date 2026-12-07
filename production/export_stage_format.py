@@ -539,12 +539,14 @@ def collect_rows(mapping, lineage, papers, stats, stage_src):
     rows = []
     with SRC.open(encoding="utf-8") as f:
         for line in f:
+            if not line.strip():
+                continue
+            stats["rows_total"] += 1
             try:
                 r = json.loads(line)
             except ValueError:
                 stats["parse_error"] += 1
                 continue
-            stats["rows_total"] += 1
             md = r.get("metadata", {}) or {}
             pm = r.get("paper_metadata", {}) or {}
             gs = gs_of(md)
@@ -825,6 +827,12 @@ def collect_rows(mapping, lineage, papers, stats, stage_src):
 
 
 def write_workbook(rows, papers, stats, stage_src, mapping):
+    if stats.get("parse_error"):
+        print(
+            f"!! 源 JSONL 含 {stats['parse_error']} 条坏行，拒绝生成工作簿",
+            file=sys.stderr,
+        )
+        return False
     vstats = Counter()  # (col, kind) 计数
     filled = Counter()
 
