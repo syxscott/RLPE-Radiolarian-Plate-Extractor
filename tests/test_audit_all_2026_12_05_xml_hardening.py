@@ -35,6 +35,7 @@ from rlpe.xml_utils import quote_xml_attr
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SRC_ROOT = REPO_ROOT / "src" / "rlpe"
 
+
 def _stdlib_xml_imports(path: Path) -> list[str]:
     """Return every stdlib ``xml`` import found in *path*.
 
