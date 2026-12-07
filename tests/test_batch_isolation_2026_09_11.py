@@ -109,7 +109,7 @@ class TestSubprocessWrapper:
         # bit, so stat reports 0o666 regardless of the requested 0600.
         if os.name != "nt":
             assert mode == 0o600
-        payload = json.loads(path.read_text())
+        payload = json.loads(path.read_text(encoding="utf-8"))
         assert payload["extra"]["llm_api_key"] == "sk-secret-parent"
 
 
@@ -194,7 +194,7 @@ class TestWorkerSubprocessEndToEnd:
             env=env,
         )
         assert proc.returncode == 0, proc.stderr[-800:]
-        rows = json.loads(out_path.read_text())
+        rows = json.loads(out_path.read_text(encoding="utf-8"))
         assert isinstance(rows, list)
         # The stub PDF fails both extractors → an ingestion stub row is
         # the deterministic outcome.
@@ -220,7 +220,7 @@ class TestIncrementalJournal:
         j = tmp_path / "matches.jsonl"
         _append_jsonl(j, [{"paper_id": "a", "row": 1}])
         _append_jsonl(j, [{"paper_id": "b", "row": 2}])
-        lines = [json.loads(l) for l in j.read_text().splitlines()]
+        lines = [json.loads(l) for l in j.read_text(encoding="utf-8").splitlines()]
         assert [r["paper_id"] for r in lines] == ["a", "b"]
 
     def test_resume_merge_recovers_journal_only_papers(self, pipe, tmp_path):

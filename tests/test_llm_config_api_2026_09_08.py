@@ -62,7 +62,7 @@ class TestLlmConfigRoundTrip:
         assert data["api_key_set"] is True
         assert "sk-secret-value-123456" not in (data["api_key_preview"] or "")
         # Persisted file really contains the key (0600 file, user-owned).
-        raw = (tmp_path / "llm_api.json").read_text()
+        raw = (tmp_path / "llm_api.json").read_text(encoding="utf-8")
         assert "sk-secret-value-123456" in raw
 
     def test_post_without_key_keeps_saved_key(self, api):

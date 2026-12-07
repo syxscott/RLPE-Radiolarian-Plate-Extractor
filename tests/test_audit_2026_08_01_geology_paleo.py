@@ -210,14 +210,14 @@ class TestSourceGuard:
     """Source-guard checks: the fix must be visible in the source."""
 
     def test_widened_window_400(self):
-        src = (_SRC / "rlpe" / "geology_extraction.py").read_text()
+        src = (_SRC / "rlpe" / "geology_extraction.py").read_text(encoding="utf-8")
         assert "match_start - 400" in src, (
             "geology_extraction._classify_coordinate_age must use "
             "a 400-char window (audit 2026-08-01 Bug M4)"
         )
 
     def test_returns_none_on_ambiguous(self):
-        src = (_SRC / "rlpe" / "geology_extraction.py").read_text()
+        src = (_SRC / "rlpe" / "geology_extraction.py").read_text(encoding="utf-8")
         assert "return None" in src, (
             "geology_extraction._classify_coordinate_age must "
             "return None on ambiguous (no keyword) — the old "
@@ -225,12 +225,12 @@ class TestSourceGuard:
         )
 
     def test_word_boundary_regex_present(self):
-        src = (_SRC / "rlpe" / "geology_extraction.py").read_text()
+        src = (_SRC / "rlpe" / "geology_extraction.py").read_text(encoding="utf-8")
         assert "_PALEO_KEYWORDS_RE" in src, (
             "geology_extraction.py must use a pre-compiled "
             "_PALEO_KEYWORDS_RE word-boundary regex (Bug M5)"
         )
-        src2 = (_SRC / "rlpe" / "geo_coords.py").read_text()
+        src2 = (_SRC / "rlpe" / "geo_coords.py").read_text(encoding="utf-8")
         assert "_PALEO_KEYWORDS_GEO_RE" in src2, (
             "geo_coords.py must use the matching word-boundary regex (Bug M5)"
         )
@@ -246,7 +246,7 @@ class TestSourceGuard:
             (_SRC / "rlpe" / "geology_extraction.py", "geology_extraction"),
             (_SRC / "rlpe" / "geo_coords.py", "geo_coords"),
         ):
-            src = path.read_text()
+            src = path.read_text(encoding="utf-8")
             # find references to old patterns (line-by-line scan)
             for i, line in enumerate(src.splitlines(), 1):
                 # Allow comments, but not real code.

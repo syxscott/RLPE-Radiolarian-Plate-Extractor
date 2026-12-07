@@ -84,7 +84,7 @@ def test_schema_drift_guard():
     entry exactly. Drift in either direction is a regression."""
     if not SCHEMA_PATH.exists():
         pytest.skip(f"{SCHEMA_PATH} not present; cannot audit drift")
-    schema = json.loads(SCHEMA_PATH.read_text())
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
     defs = schema.get("$defs", {})
 
     drift_lines: list[str] = []
