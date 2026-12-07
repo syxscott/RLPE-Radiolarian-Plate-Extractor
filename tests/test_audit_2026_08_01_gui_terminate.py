@@ -169,7 +169,7 @@ class TestGuiWorkerShutdown:
         """The new contract is a 30s wait in both files."""
         run_block = _slice_cleanup_block(_read(_RUN_TAB), "if worker.isRunning():", window=40)
         main_block = _slice_cleanup_block(
-            _read(_MAIN_WINDOW), "def _stop_pipeline_worker", window=60
+            _read(_MAIN_WINDOW), "def _stop_pipeline_worker", window=80
         )
         assert "30000" in _wait_timeouts(run_block), (
             "run_tab.py cleanup block must use a 30s wait (audit 2026-08-01 D20 contract)"

@@ -216,7 +216,7 @@ def test_batch_placeholder_output_dir_has_work_output():
     assert "work" in output_dir
     assert "output" in output_dir
     # The path must point inside /work/, not at the root
-    assert str(out_root) + "/work/output" == output_dir
+    assert Path(output_dir) == out_root / "work" / "output"
 
 
 # ============================================================

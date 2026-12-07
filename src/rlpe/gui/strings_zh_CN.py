@@ -139,6 +139,7 @@ STRINGS = {
     # to match the pipeline's field name (constants.py:66).
     "restab.col.caption_snippet": "Caption 摘要",
     "restab.col.confidence": "置信度",
+    "restab.col.confidence_pct": "置信度 (%)",
     "restab.col.coord": "经纬度",
     "restab.col.country": "国家",
     "restab.col.family": "PBDB 科",
@@ -150,6 +151,7 @@ STRINGS = {
     "restab.detail.caption": "Caption",
     "restab.detail.class": "纲",
     "restab.detail.confidence": "置信度",
+    "restab.detail.needs_review": "需要复核",
     "restab.detail.cross_figure_link": "跨图关联",
     "restab.detail.ci": "置信区间",
     "restab.detail.image_verified": "图像已核对",

@@ -26,7 +26,10 @@ from PySide6.QtWidgets import QApplication
 # Make rlpe importable
 _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in os.environ.get("PYTHONPATH", ""):
-    os.environ["PYTHONPATH"] = str(_SRC)
+    _existing_pythonpath = os.environ.get("PYTHONPATH", "")
+    os.environ["PYTHONPATH"] = str(_SRC) + (
+        os.pathsep + _existing_pythonpath if _existing_pythonpath else ""
+    )
 
 
 @pytest.fixture(scope="module")
