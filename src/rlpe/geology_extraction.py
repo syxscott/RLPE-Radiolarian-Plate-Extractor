@@ -10,11 +10,43 @@ from .geo_coords import parse_coordinate
 
 logger = logging.getLogger(__name__)
 
+
+def _age_classification_has_name(classification: Any) -> bool:
+    """Return whether a classifier result carries a usable age name."""
+    return bool(
+        classification.period
+        or classification.epoch
+        or classification.age
+        or classification.rank == "range"
+    )
+
+
 AGE_PATTERN = re.compile(
     r"\b(?:Early|Middle|Late|Lower|Upper)\s+[A-Z][a-z]+|"
     r"\b(?:Precambrian|Cambrian|Ordovician|Silurian|Devonian|Carboniferous|Permian|"
     r"Triassic|Jurassic|Cretaceous|Paleocene|Eocene|Oligocene|Miocene|Pliocene|"
     r"Pleistocene|Holocene)\b",
+    re.IGNORECASE,
+)
+# Preserve interval phrasing before AGE_PATTERN splits it into independent
+# endpoint records. Bare coordination such as "Triassic and Jurassic periods"
+# stays as two ages; "and" is a range connector only for qualified endpoints
+# ("Late Jurassic and Early Cretaceous") or a shared-parent modifier phrase
+# ("Middle and Upper Jurassic"). Candidates are validated through the ICS
+# classifier below, so non-age "X to Y" phrases are discarded.
+_AGE_RANGE_PATTERN = re.compile(
+    r"\b(?:"
+    r"(?:(?:Early|Middle|Late|Lower|Upper)\s+)?[A-Z][a-z]+"
+    r"\s+(?:to|until|[-–—])\s+"
+    r"(?:(?:Early|Middle|Late|Lower|Upper)\s+)?[A-Z][a-z]+"
+    r"|"
+    r"(?:Early|Middle|Late|Lower|Upper)\s+[A-Z][a-z]+"
+    r"\s+and\s+"
+    r"(?:Early|Middle|Late|Lower|Upper)\s+[A-Z][a-z]+"
+    r"|"
+    r"(?:Early|Middle|Late|Lower|Upper)\s+and\s+"
+    r"(?:Early|Middle|Late|Lower|Upper)\s+[A-Z][a-z]+"
+    r")\b",
     re.IGNORECASE,
 )
 FORMATION_PATTERN = re.compile(
@@ -945,12 +977,25 @@ def extract_geology_from_sections(sections: list[dict[str, str]]) -> list[Geolog
         # > 0). Empty / unrecognised ages are dropped, not stored
         # as literal strings — geologists cannot interpret
         # ``age="lower part"`` meaningfully.
-        raw_age_matches = [m.group(0).strip() for m in AGE_PATTERN.finditer(text)]
+        age_matches: list[tuple[int, str]] = []
+        valid_range_spans: list[tuple[int, int]] = []
+        if classify_age_string is not None:
+            for m in _AGE_RANGE_PATTERN.finditer(text):
+                raw = m.group(0).strip()
+                cls = classify_age_string(raw)
+                if cls.confidence > 0 and cls.rank == "range":
+                    age_matches.append((m.start(), raw))
+                    valid_range_spans.append(m.span())
+        for m in AGE_PATTERN.finditer(text):
+            if any(start <= m.start() and m.end() <= end for start, end in valid_range_spans):
+                continue
+            age_matches.append((m.start(), m.group(0).strip()))
+        raw_age_matches = [raw for _, raw in sorted(age_matches, key=lambda item: item[0])]
         if classify_age_string is not None:
             ages: list[str] = []
             for raw in raw_age_matches:
                 cls = classify_age_string(raw)
-                if cls.confidence > 0 and (cls.period or cls.epoch or cls.age):
+                if cls.confidence > 0 and _age_classification_has_name(cls):
                     ages.append(raw)
                 else:
                     logger.debug(
@@ -1135,14 +1180,37 @@ def extract_geology_from_sections(sections: list[dict[str, str]]) -> list[Geolog
         ma_top = ma_base = ma_mid = None
         if find_ages_in_text is not None and classify_age_string is not None:
             try:
+                cls_list = find_ages_in_text(text)
                 if ages:
                     best = classify_age_string(ages[0])
                     if best.confidence <= 0:
                         best = None
+                    elif best.rank == "period":
+                        # AGE_PATTERN sees the parent period first in text
+                        # such as "Permian Cisuralian". Promote only a
+                        # same-parent middle-rank division; unrelated ages
+                        # elsewhere in the section must not override it.
+                        specific = [
+                            c
+                            for c in cls_list
+                            if c.confidence > 0
+                            and c.rank in {"series", "subsystem"}
+                            and c.period == best.period
+                        ]
+                        if specific:
+                            best = max(specific, key=lambda c: c.confidence)
+                            ages[0] = best.raw
                 else:
-                    cls_list = find_ages_in_text(text)
-                    # Pick the most specific one (rank="age" > "epoch" > "period")
-                    rank_order = {"age": 3, "epoch": 2, "period": 1}
+                    # Pick the most specific one. Series/subsystem are
+                    # middle-rank divisions just like epochs and must not
+                    # lose to their parent period.
+                    rank_order = {
+                        "age": 3,
+                        "epoch": 2,
+                        "series": 2,
+                        "subsystem": 2,
+                        "period": 1,
+                    }
                     best = max(
                         [c for c in cls_list if c.confidence > 0],
                         key=lambda c: rank_order.get(c.rank or "", 0),
@@ -1156,7 +1224,11 @@ def extract_geology_from_sections(sections: list[dict[str, str]]) -> list[Geolog
                     # (rank="epoch"). Keep the most specific name for
                     # every rank; the rank field tells consumers the
                     # resolution.
-                    chrono = best.age or best.epoch or best.period
+                    chrono = (
+                        best.raw
+                        if best.rank == "range"
+                        else (best.age or best.epoch or best.period)
+                    )
                     chrono_rank = best.rank
                     # Carry numeric Ma values from the matched ICS row.
                     # These flow through to_dict() -> converters and
@@ -1246,7 +1318,11 @@ def extract_geology_from_sections(sections: list[dict[str, str]]) -> list[Geolog
             if ages and age and age != ages[0] and classify_age_string is not None:
                 best_i = classify_age_string(age)
                 if best_i is not None and best_i.confidence > 0:
-                    rec_chrono = best_i.age or best_i.epoch or best_i.period
+                    rec_chrono = (
+                        best_i.raw
+                        if best_i.rank == "range"
+                        else (best_i.age or best_i.epoch or best_i.period)
+                    )
                     rec_chrono_rank = best_i.rank
                     rec_ma_top = best_i.ma_top
                     rec_ma_base = best_i.ma_base
@@ -1395,7 +1471,7 @@ def _extract_first_coord(
     The hemisphere/degree-symbol guard (rejects bare number pairs
     like "45, 90" page numbers) is preserved by re-validating the
     raw match string from ``parse_coordinate`` — if it contains no
-    hemisphere letter AND no ``°`` character, we reject it. In
+    hemisphere letter AND no ``°`` / OCR ``º`` character, we reject it. In
     practice this branch is rarely hit because ``parse_coordinate``
     itself requires a hemisphere letter for DMS, and decimal-degrees
     coordinates almost always include ``°`` in radiolarian papers.
@@ -1423,7 +1499,7 @@ def _extract_first_coord(
     # still doesn't count). The cartographic convention permits
     # ``5N`` glued to the digit.
     has_hemisphere = bool(re.search(r"(?<![A-Za-z])[NSEWnsew](?![A-Za-z])", raw))
-    has_degree = "°" in raw
+    has_degree = any(sign in raw for sign in ("°", "º"))
     if not has_hemisphere and not has_degree:
         return None, None, None, None, False
     # Locate the match in the source text so callers can pass

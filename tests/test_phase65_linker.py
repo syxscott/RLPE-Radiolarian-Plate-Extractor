@@ -13,6 +13,8 @@ from rlpe.cross_figure_linker import (
     LINK_SOURCE_SAMPLE,
     LINK_SOURCE_UNLINKED,
     LinkResult,
+    _build_figure_index,
+    _strategy2_locality_match,
     link_species_to_geology,
 )
 
@@ -91,11 +93,71 @@ class TestStrategy1SampleMatch:
 class TestStrategy2LocalityMatch:
     def test_locality_hit(self):
         panel = FakePanel(caption_snippet="collected from Tunisia")
-        fig = _strat_column(figure_id="fig2", caption="Tunisia outcrop, Scaglia Fm")
+        fig = _strat_column(
+            figure_id="fig2",
+            caption="Tunisia outcrop, Scaglia Fm",
+            formation="Scaglia Fm",
+            age="Late Cretaceous",
+        )
         results = link_species_to_geology([panel], [fig])
         assert results[0].source == LINK_SOURCE_LOCALITY
         assert results[0].confidence == 0.7
         assert results[0].locality == "Tunisia"
+        assert results[0].formation == "Scaglia Fm"
+        assert results[0].age == "Late Cretaceous"
+
+    def test_locality_ambiguity_abstains(self):
+        panel = FakePanel(caption_snippet="collected from Tunisia")
+        figures = [
+            _strat_column(
+                figure_id="fig2",
+                caption="Tunisia outcrop, Scaglia Fm",
+                formation="Scaglia Fm",
+                age="Late Cretaceous",
+            ),
+            _strat_column(
+                figure_id="fig3",
+                caption="Tunisia section, Other Fm",
+                formation="Other Fm",
+                age="Early Jurassic",
+            ),
+        ]
+        results = link_species_to_geology([panel], figures)
+        assert results[0].source == LINK_SOURCE_UNLINKED
+        assert results[0].figure_id is None
+        assert results[0].formation is None
+        assert results[0].age is None
+
+    def test_ambiguous_locality_does_not_hide_later_unique_match(self):
+        panel = FakePanel(caption_snippet="collected from Tunisia and Greece")
+        figures = [
+            _strat_column(figure_id="fig2", caption="Tunisia, Scaglia Fm"),
+            _strat_column(figure_id="fig3", caption="Tunisia, Other Fm"),
+            _strat_column(
+                figure_id="fig4",
+                caption="Greece, Limestone Fm",
+                formation="Limestone Fm",
+                age="Late Cretaceous",
+            ),
+        ]
+
+        result = _strategy2_locality_match(panel, _build_figure_index(figures))
+
+        assert result is not None
+        assert result.figure_id == "fig4"
+        assert result.locality == "Greece"
+        assert result.formation == "Limestone Fm"
+
+    def test_multiple_unique_locality_targets_abstain(self):
+        panel = FakePanel(caption_snippet="collected from Tunisia and Greece")
+        figures = [
+            _strat_column(figure_id="fig2", caption="Tunisia, Scaglia Fm"),
+            _strat_column(figure_id="fig3", caption="Greece, Limestone Fm"),
+        ]
+
+        result = _strategy2_locality_match(panel, _build_figure_index(figures))
+
+        assert result is None
 
     def test_locality_priority(self):
         # Sample match wins over locality when both match.
