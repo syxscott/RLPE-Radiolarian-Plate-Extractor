@@ -31,10 +31,12 @@ preview form by the API layer.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
 import tempfile
+import threading
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -44,6 +46,21 @@ SETTINGS_DIRNAME = ".rlpe"
 SETTINGS_FILENAME = "llm_api.json"
 FILE_FORMAT_VERSION = 2
 DEFAULT_PROFILE_NAME = "默认"
+
+
+# All provider reads and read-modify-write operations share one reentrant
+# lock. The atomic file replace prevents torn reads, but without this lock two
+# concurrent upserts could still load the same old snapshot and lose one write.
+_SETTINGS_LOCK = threading.RLock()
+
+
+def _synchronized(func):
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        with _SETTINGS_LOCK:
+            return func(*args, **kwargs)
+
+    return wrapper
 
 
 def _now_iso() -> str:
@@ -212,6 +229,7 @@ def _persist_providers(
     return _write_payload(payload, path)
 
 
+@_synchronized
 def list_providers(path: Path | None = None) -> list[ProviderConfig]:
     """All saved presets, in file order."""
     p = path or settings_path()
@@ -219,6 +237,7 @@ def list_providers(path: Path | None = None) -> list[ProviderConfig]:
     return [_normalize_provider(raw) for raw in providers]
 
 
+@_synchronized
 def current_provider_id(path: Path | None = None) -> str | None:
     """The active preset's id (falls back to the first preset)."""
     p = path or settings_path()
@@ -226,6 +245,7 @@ def current_provider_id(path: Path | None = None) -> str | None:
     return current
 
 
+@_synchronized
 def upsert_provider(
     provider: ProviderConfig,
     path: Path | None = None,
@@ -267,6 +287,7 @@ def upsert_provider(
     return stored
 
 
+@_synchronized
 def delete_provider(provider_id: str, path: Path | None = None) -> bool:
     """Remove a preset by id; returns True when something was deleted.
 
@@ -284,6 +305,7 @@ def delete_provider(provider_id: str, path: Path | None = None) -> bool:
     return True
 
 
+@_synchronized
 def set_current_provider(provider_id: str, path: Path | None = None) -> bool:
     """Activate a preset by id; returns False when the id is unknown."""
     p = path or settings_path()
@@ -294,6 +316,7 @@ def set_current_provider(provider_id: str, path: Path | None = None) -> bool:
     return True
 
 
+@_synchronized
 def get_provider(provider_id: str, path: Path | None = None) -> ProviderConfig | None:
     """Fetch one preset by id (including its api_key)."""
     p = path or settings_path()
@@ -308,6 +331,7 @@ def get_provider(provider_id: str, path: Path | None = None) -> ProviderConfig |
 # ---------------------------------------------------------------------------
 
 
+@_synchronized
 def load_llm_settings(path: Path | None = None) -> LLMApiSettings:
     """Load the ACTIVE preset as a flat view; missing/corrupt → defaults."""
     p = path or settings_path()
@@ -326,6 +350,7 @@ def load_llm_settings(path: Path | None = None) -> LLMApiSettings:
     )
 
 
+@_synchronized
 def save_llm_settings(settings: LLMApiSettings, path: Path | None = None) -> Path:
     """Persist *settings* as the CURRENT preset and return the path.
 
@@ -357,6 +382,7 @@ def save_llm_settings(settings: LLMApiSettings, path: Path | None = None) -> Pat
     return p
 
 
+@_synchronized
 def clear_llm_settings(path: Path | None = None) -> None:
     """Forget the persisted configuration (used by "clear key" flows)."""
     p = path or settings_path()

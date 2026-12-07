@@ -76,6 +76,24 @@ function authHeaders(extra) {
     return h;
 }
 
+// Browser WebSocket handshakes cannot carry custom headers. Offer the API key
+// as a base64url subprotocol token instead of a query parameter so it stays
+// out of URL/access logs. The server acknowledges only the marker protocol.
+function webSocketProtocols() {
+    if (!CONFIG.apiAccessKey) return undefined;
+    const bytes = new TextEncoder().encode(CONFIG.apiAccessKey);
+    let binary = '';
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    const token = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    return ['rlpe-api-key', token];
+}
+
+function openJobWebSocket(jobId) {
+    const base = (CONFIG.apiBaseUrl || window.location.origin).replace(/\/+$/, '');
+    const wsBase = base.replace(/^http/, 'ws');
+    return new WebSocket(`${wsBase}/ws/jobs/${encodeURIComponent(jobId)}`, webSocketProtocols());
+}
+
 let uploadedFiles = [];
 let jobsData = {};
 let resultsData = [];
