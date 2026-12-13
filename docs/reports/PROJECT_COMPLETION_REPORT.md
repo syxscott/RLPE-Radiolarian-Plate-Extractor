@@ -229,19 +229,19 @@ http://localhost:8000
 ### 为不同用户提供文档
 
 #### 新手用户
-- 📘 [QUICK_REFERENCE.md](QUICK_REFERENCE.md) - 30 秒快速卡片
-- 📘 [DEPLOY_QUICK_START.md](DEPLOY_QUICK_START.md) - 5 分钟快速开始
+- 📘 [QUICK_REFERENCE.md](../guides/QUICK_REFERENCE.md) - 30 秒快速卡片
+- 📘 [DEPLOY_QUICK_START.md](../guides/DEPLOY_QUICK_START.md) - 5 分钟快速开始
 
 #### 常规用户
-- 📖 [WEB_GUIDE.md](WEB_GUIDE.md) - 完整使用指南 (300+ 行)
-- 📖 [QUICK_REFERENCE.md](QUICK_REFERENCE.md) - 快速参考
+- 📖 [WEB_GUIDE.md](../guides/WEB_GUIDE.md) - 完整使用指南 (300+ 行)
+- 📖 [QUICK_REFERENCE.md](../guides/QUICK_REFERENCE.md) - 快速参考
 
 #### 高级用户
-- 📘 [WEB_ARCHITECTURE.md](WEB_ARCHITECTURE.md) - 系统架构
+- 📘 [WEB_ARCHITECTURE.md](../guides/WEB_ARCHITECTURE.md) - 系统架构
 - 📘 [FILE_CHECKLIST.md](FILE_CHECKLIST.md) - 文件清单
 
 #### 对比和决策
-- 📊 [COMPARISON_CLI_VS_WEB.md](COMPARISON_CLI_VS_WEB.md) - 功能对比
+- 📊 [COMPARISON_CLI_VS_WEB.md](../guides/COMPARISON_CLI_VS_WEB.md) - 功能对比
 
 ---
 
@@ -310,10 +310,10 @@ http://localhost:8000
 
 ### 获取帮助的方法
 
-1. **快速问题** → 查看 [QUICK_REFERENCE.md](QUICK_REFERENCE.md)
-2. **使用问题** → 查看 [WEB_GUIDE.md](WEB_GUIDE.md)
-3. **部署问题** → 查看 [DEPLOY_QUICK_START.md](DEPLOY_QUICK_START.md)
-4. **技术问题** → 查看 [WEB_ARCHITECTURE.md](WEB_ARCHITECTURE.md)
+1. **快速问题** → 查看 [QUICK_REFERENCE.md](../guides/QUICK_REFERENCE.md)
+2. **使用问题** → 查看 [WEB_GUIDE.md](../guides/WEB_GUIDE.md)
+3. **部署问题** → 查看 [DEPLOY_QUICK_START.md](../guides/DEPLOY_QUICK_START.md)
+4. **技术问题** → 查看 [WEB_ARCHITECTURE.md](../guides/WEB_ARCHITECTURE.md)
 5. **API 问题** → 访问 `http://localhost:8000/docs`
 
 ---
@@ -322,14 +322,14 @@ http://localhost:8000
 
 ### 对于古生物学者
 1. 观看 30 秒演示
-2. 阅读 [QUICK_REFERENCE.md](QUICK_REFERENCE.md)
+2. 阅读 [QUICK_REFERENCE.md](../guides/QUICK_REFERENCE.md)
 3. 尝试处理 5 个 PDF
 4. 立即掌握所有功能
 
 ### 对于项目管理员
 1. 部署 Web 服务器
 2. 分享 `http://localhost:8000` 链接
-3. 提供 [WEB_GUIDE.md](WEB_GUIDE.md) 链接
+3. 提供 [WEB_GUIDE.md](../guides/WEB_GUIDE.md) 链接
 4. 支持工作几乎为零
 
 ---

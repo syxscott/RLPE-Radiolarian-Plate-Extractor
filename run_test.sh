@@ -3,7 +3,7 @@
 # 用法: bash run_test.sh [pdf_path]
 set -e
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-PDF="${1:-${ROOT}/Xiao Yifan et al 2017a micro-XCT.pdf}"
+PDF="${1:-${ROOT}/tests/fixtures/Xiao Yifan et al 2017a micro-XCT.pdf}"
 TEST_PDF="/tmp/rlpe_test_input.pdf"
 WORK_DIR="${ROOT}/work"
 

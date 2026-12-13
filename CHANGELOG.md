@@ -5,6 +5,87 @@ All notable changes to RLPE are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased 36] - 2026-12-14 — the 2026-12-13 data-chain fixes, second pass; repository root tidy-up
+
+A full read of the [Unreleased 35] successor series (7c5a940 / c5d673a /
+859b928) found ten defects **inside the new code**, not in what it
+replaced. All ten are fixed here and pinned by
+`tests/test_review_fixes_2026_12_14.py` (20 cases); 18 of them fail on
+859b928, which is the evidence that they catch the defects rather than
+restate the implementation.
+
+### Fixed — corrections, row ids, CLI results
+- **A correction from job A also verified job B.** A panel id is unique
+  only inside one job, so the unscoped `image_verified` scan hit every
+  job holding the same (paper, figure, panel) — the same PDF uploaded
+  twice, or two papers whose captions both read "Fig. 1 / 1" — and the
+  2026-12-13 series had started persisting that write into each of their
+  `matches.jsonl` files. `ReviewCorrection` now carries `job_id` (the web
+  client sends it, a `/jobs/<id>/files/` URL is the fallback), the flip
+  walks only that job, and an unscoped legacy call keeps its in-memory
+  behaviour but never writes a file it cannot prove it owns.
+- **A cached `row_id` addressed a row by position.** Deleting one row
+  shifted every later index, so an id captured before the delete removed
+  a different row. The last resort is now a content fingerprint plus the
+  occurrence among identical rows, numbered **before** the pagination
+  skip so one row keeps one id across pages.
+- **`corrected_label` retargeted the next correction.** It rewrites
+  `row["panel_id"]`, which is also the replay match key; the identity is
+  now snapshotted per row before any overlay.
+- **A `cli_<md5(path)>` tombstone hid every future CLI run.** That id
+  names the shared `work/` directory, not one run. Such ids are no longer
+  recorded and their tombstones are ignored on load.
+- **A correction with no panel identifier answered 200** while nothing
+  was marked. It now returns `image_verified_applied=0`,
+  `status=saved_only` and a warning; the web client says so instead of
+  "saved".
+
+### Fixed — export and web
+- **"Needs Review" could never win.** `PanelMetadata.needs_review` is a
+  bool defaulting to `False`, so the `is not None` test always chose
+  metadata: 37 of 70 rows in the real data export as not-flagged while
+  the pipeline flagged them. The two sources are OR-ed and the reason
+  lists merged.
+- **The geology fallback never ran for real jobs.** `run_output.json`
+  always carries the three paper-level keys, so keying the fallback on
+  "key present" left 34 of 36 real jobs with three empty sheets while
+  their rows held 70 geology links. An empty list now counts as absent in
+  the loader, in `export_job_xlsx` and in `write_xlsx`.
+- **The correction modal held an index, not an identity.** A background
+  results refresh rebuilt `__rlpeRecords`, so the flip landed on an
+  unrelated row. The row is resolved by `row_id` at submit time.
+- **A half-failed upload batch left stale rows on screen** whose remove
+  buttons addressed shifted indices; the `finally` block re-renders the
+  list.
+
+### Changed — repository layout
+- Root markdown: 23 files → 2 (`README.md`, `CHANGELOG.md`). The user
+  guides moved to `docs/guides/`, the historical delivery / audit reports
+  to `docs/reports/`, and the resource index to `docs/INDEX.md`. 98 moved
+  link targets were recomputed across 8 files, 3 links to the root README
+  and one dead `WEB_REFERENCE.md` link repaired; a link check over 112
+  relative targets reports one remaining pre-existing break
+  (`project_stage4_5_llm_per_panel.md`, referenced by a 2026-08-17 plan).
+- The e2e fixture `Xiao Yifan et al 2017a micro-XCT.pdf` moved to
+  `tests/fixtures/`; `tests/test_e2e_real_pdf_smoke.py`,
+  `tests/test_e2e_web_upload.py` and `run_test.sh` follow it. The note in
+  [Unreleased 35] that the fixture sits at the root is superseded.
+- `.coverage` is no longer tracked (binary database, rewritten by every
+  run, no consumer in the repo) and is ignored together with `htmlcov/`
+  and `coverage.xml`.
+- Removed 18 JVM `hs_err_pid*` / `replay_pid*` logs and three stray
+  directories (`--tb=no`, `-q`, the root `__pycache__`). `/-q` joins the
+  already-ignored `/--tb=no` and `/~`.
+
+### Verified
+- 37 related test files: 672 passed, 40 skipped, 1 xfailed, 0 failed (the
+  skips are the PySide6 >= 6.11 + Python 3.11 SIGSEGV guards and
+  source-guard fallbacks, not passes). ruff check / format clean; mypy
+  clean on the three changed source files; `node --check` on `app.js`.
+- CI could not be used as evidence: every job of both workflows fails
+  with zero steps executed (account payment / spending limit), the same
+  condition that blocked run 49132590234.
+
 ## [Unreleased 35] - 2026-11-24 — the gate joins the production path; claim-aware emission rule; evidence-tiered workbook
 
 A whole-project review found the verification layer of [Unreleased 34]

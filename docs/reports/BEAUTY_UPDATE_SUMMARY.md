@@ -256,10 +256,10 @@ web/
 
 ## 📚 相关文档
 
-1. **[BEAUTY_IMPROVEMENTS.md](./BEAUTY_IMPROVEMENTS.md)** - 详细的改进报告
-2. **[RESPONSIVE_TEST_GUIDE.md](./RESPONSIVE_TEST_GUIDE.md)** - 响应式设计测试指南
-3. **[WEB_GUIDE.md](./WEB_GUIDE.md)** - 网页使用指南
-4. **[README.md](./README.md)** - 项目主要文档
+1. **[BEAUTY_IMPROVEMENTS.md](BEAUTY_IMPROVEMENTS.md)** - 详细的改进报告
+2. **[RESPONSIVE_TEST_GUIDE.md](../guides/RESPONSIVE_TEST_GUIDE.md)** - 响应式设计测试指南
+3. **[WEB_GUIDE.md](../guides/WEB_GUIDE.md)** - 网页使用指南
+4. **[README.md](../../README.md)** - 项目主要文档
 
 ---
 
