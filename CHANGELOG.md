@@ -78,18 +78,23 @@ restate the implementation.
   already-ignored `/--tb=no` and `/~`.
 
 ### Fixed — CI scheduling
-- **`cancel-in-progress` could never fire.** The `concurrency.group` in
-  `ci.yml` ended in
-  `${{ github.event.pull_request.number || github.run_number }}`. On a
-  `push` event the PR number is empty, so the expression falls through to
-  `run_number` — unique per run — and every push opened its own group: the
-  setting never had a sibling to cancel. Three commits pushed back to back
-  on 2026-12-13/14 ran the full ten-job matrix three times, 39 runners for
-  one afternoon, the same shape as the 2026-12-07 spend. The group is now
+- **`cancel-in-progress` never fired on a push.** The `concurrency.group`
+  in `ci.yml` ended in
+  `${{ github.event.pull_request.number || github.run_number }}`. A
+  `pull_request` event carries that number, so successive pushes to one
+  pull request shared a group and were cancelled — runs 47743835585,
+  47744348004 and 47744609745 on 2026-12-07 are cancelled for exactly that
+  reason. A `push` event does not, so the expression fell through to
+  `run_number`, which is unique per run: each of the four pushes on
+  2026-12-13 (859b928 at 16:12Z, 88d76d2 at 16:39Z, 7a5253c at 16:52Z,
+  ee2d8c7 at 16:56Z) opened its own CI and bot-review runs, and no later
+  push cancelled an earlier one. The group is now
   `${{ github.workflow }}-${{ github.ref }}`, which is what
   `bot_review.yml` has always used, so a branch and its pull request each
   keep one live run. `tests/test_audit_all_2026_12_05_ci_packaging.py`
-  pins the group so a run-scoped id cannot come back.
+  pins the group so a run-scoped id cannot come back. While billing is
+  blocked the duplication costs nothing: every one of those jobs recorded
+  0 steps.
 
 ### Verified
 - 37 related test files: 672 passed, 40 skipped, 1 xfailed, 0 failed (the

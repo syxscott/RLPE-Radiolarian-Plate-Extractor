@@ -219,13 +219,13 @@ def test_ci_concurrency_group_survives_a_push_event() -> None:
     """A new push must be able to cancel the run of the previous push.
 
     Audit 2026-12-14: the group ended in
-    ``${{ github.event.pull_request.number || github.run_number }}``. On a
-    ``push`` event ``pull_request.number`` is empty, so the expression falls
-    through to ``run_number`` — unique per run — and every push opened its
-    own group. ``cancel-in-progress`` then never had a sibling to cancel, so
-    three commits pushed back to back ran the full ten-job matrix three
-    times (39 runners for one afternoon; the 2026-12-07 budget overrun was
-    the same shape). ``github.ref`` already separates branches from pull
+    ``${{ github.event.pull_request.number || github.run_number }}``. A
+    ``pull_request`` event carries that number, so successive pushes to one
+    pull request shared a group and were cancelled. A ``push`` event does
+    not, so the expression fell through to ``run_number`` — unique per run —
+    and every push opened its own group: the four pushes on 2026-12-13 each
+    produced a new CI run and a new bot-review run, and none was cancelled
+    by a later push. ``github.ref`` already separates branches from pull
     requests (``refs/heads/<branch>`` / ``refs/pull/<n>/merge``), which is
     what ``bot_review.yml`` has always used.
     """
