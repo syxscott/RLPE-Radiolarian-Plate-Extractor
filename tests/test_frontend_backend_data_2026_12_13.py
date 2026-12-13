@@ -327,11 +327,27 @@ def test_panel_row_reads_needs_review_from_metadata() -> None:
     assert row[needs_review] is True
     assert row[reasons] == "no_panel_id"
 
-    # The top-level field still wins when metadata has no opinion.
+    # 2026-12-14: ``metadata.needs_review`` is a bool that defaults to False,
+    # so "metadata has no opinion" never happens -- the old ``is not None``
+    # test was always true and the row flag lost. It must still win: 37 of
+    # 70 rows in the real data carry metadata False + row True.
     legacy = _row_for_panel(
         {"paper_id": "p1", "figure_id": "f1", "species": "Unuma echinatus", "needs_review": True}
     )
     assert legacy[needs_review] is True
+
+    both = _row_for_panel(
+        {
+            "paper_id": "p1",
+            "figure_id": "f1",
+            "species": "Unuma echinatus",
+            "needs_review": True,
+            "metadata": {"needs_review": False},
+        }
+    )
+    assert both[needs_review] is True, (
+        "a row the pipeline flagged must not be downgraded by the metadata default"
+    )
 
 
 # ---------------------------------------------------------------------------

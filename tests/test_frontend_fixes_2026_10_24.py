@@ -248,8 +248,11 @@ class TestExportFilterSafety:
             "列表过滤参数必须对齐服务端 _split_csv 的 max_items=1000"
         )
         # species / panel_ids 都要走安全化；paper_id 是哈希，无需处理
-        assert "speciesList = _safeFilterList(" in js
-        assert "panelIds = _safeFilterList(" in js
+        # 2026-12-14: c5d673a 把这两处赋值改成了三目（空白物种/标签直接
+        # 给空列表），原来的整行字面量断言因此失效。改为断言"该列表确实
+        # 经过 _safeFilterList"，和三目写法兼容。
+        assert re.search(r"speciesList = [^;]*_safeFilterList\(", js, re.DOTALL)
+        assert re.search(r"panelIds = [^;]*_safeFilterList\(", js, re.DOTALL)
         assert "speciesList = [...new Set(jobRows.map(r => r.species)" not in js
 
     def test_status_filter_approximation_warning_source_guard(self) -> None:
