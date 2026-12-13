@@ -308,8 +308,10 @@ def _row_for_panel(p: dict[str, Any]) -> list[Any]:
         gl0.get("facies") or "",
         bbox_str,
         md.get("extraction_method") or "",
-        p.get("needs_review") if p.get("needs_review") is not None else False,
-        "|".join(p.get("review_reasons") or []),
+        md.get("needs_review")
+        if md.get("needs_review") is not None
+        else (p.get("needs_review") if p.get("needs_review") is not None else False),
+        "|".join(md.get("review_reasons") or p.get("review_reasons") or []),
         # Phase 64 Plan B (Task B.5): schematic summary column. We
         # collapse the free-form JSON into a compact string so the
         # operator can scan the column quickly without opening the
