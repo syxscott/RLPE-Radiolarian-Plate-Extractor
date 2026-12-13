@@ -8989,9 +8989,17 @@ class RadiolarianPipeline:
         Reads ``<work_dir>/corrections/corrections.jsonl`` (one JSON
         object per line, shape of the ``ReviewCorrection`` API model).
         A correction matches rows whose ``paper_id`` and ``figure_id``
-        equal the entry and whose ``panel_path`` starts with the
-        entry's ``panel_path`` (when given). ``corrected_species`` and
-        ``corrected_label`` override the row fields; matched rows get
+        equal the entry and whose identity the entry names: a given
+        ``panel_id`` must equal the row's ``panel_id``, otherwise a
+        given ``panel_path`` must name the same panel file. 2026-12-14:
+        the web stores ``/jobs/<id>/files/...`` URLs while rows carry
+        absolute paths, so the match compares file names; the previous
+        ``startswith`` prefix test that this docstring promised never
+        matched a web correction (and matched the wrong rows for a
+        directory-style entry). An entry with neither field keeps the
+        legacy figure-wide semantics used by the CLI corrections file.
+        ``corrected_species`` and ``corrected_label`` override the row
+        fields; matched rows get
         ``metadata.review_corrected = True`` so the provenance trail
         shows the overlay.
 
@@ -9032,6 +9040,18 @@ class RadiolarianPipeline:
         applied = 0
         verified = 0
         for row in rows:
+            # 2026-12-14: ``panel_id`` is BOTH the match key and the
+            # payload -- ``corrected_label`` below rewrites
+            # ``row["panel_id"]``. Matching against the live field meant a
+            # label correction changed which rows the NEXT correction
+            # matched: a row relabelled "2" was then hit by the "2"
+            # correction meant for another panel (both rows ended up with
+            # the same species), and a species-only correction could be
+            # dropped because its comparison ran against an already
+            # rewritten label. Snapshot the row identity once, before any
+            # overlay, and match against the snapshot.
+            row_panel_id = str(row.get("panel_id") or "")
+            row_panel_name = _correction_basename(row.get("panel_path"))
             for c in corrections:
                 if not isinstance(c, dict):
                     continue
@@ -9042,7 +9062,7 @@ class RadiolarianPipeline:
                 c_panel_id = c.get("panel_id")
                 pp = c.get("panel_path")
                 if c_panel_id:
-                    if str(c_panel_id) != str(row.get("panel_id") or ""):
+                    if str(c_panel_id) != row_panel_id:
                         continue
                 elif pp:
                     # 2026-12-13: the web stores panel_path as a
@@ -9052,10 +9072,7 @@ class RadiolarianPipeline:
                     # silently dropped. Compare the file name instead
                     # (figure_id is already matched above).
                     target_name = _correction_basename(pp)
-                    if (
-                        not target_name
-                        or _correction_basename(row.get("panel_path")) != target_name
-                    ):
+                    if not target_name or row_panel_name != target_name:
                         continue
                 # No panel_path / panel_id: keep the legacy figure-wide
                 # semantics used by the CLI corrections file.

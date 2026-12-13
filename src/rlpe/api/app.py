@@ -597,6 +597,11 @@ class ReviewCorrection(BaseModel):
     # address one panel even when the row has no panel image/path. The
     # replay prefers it over the (URL-rewritten) panel_path.
     panel_id: str | None = None
+    # 2026-12-14: the row's job. Without it a correction for a panel that
+    # appears in two jobs (the same PDF uploaded twice, or two papers
+    # whose captions both read "Fig. 1 / 1") mutated - and now persisted -
+    # the human verification bit into both matches.jsonl files.
+    job_id: str | None = None
 
 
 class ResultRecord(BaseModel):
@@ -1528,8 +1533,8 @@ def _load_paper_views_from_disk(root: Path) -> dict[str, list[Any]]:
     _run_job reads these from run_output.json for live jobs, but the
     startup loader used to skip them, so after a restart the
     geology_contexts / localities / paleo_coordinates sheets came out
-    empty. Only the keys the file actually carries are returned, so the
-    exporter can still fall back to per-panel geology links.
+    empty. Only keys that carry data are returned, so the exporter can
+    still fall back to per-panel geology links when a collection is empty.
     """
 
     path = root / "output" / "manifests" / "run_output.json"
@@ -1546,7 +1551,11 @@ def _load_paper_views_from_disk(root: Path) -> dict[str, list[Any]]:
     views: dict[str, list[Any]] = {}
     for key in ("geology_contexts", "localities", "paleo_coordinates"):
         value = data.get(key)
-        if isinstance(value, list):
+        # 2026-12-14: an EMPTY list is not data. run_output.json always
+        # carries the three keys, so keying the exporter fallback on
+        # "key present" left 34 of 36 real jobs exporting three empty
+        # sheets while their rows held 70 geology links.
+        if isinstance(value, list) and value:
             views[key] = value
     return views
 
@@ -1559,6 +1568,16 @@ def _panel_basename(value: Any) -> str:
         return ""
     raw = _url_unquote(raw.split("?", 1)[0].split("#", 1)[0])
     return raw.rsplit("/", 1)[-1]
+
+
+_FILES_URL_RE = re.compile(r"^/jobs/([^/]+)/files/")
+
+
+def _job_id_from_files_url(value: Any) -> str:
+    """Recover the job id from a /jobs/<id>/files/... panel URL."""
+
+    match = _FILES_URL_RE.match(str(value or "").strip())
+    return match.group(1) if match else ""
 
 
 def _load_existing_jobs_from_disk() -> int:
@@ -1591,7 +1610,9 @@ def _load_existing_jobs_from_disk() -> int:
 
     deleted_jids = _load_deleted_job_ids()
     for root, jid in roots:
-        if jid in deleted_jids:
+        # 2026-12-14: a CLI id names the shared work/ directory, so an
+        # older tombstone entry must not hide a brand-new CLI run.
+        if jid in deleted_jids and not jid.startswith("cli_"):
             continue
         matches_path = root / "output" / "manifests" / "matches.jsonl"
         if not matches_path.exists():
@@ -2447,8 +2468,11 @@ def export_job_xlsx(
         # exported three empty sheets even though its rows carried links.
         run_output: dict[str, Any] = {"panels": job["result"]}
         for _view_key in ("geology_contexts", "localities", "paleo_coordinates"):
-            if _view_key in job:
-                run_output[_view_key] = job.get(_view_key) or []
+            # 2026-12-14: an empty collection is treated as absent so the
+            # exporter fallback still runs; otherwise the jobs that carry
+            # [] exported three empty sheets.
+            if job.get(_view_key):
+                run_output[_view_key] = job[_view_key]
         xlsx_bytes = write_xlsx(run_output, panel_filter=_panel_filter)
     except Exception as exc:
         logger.exception("xlsx export failed for %s", job_id)
@@ -2663,7 +2687,11 @@ def _purge_job(job_id: str, delete_files: bool) -> dict[str, Any]:
         RESULT_CACHE.pop(job_id, None)
         FALLBACK_PENDING.pop(job_id, None)
         # Keep the deletion across a restart even when the files stay.
-        _remember_deleted_job(job_id)
+        # 2026-12-14: never record a CLI-derived id. cli_<md5(path)> names
+        # the SHARED work/ directory, not one run, so a tombstone for it
+        # would hide every future CLI result forever.
+        if not job_id.startswith("cli_"):
+            _remember_deleted_job(job_id)
 
     # (b) Lock-free file operations. At worst this races with a worker
     # whose ``_run_job`` hasn't entered the pre-flight cancel check
@@ -2955,9 +2983,22 @@ def submit_correction(
     # too. The old comment claimed a server restart could replay the
     # corrections file, but nothing on the startup path ever read it,
     # so every human verification vanished on restart.
+    applied: int | None = None
     if payload.image_verified is not None:
-        _flip_image_verified_in_cache(payload)
-    return {"status": "ok", "saved_to": str(target)}
+        applied = _flip_image_verified_in_cache(payload)
+    response_body: dict[str, Any] = {"status": "ok", "saved_to": str(target)}
+    if applied is not None:
+        response_body["image_verified_applied"] = applied
+        if applied == 0:
+            # 2026-12-14: the flag used to return 200 while nothing was
+            # marked. Say so instead of letting the caller believe the
+            # human verification landed.
+            response_body["status"] = "saved_only"
+            response_body["warning"] = (
+                "no cached result row matched this correction; the flag was "
+                "recorded in corrections.jsonl but not applied to any row"
+            )
+    return response_body
 
 
 def _flip_image_verified_in_cache(payload: ReviewCorrection) -> int:
@@ -2989,8 +3030,19 @@ def _flip_image_verified_in_cache(payload: ReviewCorrection) -> int:
     # rows the user never saw. Require an identifier.
     if not target_panel and not target_panel_id:
         return 0
+    # 2026-12-14: scope to one job. A panel id is only unique inside a
+    # job, so an unscoped scan also hit every other job holding the same
+    # (paper, figure, panel) - the same PDF uploaded twice, or two papers
+    # whose captions both read "Fig. 1 / 1". Unscoped callers keep the
+    # old in-memory behaviour but never persist.
+    scope = (payload.job_id or "").strip() or _job_id_from_files_url(payload.panel_path)
+    if scope:
+        scoped_entry = RESULT_CACHE.get(scope)
+        candidates = [(scope, scoped_entry)] if scoped_entry is not None else []
+    else:
+        candidates = list(RESULT_CACHE.items())
     touched: list[str] = []
-    for job_id, entry in RESULT_CACHE.items():
+    for job_id, entry in candidates:
         result = entry.get("result") if isinstance(entry, dict) else None
         if isinstance(result, dict):
             panels = result.get("panels") or []
@@ -3019,7 +3071,10 @@ def _flip_image_verified_in_cache(payload: ReviewCorrection) -> int:
         if job_flipped:
             touched.append(job_id)
     # Persist outside the iteration so a restart keeps the human bit.
-    for job_id in touched:
+    # Only a scoped correction is persisted: without a job id the row's
+    # owner is unproven, and writing it would corrupt an unrelated
+    # matches.jsonl file.
+    for job_id in touched if scope else []:
         entry = RESULT_CACHE.get(job_id) or {}
         result = entry.get("result")
         rows = result.get("panels") if isinstance(result, dict) else result
@@ -3099,9 +3154,21 @@ def get_results(
     for job_id, job in items:
         if job.get("status") not in {"done", "partial"} or not job.get("result"):
             continue
+        seen_rows: dict[str, int] = {}
         for row_index, row in enumerate(job["result"]):
             if not isinstance(row, dict):
                 continue
+            # 2026-12-14: number the content-fingerprint occurrences
+            # BEFORE the offset skip. Counting per page would hand the
+            # same row a different row_id on every page and
+            # ``delete_results_batch`` numbers occurrences over the
+            # whole job, so a row selected on page 2 either deleted a
+            # sibling or came back not_found.
+            occurrence: int | None = None
+            if not row.get("panel_id") and not row.get("bbox"):
+                digest = _row_fingerprint(row)
+                occurrence = seen_rows.get(digest, 0)
+                seen_rows[digest] = occurrence + 1
             # Skip the first ``offset`` rows so callers can paginate.
             if skipped < offset:
                 skipped += 1
@@ -3121,8 +3188,9 @@ def get_results(
             # to 0.0 so a partial row still serialises.
             filtered.setdefault("confidence", 0.0)
             # Inject the synthetic row_id so the frontend can
-            # address rows for /results/batch DELETE.
-            filtered["row_id"] = _row_id(job_id, filtered, row_index)
+            # address rows for /results/batch DELETE. ``occurrence``
+            # was computed above, before the pagination skip.
+            filtered["row_id"] = _row_id(job_id, row, row_index, occurrence)
             try:
                 results.append(ResultRecord(job_id=job_id, **filtered))
             except Exception as exc:
@@ -3149,7 +3217,32 @@ def get_results(
 # ---------------------------------------------------------------------------
 
 
-def _row_id(job_id: str, row: dict[str, Any], index: int | None = None) -> str:
+def _row_fingerprint(row: dict[str, Any]) -> str:
+    """Content digest for a row that carries neither panel_id nor bbox."""
+
+    import hashlib
+
+    marker = chr(31).join(
+        str(row.get(key) or "")
+        for key in (
+            "paper_id",
+            "figure_id",
+            "species",
+            "label_text",
+            "caption_snippet",
+            "panel_path",
+            "confidence",
+        )
+    )
+    return hashlib.sha1(marker.encode("utf-8"), usedforsecurity=False).hexdigest()[:12]
+
+
+def _row_id(
+    job_id: str,
+    row: dict[str, Any],
+    index: int | None = None,
+    occurrence: int | None = None,
+) -> str:
     """Stable identifier for one result row.
 
     The default key is ``(job_id, paper_id, figure_id, panel_id)``
@@ -3157,9 +3250,9 @@ def _row_id(job_id: str, row: dict[str, Any], index: int | None = None) -> str:
     (LLM-first paths, panel_index=None, caption parser gave up),
     the figure might still contain multiple distinct rows; we fall
     back to ``bbox`` so two panels in the same figure that lack a
-    panel id are still distinguishable. The last-resort key is the
-    row's pipeline-synthesised position (``_seq`` / position from
-    the source list / a hashed blob of the row).
+    panel id are still distinguishable. The last resort is the row's
+    content fingerprint plus its occurrence among identical rows, which
+    stays valid when a sibling row is deleted.
     """
     panel_id = row.get("panel_id")
     if panel_id:
@@ -3171,9 +3264,16 @@ def _row_id(job_id: str, row: dict[str, Any], index: int | None = None) -> str:
             f"bbox:{','.join(str(v) for v in bbox)}"
         )
     # 2026-12-13: duplicate rows used to collapse onto one hash id, so
-    # selecting one row deleted every copy. Prefer the row's position
-    # (stable within a job's result list) and keep the hash only for
-    # callers that cannot supply one.
+    # selecting one row deleted every copy.
+    # 2026-12-14: a positional key is not stable - deleting one row shifts
+    # every later index, so an id captured before that delete removed a
+    # DIFFERENT row. Key on the content plus the row's occurrence among
+    # identical rows instead; both survive a sibling deletion.
+    if occurrence is not None:
+        return (
+            f"{job_id}:{row.get('paper_id', '')}:{row.get('figure_id', '')}:"
+            f"fp:{_row_fingerprint(row)}:{occurrence}"
+        )
     if index is not None:
         return f"{job_id}:{row.get('paper_id', '')}:{row.get('figure_id', '')}:row:{index}"
     import hashlib
@@ -3342,11 +3442,17 @@ def delete_results_batch(
                 continue
             kept: list[dict[str, Any]] = []
             job_touched = False
+            seen_rows: dict[str, int] = {}
             for row_index, row in enumerate(result_list):
                 if not isinstance(row, dict):
                     kept.append(row)
                     continue
-                rid = _row_id(job_id, row, row_index)
+                occurrence: int | None = None
+                if not row.get("panel_id") and not row.get("bbox"):
+                    digest = _row_fingerprint(row)
+                    occurrence = seen_rows.get(digest, 0)
+                    seen_rows[digest] = occurrence + 1
+                rid = _row_id(job_id, row, row_index, occurrence)
                 if rid in row_ids:
                     removed += 1
                     matched_ids.add(rid)
@@ -4547,19 +4653,12 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
         # permanently empty for web jobs. Load the pipeline's canonical
         # run_output.json (written by run()) and cache the three
         # paper-level views alongside the rows.
-        paper_views: dict[str, list] = {}
-        try:
-            _ro_path = WORK_DIR / job_id / "output" / "manifests" / "run_output.json"
-            if _ro_path.is_file():
-                with open(_ro_path, encoding="utf-8") as _ro_fh:
-                    _run_output = json.load(_ro_fh)
-                paper_views = {
-                    "geology_contexts": _run_output.get("geology_contexts") or [],
-                    "localities": _run_output.get("localities") or [],
-                    "paleo_coordinates": _run_output.get("paleo_coordinates") or [],
-                }
-        except Exception:
-            logger.debug("could not load run_output.json for %s; xlsx views stay empty", job_id)
+        # 2026-12-14: reuse the startup loader so a live job and the same
+        # job after a restart hand the exporter the same views. The old
+        # inline copy always supplied three keys (or []), which made a live
+        # job claim "canonical empty" while a reloaded one fell back to the
+        # per-panel geology links.
+        paper_views: dict[str, list] = _load_paper_views_from_disk(WORK_DIR / job_id)
         normalized_rows: list[dict[str, Any]] = []
         job_root = (WORK_DIR / job_id).resolve()
         for row in rows:
