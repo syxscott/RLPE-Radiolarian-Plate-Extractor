@@ -77,6 +77,20 @@ restate the implementation.
   directories (`--tb=no`, `-q`, the root `__pycache__`). `/-q` joins the
   already-ignored `/--tb=no` and `/~`.
 
+### Fixed — CI scheduling
+- **`cancel-in-progress` could never fire.** The `concurrency.group` in
+  `ci.yml` ended in
+  `${{ github.event.pull_request.number || github.run_number }}`. On a
+  `push` event the PR number is empty, so the expression falls through to
+  `run_number` — unique per run — and every push opened its own group: the
+  setting never had a sibling to cancel. Three commits pushed back to back
+  on 2026-12-13/14 ran the full ten-job matrix three times, 39 runners for
+  one afternoon, the same shape as the 2026-12-07 spend. The group is now
+  `${{ github.workflow }}-${{ github.ref }}`, which is what
+  `bot_review.yml` has always used, so a branch and its pull request each
+  keep one live run. `tests/test_audit_all_2026_12_05_ci_packaging.py`
+  pins the group so a run-scoped id cannot come back.
+
 ### Verified
 - 37 related test files: 672 passed, 40 skipped, 1 xfailed, 0 failed (the
   skips are the PySide6 >= 6.11 + Python 3.11 SIGSEGV guards and
@@ -84,7 +98,9 @@ restate the implementation.
   clean on the three changed source files; `node --check` on `app.js`.
 - CI could not be used as evidence: every job of both workflows fails
   with zero steps executed (account payment / spending limit), the same
-  condition that blocked run 49132590234.
+  condition that blocked run 49132590234. The `concurrency` fix above
+  changes scheduling only; it cannot make a job start, so CI stays red
+  until the account billing block is lifted.
 
 ## [Unreleased 35] - 2026-11-24 — the gate joins the production path; claim-aware emission rule; evidence-tiered workbook
 
