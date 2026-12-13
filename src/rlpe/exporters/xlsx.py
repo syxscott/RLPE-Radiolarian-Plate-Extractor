@@ -245,6 +245,27 @@ _PALEO_HEADERS = [
 ]
 
 
+def _merged_review_reasons(md: dict[str, Any], panel: dict[str, Any]) -> list[str]:
+    """Union of the metadata-level and row-level ``review_reasons``.
+
+    2026-12-14: the sheet printed ``metadata.review_reasons`` OR the
+    row-level list, whichever was truthy first, so a row whose reasons
+    lived only on one of the two showed a truncated audit trail next to a
+    ``True`` Needs Review flag. Merge both, de-duplicated, metadata
+    order first so the output stays stable across runs."""
+
+    merged: list[str] = []
+    for source in (md.get("review_reasons"), panel.get("review_reasons")):
+        if not source:
+            continue
+        items = [source] if isinstance(source, str) else source
+        for reason in items:
+            text = str(reason)
+            if text and text not in merged:
+                merged.append(text)
+    return merged
+
+
 def _row_for_panel(p: dict[str, Any]) -> list[Any]:
     """Project a single ``PanelRecord`` dict (the API response shape
     after schema validation + model_dump) into the panel-sheet row.
@@ -308,10 +329,15 @@ def _row_for_panel(p: dict[str, Any]) -> list[Any]:
         gl0.get("facies") or "",
         bbox_str,
         md.get("extraction_method") or "",
-        md.get("needs_review")
-        if md.get("needs_review") is not None
-        else (p.get("needs_review") if p.get("needs_review") is not None else False),
-        "|".join(md.get("review_reasons") or p.get("review_reasons") or []),
+        # 2026-12-14: ``PanelMetadata.needs_review`` is a real bool that
+        # defaults to False, so the previous ``is not None`` test was
+        # ALWAYS true and the top-level row flag could never win -- the
+        # column under-reported the flag the pipeline actually set
+        # (converters derives the row flag from review_reasons). OR the
+        # two sources so the sheet never downgrades a flagged row;
+        # ``_merged_review_reasons`` keeps the reasons in step.
+        bool(md.get("needs_review")) or bool(p.get("needs_review")),
+        "|".join(_merged_review_reasons(md, p)),
         # Phase 64 Plan B (Task B.5): schematic summary column. We
         # collapse the free-form JSON into a compact string so the
         # operator can scan the column quickly without opening the
@@ -565,9 +591,12 @@ def write_xlsx(
         if panel_filter is not None
         else None
     )
-    if "geology_contexts" in run_output:
+    if run_output.get("geology_contexts"):
         # RunOutput's top-level collection is the canonical, deduplicated
         # geology truth. Panel metadata may contain stale per-panel links.
+        # 2026-12-14: an EMPTY list is not a source. run_output.json always
+        # carries the key, so testing mere presence made 34 of 36 real jobs
+        # export an empty geology sheet while their rows held 70 links.
         geo_source = [
             (g.get("paper_id") or "", g)
             for g in (run_output.get("geology_contexts") or [])
