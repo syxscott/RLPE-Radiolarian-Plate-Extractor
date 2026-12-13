@@ -19,6 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote as _url_quote
+from urllib.parse import unquote as _url_unquote
 from urllib.parse import urlsplit
 
 logger = logging.getLogger("rlpe.api")
@@ -592,6 +593,10 @@ class ReviewCorrection(BaseModel):
     # PATCH endpoint — keeps the API surface small and reuses the
     # existing JSONL rotation behaviour.
     image_verified: bool | None = None
+    # 2026-12-13: the web UI sends the row's panel_id so a correction can
+    # address one panel even when the row has no panel image/path. The
+    # replay prefers it over the (URL-rewritten) panel_path.
+    panel_id: str | None = None
 
 
 class ResultRecord(BaseModel):
@@ -1455,6 +1460,107 @@ if WEB_DIR is not None:
 # ------------------------------------------------------------------
 # Startup: load previously completed jobs from disk into RESULT_CACHE
 # ------------------------------------------------------------------
+def _deleted_jobs_path() -> Path:
+    """Path of the persisted "deleted job" tombstone list.
+
+    DELETE /jobs/{id}?delete_files=false only drops the in-memory cache
+    entry, so the next startup scan used to resurrect the job from its
+    on-disk matches.jsonl. The tombstone records those ids so a restart
+    keeps the user's deletion.
+    """
+
+    return WORK_DIR / ".deleted_jobs.json"
+
+
+_DELETED_JOB_ID_RE = re.compile(r'"([^"\\\r\n]{1,128})"')
+
+
+def _salvage_deleted_job_ids(path: Path) -> set[str]:
+    """Recover whatever ids survive in a damaged tombstone.
+
+    A truncated write must not silently resurrect every job the operator
+    deleted: the file only ever holds ids, so the quoted strings that are
+    still intact are exactly the ones worth keeping.
+    """
+
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return set()
+    return {match for match in _DELETED_JOB_ID_RE.findall(text) if match.strip()}
+
+
+def _load_deleted_job_ids() -> set[str]:
+    path = _deleted_jobs_path()
+    try:
+        if not path.is_file():
+            return set()
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        salvaged = _salvage_deleted_job_ids(path)
+        logger.warning(
+            "deleted-job tombstone %s is unreadable; recovered %d id(s) from it",
+            path,
+            len(salvaged),
+        )
+        return salvaged
+    if isinstance(data, list):
+        return {str(item) for item in data if isinstance(item, str)}
+    return set()
+
+
+def _remember_deleted_job(job_id: str) -> None:
+    ids = _load_deleted_job_ids()
+    ids.add(job_id)
+    path = _deleted_jobs_path()
+    try:
+        ensure_dir(path.parent)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(sorted(ids), ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)
+    except OSError:
+        logger.exception("could not persist deleted-job tombstone for %s", job_id)
+
+
+def _load_paper_views_from_disk(root: Path) -> dict[str, list[Any]]:
+    """Load the paper-level collections the xlsx export needs.
+
+    _run_job reads these from run_output.json for live jobs, but the
+    startup loader used to skip them, so after a restart the
+    geology_contexts / localities / paleo_coordinates sheets came out
+    empty. Only the keys the file actually carries are returned, so the
+    exporter can still fall back to per-panel geology links.
+    """
+
+    path = root / "output" / "manifests" / "run_output.json"
+    if not path.is_file():
+        return {}
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        logger.warning("could not read %s; paper-level views stay empty", path)
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    views: dict[str, list[Any]] = {}
+    for key in ("geology_contexts", "localities", "paleo_coordinates"):
+        value = data.get(key)
+        if isinstance(value, list):
+            views[key] = value
+    return views
+
+
+def _panel_basename(value: Any) -> str:
+    """Return the file name of a panel path, tolerating URL forms."""
+
+    raw = str(value or "").strip().replace("\\", "/").rstrip("/")
+    if not raw:
+        return ""
+    raw = _url_unquote(raw.split("?", 1)[0].split("#", 1)[0])
+    return raw.rsplit("/", 1)[-1]
+
+
 def _load_existing_jobs_from_disk() -> int:
     """Scan WORK_DIR and PROJECT_ROOT/work for completed jobs and populate
     RESULT_CACHE so the Web UI's results view shows them after a server restart.
@@ -1483,7 +1589,10 @@ def _load_existing_jobs_from_disk() -> int:
         )
         roots.append((cli_work, jid))
 
+    deleted_jids = _load_deleted_job_ids()
     for root, jid in roots:
+        if jid in deleted_jids:
+            continue
         matches_path = root / "output" / "manifests" / "matches.jsonl"
         if not matches_path.exists():
             continue
@@ -1555,6 +1664,11 @@ def _load_existing_jobs_from_disk() -> int:
             "elapsed_sec": elapsed_from_meta,
             "_root": str(root.resolve()),
         }
+        # 2026-12-13: a restart used to drop the paper-level collections
+        # the xlsx exporter reads, silently emptying three sheets.
+        _paper_views = _load_paper_views_from_disk(root)
+        if _paper_views:
+            RESULT_CACHE[jid].update(_paper_views)
         # Rewrite absolute panel_path to a URL the browser can fetch
         # (frontend's resolveAssetUrl treats /-prefixed paths as API URLs).
         for row in rows:
@@ -1562,7 +1676,7 @@ def _load_existing_jobs_from_disk() -> int:
             if p and not str(p).startswith("/jobs/"):
                 try:
                     rel = _resolve_under(p, root).relative_to(root.resolve())
-                    row["panel_path"] = f"/jobs/{jid}/files/{rel.as_posix()}"
+                    row["panel_path"] = f"/jobs/{jid}/files/{_url_quote(rel.as_posix(), safe='/')}"
                 except ValueError:
                     # path is outside the job root; leave it as-is
                     pass
@@ -2190,7 +2304,7 @@ def job_result(
     # 202 "not finished" and never closed the poll). Surfacing cancelled
     # here also lets the UI render a "this run was cancelled at X" view
     # instead of an infinite spinner.
-    if job["status"] not in {"done", "failed", "cancelled", "queued_timeout"}:
+    if job["status"] not in {"done", "partial", "failed", "cancelled", "queued_timeout"}:
         raise HTTPException(status_code=202, detail="Job not finished")
     # audit 2026-07-26: return a shallow copy so concurrent mutation
     # of the cached job dict (e.g. a worker finalising the result list)
@@ -2253,7 +2367,7 @@ def export_job_xlsx(
     job = RESULT_CACHE.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
-    if job.get("status") != "done":
+    if job.get("status") not in {"done", "partial"}:
         raise HTTPException(
             status_code=409,
             detail=f"Job {job_id} is not finished (status={job.get('status')})",
@@ -2326,17 +2440,15 @@ def export_job_xlsx(
                     return False
             return True
 
-        run_output = {
-            "panels": job["result"],
-            # Localities, geology_contexts, and paleo_coordinates
-            # are stored separately on the job dict. The frontend
-            # /results endpoint reconstructs them via the
-            # converters' helpers, but for the xlsx export we
-            # read them directly from the cached job.
-            "geology_contexts": job.get("geology_contexts", []) or [],
-            "localities": job.get("localities", []) or [],
-            "paleo_coordinates": job.get("paleo_coordinates", []) or [],
-        }
+        # 2026-12-13: only forward the paper-level views the job actually
+        # carries. write_xlsx falls back to the panels
+        # metadata.geology_links when a key is absent; always supplying an
+        # empty list defeated that fallback, so a job reloaded from disk
+        # exported three empty sheets even though its rows carried links.
+        run_output: dict[str, Any] = {"panels": job["result"]}
+        for _view_key in ("geology_contexts", "localities", "paleo_coordinates"):
+            if _view_key in job:
+                run_output[_view_key] = job.get(_view_key) or []
         xlsx_bytes = write_xlsx(run_output, panel_filter=_panel_filter)
     except Exception as exc:
         logger.exception("xlsx export failed for %s", job_id)
@@ -2550,6 +2662,8 @@ def _purge_job(job_id: str, delete_files: bool) -> dict[str, Any]:
         # will see 404 immediately and stop hammering us.
         RESULT_CACHE.pop(job_id, None)
         FALLBACK_PENDING.pop(job_id, None)
+        # Keep the deletion across a restart even when the files stay.
+        _remember_deleted_job(job_id)
 
     # (b) Lock-free file operations. At worst this races with a worker
     # whose ``_run_job`` hasn't entered the pre-flight cancel check
@@ -2837,6 +2951,10 @@ def submit_correction(
     # restart can replay it; no separate run_output rewrite is
     # needed for the cache hit, which keeps this handler fast and
     # avoids touching the immutable matches.jsonl artefact.
+    # 2026-12-13: the flip is now persisted to the job's matches.jsonl
+    # too. The old comment claimed a server restart could replay the
+    # corrections file, but nothing on the startup path ever read it,
+    # so every human verification vanished on restart.
     if payload.image_verified is not None:
         _flip_image_verified_in_cache(payload)
     return {"status": "ok", "saved_to": str(target)}
@@ -2863,7 +2981,15 @@ def _flip_image_verified_in_cache(payload: ReviewCorrection) -> int:
     (legacy callers / the original 2026-08-05 fixtures used it).
     """
     flipped = 0
-    target_panel = (payload.panel_path or "").rstrip("/").split("/")[-1]
+    target_panel = _panel_basename(payload.panel_path)
+    target_panel_id = str(payload.panel_id) if payload.panel_id else ""
+    # 2026-12-13: a web correction always carries a panel id or a path.
+    # With neither we cannot tell which row the operator meant, and the
+    # old behaviour (flip every panel of the figure) silently verified
+    # rows the user never saw. Require an identifier.
+    if not target_panel and not target_panel_id:
+        return 0
+    touched: list[str] = []
     for job_id, entry in RESULT_CACHE.items():
         result = entry.get("result") if isinstance(entry, dict) else None
         if isinstance(result, dict):
@@ -2872,6 +2998,7 @@ def _flip_image_verified_in_cache(payload: ReviewCorrection) -> int:
             panels = result
         else:
             continue
+        job_flipped = False
         for panel in panels:
             if not isinstance(panel, dict):
                 continue
@@ -2879,14 +3006,25 @@ def _flip_image_verified_in_cache(payload: ReviewCorrection) -> int:
                 continue
             if panel.get("figure_id") != payload.figure_id:
                 continue
-            if target_panel:
-                panel_path = (panel.get("panel_path") or "").rstrip("/").split("/")[-1]
-                if panel_path != target_panel:
+            if target_panel_id:
+                if str(panel.get("panel_id") or "") != target_panel_id:
                     continue
+            elif _panel_basename(panel.get("panel_path")) != target_panel:
+                continue
             meta = panel.get("metadata") or {}
             meta["image_verified"] = bool(payload.image_verified)
             panel["metadata"] = meta
             flipped += 1
+            job_flipped = True
+        if job_flipped:
+            touched.append(job_id)
+    # Persist outside the iteration so a restart keeps the human bit.
+    for job_id in touched:
+        entry = RESULT_CACHE.get(job_id) or {}
+        result = entry.get("result")
+        rows = result.get("panels") if isinstance(result, dict) else result
+        if isinstance(rows, list):
+            _persist_results_to_disk(job_id, entry.get("_root"), rows)
     return flipped
 
 
@@ -2959,9 +3097,9 @@ def get_results(
     # new field to the schema is the only change needed.
     allowed = set(ResultRecord.model_fields.keys()) - {"job_id", "row_id"}
     for job_id, job in items:
-        if job.get("status") != "done" or not job.get("result"):
+        if job.get("status") not in {"done", "partial"} or not job.get("result"):
             continue
-        for row in job["result"]:
+        for row_index, row in enumerate(job["result"]):
             if not isinstance(row, dict):
                 continue
             # Skip the first ``offset`` rows so callers can paginate.
@@ -2984,7 +3122,7 @@ def get_results(
             filtered.setdefault("confidence", 0.0)
             # Inject the synthetic row_id so the frontend can
             # address rows for /results/batch DELETE.
-            filtered["row_id"] = _row_id(job_id, filtered)
+            filtered["row_id"] = _row_id(job_id, filtered, row_index)
             try:
                 results.append(ResultRecord(job_id=job_id, **filtered))
             except Exception as exc:
@@ -3011,7 +3149,7 @@ def get_results(
 # ---------------------------------------------------------------------------
 
 
-def _row_id(job_id: str, row: dict[str, Any]) -> str:
+def _row_id(job_id: str, row: dict[str, Any], index: int | None = None) -> str:
     """Stable identifier for one result row.
 
     The default key is ``(job_id, paper_id, figure_id, panel_id)``
@@ -3032,13 +3170,51 @@ def _row_id(job_id: str, row: dict[str, Any]) -> str:
             f"{job_id}:{row.get('paper_id', '')}:{row.get('figure_id', '')}:"
             f"bbox:{','.join(str(v) for v in bbox)}"
         )
-    # Last resort: stable hash of the row's identifying fields so two
-    # identical rows collapse but two differing rows don't.
+    # 2026-12-13: duplicate rows used to collapse onto one hash id, so
+    # selecting one row deleted every copy. Prefer the row's position
+    # (stable within a job's result list) and keep the hash only for
+    # callers that cannot supply one.
+    if index is not None:
+        return f"{job_id}:{row.get('paper_id', '')}:{row.get('figure_id', '')}:row:{index}"
     import hashlib
 
     blob = repr(sorted(row.items())).encode("utf-8")
     digest = hashlib.sha1(blob, usedforsecurity=False).hexdigest()[:12]
     return f"{job_id}:{row.get('paper_id', '')}:{row.get('figure_id', '')}:hash:{digest}"
+
+
+def _restore_panel_paths(
+    job_id: str, root: Path, rows: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Return copies of rows with browser URLs mapped back to paths.
+
+    The in-memory cache stores panel_path as /jobs/<id>/files/... so the
+    browser can fetch it. matches.jsonl is a filesystem artefact:
+    downstream consumers (GUI preview, CLI export, the converters) open
+    the value directly. Writing the URL back made every remaining row of
+    that job unreadable on disk.
+    """
+
+    prefix = f"/jobs/{job_id}/files/"
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            out.append(row)
+            continue
+        copy = dict(row)
+        raw = copy.get("panel_path")
+        if isinstance(raw, str) and raw.startswith(prefix):
+            local = copy.get("panel_local_path")
+            if isinstance(local, str) and local:
+                copy["panel_path"] = local
+            else:
+                rel = _url_unquote(raw[len(prefix) :])
+                try:
+                    copy["panel_path"] = str((root / rel).resolve())
+                except (OSError, ValueError):
+                    copy["panel_path"] = rel
+        out.append(copy)
+    return out
 
 
 def _persist_results_to_disk(job_id: str, root_str: str | None, rows: list[dict[str, Any]]) -> bool:
@@ -3070,7 +3246,8 @@ def _persist_results_to_disk(job_id: str, root_str: str | None, rows: list[dict[
         # (or in-memory-only) job's on-disk state untouched.
         return False
     try:
-        text = "\n".join(json.dumps(r, ensure_ascii=False) for r in rows)
+        persisted_rows = _restore_panel_paths(job_id, root, rows)
+        text = "\n".join(json.dumps(r, ensure_ascii=False) for r in persisted_rows)
         if text:
             text += "\n"
         _atomic_write_text(matches_path, text, encoding="utf-8")
@@ -3101,6 +3278,17 @@ def delete_all_results(
     total_removed = 0
     with RESULT_LOCK:
         for job_id, job in RESULT_CACHE.items():
+            # Only terminal jobs: a running job's partial rows were never
+            # shown in the table, so wiping them deleted data the operator
+            # had never seen (and the docstring promises the done ones).
+            if job.get("status") not in {
+                "done",
+                "partial",
+                "failed",
+                "cancelled",
+                "queued_timeout",
+            }:
+                continue
             result_list = job.get("result")
             if isinstance(result_list, list):
                 total_removed += len(result_list)
@@ -3154,11 +3342,11 @@ def delete_results_batch(
                 continue
             kept: list[dict[str, Any]] = []
             job_touched = False
-            for row in result_list:
+            for row_index, row in enumerate(result_list):
                 if not isinstance(row, dict):
                     kept.append(row)
                     continue
-                rid = _row_id(job_id, row)
+                rid = _row_id(job_id, row, row_index)
                 if rid in row_ids:
                     removed += 1
                     matched_ids.add(rid)
@@ -4093,6 +4281,12 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
             # pipeline.py:5708/6106.
             "gemma_conf_threshold",
             "llm_prompt_lang",
+            # 2026-12-13: declared on JobOptions and read from
+            # config.extra by the pipeline, but missing from this
+            # forwarding list, so API callers silently lost them.
+            "grobid_max_retries",
+            "grobid_timeout",
+            "disable_od_fallback",
             # Audit 2026-09-06 (B11): deterministic decode parity.
             "deterministic",
             "deterministic_seed",
@@ -4140,6 +4334,23 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
             "use_gpu": use_gpu_flag,
             "extra": extra,
         }
+        # 2026-12-13: JobOptions declares these top-level PipelineConfig
+        # fields, but the upload endpoint never forwarded them, so an API
+        # caller's value was validated and silently ignored.
+        for _top_key in (
+            "caption_window",
+            "od_caption_window",
+            "use_yolo_figures",
+            "yolo_model_path",
+            "yolo_conf_threshold",
+            "yolo_iou_threshold",
+            "yolo_device",
+            "llm_morphology_max_species_per_paper",
+            "llm_morphology_max_context_chars",
+            "llm_morphology_min_caption_chars",
+        ):
+            if _top_key in options and options[_top_key] is not None:
+                pipeline_kwargs[_top_key] = options[_top_key]
         if options.get("grobid_url"):
             # Audit 2026-10-21 (B3): re-run the SSRF guard here, i.e.
             # immediately BEFORE the pipeline starts and therefore
@@ -4391,7 +4602,7 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
                     entry.update(paper_views)
                 # If a cancel/delete slipped in between run() returning and
                 # this lock, don't resurrect the job into "done".
-            if entry.get("status") not in {"cancelled"}:
+            if entry is not None and entry.get("status") not in {"cancelled"}:
                 entry["progress"] = 90
                 entry["status"] = "done"
                 entry["result"] = normalized_rows

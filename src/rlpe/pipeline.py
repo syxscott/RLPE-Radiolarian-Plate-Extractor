@@ -13,6 +13,7 @@ from contextlib import nullcontext
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 import cv2
 import numpy as np
@@ -579,6 +580,16 @@ def _run_worker_process(cmd: list[str], *, timeout: float, **kwargs) -> Any:
             pass
         raise
     return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+
+
+def _correction_basename(value: object) -> str:
+    """Return the file name of a panel path, tolerating URL forms."""
+
+    raw = str(value or "").strip().replace("\\", "/").rstrip("/")
+    if not raw:
+        return ""
+    raw = unquote(raw.split("?", 1)[0].split("#", 1)[0])
+    return raw.rsplit("/", 1)[-1]
 
 
 class RadiolarianPipeline:
@@ -9028,9 +9039,26 @@ class RadiolarianPipeline:
                     continue
                 if c.get("figure_id") and c.get("figure_id") != row.get("figure_id"):
                     continue
+                c_panel_id = c.get("panel_id")
                 pp = c.get("panel_path")
-                if pp and not str(row.get("panel_path") or "").startswith(str(pp)):
-                    continue
+                if c_panel_id:
+                    if str(c_panel_id) != str(row.get("panel_id") or ""):
+                        continue
+                elif pp:
+                    # 2026-12-13: the web stores panel_path as a
+                    # /jobs/<id>/files/... URL while the row carries an
+                    # absolute filesystem path, so a raw startswith()
+                    # never matched and every web correction was
+                    # silently dropped. Compare the file name instead
+                    # (figure_id is already matched above).
+                    target_name = _correction_basename(pp)
+                    if (
+                        not target_name
+                        or _correction_basename(row.get("panel_path")) != target_name
+                    ):
+                        continue
+                # No panel_path / panel_id: keep the legacy figure-wide
+                # semantics used by the CLI corrections file.
                 changed = False
                 if c.get("corrected_species"):
                     row["species"] = c["corrected_species"]
