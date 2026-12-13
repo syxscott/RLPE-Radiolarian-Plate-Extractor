@@ -232,10 +232,16 @@ class TestFlipImageVerifiedInCache:
         from rlpe.api.app import ReviewCorrection, _flip_image_verified_in_cache
 
         cache = _populate_list_cache()
+        # 2026-12-14: the flip is scoped to one job. The cache key above is
+        # "job_upload_1" while the fixture URL says "j1"; a real client sends
+        # the row's own job id (web/js/app.js: payload.job_id), so state it
+        # explicitly here instead of relying on the unscoped scan that used
+        # to verify every job holding the same panel.
         payload = ReviewCorrection(
             paper_id="p1",
             figure_id="f1",
             panel_path="/jobs/j1/files/work/panels/panel_01.png",
+            job_id="job_upload_1",
             image_verified=True,
         )
         flipped = _flip_image_verified_in_cache(payload)
