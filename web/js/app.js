@@ -138,7 +138,10 @@ let __rlpeRecords = [];
 // 在这里合并一次，所有端点自动覆盖，调用点无需手写。
 async function fetchWithTimeout(url, options = {}, timeoutMs = 30000) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    // 2026-12-13: timeoutMs <= 0 disables the timeout. Uploads used the
+    // same 30 s default as tiny JSON calls, so a normal 100 MB PDF
+    // aborted mid-transfer on any ordinary uplink.
+    const timer = timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
     try {
         const opts = Object.assign({}, options);
         opts.headers = authHeaders(options.headers);
@@ -259,6 +262,16 @@ async function fetchAssetObjectUrl(url) {
 // "N/A" placeholder the delegated ``error`` handler uses.
 function markAssetUnavailable(img) {
     if (!img || !img.parentNode) return;
+    // 2026-12-13: never replace the singleton modal image node. Doing so
+    // made getElementById('modal-image') return null on every later open
+    // and the image viewer stayed broken until a full page reload.
+    if (img.id === 'modal-image') {
+        img.removeAttribute('src');
+        img.setAttribute('data-asset-failed', '1');
+        img.setAttribute('data-asset-loaded', '1');
+        img.alt = '图片不可用';
+        return;
+    }
     const span = document.createElement('span');
     span.className = 'text-muted';
     span.textContent = 'N/A';
@@ -579,7 +592,7 @@ document.getElementById('process-btn').addEventListener('click', async () => {
             ...(paleodbOptions || {}),
         };
 
-        for (const file of uploadedFiles) {
+        for (const file of [...uploadedFiles]) {
             // Update button text with progress so the user knows which
             // file is being uploaded (especially important for batch
             // uploads of 5+ PDFs where the total wait can be minutes).
@@ -594,10 +607,13 @@ document.getElementById('process-btn').addEventListener('click', async () => {
             // PBDB were off.
             formData.append('options', JSON.stringify(combinedOptions));
 
+            // 2026-12-13: a PDF upload is bounded by the server's 100 MB
+            // limit, not by 30 s. Give it 30 minutes so slow uplinks can
+            // still finish instead of aborting with a bogus timeout.
             const response = await fetchWithTimeout(`${CONFIG.apiBaseUrl}/jobs/upload`, {
                 method: 'POST',
                 body: formData
-            });
+            }, 30 * 60 * 1000);
 
             if (!response.ok) {
                 // Try to read the server's JSON error body (Pydantic validation
@@ -617,6 +633,10 @@ document.getElementById('process-btn').addEventListener('click', async () => {
             const data = await response.json();
             jobsData[data.job_id] = data;
             uploadedCount++;
+            // Drop the file as soon as the server accepted it: a later
+            // failure in the same batch must not resend it on retry
+            // (which used to create duplicate jobs and duplicate rows).
+            uploadedFiles = uploadedFiles.filter(f => f !== file);
             showNotification(`[${uploadedCount}/${totalFiles}] ${file.name} 已提交`);
         }
 
@@ -646,8 +666,8 @@ document.getElementById('process-btn').addEventListener('click', async () => {
             }
         }
 
-        // Start polling
-        startJobPolling();
+        // 2026-12-13: polling starts in the finally block so a batch
+        // that fails halfway still tracks the jobs it already created.
     } catch (error) {
         // 契约 §7: 区分 AbortError（上传超时）。Chrome 的 AbortError
         // message 是 "signal is aborted without reason"，直接把英文原文
@@ -658,6 +678,9 @@ document.getElementById('process-btn').addEventListener('click', async () => {
             showNotification(error.message, 'error');
         }
     } finally {
+        if (uploadedCount > 0) {
+            startJobPolling();
+        }
         _processing = false;
         // Re-enable only if there are files left to process. After a
         // successful run ``uploadedFiles`` is cleared (line 317), so the
@@ -1127,7 +1150,7 @@ function renderJobsList() {
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
                     详情
                 </button>
-                ${job.status === 'done' ? `<button type="button" class="btn btn-small btn-primary" data-action="results" data-job-id="${escapeHtml(job.job_id)}">
+                ${(job.status === 'done' || job.status === 'partial') ? `<button type="button" class="btn btn-small btn-primary" data-action="results" data-job-id="${escapeHtml(job.job_id)}">
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
                     查看结果 →
                 </button>` : ''}
@@ -1137,8 +1160,8 @@ function renderJobsList() {
                     取消
                 </button>
                 ` : ''}
-                ${(job.status === 'done' || job.status === 'failed' || job.status === 'cancelled'
-                    || job.status === 'queued_timeout') ? `
+                ${(job.status === 'done' || job.status === 'partial' || job.status === 'failed'
+                    || job.status === 'cancelled' || job.status === 'queued_timeout') ? `
                 <button type="button" class="btn btn-small btn-danger" data-action="delete" data-job-id="${escapeHtml(job.job_id)}" title="删除任务及文件">
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
                     删除
@@ -1188,7 +1211,10 @@ function getStatusLabel(status) {
         // semaphore times out (_run_job_with_concurrency) — the job
         // never started and will not transition on its own. The card
         // used to render the raw English token with no action buttons.
-        'queued_timeout': '排队超时'
+        'queued_timeout': '排队超时',
+        // 2026-12-13: disk-loaded jobs without complete.flag are terminal;
+        // the card used to print the raw English token.
+        'partial': '部分完成（中断）'
     };
     return labels[status] || status;
 }
@@ -2900,6 +2926,20 @@ document.getElementById('export-btn')?.addEventListener('click', async () => {
         }
         return noComma;
     };
+    // 2026-12-13: a server-side filter is an AND of exact values, so a
+    // visible row whose species/panel_id is empty can never match. Drop
+    // that dimension instead of silently exporting fewer rows than the
+    // table shows, and say so.
+    const _blankSpecies = rows.some(r => r.species == null || r.species === '');
+    const _blankPanelIds = rows.some(r => r.panel_id == null || r.panel_id === '');
+    if (_blankSpecies) {
+        exportApproximate = true;
+        approxReasons.push('部分行物种名为空，未按物种过滤');
+    }
+    if (_blankPanelIds) {
+        exportApproximate = true;
+        approxReasons.push('部分行子图标签为空，未按子图过滤');
+    }
     if (resultsTableState.statusFilter !== 'all') {
         exportApproximate = true;
         approxReasons.push('来源筛选不参与导出');
@@ -2917,8 +2957,12 @@ document.getElementById('export-btn')?.addEventListener('click', async () => {
             const jobRows = rows.filter(r => r.job_id === jobId);
             const qs = new URLSearchParams();
             const paperIds = [...new Set(jobRows.map(r => r.paper_id).filter(Boolean))];
-            const speciesList = _safeFilterList([...new Set(jobRows.map(r => r.species).filter(Boolean))], '物种名');
-            const panelIds = _safeFilterList([...new Set(jobRows.map(r => r.panel_id).filter(p => p != null && p !== ''))], '子图标签');
+            const speciesList = _blankSpecies
+                ? []
+                : _safeFilterList([...new Set(jobRows.map(r => r.species).filter(Boolean))], '物种名');
+            const panelIds = _blankPanelIds
+                ? []
+                : _safeFilterList([...new Set(jobRows.map(r => r.panel_id).filter(p => p != null && p !== ''))], '子图标签');
             if (paperIds.length) qs.set('paper_ids', paperIds.join(','));
             if (speciesList.length) qs.set('species', speciesList.join(','));
             if (panelIds.length) qs.set('panel_ids', panelIds.join(','));
@@ -3240,6 +3284,13 @@ function openCorrectionModal(paperId, figureId, panelPath, record) {
     speciesInput.dataset.paperId = paperId;
     speciesInput.dataset.figureId = figureId;
     speciesInput.dataset.panelPath = panelPath || '';
+    // 2026-12-13: panel_id is the stable identity when a row has no
+    // image (panel_path is empty for caption-only rows). The index lets
+    // the submit handler update the visible row without a full reload.
+    speciesInput.dataset.panelId = (record && record.panel_id != null)
+        ? String(record.panel_id) : '';
+    const _recordIndex = __rlpeRecords.indexOf(record);
+    speciesInput.dataset.recordIndex = _recordIndex >= 0 ? String(_recordIndex) : '';
     // audit 2026-08-17 (WEB-B7): pre-populate the image_verified
     // control from the row's current value so the operator can see
     // whether the row has already been verified and decide whether
@@ -3302,10 +3353,18 @@ document.getElementById('correction-form')?.addEventListener('submit', async (e)
         showNotification('记录数据不完整，无法提交', 'error');
         return;
     }
+    // 2026-12-13: without an identifier the backend cannot tell which
+    // panel the operator meant; the old fallback applied the change to
+    // every panel of the figure. Refuse instead of corrupting siblings.
+    if (!speciesInput.dataset.panelPath && !speciesInput.dataset.panelId) {
+        showNotification('该行缺少子图路径与子图标签，无法定位到具体子图，不能提交纠正', 'error');
+        return;
+    }
     const payload = {
         paper_id: paperId,
         figure_id: figureId,
         panel_path: speciesInput.dataset.panelPath || null,
+        panel_id: speciesInput.dataset.panelId || null,
         corrected_species: document.getElementById('corrected-species').value,
         corrected_label: document.getElementById('corrected-label').value,
         reviewer: document.getElementById('reviewer-name').value,
@@ -3335,6 +3394,19 @@ document.getElementById('correction-form')?.addEventListener('submit', async (e)
     // still shows the old value. Saying just "submitted" implied it
     // was applied, which misled operators into trusting stale rows.
     showNotification('纠正已保存，将在下次运行时生效');
+            // 2026-12-13: keep the visible table in sync with the
+            // in-memory cache the server just updated. Without this,
+            // reopening the modal pre-filled the stale value and a
+            // second submission silently flipped image_verified back.
+            if (ivState !== null) {
+                const _idx = parseInt(speciesInput.dataset.recordIndex, 10);
+                if (Number.isFinite(_idx) && __rlpeRecords[_idx]) {
+                    const _rec = __rlpeRecords[_idx];
+                    _rec.metadata = _rec.metadata || {};
+                    _rec.metadata.image_verified = ivState;
+                    renderResults();
+                }
+            }
             closeCorrectionModal();
             document.getElementById('correction-form').reset();
         } else {
