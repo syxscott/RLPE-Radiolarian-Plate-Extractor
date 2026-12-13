@@ -34,7 +34,8 @@ pytestmark = pytest.mark.skipif(
 pytest.importorskip("pydantic")
 
 ROOT = Path(__file__).resolve().parents[1]
-PDF = ROOT / "Xiao Yifan et al 2017a micro-XCT.pdf"
+# 2026-12-14: the fixture lives under tests/fixtures (root tidy-up);
+PDF = ROOT / "tests" / "fixtures" / "Xiao Yifan et al 2017a micro-XCT.pdf"
 if not PDF.exists():
     pytest.skip("Xiao Yifan micro-XCT PDF not present", allow_module_level=True)
 

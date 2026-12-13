@@ -402,13 +402,13 @@ commit message 用 `fix(scope): 描述 [audit 日期 标签]` 格式。
 
 ## 文档索引
 
-- 输出 schema 详解：[SCHEMA.md](SCHEMA.md)（机器可读：
+- 输出 schema 详解：[SCHEMA.md](docs/guides/SCHEMA.md)（机器可读：
   `schemas/rlpe-v1.4.0.json`）
-- 评估方法史：[EVALUATION.md](EVALUATION.md)
-- 可复现性协议：[REPRODUCIBILITY.md](REPRODUCIBILITY.md)
-- Web 架构：[WEB_ARCHITECTURE.md](WEB_ARCHITECTURE.md)、
-  使用手册：[WEB_GUIDE.md](WEB_GUIDE.md)
-- CLI vs Web 对比：[COMPARISON_CLI_VS_WEB.md](COMPARISON_CLI_VS_WEB.md)
+- 评估方法史：[EVALUATION.md](docs/guides/EVALUATION.md)
+- 可复现性协议：[REPRODUCIBILITY.md](docs/guides/REPRODUCIBILITY.md)
+- Web 架构：[WEB_ARCHITECTURE.md](docs/guides/WEB_ARCHITECTURE.md)、
+  使用手册：[WEB_GUIDE.md](docs/guides/WEB_GUIDE.md)
+- CLI vs Web 对比：[COMPARISON_CLI_VS_WEB.md](docs/guides/COMPARISON_CLI_VS_WEB.md)
 - 变更日志：[CHANGELOG.md](CHANGELOG.md)
 
 ## License
