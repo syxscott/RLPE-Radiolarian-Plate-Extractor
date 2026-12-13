@@ -681,6 +681,14 @@ document.getElementById('process-btn').addEventListener('click', async () => {
         if (uploadedCount > 0) {
             startJobPolling();
         }
+        // 2026-12-14: the loop drops each accepted file from
+        // uploadedFiles, but the list DOM was only re-rendered on the
+        // success path at the end of try. A batch that failed half way
+        // left the already-uploaded files on screen while the array no
+        // longer held them, so their remove buttons addressed shifted
+        // indices and deleted the wrong file. Render here: the finally
+        // block runs on every exit path.
+        renderFileList();
         _processing = false;
         // Re-enable only if there are files left to process. After a
         // successful run ``uploadedFiles`` is cleared (line 317), so the
@@ -3263,6 +3271,45 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ==================== Correction Modal ==================== //
+
+// Stable identity of a result row inside __rlpeRecords. row_id is the
+// server-side content fingerprint, so it survives a re-render; the
+// paper/figure/panel triple is the fallback for older payloads that
+// predate it, and for rows whose panel_path is empty.
+// U+0001 never appears in ids or paths, so it is a safe separator.
+const _RECORD_KEY_SEP = String.fromCharCode(1);
+function _correctionRecordKey(record) {
+    if (!record) return '';
+    if (record.row_id != null && String(record.row_id) !== '') {
+        return 'rid' + _RECORD_KEY_SEP + String(record.row_id);
+    }
+    return [
+        'triple',
+        record.paper_id == null ? '' : String(record.paper_id),
+        record.figure_id == null ? '' : String(record.figure_id),
+        record.panel_id == null ? '' : String(record.panel_id),
+        record.panel_path == null ? '' : String(record.panel_path),
+    ].join(_RECORD_KEY_SEP);
+}
+
+// Resolve the row an open correction form refers to. Prefers the key
+// captured when the modal opened; the captured index is only a last
+// resort, so a row that legitimately left the page still resolves when
+// nothing was re-rendered.
+function _resolveCorrectionRecord(rowId, key, index) {
+    const list = Array.isArray(__rlpeRecords) ? __rlpeRecords : [];
+    if (rowId) {
+        const byId = list.find(r => r && r.row_id != null && String(r.row_id) === rowId);
+        if (byId) return byId;
+    }
+    if (key) {
+        const byKey = list.find(r => _correctionRecordKey(r) === key);
+        if (byKey) return byKey;
+    }
+    const idx = parseInt(index, 10);
+    return Number.isFinite(idx) ? (list[idx] || null) : null;
+}
+
 function openCorrectionModal(paperId, figureId, panelPath, record) {
     // Defensive: if the record was missing paperId / figureId (e.g. an
     // extremely old result row), the dataset would receive the literal
@@ -3291,6 +3338,15 @@ function openCorrectionModal(paperId, figureId, panelPath, record) {
         ? String(record.panel_id) : '';
     const _recordIndex = __rlpeRecords.indexOf(record);
     speciesInput.dataset.recordIndex = _recordIndex >= 0 ? String(_recordIndex) : '';
+    // 2026-12-14: the index is only a hint -- a background results
+    // refresh rebuilds __rlpeRecords, so the same number can point at a
+    // different row by submit time. Also capture the stable identity
+    // (server row_id, else paper/figure/panel) and the owning job.
+    speciesInput.dataset.recordRowId = (record && record.row_id != null)
+        ? String(record.row_id) : '';
+    speciesInput.dataset.recordKey = _correctionRecordKey(record);
+    speciesInput.dataset.jobId = (record && record.job_id)
+        ? String(record.job_id) : '';
     // audit 2026-08-17 (WEB-B7): pre-populate the image_verified
     // control from the row's current value so the operator can see
     // whether the row has already been verified and decide whether
@@ -3365,6 +3421,11 @@ document.getElementById('correction-form')?.addEventListener('submit', async (e)
         figure_id: figureId,
         panel_path: speciesInput.dataset.panelPath || null,
         panel_id: speciesInput.dataset.panelId || null,
+        // 2026-12-14: a panel id is only unique inside one job. Without
+        // job_id the server cannot scope the image_verified flip: it
+        // either misses the row or hits another job's copy of the same
+        // (paper, figure, panel) pair.
+        job_id: speciesInput.dataset.jobId || null,
         corrected_species: document.getElementById('corrected-species').value,
         corrected_label: document.getElementById('corrected-label').value,
         reviewer: document.getElementById('reviewer-name').value,
@@ -3389,19 +3450,42 @@ document.getElementById('correction-form')?.addEventListener('submit', async (e)
         });
 
         if (response.ok) {
+            // 2026-12-14: the server reports how many cached rows the
+            // image_verified flip actually reached
+            // (image_verified_applied; 0 = saved to corrections.jsonl
+            // but no visible row carried the mark). Reading the body is
+            // the only way to tell the operator that.
+            const _body = await response.json().catch(() => null);
+            const appliedCount = (_body && typeof _body.image_verified_applied === 'number')
+                ? _body.image_verified_applied : null;
             // audit 2026-07-31: the correction is consumed on the NEXT
     // pipeline run (corrections.jsonl overlay) — the current table
     // still shows the old value. Saying just "submitted" implied it
     // was applied, which misled operators into trusting stale rows.
-    showNotification('纠正已保存，将在下次运行时生效');
+            if (ivState !== null && appliedCount === 0) {
+                showNotification('纠正已保存，但没有匹配到当前结果行，「图像核实」标记未生效', 'error');
+            } else if (appliedCount !== null && appliedCount > 1) {
+                showNotification('纠正已保存，将在下次运行时生效（已同步 ' + appliedCount + ' 行「图像核实」标记）');
+            } else {
+                showNotification('纠正已保存，将在下次运行时生效');
+            }
             // 2026-12-13: keep the visible table in sync with the
             // in-memory cache the server just updated. Without this,
             // reopening the modal pre-filled the stale value and a
             // second submission silently flipped image_verified back.
-            if (ivState !== null) {
-                const _idx = parseInt(speciesInput.dataset.recordIndex, 10);
-                if (Number.isFinite(_idx) && __rlpeRecords[_idx]) {
-                    const _rec = __rlpeRecords[_idx];
+            // 2026-12-14: resolve the row by stable identity -- the
+            // index captured at open time pointed at a different row
+            // once a background refresh had rebuilt __rlpeRecords, so
+            // the flip landed on an unrelated row. Skip the local
+            // update when the server applied nothing: showing a bit the
+            // server did not persist would be reverted by the next poll.
+            if (ivState !== null && appliedCount !== 0) {
+                const _rec = _resolveCorrectionRecord(
+                    speciesInput.dataset.recordRowId || '',
+                    speciesInput.dataset.recordKey || '',
+                    speciesInput.dataset.recordIndex
+                );
+                if (_rec) {
                     _rec.metadata = _rec.metadata || {};
                     _rec.metadata.image_verified = ivState;
                     renderResults();
