@@ -9,7 +9,7 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from rlpe.segmentation import PanelSegmenter, SegmentationConfig
+from rlpe.segmentation import PanelImageReadError, PanelSegmenter, SegmentationConfig
 from rlpe.utils import ensure_dir, write_jsonl
 
 
@@ -34,7 +34,13 @@ def main() -> int:
         + list(args.image_dir.glob("*.jpg"))
         + list(args.image_dir.glob("*.jpeg"))
     ):
-        panels = segmenter.segment(img_path)
+        try:
+            panels = segmenter.segment(img_path)
+        except PanelImageReadError as exc:
+            # 2026-12-14 (P2): an unreadable PNG is no longer reported as
+            # "0 panels"; skip it loudly instead of silently dropping it.
+            print(f"skip unreadable image: {exc}", file=sys.stderr)
+            continue
         rows.append(
             {
                 "image_path": str(img_path),
