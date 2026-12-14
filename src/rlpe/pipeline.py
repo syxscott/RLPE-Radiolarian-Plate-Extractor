@@ -9033,12 +9033,25 @@ class RadiolarianPipeline:
                 break
         if corr_path is None:
             return rows
-        try:
-            with corr_path.open(encoding="utf-8") as fh:
-                corrections = [json.loads(line) for line in fh if line.strip()]
-        except (OSError, json.JSONDecodeError):
-            logger.warning("Review corrections file unreadable: %s", corr_path)
-            return rows
+        # P1 2026-12-14: submit_correction rotates corrections.jsonl once it
+        # grows past 1 MB (.1 = newest ... .5 = oldest) and its own comment
+        # says a restart replays that file. This loader only ever opened the
+        # live file, so every rotation silently retired the history behind
+        # it - human review decisions disappeared with no warning at all.
+        # Replay oldest-first so a later entry still wins over an earlier one.
+        corr_paths = [
+            corr_path.with_suffix(corr_path.suffix + f".{i}") for i in range(5, 0, -1)
+        ]
+        corr_paths.append(corr_path)
+        corrections: list[dict[str, Any]] = []
+        for one_path in corr_paths:
+            if not one_path.exists():
+                continue
+            try:
+                with one_path.open(encoding="utf-8") as fh:
+                    corrections.extend(json.loads(line) for line in fh if line.strip())
+            except (OSError, json.JSONDecodeError):
+                logger.warning("Review corrections file unreadable: %s", one_path)
         if not corrections:
             return rows
         applied = 0
@@ -9357,9 +9370,29 @@ Rules:
         # v1.1.0+ declaring the field as a recoverable integer, the
         # natural position-in-panels_data is the right value to stamp.
         for _panel_idx, p in enumerate(panels_data, start=1):
-            label = str(p.get("label", "")).strip()
+            # P1 2026-12-14: a malformed entry used to raise right here -
+            # a bare string instead of an object (AttributeError),
+            # "confidence": null (TypeError from float(None)) or
+            # "confidence": "high" (ValueError). Nothing between this loop
+            # and the top of the worker catches it, so ONE bad panel
+            # collapsed the whole paper into a crash stub and discarded every
+            # panel that had already been extracted. Skip the bad entry.
+            if not isinstance(p, dict):
+                logger.warning(
+                    "LLM-first: non-object panel entry skipped (type=%s, fig=%s)",
+                    type(p).__name__,
+                    figure_id,
+                )
+                continue
+            try:
+                _conf_raw = p.get("confidence", 0.0)
+                conf = 0.0 if _conf_raw is None else float(_conf_raw)
+            except (TypeError, ValueError):
+                conf = 0.0
+            # str(None) is the truthy string "None", which used to slip past
+            # the empty-label gate below as a genuine panel called "None".
+            label = str(p.get("label") or "").strip()
             species = p.get("species")
-            conf = float(p.get("confidence", 0.0))
             # Phase 54 audit M8: drop panels whose label is empty/None.
             # Without this, str(None).strip() would become "None" and
             # survive the gate, polluting downstream stages with a fake
