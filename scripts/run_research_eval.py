@@ -28,16 +28,20 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
 sys.path.insert(0, str(REPO / "scripts"))
 
-# Load .env early so the key is available even if a downstream import
-# (gold_eval_anchored) clears os.environ at import time.
-try:
-    from dotenv import find_dotenv, load_dotenv
+from rlpe.env_loader import load_env_file  # noqa: E402
 
-    _env_file = find_dotenv(usecwd=True) or str(REPO / ".env")
-    if Path(_env_file).exists():
-        load_dotenv(_env_file, override=False)
+# Load .env through the shared loader (audit 2026-12-14 scripts P1-5).
+# The "load it early in case a sibling import clears the key" workaround is
+# gone: gold_eval_anchored no longer touches os.environ at import time.
+try:
+    from dotenv import find_dotenv
+
+    _cwd_env = find_dotenv(usecwd=True)
 except Exception:
-    pass
+    _cwd_env = ""
+if _cwd_env:
+    load_env_file(_cwd_env)
+load_env_file(REPO / ".env")
 
 import pymupdf
 from caption_fixer import select_caption
@@ -185,7 +189,7 @@ def extract_panels_for_paper(backend, slug: str, gold: list[dict]) -> list[dict]
     return preds
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--split", default="data/splits/research_v1.json")
     parser.add_argument("--bootstrap-samples", type=int, default=1000)
@@ -196,22 +200,21 @@ def main():
     split = load_split(args.split)
     print(f"Split: {len(split['train'])} train + {len(split['test'])} test")
 
-    # Re-load .env if a sibling import (gold_eval_anchored) cleared the key
-    # at its own import time.  Reading the file directly avoids re-running
-    # dotenv (which only loads on first call).
+    # 2026-12-14 (audit scripts P1-5): this used to hand-scan .env line by
+    # line to recover ANTHROPIC_API_KEY after a sibling import cleared it.
+    # Nothing clears it any more, and .env parsing lives in one place.
     if not os.environ.get("ANTHROPIC_API_KEY"):
-        env_file = REPO / ".env"
-        if env_file.exists():
-            for line in env_file.read_text().splitlines():
-                line = line.strip()
-                if line.startswith("ANTHROPIC_API_KEY=") and "=" in line:
-                    val = line.split("=", 1)[1].strip().strip('"').strip("'")
-                    if val:
-                        os.environ["ANTHROPIC_API_KEY"] = val
-                    break
+        load_env_file(REPO / ".env")
+    api_key = os.environ.get("ANTHROPIC_API_KEY", "")
+    if not api_key:
+        print(
+            "missing ANTHROPIC_API_KEY (set it in .env or the environment)",
+            file=sys.stderr,
+        )
+        return 2
 
     backend = AnthropicCompatBackend(
-        api_key=os.environ["ANTHROPIC_API_KEY"],
+        api_key=api_key,
         base_url=os.environ.get("ANTHROPIC_BASE_URL", ""),
         model=os.environ.get("ANTHROPIC_MODEL", ""),
         timeout_sec=60,
@@ -273,7 +276,8 @@ def main():
         )
     )
     print(f"\nSaved to {out}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
