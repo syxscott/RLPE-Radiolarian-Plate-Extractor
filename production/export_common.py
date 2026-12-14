@@ -324,8 +324,43 @@ def bbox_xyxy(r: dict):
         # 非数字分量:矩形无法判定 —— 原始 x1/y1 原样透传(保留源值便于
         # 排查),派生量 x2/y2 不可信 → 留空。
         return b[0], b[1], "", ""
+    # 2026-12-14 (audit exporters P1-4): the "x2 >= x1 and y2 >= y1" test is
+    # degenerate - a legacy [x, y, w, h] row usually satisfies it (w >= x for
+    # any right-hand-half panel), so [112, 40, 475, 105] passed through as a
+    # "corner" rectangle and the four exported columns were silently wrong
+    # while still looking legal. Two inputs make the form decidable; use them
+    # in this order:
+    #   1. an explicit row marker (bbox_form = "xywh" / "xyxy");
+    #   2. the plate pixel size, when the row carries it.
+    form = (
+        str(r.get("bbox_form") or (r.get("metadata") or {}).get("bbox_form") or "").strip().lower()
+    )
+    if form == "xywh":
+        return x1, y1, x1 + abs(x2), y1 + abs(y2)
+    if form == "xyxy":
+        return x1, y1, x2, y2
+    width = _num(b[4]) if len(b) > 5 else None
+    height = _num(b[5]) if len(b) > 5 else None
+    if width is None or height is None:
+        for _wk, _hk in (
+            ("panel_width", "panel_height"),
+            ("image_width", "image_height"),
+            ("plate_width", "plate_height"),
+        ):
+            width = _num(r.get(_wk))
+            height = _num(r.get(_hk))
+            if width is not None and height is not None:
+                break
+    if width is not None and height is not None and width > 0 and height > 0:
+        if x2 <= width and y2 <= height:
+            return x1, y1, x2, y2
+        if x1 + abs(x2) <= width and y1 + abs(y2) <= height:
+            return x1, y1, x1 + abs(x2), y1 + abs(y2)
     if x2 >= x1 and y2 >= y1:
-        # 角点形式(F4 标准)—— 原样透传。
+        # 角点形式(F4 标准)—— 原样透传。Still ambiguous without one of
+        # the inputs above; the pipeline canonicalises every new bbox to
+        # corner form (pipeline.normalize_bbox), so this is the right
+        # default for rows produced after 2026-09-28.
         return x1, y1, x2, y2
     # 老格式 [x, y, w, h] —— 换算成角点,而不是交换(交换会把宽度放到左边)。
     return x1, y1, x1 + abs(x2), y1 + abs(y2)
