@@ -1,4 +1,4 @@
-"""Regression tests for the 2026-12-14 audit, scripts group (P1-1/2/4).
+"""Regression tests for the 2026-12-14 audit, scripts group (P1-1/2/3/4).
 
 What is pinned here:
 
@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -141,3 +143,95 @@ def test_merge_gold_keeps_records_without_timestamps(tmp_path):
     mod.merge_gold(out, [{"key": "k1", "value": "new"}])
     kept = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
     assert [r["value"] for r in kept] == ["new"], "no timestamps means no ordering guard"
+
+
+# --- scripts/gold_eval_anchored.py -------------------------------------------
+#
+# The 2026-12-14 audit's scripts P1-3: importing this module used to run the
+# whole 9-paper LLM loop (sleeping 60 s between papers), build the backend
+# from os.environ["ANTHROPIC_API_KEY"] (KeyError without a key) and then
+# os.environ.pop("ANTHROPIC_API_KEY") - deleting the PROCESS-level key for
+# everything imported afterwards. The import checks run in a subprocess so
+# the pytest process env is never the thing under test.
+
+
+def _clean_env(**extra):
+    env = {
+        "PATH": os.environ.get("PATH", ""),
+        "PYTHONPATH": str(REPO / "src"),
+        "PYTHONUTF8": "1",
+        "PYTHONIOENCODING": "utf-8",
+    }
+    env.update(extra)
+    return env
+
+
+def _run_py(code: str, **env_extra):
+    script = f"import sys; sys.path.insert(0, {str(REPO / 'scripts')!r})\n" + code
+    return subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        env=_clean_env(**env_extra),
+        timeout=300,
+        check=False,
+    )
+
+
+def test_importing_gold_eval_does_not_run_the_eval():
+    proc = _run_py("import gold_eval_anchored\nprint('IMPORTED')\n")
+    assert proc.returncode == 0, proc.stderr
+    out = proc.stdout
+    # The old module body printed this banner, called the LLM nine times and
+    # slept 60 s between papers just from being imported.
+    assert "9-paper gold eval" not in out
+    assert "preds saved to" not in out
+    assert out.strip() == "IMPORTED"
+
+
+def test_importing_gold_eval_needs_no_api_key():
+    proc = _run_py("import gold_eval_anchored\nprint('OK')\n")
+    assert proc.returncode == 0, proc.stderr
+    assert "OK" in proc.stdout
+
+
+def test_importing_gold_eval_does_not_pop_the_process_key():
+    proc = _run_py(
+        "import os\nimport gold_eval_anchored\nprint(os.environ.get('ANTHROPIC_API_KEY'))\n",
+        ANTHROPIC_API_KEY="sentinel-key",
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "sentinel-key", "import must not clear the process key"
+
+
+def test_main_refuses_without_llm_env(monkeypatch, capsys):
+    mod = _load("gea_main_under_test", "scripts/gold_eval_anchored.py")
+    for key in mod.LLM_ENV_KEYS:
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(mod, "load_dotenv_shared", lambda: 0)
+
+    def _never(*_a, **_kw):
+        raise AssertionError("run_eval must not be reached without credentials")
+
+    monkeypatch.setattr(mod, "run_eval", _never)
+    assert mod.main(["--pdfs", "x", "--gold", "y"]) == 2
+    assert "missing LLM environment" in capsys.readouterr().err
+
+
+def test_preds_path_is_unique_per_run():
+    mod = _load("gea_preds_under_test", "scripts/gold_eval_anchored.py")
+    first = mod._preds_out_path(None)
+    second = mod._preds_out_path(None)
+    assert first != second, "a fixed <tempdir> name clobbers concurrent runs"
+    assert first.name == "preds.jsonl" and second.name == "preds.jsonl"
+
+
+def test_select_caption_ignores_a_gold_rich_comparison_paragraph():
+    mod = _load("gea_caption_under_test", "scripts/gold_eval_anchored.py")
+    real = "Plate 5. " + "Spumellarians from the Lower Cretaceous. " * 3
+    decoy = (
+        "Comparison with Bandini 2011 plate 5: Genus alpha, Genus beta, Genus gamma, "
+        "Genus delta, Genus epsilon, Genus zeta, Genus eta, Genus theta. " * 2
+    )
+    picked = mod._select_caption(decoy + "\n\n" + real, "5", "PAGE TEXT")
+    assert picked == real, "the anchored caption must win over a gold-heavy paragraph"
