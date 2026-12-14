@@ -19,6 +19,7 @@ conda env the pipeline uses, NOT the dev python:
 from __future__ import annotations
 
 import json
+import os
 import traceback
 from pathlib import Path
 
@@ -73,12 +74,20 @@ def main() -> int:
         # run outside the repo; use a temp file instead.
         import tempfile
 
-        tmp = Path(tempfile.gettempdir()) / "_rlpe_paddle_health_line.png"
+        # 2026-12-14 (scripts P2-12): a FIXED temp name meant two concurrent
+        # health checks shared one file (and whichever finished first deleted the
+        # other's input). mkstemp gives each run its own file; the finally below
+        # removes it on both the success and the failure path.
+        fd, tmp_name = tempfile.mkstemp(prefix="_rlpe_paddle_health_", suffix=".png")
+        os.close(fd)
+        tmp = Path(tmp_name)
         cv2.imwrite(str(tmp), img)
         try:
             result = engine.ocr(str(tmp))  # type: ignore[union-attr]
         except TypeError:
             result = engine.ocr(str(tmp), cls=True)  # type: ignore[union-attr]
+        finally:
+            tmp.unlink(missing_ok=True)
         n_texts = 0
         if isinstance(result, list) and result:
             first = result[0]

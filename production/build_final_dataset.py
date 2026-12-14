@@ -33,12 +33,15 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-ROOT = Path("/home/user/shenyaxuan/Radiolaria_Production")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from prod_root import PROD_ROOT  # noqa: E402
+
+# 2026-12-14 (scripts P2-7): see production/prod_root.py.
+ROOT = PROD_ROOT
 SRC = ROOT / "work" / "manifests" / "matches.jsonl"
 OUT = ROOT / "work" / "manifests" / "matches_final.jsonl"
 REPORT = ROOT / "work" / "manifests" / "final_dataset_report.json"
-
-sys.path.insert(0, "/home/user/shenyaxuan/RLPE-Radiolarian-Plate-Extractor/src")
 
 
 def _panel_path(p):

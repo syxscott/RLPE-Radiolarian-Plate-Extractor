@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """构建 pdfs 链接名 → paper_id(stable_id)全量映射。
 
-输出: /home/user/shenyaxuan/Radiolaria_Production/work/paper_pdf_map.json
+输出: ${RLPE_PROD_ROOT}/work/paper_pdf_map.json
       {pdf_link_name: paper_id}
 8 并发流式 SHA1,~全量 PDF 一次读盘。
 """
@@ -12,8 +12,11 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-PDFS = Path("/home/user/shenyaxuan/Radiolaria_Production/pdfs")
-OUT = Path("/home/user/shenyaxuan/Radiolaria_Production/work/paper_pdf_map.json")
+from prod_root import PROD_ROOT
+
+# 2026-12-14 (scripts P2-7): see production/prod_root.py.
+PDFS = PROD_ROOT / "pdfs"
+OUT = PROD_ROOT / "work" / "paper_pdf_map.json"
 
 
 def stable_id(path: Path) -> str:

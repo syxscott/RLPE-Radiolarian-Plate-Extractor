@@ -948,6 +948,26 @@ PDF_TEXT_MAX_CHARS = 4_000_000
 _PDF_CACHE_VERSION = "v2"
 
 
+def _prune_pdf_text_cache(cache_dir, keep=400):
+    """Bound the per-paper PDF text cache (scripts P2-12).
+
+    2026-12-14: ``<pid>.v2.txt`` was written on every verification run and never
+    removed, so the cache directory grew with every paper ever verified. A
+    pruned paper simply re-reads its PDF next time, which is the same cost it
+    paid the first time.
+    """
+    suffix = f".{_PDF_CACHE_VERSION}.txt"
+    try:
+        cached = list(Path(cache_dir).glob(f"*{suffix}"))
+        if len(cached) <= keep:
+            return
+        cached.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        for old in cached[keep:]:
+            old.unlink(missing_ok=True)
+    except OSError:
+        return
+
+
 def load_pdf_text(pid, reverse_map, cache_dir):
     """paper_id → 该论文全部 PDF 的文本层(fitz),磁盘缓存。无文本层返回空。"""
     cache = Path(cache_dir) / f"{pid}.{_PDF_CACHE_VERSION}.txt"
@@ -972,6 +992,7 @@ def load_pdf_text(pid, reverse_map, cache_dir):
     try:
         cache.parent.mkdir(parents=True, exist_ok=True)
         cache.write_text(txt, encoding="utf-8", errors="ignore")
+        _prune_pdf_text_cache(cache.parent)
     except OSError as exc:
         # 缓存目录不可写 / 不是目录:放弃缓存(下次重读全文),核查本身继续
         print(f"note: pdf text cache disabled ({type(exc).__name__}: {exc})", file=sys.stderr)

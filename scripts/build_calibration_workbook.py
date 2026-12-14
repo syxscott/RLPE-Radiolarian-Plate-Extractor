@@ -22,7 +22,7 @@ This is the CODE half of B3 — the annotation itself is the human L0.
 Usage:
     python scripts/build_calibration_workbook.py \
         --survey docs/corpus/composition_2026_11_01.json \
-        --root "D:/数据集/PDF_Radiolaria" \
+        --root /path/to/pdf_corpus \
         --out data/gold_calibration/calibration_pilot_2026_11_01.xlsx
 """
 
@@ -230,11 +230,24 @@ def build_workbook(picks: list[dict], out_path: Path) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--survey", type=Path, default=Path("docs/corpus/composition_2026_11_01.json")
+        "--survey",
+        type=Path,
+        default=Path(__file__).resolve().parents[1] / "docs/corpus/composition_2026_11_01.json",
     )
-    parser.add_argument("--root", type=Path, default=Path("D:/数据集/PDF_Radiolaria"))
+    # 2026-12-14 (scripts P2-12): the default pointed at one operator's D: drive,
+    # so the script either read someone else's corpus or failed with a confusing
+    # "not a directory". The corpus root is now explicit.
     parser.add_argument(
-        "--out", type=Path, default=Path("data/gold_calibration/calibration_pilot_2026_11_01.xlsx")
+        "--root",
+        type=Path,
+        required=True,
+        help="Corpus PDF root (previously defaulted to a machine-specific path)",
+    )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=Path(__file__).resolve().parents[1]
+        / "data/gold_calibration/calibration_pilot_2026_11_01.xlsx",
     )
     parser.add_argument("--seed", type=int, default=20261101)
     args = parser.parse_args()

@@ -21,11 +21,14 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-sys.path.insert(0, "/home/user/shenyaxuan/RLPE-Radiolarian-Plate-Extractor/src")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from prod_root import PROD_ROOT  # noqa: E402
+
 from rlpe.llm_backends import AnthropicCompatBackend
 from rlpe.llm_settings import load_llm_settings
 
-ROOT = Path("/home/user/shenyaxuan/Radiolaria_Production")
+# 2026-12-14 (scripts P2-7): see production/prod_root.py.
+ROOT = PROD_ROOT
 SRC = ROOT / "work" / "manifests" / "matches_final_enriched.jsonl"
 OUT = ROOT / "work" / "manifests" / "llm_species_evidence_verdicts.jsonl"
 MAX_CONCURRENT = 8

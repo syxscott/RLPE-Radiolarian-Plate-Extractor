@@ -5,6 +5,83 @@ All notable changes to RLPE are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased 39] - 2026-12-14 — P2 sweep across all eight audit reports
+
+Closing the remaining P2 findings from the 2026-12-14 read-only audit
+(`api`, `pipeline_a`, `pipeline_b`, `import_norm`, `extract_llm`, `algo`,
+`exporters`, `scripts`). Two P2 items were deliberately NOT taken and are
+listed at the end with their reasons.
+
+### Fixed
+- **`algo`** — `evaluation._norm_species` never stripped an author citation:
+  its while-loop predicate let a plain capitalised surname fall out of the
+  loop, so soft F1 was systematically underestimated. Author blocks are now
+  consumed from the tail by a module-level pattern, and the remainder must
+  still end in a lower-case epithet. `range_chart` confidence is parsed once
+  per response (explicit `0` vs inherited value are now distinguishable).
+- **`api`** — job-scoped file endpoint returns 404 for unknown ids instead of
+  serving the global corrections log; orphan uploads are swept at startup;
+  absolute host paths are stripped from client-visible errors (`saved_to` is
+  a basename); completion flags are written outside the global result lock;
+  cancellation raises through the LLM fallback popup instead of being
+  answered with `default_action`; the eight per-field option special cases
+  became one declarative route table; the correction-match predicate and the
+  outbound-policy reader are shared modules now.
+- **`pipeline`** — dead branch removed; plate work items no longer carry a
+  decoded image (decoded in the worker); per-panel species extraction
+  short-circuits on cancellation; the species-aware GROBID fallback keeps
+  the non-species stub rows it used to drop; `corrected_species` treats the
+  empty string as "clear" (`None` still means "no opinion", because
+  `model_dump()` writes `null` for pure-verification entries); review
+  corrections are applied before dedup; the six copies of the review-flag
+  loop became `flag_review()`; hybrid caption seeding records the pair
+  confidence.
+- **`extract_llm`** — `total_calls` / `total_attempts` are one property-backed
+  number (they used to be two counters incremented side by side, i.e. two
+  chances to drift), with `successful_calls` as the honest cost denominator.
+  This also turned 11 pre-existing red tests green (`bad40fc`).
+  `local_pdf_parser` reports `success=False` when no page yields text instead
+  of pretending a scanned PDF has no plates, and the unowned
+  `detect_pdf_extraction_source` router is gone. `PanelSegmenter.segment`
+  raises `PlateImageReadError` for a missing / zero-byte / undecodable page
+  image instead of returning `[]`, and `render_pdf_pages` deletes the pages
+  it wrote when a render dies mid-loop.
+- **`import_norm`** — `_extract_authorship` returns the genus its docstring
+  promised instead of a hard-coded `None`; `merge_occurrence_rows` seeds its
+  de-duplication set from the plate rows too.
+- **`exporters`** — one shared `image_name` (the xlsx copy had drifted and
+  failed past the 255-byte filesystem limit; the "≤200 bytes" truncation was
+  itself byte/character confused for CJK names); `needs_review` NaN no longer
+  counts as "needs review"; the geology sheet merges papers the top-level
+  collection omits instead of silently dropping them; `g` / `joinlist` /
+  `geo_col` / `panel_index` / `species_source` / `llm_model_version` live in
+  `production/export_common.py` once.
+- **`scripts`** — nine production scripts stop hard-coding one operator's
+  `/home/user/...` tree and read `RLPE_PROD_ROOT` through the new
+  `production/prod_root.py` (missing -> explicit exit); five one-off scripts
+  whose only input is a frozen v16-v18 artifact moved to `scripts/archive/`;
+  `round10_live_pdf.py` refuses to `rmtree` an existing `<work-root>/run`
+  without `--yes`; `run_canary` / `evaluate` / `run_research_eval` defaults
+  are repository-relative and the SPC control log no longer records the same
+  batch twice; machine-specific scratch defaults (a `D:/数据集` corpus path,
+  `/tmp/genus_vocab.json`) are required/configured instead, the paddle health
+  check uses a unique temp file, and the PDF text cache is bounded to 400
+  entries.
+
+### Not changed (and why)
+- `pipeline._process_region` (1213 lines, six stages) and
+  `production/export_stage_format.write_workbook` (~690 lines, three
+  verification sweeps + inheritance + writing) were NOT split. Mechanically
+  extracting functions changes no logic, but neither function has test
+  coverage of its sweeps, so a mis-passed local would only surface in a real
+  production deliverable. The confirmable part of the pipeline finding (a
+  `locals()` probe standing in for explicit state) was fixed.
+- The four species-name normalisers (`converters`, `gbdb`, `taxon`,
+  `collect_taxon_names`) were NOT collapsed into one. A probe showed they
+  return different contracts: `converters._normalise_species_name` returns a
+  display string that preserves case (`Genus sp`), `gbdb.normalize_species_key`
+  returns a lower-case 3-tuple key. Merging them as the audit suggested would
+  have changed every taxon name in every deliverable.
 ## [Unreleased 38] - 2026-12-14 — import/normalisation follow-up: panel and taxa taxon_id must agree
 
 The P0 fix for unstable `taxon_id`s landed on

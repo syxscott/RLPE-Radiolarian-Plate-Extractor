@@ -191,10 +191,13 @@ def extract_panels_for_paper(backend, slug: str, gold: list[dict]) -> list[dict]
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--split", default="data/splits/research_v1.json")
+    # 2026-12-14 (scripts P2-11): repo-relative defaults (they used to depend on
+    # the CWD, so a run from anywhere else read a missing split or wrote the
+    # snapshot into an unrelated tree).
+    parser.add_argument("--split", default=str(REPO / "data/splits/research_v1.json"))
     parser.add_argument("--bootstrap-samples", type=int, default=1000)
     parser.add_argument("--folds", type=int, default=5)
-    parser.add_argument("--output", default="data/snapshot/eval.json")
+    parser.add_argument("--output", default=str(REPO / "data/snapshot/eval.json"))
     args = parser.parse_args()
 
     split = load_split(args.split)

@@ -19,7 +19,7 @@ output seeds the B3 calibration sampling frame.
 
 Usage:
     python scripts/corpus_composition.py \
-        --root "D:/数据集/PDF_Radiolaria" \
+        --root /path/to/pdf_corpus \
         --n 100 --seed 20261101 \
         --output docs/corpus/composition_2026_11_01.json
 """
@@ -229,7 +229,13 @@ def survey(root: Path, n: int, seed: int, scan_pages: int) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=Path, default=Path("D:/数据集/PDF_Radiolaria"))
+    # 2026-12-14 (scripts P2-12): the default was one operator's D: drive path.
+    parser.add_argument(
+        "--root",
+        type=Path,
+        required=True,
+        help="Corpus PDF root (previously defaulted to a machine-specific path)",
+    )
     parser.add_argument("--n", type=int, default=100)
     parser.add_argument("--seed", type=int, default=20261101)
     parser.add_argument("--output", type=Path, required=True)
