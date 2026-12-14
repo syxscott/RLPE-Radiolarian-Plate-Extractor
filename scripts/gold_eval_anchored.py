@@ -38,10 +38,12 @@ import json
 import os
 import random
 import re
+import shutil
 import statistics
 import sys
 import tempfile
 import time
+import uuid
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -167,17 +169,48 @@ def _select_caption(full_text: str, plate_anchor: str | None, fallback: str) -> 
 
 
 def _preds_out_path(out_dir: Path | None) -> Path:
-    """Where the prediction dump goes.
+    """Where the prediction dump goes; pure, never touches the filesystem.
 
     A fixed <tempdir>/gold_eval_v4_preds.jsonl name let two concurrent runs
     silently overwrite each other, so a unique directory per run is used.
+
+    2026-12-14: this helper used to ``mkdir`` the directory just for being
+    called, so every caller that only asked for the path -- a run that
+    raised before the dump was written, or a test asserting uniqueness --
+    left an empty ``<tempdir>/gold_eval_v4_*`` directory behind forever
+    (11 of them on the dev box). The name is now minted with ``uuid4`` and
+    only the writer creates the directory.
     """
     if out_dir is not None:
         base = Path(out_dir)
     else:
-        base = Path(tempfile.mkdtemp(prefix="gold_eval_v4_", dir=tempfile.gettempdir()))
-    base.mkdir(parents=True, exist_ok=True)
+        base = Path(tempfile.gettempdir()) / f"gold_eval_v4_{uuid.uuid4().hex[:12]}"
     return base / "preds.jsonl"
+
+
+def _purge_stale_preds_dirs(max_age_sec: float = 7 * 86400.0) -> int:
+    """Delete leftover ``<tempdir>/gold_eval_v4_*`` directories of our own.
+
+    The prefix is minted only by ``_preds_out_path``, so the sweep cannot
+    touch anything else in the temp directory. The directory a run just
+    created stays (its mtime is now, far inside the cutoff). Returns the
+    number of directories removed.
+    """
+    removed = 0
+    cutoff = time.time() - max_age_sec
+    try:
+        candidates = list(Path(tempfile.gettempdir()).glob("gold_eval_v4_*"))
+    except OSError:
+        return 0
+    for stale in candidates:
+        try:
+            if not stale.is_dir() or stale.stat().st_mtime > cutoff:
+                continue
+            shutil.rmtree(stale, ignore_errors=True)
+            removed += 1
+        except OSError:
+            continue
+    return removed
 
 
 def run_eval(
@@ -333,7 +366,12 @@ def run_eval(
         print(f"  {key}: {value:.4f}" if isinstance(value, float) else f"  {key}: {value}")
 
     preds_path = _preds_out_path(out_dir)
+    preds_path.parent.mkdir(parents=True, exist_ok=True)
     preds_path.write_text("\n".join(json.dumps(p) for p in all_preds), encoding="utf-8")
+    # Bounded housekeeping: a successful run is the only thing that ever
+    # creates one of these directories, so sweeping here keeps the temp
+    # dir from accumulating one per eval run forever.
+    _purge_stale_preds_dirs()
     print(f"\npreds saved to {preds_path}")
     return {
         "preds": all_preds,

@@ -46,6 +46,7 @@ try:
 except Exception as exc:  # pragma: no cover
     raise RuntimeError(f"FastAPI dependencies not available: {exc}")
 
+from .. import file_store
 from ..config import PipelineConfig
 
 # audit 2026-08-01 W1 / M19: result-row deletes now persist back to
@@ -78,6 +79,14 @@ if _RLPE_API_TEST_TMP is not None:
 else:
     UPLOAD_DIR = ensure_dir(APP_ROOT / "uploads")
     WORK_DIR = ensure_dir(APP_ROOT / "service_work")
+
+# 2026-12-14: content-addressed store for uploaded PDFs. Every upload used
+# to become a private copy under ``service_work/<job>/pdfs/``, so re-running
+# the same paper paid its full size again: on the dev box the 489.8 MB of
+# ``service_work`` held 228.2 MB of PDFs whose unique content was 17.0 MB
+# (one paper was stored 12 times, another 34 times). Blobs live BESIDE the
+# jobs, never inside one, so ``_purge_job`` can never walk them.
+PDF_BLOB_DIR = ensure_dir(WORK_DIR / "_pdf_blobs")
 
 
 def _env_int(name: str, default: int) -> int:
@@ -698,6 +707,15 @@ class JobOptions(BaseModel):
     # Default to OpenDataLoader: it runs in-process and doesn't need a
     # separate GROBID server. Override to False to use GROBID explicitly.
     use_opendataloader: bool = True
+    # 2026-12-14: disk-footprint knob. ``_run_job`` used to hardcode
+    # ``save_intermediate=True`` for EVERY server job, which turns on the
+    # per-region / per-figure JSON dump that ``config.py`` documents as
+    # ~9000 files / ~117 GB on a 5-paper 200-page run. Nothing in the API
+    # reads those files: the review UI, the exporters and ``--resume`` all
+    # consume ``manifests/matches.jsonl`` + ``run_output.json``. The
+    # default is therefore OFF, and a caller that really wants the
+    # per-figure dump opts in through the ``options`` JSON.
+    save_intermediate: bool | None = None
     # ---- LLM 5-stage engine overrides ----
     llm_enhanced_mode: bool | None = None
     llm_stage_1: bool | None = None
@@ -1059,6 +1077,19 @@ async def _lifespan(_app: FastAPI):
         import logging as _log
 
         _log.getLogger("rlpe.api").info("Loaded %d existing job(s) from disk", n)
+    # 2026-12-14: reclaim PDF blobs orphaned by a crash (a delete that
+    # never reached the post-rmtree sweep, or a killed upload). Cheap: one
+    # stat per blob, no job directory is walked.
+    try:
+        swept, freed = file_store.sweep_unreferenced(PDF_BLOB_DIR)
+        if swept:
+            import logging as _log_blob
+
+            _log_blob.getLogger("rlpe.api").info(
+                "Startup blob sweep freed %d PDF blob(s), %d bytes", swept, freed
+            )
+    except OSError:
+        pass
     # Phase F-3 NIT-4 (TTL cleanup): one full sweep at startup so
     # any stale FALLBACK_PENDING entries left over from a previous
     # server process are evicted before the first request lands.
@@ -1599,7 +1630,9 @@ def _load_existing_jobs_from_disk() -> int:
     roots: list[tuple[Path, str]] = []
     if WORK_DIR.exists():
         for child in sorted(WORK_DIR.iterdir()):
-            if child.is_dir():
+            # 2026-12-14: skip helper directories such as "_pdf_blobs"
+            # (the content-addressed PDF store); they never hold a job.
+            if child.is_dir() and not child.name.startswith("_"):
                 roots.append((child, child.name))
     # Also scan project root work/ for ad-hoc CLI runs.
     cli_work = APP_ROOT / "work"
@@ -2764,11 +2797,36 @@ def _purge_job(job_id: str, delete_files: bool) -> dict[str, Any]:
                     if cleanup_error is None:
                         try:
                             # Compute size before deletion for reporting.
-                            bytes_freed += sum(
-                                f.stat().st_size for f in root.rglob("*") if f.is_file()
-                            )
+                            # 2026-12-14: a hard-linked PDF shares its
+                            # bytes with the blob store, so counting it
+                            # here would overstate what this delete freed.
+                            # Only unshared files count.
+                            for _f in root.rglob("*"):
+                                try:
+                                    if not _f.is_file():
+                                        continue
+                                    _st = _f.stat()
+                                    if _st.st_nlink > 1:
+                                        continue
+                                    bytes_freed += _st.st_size
+                                except OSError:
+                                    continue
                             shutil.rmtree(root)
                             files_removed = True
+                            # Reclaim blobs whose last job link just went
+                            # away. The sweep is bounded by link count and
+                            # a one-hour grace window, so a paper the user
+                            # is about to re-upload is not re-copied.
+                            try:
+                                _swept, _freed = file_store.sweep_unreferenced(PDF_BLOB_DIR)
+                                if _swept:
+                                    logger.info(
+                                        "blob sweep freed %d PDF blob(s), %d bytes",
+                                        _swept,
+                                        _freed,
+                                    )
+                            except OSError:
+                                logger.debug("blob sweep failed", exc_info=True)
                         except Exception as exc:
                             cleanup_error = str(exc)
                     else:
@@ -4340,7 +4398,41 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
         ensure_dir(APP_ROOT / "static")
         pdf_dir = ensure_dir(WORK_DIR / job_id / "pdfs")
         moved_path = pdf_dir / pdf_path.name
-        shutil.move(str(pdf_path), moved_path)
+        # 2026-12-14: store the bytes once per distinct content and hand
+        # this job a hard link, instead of writing a private copy. Falls
+        # back to a real copy on volumes without hard links, and to the
+        # historical move if the blob store itself is unusable --
+        # deduplication must never block an upload.
+        _blob: Path | None = None
+        try:
+            _blob, _digest = file_store.adopt(pdf_path, PDF_BLOB_DIR)
+            _mode = file_store.link_or_copy(_blob, moved_path)
+            logger.info(
+                "pdf digest=%s mode=%s job=%s bytes=%d",
+                _digest[:12],
+                _mode,
+                job_id,
+                moved_path.stat().st_size,
+            )
+        except Exception as exc:
+            logger.warning(
+                "content-addressed store unavailable for %s (%s: %s); "
+                "falling back to a plain copy/move",
+                job_id,
+                type(exc).__name__,
+                exc,
+            )
+            if _blob is not None and Path(_blob).exists():
+                # adopt() already consumed the upload; rebuild the job copy
+                # from the blob rather than losing the PDF. Always rewrite:
+                # a copy that failed midway leaves a TRUNCATED moved_path
+                # behind, and skipping the rebuild on "it exists" would hand
+                # the job a corrupt PDF.
+                shutil.copyfile(str(_blob), str(moved_path))
+            elif pdf_path.exists():
+                shutil.move(str(pdf_path), moved_path)
+            else:
+                raise
         with RESULT_LOCK:
             if job_id in RESULT_CACHE:
                 RESULT_CACHE[job_id]["progress"] = 20
@@ -4470,7 +4562,7 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
             "pdf_dir": pdf_dir,
             "work_dir": WORK_DIR / job_id,
             "output_dir": None,
-            "save_intermediate": True,
+            "save_intermediate": bool(options.get("save_intermediate", False)),
             "use_gpu": use_gpu_flag,
             "extra": extra,
         }
