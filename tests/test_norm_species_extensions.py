@@ -195,10 +195,20 @@ def test_no_false_positive_sp_in_middle():
     assert _norm_species("Genus species") == "Genus species"
 
 
-def test_no_false_positive_trinomial_with_capitalized_third():
-    """'Genus epithet Authority' (author citation) — third word is
-    capitalized, so the all-lowercase trinomial rule does NOT apply."""
-    assert _norm_species("Theocorys phyzella Foreman") == "Theocorys phyzella Foreman"
+def test_capitalized_third_token_is_an_author_citation():
+    """'Genus epithet Authority' — a Capitalised third token after a
+    binomial is an ICZN author citation, not a trinomial epithet
+    (subspecific epithets are lower-case), so it is stripped.
+
+    Audit 2026-12-14 (P2-1): this assertion used to lock in the
+    opposite. The strip was documented in ``_norm_species`` but never
+    fired — its loop predicate admitted only tokens containing a
+    non-letter, so an all-letter surname such as ``Foreman`` could not
+    enter the loop and the "strip" re-joined the original string. Every
+    author block therefore survived normalisation, and
+    ``Canoptum poissoni Dumitrica & Kemkin`` could never match gold
+    ``Canoptum poissoni``."""
+    assert _norm_species("Theocorys phyzella Foreman") == "Theocorys phyzella"
 
 
 def test_trinomial_collapse_skips_uncertainty_marker():
