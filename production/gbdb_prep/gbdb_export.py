@@ -63,6 +63,52 @@ def fnum(v):
         return None
 
 
+def first_num(*vals):
+    """First value that PARSES to a number - 0.0 is a real value.
+
+    2026-12-14 (audit import_norm P1-3): the call sites chained
+    fnum(a) or fnum(b) or fnum(c), so a legitimate 0.0 (the Quaternary top
+    is exactly 0 Ma; the equator and the prime meridian are 0.0) fell
+    through to the next source, and a row whose ONLY value was 0.0 was
+    reported as missing.
+    """
+    for v in vals:
+        n = fnum(v)
+        if n is not None:
+            return n
+    return None
+
+
+def paired_num(pairs):
+    """First (a, b) pair where BOTH sides parse to a number.
+
+    2026-12-14 (audit import_norm P1-3): ma_top/ma_base and lat/lon used to
+    be two independent or-chains, so a row could take its top from
+    geology_summary and its base from the best-confidence link, or its
+    latitude from one source and its longitude from another - fabricating a
+    time span and a point no source ever reported.
+    """
+    for a, b in pairs:
+        fa, fb = fnum(a), fnum(b)
+        if fa is not None and fb is not None:
+            return fa, fb
+    return None, None
+
+
+def valid_latlon(lat, lon):
+    """Reject out-of-range values and the (0, 0) sentinel.
+
+    2026-12-14 (audit import_norm P1-7): the snapshot carries rows whose
+    coordinates are the (0, 0) placeholder; averaging them moved every
+    formation centroid toward the Gulf of Guinea.
+    """
+    if lat is None or lon is None:
+        return False
+    if not (-90.0 <= lat <= 90.0) or not (-180.0 <= lon <= 180.0):
+        return False
+    return not (abs(lat) < 1e-9 and abs(lon) < 1e-9)
+
+
 def coord_precision(geo_source):
     return {
         "paper_text": "text_exact(原文坐标)",
@@ -117,8 +163,14 @@ def main(argv: list[str] | None = None) -> int:
     UPLOADABLE = {"exact", "authority", "resolved_radiolarian"}
     EXCLUDED = {"non_radiolarian", "non_radiolarian_llm", "other_taxon", "unknown"}
 
+    # 2026-12-14 (audit import_norm P1-2): OCR sometimes lowercases the
+    # genus ("podocyrtis amphora") while the mapping keys are the verbatim
+    # first tokens, so the exact lookup missed and the row fell through to
+    # the "unknown" verdict (EXCLUDED).
+    _mapping_ci = {str(k).lower(): v for k, v in mapping.items()}
+
     def genus_verdict(g):
-        m = mapping.get(g) or {}
+        m = mapping.get(g) or _mapping_ci.get(str(g).lower()) or {}
         v = m.get("verdict")
         if v in UPLOADABLE:
             return "resolved_radiolarian", m.get("accepted") or g, m.get("source") or ""
@@ -197,38 +249,57 @@ def main(argv: list[str] | None = None) -> int:
                 key=lambda l: l.get("confidence", 0) or 0,
                 default={},
             )
-            has_geo = bool(ctx or gs.get("locality") or primary.get("locality"))
-            lat = (
-                fnum(md.get("geo_lat"))
-                or fnum(gs.get("modern_latitude"))
-                or fnum(primary.get("modern_latitude"))
+            # 2026-12-14 (audit import_norm P1-4/P1-5): a table row's
+            # section name is computed BEFORE the section key now. It used
+            # to be read afterwards, so every table row of a paper landed in
+            # the "{pid}|paper" bucket - all of that paper's real sections
+            # collapsed into one fake locality, and rows whose only locality
+            # evidence was the table section were then dropped.
+            tocc = md.get("table_occ") or {}
+            is_table_row = md.get("occurrence_source") == "range_chart" and isinstance(tocc, dict)
+            t_sec = str(tocc.get("section") or "").strip() if is_table_row else ""
+            has_geo = bool(ctx or gs.get("locality") or primary.get("locality") or t_sec)
+            # P1-3: each pair is taken from ONE source, and 0.0 counts.
+            lat, lon = paired_num(
+                (
+                    (md.get("geo_lat"), md.get("geo_lon")),
+                    (gs.get("modern_latitude"), gs.get("modern_longitude")),
+                    (primary.get("modern_latitude"), primary.get("modern_longitude")),
+                )
             )
-            lon = (
-                fnum(md.get("geo_lon"))
-                or fnum(gs.get("modern_longitude"))
-                or fnum(primary.get("modern_longitude"))
-            )
+            if not valid_latlon(lat, lon):
+                lat, lon = None, None
             chrono = (
                 gs.get("chronostratigraphy") or primary.get("chronostratigraphy") or ""
             ).strip()
-            ma_top = fnum(gs.get("ma_top")) or fnum(primary.get("ma_top"))
-            ma_base = fnum(gs.get("ma_base")) or fnum(primary.get("ma_base"))
+            ma_top, ma_base = paired_num(
+                (
+                    (gs.get("ma_top"), gs.get("ma_base")),
+                    (primary.get("ma_top"), primary.get("ma_base")),
+                )
+            )
             age_text = (gs.get("age") or "").strip()
 
             if ctx:
                 seckey = f"{pid}|{ctx}"
+                ctx_id = ctx
+            elif t_sec:
+                seckey = f"{pid}|tbl{t_sec}"
+                ctx_id = f"tbl{t_sec}"
             elif has_geo:
                 h = hashlib.md5(
                     f"{gs.get('locality')}|{gs.get('country')}".encode(), usedforsecurity=False
                 ).hexdigest()[:8]
                 seckey = f"{pid}|raw{h}"
+                ctx_id = f"raw{h}"
             else:
                 seckey = f"{pid}|paper"
+                ctx_id = ""
             acc = sec_acc[seckey]
             acc["paper_id"] = pid
-            acc["ctx_id"] = ctx or (f"raw{h}" if has_geo else "")
+            acc["ctx_id"] = ctx_id
             for field, val in (
-                ("locality", gs.get("locality") or primary.get("locality") or ""),
+                ("locality", gs.get("locality") or primary.get("locality") or t_sec or ""),
                 ("country", gs.get("country") or primary.get("country") or ""),
                 ("section_type", primary.get("section_type") or ""),
                 ("section_title", primary.get("section_title") or ""),
@@ -255,7 +326,20 @@ def main(argv: list[str] | None = None) -> int:
                 stats["row_no_species"] += 1
                 continue
             toks = sp.split()
-            genus_raw = toks[0]
+            # 2026-12-14 (audit import_norm P1-2): the first token is not
+            # the genus when the identification is qualified - "cf.
+            # Podocyrtis amphora" made genus_verdict look up "cf." and the
+            # whole row was dropped as "unknown", although
+            # normalize_species_key resolves the same value to
+            # "podocyrtis amphora" (the GBDB snapshot carries 1,044 such
+            # rows). Drop the qualifiers so the verdict sees the real genus
+            # and the binomial test counts real name parts.
+            name_toks = [
+                t
+                for t in toks
+                if t.lower().strip(".,?") not in {"cf", "aff", "sp", "spp", "indet", ""}
+            ]
+            genus_raw = name_toks[0] if name_toks else toks[0]
             gv, genus_norm, gsrc = genus_verdict(genus_raw)
             if gv in EXCLUDED:
                 stats[f"row_excluded_genus_{gv}"] += 1
@@ -284,7 +368,6 @@ def main(argv: list[str] | None = None) -> int:
 
             if is_table_row:
                 # anchor: named section and/or numeric Ma / biozone
-                t_sec = str(tocc.get("section") or "").strip()
                 t_ma = tocc.get("range_top_ma") is not None or tocc.get("range_base_ma") is not None
                 t_zone = str(tocc.get("biozone") or "").strip()
                 if not (t_sec and (t_ma or t_zone)):
@@ -297,13 +380,15 @@ def main(argv: list[str] | None = None) -> int:
                 if ma_base is None and tocc.get("range_base_ma") is not None:
                     ma_base = fnum(tocc.get("range_base_ma"))
 
-            if not has_geo or (lat is None and not (gs.get("locality") or primary.get("locality"))):
+            if not has_geo or (
+                lat is None and not (gs.get("locality") or primary.get("locality") or t_sec)
+            ):
                 stats["row_tierX_no_geo"] += 1
                 continue
 
             bm = mapping.get(sp) or {}
             binom_norm, bverdict, bsrc = "", "genus_level", ""
-            if len(toks) >= 2:
+            if len(name_toks) >= 2:
                 if bm.get("verdict") == "species_verified":
                     binom_norm, bverdict, bsrc = (
                         bm.get("accepted") or sp,

@@ -664,8 +664,21 @@ def _taxon_parts(species: str | None) -> dict[str, str | None]:
     # genus "Theocorys" with the ``?`` carried separately as an
     # open-nomenclature marker. Reject strings like "cf." with no real
     # genus to avoid emitting genus="cf." in the data package.
-    first = tokens[0]
-    if not (first[:1].isalpha() and first[:1].isupper()):
+    #
+    # 2026-12-14 (audit import_norm P1-6): skip a LEADING open-nomenclature
+    # marker first. "cf. Podocyrtis amphora" / "aff. Entactinia" used to
+    # return an all-None projection, so the record had a name (and a
+    # taxon_id derived from normalize_species_key, which resolves the same
+    # input to "podocyrtis amphora") but no searchable genus/epithet - the
+    # archive exported genus="" specificEpithet="" for a fully named taxon.
+    # The marker itself is not lost: verbatim_name keeps the input string.
+    _lead_qualifiers = {"cf", "aff", "sp", "spp", "indet", "gen"}
+    while len(tokens) > 1 and tokens[0].rstrip(".,;?").lower() in _lead_qualifiers:
+        tokens.pop(0)
+    # Stripping must not leave a bare placeholder behind: "cf. species" has
+    # no genus at all, and inventing "Species" from the placeholder would
+    # hand the archive a genus that does not exist.
+    if tokens[0].rstrip(".,;?").lower() in _lead_qualifiers | {"species"}:
         return {
             "genus": None,
             "specific_epithet": None,
@@ -673,6 +686,22 @@ def _taxon_parts(species: str | None) -> dict[str, str | None]:
             "authority": None,
             "generic_name": None,
         }
+
+    first = tokens[0]
+    if not first[:1].isalpha():
+        return {
+            "genus": None,
+            "specific_epithet": None,
+            "qualifier": None,
+            "authority": None,
+            "generic_name": None,
+        }
+    if first[:1].islower():
+        # OCR drops the leading capital often enough to matter ("podocyrtis
+        # amphora"). The genus is a proper noun; restore the shape instead of
+        # discarding the whole name.
+        first = first[:1].upper() + first[1:]
+        tokens[0] = first
     genus = first.rstrip("?")
     if not genus:
         return {
