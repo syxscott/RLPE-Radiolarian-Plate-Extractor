@@ -568,6 +568,11 @@ class JobStatus(BaseModel):
     progress: int = 0
     stage: str | None = None  # human-readable "what is the pipeline doing right now"
     elapsed_sec: int | None = None  # how long the job has been running
+    # 2026-12-14 (audit api P1-2): ``queued_timeout`` means the job never
+    # started because no concurrency slot freed up in time. Say so in a
+    # machine-readable way so a client can re-submit without string
+    # matching ``detail``.
+    retryable: bool = False
 
 
 class ReviewCorrection(BaseModel):
@@ -1987,13 +1992,22 @@ async def upload_pdf(
     # forever if ``RLPE_MAX_JOBS`` was lower than the upload burst.
     # The 5th concurrent job sat in "queued" indefinitely with no
     # timeout, no client-side cancellation, and no health-check.
-    # Bounded acquire + return 503 lets the client retry with
-    # backoff instead of waiting forever.
+    # Bounded acquire + a terminal state lets the client retry instead
+    # of waiting forever.
+    #
+    # 2026-12-14 (audit api P1-2): the old comment on this wrapper
+    # promised a 503. That contract never existed - Starlette runs
+    # BackgroundTasks AFTER the response has been sent, so this function
+    # cannot touch the HTTP status of the upload anymore. The observable
+    # contract is the terminal ``queued_timeout`` state instead:
+    # /jobs/{id}/status, the SSE stream and the WebSocket all report it
+    # with ``retryable=True``, and web/js/app.js renders it as
+    # "排队超时，任务从未开始" with a delete affordance.
     def _run_job_with_concurrency(*args, **kwargs) -> None:
         if not JOB_CONCURRENCY.acquire(timeout=_JOB_QUEUE_TIMEOUT):
-            # Slot unavailable within the deadline — surface as a
-            # 503 Service Unavailable so the client knows to retry
-            # rather than polling /jobs/{id}/status forever.
+            # Slot unavailable within the deadline. Nothing here can
+            # change the already-sent response, so record the terminal
+            # state the polling clients read (see the P1-2 note above).
             with RESULT_LOCK:
                 entry = RESULT_CACHE.get(args[0])
                 if entry is not None:
@@ -2029,6 +2043,7 @@ def job_status(job_id: str, _auth: None = Depends(require_api_key)):
         progress=job.get("progress", 0),
         stage=job.get("stage"),
         elapsed_sec=job.get("elapsed_sec"),
+        retryable=job.get("status") == "queued_timeout",
     )
 
 
@@ -2057,6 +2072,7 @@ def _job_status_payload(job_id: str) -> dict[str, Any] | None:
         "progress": job.get("progress", 0),
         "stage": job.get("stage"),
         "elapsed_sec": job.get("elapsed_sec"),
+        "retryable": job.get("status") == "queued_timeout",
     }
 
 
@@ -3020,6 +3036,11 @@ def _flip_image_verified_in_cache(payload: ReviewCorrection) -> int:
     pipeline run replayed corrections.jsonl. The list is now the
     primary shape; the dict-with-"panels" form is still accepted
     (legacy callers / the original 2026-08-05 fixtures used it).
+
+    2026-12-14 (audit api P1-1 / P1-3): the job scope is now REQUIRED
+    and the whole read-modify-write - including the ``matches.jsonl``
+    rewrite - runs under ``RESULT_LOCK``. See the two comments in the
+    body for the trigger of each change.
     """
     flipped = 0
     target_panel = _panel_basename(payload.panel_path)
@@ -3030,27 +3051,47 @@ def _flip_image_verified_in_cache(payload: ReviewCorrection) -> int:
     # rows the user never saw. Require an identifier.
     if not target_panel and not target_panel_id:
         return 0
-    # 2026-12-14: scope to one job. A panel id is only unique inside a
-    # job, so an unscoped scan also hit every other job holding the same
-    # (paper, figure, panel) - the same PDF uploaded twice, or two papers
-    # whose captions both read "Fig. 1 / 1". Unscoped callers keep the
-    # old in-memory behaviour but never persist.
+    # 2026-12-14 (audit api P1-1): the job scope is now REQUIRED. A panel
+    # id is only unique inside one job, so the previous fallback - a full
+    # RESULT_CACHE scan - also flipped the matching row of every unrelated
+    # job: the same PDF uploaded twice, or two papers whose captions both
+    # read "Fig. 1 / 1". The polluted bit then rode along in THOSE jobs'
+    # own matches.jsonl rewrites, so a later delete/reload of an innocent
+    # job permanently recorded a verification the operator never made.
+    # With no job id and no /jobs/<id>/files/ URL the row's owner is
+    # unprovable, so refuse instead of guessing. The caller sees
+    # image_verified_applied == 0 and the "saved_only" warning - the same
+    # contract as the missing-identifier branch above.
     scope = (payload.job_id or "").strip() or _job_id_from_files_url(payload.panel_path)
-    if scope:
-        scoped_entry = RESULT_CACHE.get(scope)
-        candidates = [(scope, scoped_entry)] if scoped_entry is not None else []
-    else:
-        candidates = list(RESULT_CACHE.items())
-    touched: list[str] = []
-    for job_id, entry in candidates:
-        result = entry.get("result") if isinstance(entry, dict) else None
+    if not scope:
+        logger.warning(
+            "review correction has no job scope; image_verified not applied "
+            "(paper_id=%s figure_id=%s panel_id=%s panel_path=%s)",
+            payload.paper_id,
+            payload.figure_id,
+            target_panel_id or "-",
+            payload.panel_path or "-",
+        )
+        return 0
+    # 2026-12-14 (audit api P1-3): the read-modify-write below is one
+    # critical section. The previous code read entry["result"] with no
+    # lock and then rewrote matches.jsonl from that snapshot, so an
+    # interleaved DELETE /results/batch rewrote the file with the rows it
+    # had just removed (resurrection on the next restart); the opposite
+    # order silently dropped the human verification (last writer wins).
+    # RESULT_LOCK is a plain (non-reentrant) lock: this helper must never
+    # be called while the caller already holds it.
+    with RESULT_LOCK:
+        entry = RESULT_CACHE.get(scope)
+        if not isinstance(entry, dict):
+            return 0
+        result = entry.get("result")
         if isinstance(result, dict):
             panels = result.get("panels") or []
         elif isinstance(result, list):
             panels = result
         else:
-            continue
-        job_flipped = False
+            return 0
         for panel in panels:
             if not isinstance(panel, dict):
                 continue
@@ -3067,19 +3108,12 @@ def _flip_image_verified_in_cache(payload: ReviewCorrection) -> int:
             meta["image_verified"] = bool(payload.image_verified)
             panel["metadata"] = meta
             flipped += 1
-            job_flipped = True
-        if job_flipped:
-            touched.append(job_id)
-    # Persist outside the iteration so a restart keeps the human bit.
-    # Only a scoped correction is persisted: without a job id the row's
-    # owner is unproven, and writing it would corrupt an unrelated
-    # matches.jsonl file.
-    for job_id in touched if scope else []:
-        entry = RESULT_CACHE.get(job_id) or {}
-        result = entry.get("result")
-        rows = result.get("panels") if isinstance(result, dict) else result
-        if isinstance(rows, list):
-            _persist_results_to_disk(job_id, entry.get("_root"), rows)
+        if not flipped:
+            return 0
+        # Rewrite the job's matches.jsonl from the list just mutated, with
+        # the lock still held so a concurrent delete cannot interleave
+        # between our snapshot and our write.
+        _persist_results_to_disk(scope, entry.get("_root"), list(panels))
     return flipped
 
 
