@@ -870,8 +870,9 @@ def assign_panels_to_labels(
     Priority:
       1. ``panel.panel_id`` if it's a non-empty plain label (set by SAM2
          detection or by classical CV with text-OCR hints).
-      2. The i-th element of ``labels`` (the caption-derived label list).
-      3. OCR text tokens on the panel.
+      2. The first element of ``labels`` (caption-derived) that no panel
+         has consumed yet — never a label another panel already holds.
+      3. OCR text tokens on the panel (also skipped when already used).
 
     The previous implementation always used ``labels[i]``, which
     re-shuffled labels whenever the panel order didn't exactly match the
@@ -888,9 +889,37 @@ def assign_panels_to_labels(
     if not labels:
         ocr_labels = [tok.text.strip() for tok in label_tokens_from_ocr(ocr_tokens)]
         labels = ocr_labels
+    # P1 2026-12-14: reserve every explicit, valid ``panel_id`` BEFORE any
+    # fallback runs. The fallback used to index ``labels[i]`` without
+    # checking what a *different* panel already claimed, so
+    # ``labels=["1", "2"]`` + panels ``[id="2", id=None]`` returned
+    # ``["2", "2"]`` — two rows for the same (figure, panel). Reserving
+    # first makes the result independent of panel order: a caption label
+    # that any panel claims as its own ``panel_id`` is never handed out
+    # as a fallback.
+    explicit: list[str | None] = []
+    taken: set[str] = set()
+    for panel in panels:
+        _pid = _normalize_panel_label(panel.panel_id)
+        if _pid and is_valid_panel_label(_pid):
+            explicit.append(_pid)
+            taken.add(_pid)
+        else:
+            explicit.append(None)
+
+    def _first_unused_label(pool: list[str]) -> str | None:
+        """First caption label that is valid and not used by any panel."""
+        for raw in pool:
+            if not isinstance(raw, str) or not raw:
+                continue
+            cand_lab = _normalize_panel_label(raw) or raw
+            if cand_lab and is_valid_panel_label(cand_lab) and cand_lab not in taken:
+                return cand_lab
+        return None
+
     out: list[str | None] = []
     for i, panel in enumerate(panels):
-        pid = _normalize_panel_label(panel.panel_id)
+        pid = explicit[i]
         # Audit P1-4: the previous ``pid.isdigit() or len(pid) <= 3``
         # accepted OCR garbage like ``"P1"`` (multi-char alphanumeric)
         # or ``"ean"`` (multi-char alpha), polluting the pred set with
@@ -900,14 +929,16 @@ def assign_panels_to_labels(
         if pid and is_valid_panel_label(pid):
             out.append(pid)
             continue
-        if i < len(labels) and labels[i]:
-            cand = _normalize_panel_label(labels[i]) or labels[i]
-            if cand and is_valid_panel_label(cand):
-                out.append(cand)
-                continue
-            # Fall through: the caption-derived label was invalid,
-            # so we emit None rather than re-attaching the garbage.
-            out.append(None)
+        # P1 2026-12-14: take the first caption label nobody has consumed
+        # yet instead of ``labels[i]``. Index matching assumed panel order
+        # == caption label order and silently re-used a label already
+        # claimed by another panel. When the pool is exhausted (or every
+        # remaining label is invalid) we fall through to OCR / None — we
+        # never re-use a label.
+        cand = _first_unused_label(labels)
+        if cand is not None:
+            taken.add(cand)
+            out.append(cand)
             continue
         # Audit 2026-09-01 BL-27: the previous code only consulted
         # ``labels`` (caption-derived) when ``panel.panel_id`` was
@@ -927,10 +958,16 @@ def assign_panels_to_labels(
                 if not ttext:
                     continue
                 cand = _normalize_panel_label(ttext) or ttext
-                if cand and is_valid_panel_label(cand) and _token_in_panel(tok, panel):
+                if (
+                    cand
+                    and is_valid_panel_label(cand)
+                    and cand not in taken
+                    and _token_in_panel(tok, panel)
+                ):
                     matched_cand = cand
                     break
             if matched_cand is not None:
+                taken.add(matched_cand)
                 out.append(matched_cand)
                 continue
         out.append(None)

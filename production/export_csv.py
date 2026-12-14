@@ -13,6 +13,7 @@
 - 新增 *_clean.csv 分流(needs_review 行不进 clean 版)
 """
 
+import contextlib
 import csv
 import json
 import math
@@ -21,13 +22,44 @@ import sys
 import time
 from pathlib import Path
 
+
+@contextlib.contextmanager
+def _atomic_csv(path):
+    """Write a delivery CSV through a sibling .part file, then replace.
+
+    2026-12-14 (audit exporters P1-3): the three delivery CSVs were opened
+    with "w" up front, so one exception mid-loop (s() meeting a set/datetime
+    in metadata, or a full disk) truncated all three - destroying the
+    previous good delivery before the new one existed.
+    """
+    path = Path(path)
+    tmp = path.with_name(path.name + ".part")
+    try:
+        with open(tmp, "w", encoding="utf-8-sig", newline="") as fh:
+            yield fh
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+
+
 from export_common import (
     bbox_xyxy,
     clean_abstract_cell,
     clean_title_cell,
     failure_class,
+    g,
+    geo_col,
+    image_name,
+    joinlist,
+    llm_model_version,
     load_journal_rows,
     needs_review_flag,
+    panel_index,
+    species_source,
 )
 
 SRC = (
@@ -49,21 +81,9 @@ CLEANP = OUT / "放射虫图版数据导出_20260926_clean.csv"
 FAILP = OUT / "failures.csv"
 
 
-def g(r, *path, default=""):
-    cur = r
-    for p in path:
-        if not isinstance(cur, dict):
-            return default
-        cur = cur.get(p)
-        if cur is None:
-            return default
-    return cur
-
-
-def joinlist(v, sep="; "):
-    if isinstance(v, list):
-        return sep.join(str(x) for x in v)
-    return v if v else ""
+# 2026-12-14 (exporters P2-9): ``g`` / ``joinlist`` used to be copied verbatim
+# into export_xlsx.py. Both now live in export_common (imported above), so the
+# two deliverables read the same row through the same code.
 
 
 def _json_safe(v):
@@ -99,13 +119,8 @@ def s(v):
     return json.dumps(_json_safe(v), ensure_ascii=False)
 
 
-def geo_col(r, field, sep=" | "):
-    """geology_links 列表取字段拼接。"""
-    links = g(r, "metadata", "geology_links", default=[])
-    if isinstance(links, list):
-        vals = [str(l.get(field, "")) for l in links if isinstance(l, dict) and l.get(field)]
-        return sep.join(vals)
-    return ""
+# ``geo_col`` also moved to export_common (it was duplicated under the name
+# ``geo_links_col`` in export_xlsx.py).
 
 
 def gs_col(r, field):
@@ -116,22 +131,9 @@ def gs_col(r, field):
     return s(gs)
 
 
-def image_name(r):
-    """文件名 = <paper_id>__<原名>;超长(>200B)时截断原名并加内容短哈希保唯一。"""
-    pp = r.get("panel_path") or ""
-    if not pp:
-        return ""
-    pid = r.get("paper_id") or "nopaper"
-    base = os.path.basename(pp)
-    stem, ext = os.path.splitext(base)
-    name = f"{pid}__{base}"
-    if len(name.encode("utf-8")) > 200:
-        import hashlib
-
-        h = hashlib.md5(pp.encode("utf-8"), usedforsecurity=False).hexdigest()[:12]
-        keep = max(0, 200 - len(pid.encode("utf-8")) - 16)
-        name = f"{pid}__{stem[:keep]}_{h}{ext}"
-    return name
+# ``image_name`` moved to export_common (exporters P2-6): the xlsx writer used
+# a bare ``f"{pid}__{base}"`` and produced a DIFFERENT file name for the same
+# row, and failed outright past the 255-byte filesystem limit.
 
 
 CAP_MAX = 32000
@@ -145,28 +147,22 @@ def _cap(v):
     return txt
 
 
+# 2026-12-14 (exporters P2-9): the three lookups now live in export_common
+# (``panel_index`` / ``species_source`` / ``llm_model_version``); the CSV keeps
+# only its own cell rendering, which is what actually differed from xlsx.
 def _panel_index(r):
-    """panel_index 在行顶层(MatchResult 字段);metadata 里从来没有过。"""
-    v = r.get("panel_index")
-    if v is None:
-        v = g(r, "metadata", "panel_index")
-    return s(v)
+    """CSV 单元格:共用查询之后转文本。"""
+    return s(panel_index(r))
 
 
 def _species_source(r):
-    """hybrid 行有显式 species_source;其余行用提取方式兜底。"""
-    v = g(r, "metadata", "species_source")
-    if v:
-        return s(v)
-    return s(g(r, "metadata", "extraction_method"))
+    """CSV 单元格:共用查询之后转文本。"""
+    return s(species_source(r))
 
 
 def _llm_model_version(r):
-    """gemma 行写在顶层,经典路径在 metadata;两处都看。"""
-    v = g(r, "metadata", "llm_model_version")
-    if v:
-        return s(v)
-    return s(r.get("llm_model_version"))
+    """CSV 单元格:共用查询之后转文本。"""
+    return s(llm_model_version(r))
 
 
 COLUMNS = [
@@ -316,9 +312,9 @@ def main():
     n_fail = 0
 
     with (
-        open(CSVP, "w", encoding="utf-8-sig", newline="") as fh,
-        open(CLEANP, "w", encoding="utf-8-sig", newline="") as fh_clean,
-        open(FAILP, "w", encoding="utf-8-sig", newline="") as fh_fail,
+        _atomic_csv(CSVP) as fh,
+        _atomic_csv(CLEANP) as fh_clean,
+        _atomic_csv(FAILP) as fh_fail,
     ):
         w = csv.writer(fh)
         w.writerow([h for h, _ in COLUMNS])

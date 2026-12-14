@@ -164,12 +164,10 @@ def merge_occurrence_rows(
     the merged stream must not double-count them for GBDB.
     Returns ``(merged, n_dropped_duplicates)``.
     """
-    seen: set[tuple] = set()
-    out: list[dict[str, Any]] = list(panel_rows)
-    n_dup = 0
-    for row in occurrence_rows:
-        occ = row.get("metadata", {}).get("table_occ", {})
-        key = (
+
+    def _occ_key(row: dict[str, Any]) -> tuple:
+        occ = (row.get("metadata") or {}).get("table_occ", {}) or {}
+        return (
             row.get("paper_id"),
             (row.get("species") or "").strip().lower(),
             str(occ.get("section", "")).strip().lower(),
@@ -177,6 +175,25 @@ def merge_occurrence_rows(
             occ.get("range_top_ma"),
             occ.get("range_base_ma"),
         )
+
+    out: list[dict[str, Any]] = list(panel_rows)
+    # 2026-12-14 (import_norm P2-10): ``seen`` used to be filled from the
+    # occurrence rows only, so an occurrence row that repeats a PANEL row was
+    # appended as well and every downstream GBDB count saw that species twice
+    # for the paper. Seed the key set from the panel rows too; only occurrence
+    # rows are ever filtered out here, so the panel rows keep their exact
+    # previous order and multiplicities.
+    #
+    # Scope note (verified by grep, not assumed): ``table_occ`` is written by
+    # this module only — panel rows never carry a section / biozone / Ma
+    # pair, so the blank stratigraphy in their key is what a duplicate must
+    # also leave blank to match. An occurrence row that DOES carry stratigraphy
+    # is kept: it says something the plate row does not, and silently dropping
+    # it would trade a double count for a missing record.
+    seen: set[tuple] = {_occ_key(r) for r in panel_rows}
+    n_dup = 0
+    for row in occurrence_rows:
+        key = _occ_key(row)
         if key in seen:
             n_dup += 1
             continue

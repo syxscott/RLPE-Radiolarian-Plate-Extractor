@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """阶段1-F2:needs_review 三态化(独立离线脚本,不修改生产代码)
 
-输入 : /home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches.jsonl
+输入 : ${RLPE_PROD_ROOT}/work/manifests/matches.jsonl
 输出 : matches_with_review_flag.jsonl + review_tristate_report.json
 
 三态定义:
@@ -28,9 +28,13 @@ False 行追加 metadata.review_reasons 含 "trusted_strong_signal"
 """
 import json
 from collections import Counter
-from pathlib import Path
 
-ROOT = Path("/home/user/shenyaxuan/Radiolaria_Production")
+from prod_root import PROD_ROOT
+
+# 2026-12-14 (scripts P2-7): ONE resolution point for the data root — see
+# production/prod_root.py. The previous hard-coded operator path existed on
+# exactly one machine and was invisible to every other operator.
+ROOT = PROD_ROOT
 SRC = ROOT / "work" / "manifests" / "matches.jsonl"
 OUT = ROOT / "work" / "manifests" / "matches_with_review_flag.jsonl"
 REPORT = ROOT / "work" / "manifests" / "review_tristate_report.json"

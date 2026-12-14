@@ -105,6 +105,26 @@ class FallbackRecommendedError(Exception):
         self.recommended_backend = recommended_backend
 
 
+class ImageRedactionError(RuntimeError):
+    """Raised when ``api_redacted`` cannot downscale an outbound image.
+
+    2026-12-14 (P1 silent-drop fix): ``_redact_image`` used to return
+    ``None`` on ANY failure (missing Pillow, non-array payload, thumbnail
+    error). ``_build_user_content`` then emitted NO image block but still
+    sent the request, so the model answered from the 200-char caption
+    alone while ``infer_panel`` reported ``fallback_used=False`` with no
+    ``error`` — a silent success with no vision input. The caller now
+    gets a typed error that ``infer_panel`` converts into
+    ``_make_error_result`` (``fallback_used=True``, ``error_type=
+    "ImageRedactionError"``), so a redaction failure can never masquerade
+    as an image-grounded prediction.
+
+    ``api_full`` never calls the redactor, and ``panel_image is None`` is
+    a legitimate text-only request (not a degradation), so neither path
+    raises.
+    """
+
+
 class LLMHTTPError(Exception):
     """Base class for HTTP errors raised by LLM backends.
 
@@ -1900,7 +1920,20 @@ class AnthropicCompatBackend(BaseLLMBackend):
         self._lock = threading.Lock()
         self.total_input_tokens: int = 0
         self.total_output_tokens: int = 0
-        self.total_calls: int = 0
+        # 2026-12-14 (P2 metering): ``total_calls`` counts ATTEMPTS, not
+        # billable calls — it is bumped once per HTTP attempt (retries
+        # included, see ``_call_api``), while tokens are only added on a
+        # successful response. Reading ``total_calls`` as "calls billed"
+        # therefore over-estimates by the retry factor.
+        #
+        # The attempt counters are PROPERTIES (defined just before
+        # ``_call_api``) over the two backing fields here. Keeping them as
+        # independent ints bumped in lock-step meant every new call site had
+        # to remember BOTH ``total_calls += 1`` and ``total_attempts += 1``
+        # — exactly the drift this review found. One increment now feeds
+        # both names.
+        self._total_attempts: int = 0  # every HTTP attempt (retries included)
+        self._total_successful_calls: int = 0  # attempts that returned a response
         self.total_errors: int = 0
         # Phase 61 Plan 4 (Bug 4.8): dedicated counter for "JSON parse
         # failure but extended thinking was present". Operators need to
@@ -2134,6 +2167,45 @@ class AnthropicCompatBackend(BaseLLMBackend):
         except Exception:
             return 0.0
 
+    # --- 2026-12-14 (P2 metering): attempt counters as properties -----
+    # ``total_calls`` is the historical (DEPRECATED) name for "HTTP
+    # attempts, retries included"; ``total_attempts`` is the honest name
+    # for the same number. Both are properties over ONE backing field, so
+    # the alias can never drift from the real counter.
+    #
+    # ``total_successful_calls`` counts the subset of attempts that actually
+    # returned a response (and therefore contributed tokens):
+    # ``tokens / successful_calls`` is the per-call cost, while ``attempts``
+    # is what the provider saw.
+    #
+    # The getters fall back to 0 through ``getattr`` because several audit
+    # fixtures build a backend with ``object.__new__`` and only assign
+    # ``total_calls``; a plain attribute would raise AttributeError from
+    # inside the retry loop.
+    @property
+    def total_calls(self) -> int:
+        return getattr(self, "_total_attempts", 0)
+
+    @total_calls.setter
+    def total_calls(self, value: int) -> None:
+        self._total_attempts = value
+
+    @property
+    def total_attempts(self) -> int:
+        return getattr(self, "_total_attempts", 0)
+
+    @total_attempts.setter
+    def total_attempts(self, value: int) -> None:
+        self._total_attempts = value
+
+    @property
+    def total_successful_calls(self) -> int:
+        return getattr(self, "_total_successful_calls", 0)
+
+    @total_successful_calls.setter
+    def total_successful_calls(self, value: int) -> None:
+        self._total_successful_calls = value
+
     def _call_api(self, system_prompt: str, messages: list[dict[str, Any]]):
         """Make API call with retry + rate-limit handling.
 
@@ -2191,12 +2263,23 @@ class AnthropicCompatBackend(BaseLLMBackend):
             # still reflects the slot used. Decrementing on success
             # would require another lock + read-modify-write and is
             # more error-prone than the ``+1 at entry`` pattern.
+            #
+            # 2026-12-14 (P2): ``total_calls`` is a property alias of
+            # ``total_attempts``, so this ONE increment advances both names.
+            # The statement must stay a bare ``self.total_calls += 1`` (no
+            # second counter, no trailing comment): the M7 source guard in
+            # ``tests/test_cached_data_replay.py`` asserts this exact
+            # three-line sequence.
             with self._lock:
                 self.total_calls += 1
             try:
                 with self._sem:
                     resp = self._client.messages.create(**kwargs)
                 with self._lock:
+                    # 2026-12-14 (P2): tokens only accumulate on success,
+                    # so the call counter must too — otherwise
+                    # ``tokens / calls`` understates per-call cost.
+                    self.total_successful_calls += 1
                     usage = getattr(resp, "usage", None)
                     if usage:
                         self.total_input_tokens += int(getattr(usage, "input_tokens", 0) or 0)
@@ -2595,38 +2678,77 @@ class AnthropicCompatBackend(BaseLLMBackend):
         (58 panels -> 1 species row on the sampled paper). 768 px keeps
         printed labels legible while still downsampling full plates;
         ``api_full`` remains the option for maximum fidelity.
+
+        Raises
+        ------
+        ImageRedactionError
+            When a NON-None ``panel_image`` cannot be converted /
+            downscaled (Pillow or numpy missing, unsupported array
+            shape, thumbnail failure). 2026-12-14 (P1): this used to
+            ``return None`` and the caller kept going without an image
+            block, producing a silent "success" that had no vision
+            input at all. Returns ``None`` ONLY for a None input.
         """
         if panel_image is None:
+            # Legitimate text-only request (``infer_text``, or a caller
+            # that genuinely has no image). NOT a degradation: there is
+            # nothing to redact and nothing was dropped.
             return None
         try:
+            import numpy as np
             from PIL import Image  # local import: PaddleOCR/EasyOCR users
 
             # may not have PIL in the path.
-            if isinstance(panel_image, Image.Image):
-                img = panel_image.copy()
-                img.thumbnail((768, 768), Image.LANCZOS)
-                return img
-        except Exception:
-            pass
-        # Numpy / cv2 path: convert to PIL Image, resize, return PIL.
-        # The previous version returned raw JPEG bytes here, which
-        # broke ``_encode_image_anthropic_block`` (it only accepts
-        # PIL Image or numpy ndarray -- neither of which is a
-        # ``bytes`` object). Returning a PIL Image keeps the type
-        # contract consistent across all call sites.
-        try:
-            import numpy as np
-            from PIL import Image
+        except ImportError as exc:
+            # 2026-12-14 (P1): was ``except Exception: pass`` + ``return
+            # None`` — a missing Pillow silently produced an image-less
+            # request that still "succeeded". Raise instead;
+            # ``infer_panel`` turns this into ``_make_error_result``.
+            raise ImageRedactionError(
+                "Pillow/numpy unavailable ("
+                f"{type(exc).__name__}: {exc}); cannot build a redacted image for "
+                "data_outbound_policy=api_redacted"
+            ) from exc
 
+        resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS", None)
+
+        def _thumbnail(img):
+            if resample is None:
+                raise ImageRedactionError("Pillow exposes no LANCZOS resampling filter")
+            try:
+                img.thumbnail((768, 768), resample)
+            except Exception as exc:  # noqa: BLE001
+                raise ImageRedactionError(
+                    f"thumbnail() failed ({type(exc).__name__}: {exc})"
+                ) from exc
+            return img
+
+        try:
+            if isinstance(panel_image, Image.Image):
+                return _thumbnail(panel_image.copy())
+            # Numpy / cv2 path: convert to PIL Image, resize, return PIL.
+            # The previous version returned raw JPEG bytes here, which
+            # broke ``_encode_image_anthropic_block`` (it only accepts
+            # PIL Image or numpy ndarray -- neither of which is a
+            # ``bytes`` object). Returning a PIL Image keeps the type
+            # contract consistent across all call sites.
             arr = np.asarray(panel_image)
             if arr.ndim == 3 and arr.shape[-1] == 3:
                 img = Image.fromarray(arr[..., ::-1])  # BGR -> RGB
-            else:
+            elif arr.ndim in (2, 3):
                 img = Image.fromarray(arr)
-            img.thumbnail((768, 768), Image.LANCZOS)
-            return img
-        except Exception:
-            return None
+            else:
+                raise ImageRedactionError(
+                    f"unsupported panel array shape {arr.shape}; expected HxW or HxWx3/4"
+                )
+        except ImageRedactionError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            # 2026-12-14 (P1): was ``except Exception: return None``.
+            raise ImageRedactionError(
+                f"panel image could not be converted to PIL ({type(exc).__name__}: {exc})"
+            ) from exc
+        return _thumbnail(img)
 
     def _redact_text(self, text: str, limit: int = 200) -> str:
         """Truncate long text payloads to a hard length cap.
@@ -2662,6 +2784,14 @@ class AnthropicCompatBackend(BaseLLMBackend):
         still left the machine. Fix: redact caption_text /
         ocr_labels HERE and return them in the tuple so the
         thread-local stores the redacted version, not the original.
+
+        Raises
+        ------
+        ImageRedactionError
+            Propagated from ``_redact_image`` when a supplied image
+            cannot be downscaled. Callers (``infer_panel``) convert it
+            into an error result instead of sending an image-less
+            request.
         """
         if self.data_outbound_policy == "api_full":
             return panel_image, user_prompt, caption_text, ocr_labels
@@ -2778,10 +2908,21 @@ class AnthropicCompatBackend(BaseLLMBackend):
         with self._lock:
             in_t = self.total_input_tokens
             out_t = self.total_output_tokens
+            attempts = self.total_attempts
+            ok_calls = self.total_successful_calls
             calls = self.total_calls
             errs = self.total_errors
             failed_thinking = self.failed_with_thinking
         return {
+            # 2026-12-14 (P2 metering): the honest billing denominator.
+            # ``attempts`` counts every HTTP attempt (retries included);
+            # ``successful_calls`` counts the subset that returned a
+            # response (and therefore contributed tokens).
+            "attempts": attempts,
+            "successful_calls": ok_calls,
+            # DEPRECATED compatibility alias: ``calls`` == ``attempts``
+            # (historical behaviour, retries included). Use
+            # ``successful_calls`` for per-call cost maths.
             "calls": calls,
             "errors": errs,
             "input_tokens": in_t,
@@ -2910,6 +3051,24 @@ def cli_fallback_prompt(error_info: dict[str, Any]) -> FallbackAction:
     )
 
 
+class FallbackCancelled(BaseException):
+    """Control-flow signal raised from an ``on_error`` callback to abort a run.
+
+    Deliberately a ``BaseException``, like ``asyncio.CancelledError`` and
+    ``KeyboardInterrupt``. Two layers would otherwise eat it:
+    ``FallbackHandler.__call__`` swallows ordinary callback failures (a
+    broken popup must not kill a batch), and the pipeline wraps LLM calls in
+    broad ``except Exception`` retry blocks. A cancellation is control flow,
+    not a failure, so neither may catch it: it has to travel all the way to
+    the job runner, which flips the job to ``cancelled`` and stops.
+
+    Audit 2026-12-14 (api P2-8): the web fallback popup used to RETURN
+    ``default_action`` when the job was cancelled, so the pipeline carried on
+    with the rules fallback — burning CPU, writing images and consuming
+    LLM calls — until the next progress tick happened to raise.
+    """
+
+
 @dataclass(slots=True)
 class FallbackHandler:
     """Resolves what to do when LLM LLM API encounters an error.
@@ -2937,8 +3096,15 @@ class FallbackHandler:
         with self._lock:
             self.error_count += 1
         if self.on_error is not None:
+            # ``except Exception`` deliberately swallows a broken callback:
+            # a popup that raises must not kill a batch. A cancellation is
+            # not a failure, though — see ``FallbackCancelled`` — and it
+            # derives from ``BaseException`` precisely so it passes through
+            # this clause and reaches the job runner.
             try:
                 action = self.on_error(error_info)
+            except FallbackCancelled:
+                raise
             except Exception:
                 logger.exception("FallbackHandler callback raised; using default_action.")
                 action = self.default_action

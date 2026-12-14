@@ -284,6 +284,30 @@ _KNOWN_EXTRA_KEYS = {
 }
 
 
+def data_outbound_policy_of(cfg: object) -> str:
+    """Return the data-outbound policy actually in force for *cfg*.
+
+    Single source of truth for the value recorded in a job's
+    ``manifest.json`` and the one the pipeline enforces before it sends
+    anything to a remote API. The API used to recompute this from
+    ``cfg.extra`` while the pipeline read it inline with a different
+    default, which gave one provenance record two possible answers
+    (audit 2026-12-14, api P2-10).
+
+    ``unknown`` is returned only when there is no config at all (the
+    caller has no job context); a real config always resolves to an
+    explicit policy, defaulting to ``api_redacted`` — the safe default
+    the pipeline itself documents.
+    """
+    if cfg is None:
+        return "unknown"
+    extra = getattr(cfg, "extra", None) or {}
+    value = extra.get("data_outbound_policy") if isinstance(extra, dict) else None
+    if value is None:
+        value = getattr(cfg, "data_outbound_policy", None)
+    return str(value or "api_redacted")
+
+
 @dataclass(slots=True)
 class PipelineConfig:
     """Pipeline configuration."""

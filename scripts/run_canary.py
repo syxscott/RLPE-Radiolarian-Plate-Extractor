@@ -35,6 +35,7 @@ Wilson lower bound is n/(n+3.84), so 0.95 needs >= 73 scored rows.)
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import sys
@@ -61,10 +62,35 @@ def wilson_lower(tp: int, n: int, z: float = 1.96) -> float:
     return max(0.0, (centre - margin) / denom)
 
 
+def _batch_fingerprint(batch: list[dict]) -> str:
+    """Stable id for a batch: the same content always hashes the same."""
+    h = hashlib.sha1(usedforsecurity=False)
+    rows = sorted(
+        (
+            str(r.get("paper_id")),
+            str(r.get("figure_id")),
+            str(r.get("panel_id")),
+            str(r.get("species")),
+        )
+        for r in batch
+        if isinstance(r, dict)
+    )
+    for key in rows:
+        h.update(json.dumps(key, ensure_ascii=False).encode("utf-8"))
+    return h.hexdigest()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("batch", type=Path, help="the batch's verified matches.jsonl")
-    parser.add_argument("--gold-manual", type=Path, default=Path("data/gold_manual"))
+    # 2026-12-14 (scripts P2-11): both defaults were CWD-relative, so running the
+    # gate from another directory looked for gold in that directory and dropped
+    # the control log there. Anchor them to the repository.
+    parser.add_argument(
+        "--gold-manual",
+        type=Path,
+        default=Path(__file__).resolve().parents[1] / "data" / "gold_manual",
+    )
     parser.add_argument("--min-precision", type=float, default=0.99)
     parser.add_argument(
         "--min-wilson-lower",
@@ -77,7 +103,11 @@ def main() -> int:
         "scored rows; --min-rows below that cannot pass. Round-8 P2-1.",
     )
     parser.add_argument("--min-rows", type=int, default=50)
-    parser.add_argument("--log", type=Path, default=Path("work/canary_control_log.jsonl"))
+    parser.add_argument(
+        "--log",
+        type=Path,
+        default=Path(__file__).resolve().parents[1] / "work" / "canary_control_log.jsonl",
+    )
     parser.add_argument("--drift-sigma", type=float, default=2.0)
     args = parser.parse_args()
 
@@ -167,8 +197,10 @@ def main() -> int:
         and lower >= args.min_wilson_lower
         and drift is None
     )
+    batch_fp = _batch_fingerprint(batch)
     entry = {
         "timestamp": datetime.now(UTC).isoformat(timespec="seconds"),
+        "batch_fingerprint": batch_fp,
         "batch": str(args.batch),
         "n_batch_rows": len(batch),
         "n_canary_rows": len(canary_rows),
@@ -183,8 +215,30 @@ def main() -> int:
         "passed": passed,
     }
     args.log.parent.mkdir(parents=True, exist_ok=True)
-    with args.log.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    # 2026-12-14 (scripts P2-11): the control log was appended to unconditionally,
+    # so re-running the same batch inserted a second identical SPC point. The
+    # drift sigma is computed from this whole history, so the gate slowly
+    # polluted its own baseline. Skip a batch it has already recorded.
+    already_logged = False
+    if args.log.exists():
+        with args.log.open(encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    prev = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(prev, dict) and prev.get("batch_fingerprint") == batch_fp:
+                    already_logged = True
+                    break
+    if already_logged:
+        print(
+            f"control log already holds this exact batch ({batch_fp[:12]}); "
+            "not adding a duplicate SPC point",
+            file=sys.stderr,
+        )
+    else:
+        with args.log.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
     print(json.dumps(entry, indent=2, ensure_ascii=False))
     print("CANARY GATE:", "PASS" if passed else "FAIL")

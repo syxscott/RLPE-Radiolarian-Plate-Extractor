@@ -150,7 +150,7 @@ class TestUploadJobLifecycle:
     The smallest committed PDF (beccaro2006.pdf, 1.1 MB) is used so
     the upload completes in <100 ms. The full 30-min pipeline is
     NOT exercised here; that is covered by manual end-to-end runs
-    in the EVALUATION.md "How to add a new paper" section.
+    in the docs/guides/EVALUATION.md "How to add a new paper" section.
     """
 
     @pytest.fixture

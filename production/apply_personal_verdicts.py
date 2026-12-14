@@ -49,12 +49,32 @@ def merge_gold(path: Path, records: list[dict]) -> int:
             if line.strip():
                 rec = json.loads(line)
                 by_key[rec["key"]] = rec
+    # 2026-12-14 (audit scripts P1-2): two problems in one write.
+    # (a) open("w") truncated the gold file first, so an interrupted run left
+    #     a half file (the only non-atomic JSONL write in the repo).
+    # (b) "newest key wins" had no time check, so replaying an OLD batch whose
+    #     _processed.json had been cleared overwrote newer human verdicts.
+    reverted = 0
     for rec in records:
+        old = by_key.get(rec["key"])
+        if old is not None:
+            old_ts = str(old.get("updated_at") or "")
+            new_ts = str(rec.get("updated_at") or "")
+            if old_ts and new_ts and new_ts < old_ts:
+                reverted += 1
+                continue
         by_key[rec["key"]] = rec
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
+    tmp = path.with_name(path.name + ".part")
+    with open(tmp, "w", encoding="utf-8") as fh:
         for rec in by_key.values():
             fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    os.replace(tmp, path)
+    if reverted:
+        print(
+            f"!! 跳过 {reverted} 条比金标准更旧的判定(重放旧批次不会覆盖较新的人工结论)",
+            file=sys.stderr,
+        )
     return len(by_key)
 
 

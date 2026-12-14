@@ -13,9 +13,11 @@ key = paper_id|figure_id|panel_id|species(侧车生成时的行键)。
 """
 import json
 import os
-from pathlib import Path
 
-ROOT = Path("/home/user/shenyaxuan/Radiolaria_Production")
+from prod_root import PROD_ROOT
+
+# 2026-12-14 (scripts P2-7): see production/prod_root.py.
+ROOT = PROD_ROOT
 SRC = ROOT / "work" / "manifests" / "matches_final_enriched_v2.jsonl"
 SIDE = ROOT / "work" / "manifests" / "llm_species_evidence_verdicts.jsonl"
 OUT = ROOT / "work" / "manifests" / "matches_final_enriched_v3.jsonl"

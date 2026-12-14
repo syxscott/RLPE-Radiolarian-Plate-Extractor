@@ -11,7 +11,7 @@ The figure_id values are taken from the actual pipeline run on this paper
 """
 from __future__ import annotations
 
-import json
+import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -94,6 +94,13 @@ PLATE_FIGURES = {
 PAPER_ID = "5d2f7b7852911a67"
 
 
+# 2026-12-14 (audit scripts P1-4): data/gold is expert-reviewed
+# after this script runs; the shared writer refuses to clobber it
+# silently.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _gold_io import write_gold_jsonl  # noqa: E402
+
+
 def build() -> int:
     rows: list[dict[str, str]] = []
     for fid, panels in PLATE_FIGURES.items():
@@ -105,12 +112,8 @@ def build() -> int:
                 "species": species,
             })
     out = GOLD_DIR / "baumgartner2008.jsonl"
-    with out.open("w", encoding="utf-8") as f:
-        for r in rows:
-            f.write(json.dumps(r, ensure_ascii=False) + "\n")
-    return len(rows)
+    return write_gold_jsonl(out, rows)
 
 
 if __name__ == "__main__":
-    n = build()
-    print(f"Wrote {n} gold entries to {GOLD_DIR / 'baumgartner2008.jsonl'}")
+    raise SystemExit(build())

@@ -19,15 +19,27 @@ from pathlib import Path
 _REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_REPO / "src"))
 
-from dotenv import find_dotenv, load_dotenv
+from rlpe.env_loader import load_env_file
 
-# Phase 6e NIT-2: walk up from CWD to find the closest .env first
-# (so the operator can override by creating ``.env`` in their working
-# directory), then fall back to the project-root one below.
-_env_path = find_dotenv(usecwd=True)
-if _env_path:
-    load_dotenv(_env_path, override=False)
-load_dotenv(_REPO / ".env", override=False)
+# Load .env through the shared loader so this entry point resolves keys the
+# same way the CLI and the web server do.
+#
+# 2026-12-14 (audit scripts P1-5): this used to call python-dotenv with
+# override=False, so a globally exported ANTHROPIC_BASE_URL (Claude Code
+# and friends) beat the project value - exactly the failure
+# rlpe.env_loader exists to prevent.
+#
+# Phase 6e NIT-2 is preserved: the closest .env walking up from CWD wins,
+# then the project-root one is loaded as a fallback.
+try:
+    from dotenv import find_dotenv
+
+    _cwd_env = find_dotenv(usecwd=True)
+except Exception:
+    _cwd_env = ""
+if _cwd_env:
+    load_env_file(_cwd_env)
+load_env_file(_REPO / ".env")
 
 from rlpe.config import PipelineConfig
 from rlpe.pipeline import RadiolarianPipeline
@@ -51,9 +63,18 @@ def _prepare_workspace(pdf: Path, pdf_dir: Path) -> Path:
     return target
 
 
-def run_one(pdf: Path, work_root: Path, *, with_llm: bool) -> dict:
+def run_one(pdf: Path, work_root: Path, *, with_llm: bool, replace: bool = False) -> dict:
     pdf_dir = work_root / "_input"
     work_dir = work_root / "run"
+    # 2026-12-14 (scripts P2-10): this used to rmtree ``<work-root>/run`` with no
+    # confirmation and no backup. ``--work-root`` is operator-supplied, so one
+    # level too high silently deleted a real run's results. Refuse unless the
+    # caller opts in explicitly.
+    if work_dir.exists() and not replace:
+        raise FileExistsError(
+            f"{work_dir} already exists — pass --yes to delete it and re-run "
+            "(the previous output is not backed up)"
+        )
     if work_dir.exists():
         shutil.rmtree(work_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -114,6 +135,11 @@ def main() -> int:
     parser.add_argument("pdf", type=Path)
     parser.add_argument("--work-root", type=Path, default=_REPO / "work" / "round10_live")
     parser.add_argument("--no-llm", action="store_true", help="Disable LLM (rules-only path)")
+    parser.add_argument(
+        "--yes",
+        action="store_true",
+        help="Delete an existing <work-root>/run and re-run (no backup is kept)",
+    )
     args = parser.parse_args()
 
     pdf = args.pdf.resolve()
@@ -127,7 +153,11 @@ def main() -> int:
     print(f"LLM enabled: {not args.no_llm}")
     print("---")
 
-    summary = run_one(pdf, args.work_root, with_llm=not args.no_llm)
+    try:
+        summary = run_one(pdf, args.work_root, with_llm=not args.no_llm, replace=args.yes)
+    except FileExistsError as exc:
+        print(exc, file=sys.stderr)
+        return 2
     stats = summarise(summary["rows"])
     print("---")
     print(f"Rows emitted:        {stats['n_total']}")

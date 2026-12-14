@@ -8,9 +8,21 @@ on:
   pull_request:
     branches: [main, develop]
 
-# Cancel in-flight runs for the same branch+PR on new pushes.
+# Cancel in-flight runs for the same branch or PR on new pushes.
+#
+# 2026-12-14: the group used to end in
+# ``${{ github.event.pull_request.number || github.run_number }}``. A
+# pull_request event carries that number, so pushes to one PR shared a
+# group and were cancelled (runs 47743835585 / 47744348004 / 47744609745
+# on 2026-12-07). A push event does not, so the expression fell through to
+# ``run_number``, which is unique per run: every push got its OWN group and
+# no later push ever cancelled an earlier one — the four pushes on
+# 2026-12-13 each produced a full CI run and a full bot-review run.
+# ``github.ref`` already separates branches and PRs
+# (``refs/heads/<branch>`` / ``refs/pull/<n>/merge``), which is what
+# bot_review.yml has always used.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event.pull_request.number || github.run_number }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

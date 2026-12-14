@@ -204,10 +204,10 @@ run_web_server.bat
 
 | 文档 | 适合对象 | 建议阅读顺序 |
 |---|---|---|
-| [QUICK_REFERENCE.md](QUICK_REFERENCE.md) | 所有人 | 第一个 ⭐ |
-| [DEPLOY_QUICK_START.md](DEPLOY_QUICK_START.md) | 部署者 | 第二个 |
-| [WEB_GUIDE.md](WEB_GUIDE.md) | 常规用户 | 第三个 |
-| [WEB_ARCHITECTURE.md](WEB_ARCHITECTURE.md) | 高级用户 | 参考 |
+| [QUICK_REFERENCE.md](../guides/QUICK_REFERENCE.md) | 所有人 | 第一个 ⭐ |
+| [DEPLOY_QUICK_START.md](../guides/DEPLOY_QUICK_START.md) | 部署者 | 第二个 |
+| [WEB_GUIDE.md](../guides/WEB_GUIDE.md) | 常规用户 | 第三个 |
+| [WEB_ARCHITECTURE.md](../guides/WEB_ARCHITECTURE.md) | 高级用户 | 参考 |
 
 ---
 
@@ -423,8 +423,8 @@ http://localhost:8000
 ## 📞 问题反馈
 
 遇到问题？
-1. 查看 [QUICK_REFERENCE.md](QUICK_REFERENCE.md)
-2. 查看 [WEB_GUIDE.md](WEB_GUIDE.md)
+1. 查看 [QUICK_REFERENCE.md](../guides/QUICK_REFERENCE.md)
+2. 查看 [WEB_GUIDE.md](../guides/WEB_GUIDE.md)
 3. 查看 API 文档: `http://localhost:8000/docs`
 4. 查看其他文档
 

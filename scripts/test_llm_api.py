@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import time
 from pathlib import Path
@@ -28,36 +27,27 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-# Load .env if available, with project-key precedence over OS env.
-# See ``run_web_server.py`` / ``cli.py`` for the rationale: tools like
-# Claude Code set ANTHROPIC_BASE_URL globally for their own backend, so
-# we must override the project's LLM keys explicitly.
-try:
-    from dotenv import dotenv_values, find_dotenv, load_dotenv
+from rlpe.env_loader import load_env_file  # noqa: E402
 
-    # Phase 6e NIT-2: walk up from CWD first so the operator can
-    # override project-root keys by placing a .env in their CWD.
-    _env_file = find_dotenv(usecwd=True)
-    if not _env_file:
-        _env_file = str(ROOT / ".env")
-    if Path(_env_file).exists():
-        load_dotenv(_env_file, override=False)
-        _force = os.environ.get("RLPE_FORCE_ENV_OVERRIDE") == "1"
-        _project_keys = {
-            "ANTHROPIC_API_KEY",
-            "ANTHROPIC_BASE_URL",
-            "ANTHROPIC_MODEL",
-            "MiniMax_API_KEY",
-            "MiniMax_MODEL",
-            "MiniMax_BASE_URL",
-        }
-        for _k, _v in (dotenv_values(_env_file) or {}).items():
-            if _v is None:
-                continue
-            if _force or _k in _project_keys:
-                os.environ[_k] = _v
+# Load .env with the SHARED project-key precedence rules.
+#
+# 2026-12-14 (audit scripts P1-5): this block re-implemented
+# rlpe.env_loader's override logic inline, and its private copy of the
+# project key set had already drifted - MINIMAX_API_KEY was missing, so a
+# key that nothing else sets silently failed to load here. One loader, one
+# key set: rlpe.env_loader._RLPE_PROJECT_OVERRIDE_KEYS.
+#
+# Phase 6e NIT-2 is preserved: walk up from CWD first so the operator can
+# override project-root keys by placing a .env in their CWD.
+try:
+    from dotenv import find_dotenv
+
+    _cwd_env = find_dotenv(usecwd=True)
 except Exception:
-    pass
+    _cwd_env = ""
+if _cwd_env:
+    load_env_file(_cwd_env)
+load_env_file(ROOT / ".env")
 
 
 def main() -> int:

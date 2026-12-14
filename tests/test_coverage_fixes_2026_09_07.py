@@ -149,7 +149,10 @@ class TestRangeChartDedup:
         from rlpe.pipeline import RadiolarianPipeline
 
         p = RadiolarianPipeline(PipelineConfig(pdf_dir=tmp_path, work_dir=tmp_path / "w"))
-        assert p._seen_range_chart_captions == set()
+        # 2026-12-14 (audit pipeline_a P1-3): the dedup bucket is keyed by
+        # paper_id so concurrent in-process workers cannot clear each
+        # other's dedup state.
+        assert p._seen_range_chart_captions == {}
 
 
 class TestYoloPanelDetectorWiring:

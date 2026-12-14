@@ -90,6 +90,28 @@ CHANNELS = (
 AUTO_ACCEPT = "auto_accept"
 QUARANTINE = "quarantine"
 
+# Boundary tolerance for the Ma-overlap tests (P1 2026-12-14).
+#
+# Adjacent ICS stages SHARE their boundary - Changhsingian base =
+# Wuchiapingian top = 254.14 Ma - so two windows that merely touch give
+# ``overlap = min(top) - max(base) = 0.0``. The old ``overlap > 0.0``
+# test read that exact contact as a contradiction and quarantined the
+# row. This is the same 1.0 Ma yardstick as
+# ``geology_extraction.ages_consistent(..., tol_ma=1.0)``
+# (geology_extraction.py:1524), which answers the identical "can these
+# two intervals describe the same age?" question for caption-vs-anchor
+# ages. One constant here so channels 3 and 4 cannot drift apart;
+# hoisting it into geology_extraction (or a shared constants module)
+# needs a file this change does not own.
+#
+# Why 1.0 Ma is safe: a real stage-level disagreement is at least one
+# full ICS stage wide (shortest Phanerozoic stages are ~1.0-1.5 Ma, and
+# the extracted window is normally a whole stage), while residual <1 Ma
+# gaps come from ICS table rounding or from a window naming a boundary
+# interval ("Changhsingian-Wuchiapingian"). So the tolerance bridges a
+# shared boundary or rounding noise, never a genuinely disjoint pair.
+AGE_OVERLAP_TOL_MA = 1.0
+
 # Open-nomenclature tails: temporal contradiction is expected for
 # long-ranging open taxa, so they downgrade to unknown.
 _OPEN_NOMENCLATURE_RE = re.compile(
@@ -366,7 +388,11 @@ def check_temporal(row: dict[str, Any]) -> Verdict:
         return Verdict("temporal", UNKNOWN, reason="PBDB Ma bounds not numeric")
     overlap = min(window[0], pb_top) - max(window[1], pb_base)
     open_nom = bool(_OPEN_NOMENCLATURE_RE.search(species))
-    if overlap > 0.0:
+    # P1 2026-12-14: ``>= -AGE_OVERLAP_TOL_MA`` (not ``> 0.0``) so an exact
+    # boundary contact (overlap == 0.0, e.g. Changhsingian base 254.14 =
+    # Wuchiapingian top 254.14) counts as agreement instead of falling
+    # through to CONTRADICTED and silently quarantining the row.
+    if overlap >= -AGE_OVERLAP_TOL_MA:
         return Verdict(
             "temporal",
             CONFIRMED,
@@ -374,7 +400,10 @@ def check_temporal(row: dict[str, Any]) -> Verdict:
             evidence={
                 "row_ma": list(window),
                 "pbdb_ma": [pb_top, pb_base],
+                # Honest value: may be 0.0 (contact) or slightly negative
+                # (within tolerance) - never clamped to 0.
                 "overlap_ma": round(overlap, 3),
+                "tol_ma": AGE_OVERLAP_TOL_MA,
             },
         )
     if open_nom:
@@ -382,13 +411,23 @@ def check_temporal(row: dict[str, Any]) -> Verdict:
             "temporal",
             UNKNOWN,
             reason="no temporal overlap but species is open-nomenclature",
-            evidence={"row_ma": list(window), "pbdb_ma": [pb_top, pb_base]},
+            evidence={
+                "row_ma": list(window),
+                "pbdb_ma": [pb_top, pb_base],
+                "overlap_ma": round(overlap, 3),
+                "tol_ma": AGE_OVERLAP_TOL_MA,
+            },
         )
     return Verdict(
         "temporal",
         CONTRADICTED,
         reason="extracted age window disjoint from PBDB occurrence window",
-        evidence={"row_ma": list(window), "pbdb_ma": [pb_top, pb_base]},
+        evidence={
+            "row_ma": list(window),
+            "pbdb_ma": [pb_top, pb_base],
+            "overlap_ma": round(overlap, 3),
+            "tol_ma": AGE_OVERLAP_TOL_MA,
+        },
     )
 
 
@@ -456,18 +495,30 @@ def check_stratigraphic(row: dict[str, Any]) -> Verdict:
         )
     f_top_f, f_base_f = pair
     overlap = min(window[0], f_top_f) - max(window[1], f_base_f)
-    if overlap > 0.0:
+    # Same shared-boundary rule as check_temporal: a formation whose
+    # interval ends exactly where the row's window starts is agreement.
+    if overlap >= -AGE_OVERLAP_TOL_MA:
         return Verdict(
             "stratigraphic",
             CONFIRMED,
             reason="extracted age overlaps the GBDB formation interval",
-            evidence={"row_ma": list(window), "formation_ma": [f_top_f, f_base_f]},
+            evidence={
+                "row_ma": list(window),
+                "formation_ma": [f_top_f, f_base_f],
+                "overlap_ma": round(overlap, 3),
+                "tol_ma": AGE_OVERLAP_TOL_MA,
+            },
         )
     return Verdict(
         "stratigraphic",
         CONTRADICTED,
         reason="extracted age outside the GBDB formation interval",
-        evidence={"row_ma": list(window), "formation_ma": [f_top_f, f_base_f]},
+        evidence={
+            "row_ma": list(window),
+            "formation_ma": [f_top_f, f_base_f],
+            "overlap_ma": round(overlap, 3),
+            "tol_ma": AGE_OVERLAP_TOL_MA,
+        },
     )
 
 

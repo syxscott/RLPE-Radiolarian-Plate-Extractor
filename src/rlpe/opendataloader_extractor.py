@@ -2313,16 +2313,23 @@ def _bind_journal_cross_page_captions(
         # caption on the image page. Two+ distinct refs is ambiguous on
         # its own, but an unambiguous adjacent bare title still binds.
         plate_number: int | None = None
+        if len(refs) > 1:
+            # 2026-12-14 (audit extract_llm P1-3): two or more DISTINCT plate
+            # numbers on the caption page means the paragraph explains
+            # several plates. Binding it to the single adjacent bare title
+            # merged every species of that mixed explanation into one plate
+            # ("Figs. 1-3. Genus A ... (Plate 3, fig. 4; Plate 7, figs
+            # 1-3)" landed entirely on Plate 3). Skip instead of guessing.
+            logger.debug(
+                "cross-page strategy: page %s ambiguous (%d distinct Plate "
+                "refs); leaving the caption unbound",
+                cap_page,
+                len(refs),
+            )
+            continue
         if len(refs) == 1:
             plate_number = int(next(iter(refs)))
         else:
-            if len(refs) > 1:
-                logger.debug(
-                    "cross-page strategy: page %s ambiguous (%d distinct "
-                    "Plate refs); trying the adjacent bare title",
-                    cap_page,
-                    len(refs),
-                )
             candidates = [d for d in bare_titles if d.get("page_number") == image_page]
             if len(candidates) == 1:
                 plate_number = candidates[0].get("plate_number")
@@ -3828,6 +3835,22 @@ def _run_rescue_ocr_batch(
     scratch_dir.mkdir(parents=True, exist_ok=True)
     tasks_path = scratch_dir / ".rescue_ocr_tasks.json"
     results_path = scratch_dir / ".rescue_ocr_results.json"
+
+    def _drop_scratch() -> None:
+        """Remove both scratch files; never raise from cleanup.
+
+        2026-12-14: the timeout branch used to ``return`` directly,
+        skipping the unlink loop at the end of this function, so every
+        rescue-OCR timeout left ``.rescue_ocr_tasks.json`` +
+        ``.rescue_ocr_results.json`` behind in the output dir
+        (``<output_dir>/od_output``), which is never pruned.
+        """
+        for _p in (tasks_path, results_path):
+            try:
+                _p.unlink(missing_ok=True)
+            except OSError:
+                pass
+
     tasks = {
         "pdf": str(pdf_path),
         "lang": ocr_lang,
@@ -3863,6 +3886,18 @@ def _run_rescue_ocr_batch(
             timeout,
             len(jobs),
         )
+        _drop_scratch()
+        return [None] * len(jobs)
+    except OSError as exc:
+        # 2026-12-14: a worker that cannot even start (missing
+        # ``sys.executable``, EMFILE, ...) used to propagate out of the
+        # extractor and leak the already-written tasks file. Degrade to
+        # no-op like the timeout branch does.
+        logger.warning(
+            "rescue-ocr worker failed to start (%s); rescue degraded",
+            exc,
+        )
+        _drop_scratch()
         return [None] * len(jobs)
     results: list[str | None] = [None] * len(jobs)
     if proc.returncode != 0:
@@ -3879,11 +3914,7 @@ def _run_rescue_ocr_batch(
             ] * len(jobs)
         except (OSError, ValueError):
             logger.warning("rescue-ocr results unreadable; rescue degraded")
-    for p in (tasks_path, results_path):
-        try:
-            p.unlink(missing_ok=True)
-        except OSError:
-            pass
+    _drop_scratch()
     return results
 
 

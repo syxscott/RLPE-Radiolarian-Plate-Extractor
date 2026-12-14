@@ -17,6 +17,20 @@ from .types import PanelCandidate
 logger = logging.getLogger(__name__)
 
 
+class PlateImageReadError(RuntimeError):
+    """A plate / region image exists but cannot be decoded.
+
+    2026-12-14 (P2): :meth:`PanelSegmenter.segment` used to ``return []``
+    when ``imread_unicode`` came back ``None``. That happens for a missing
+    file, a truncated ``page_NNN.png`` left behind by a crashed
+    ``render_pdf_pages``, and a zero-byte file from a full disk — and an
+    empty list is indistinguishable from "this page has no panels", so the
+    plate was dropped silently while the run still reported success.
+    Callers that genuinely want to skip unreadable pages must catch this
+    explicitly.
+    """
+
+
 @dataclass(slots=True)
 class SegmentationConfig:
     min_area: int = 2500
@@ -104,9 +118,18 @@ class PanelSegmenter:
         return self._predictor
 
     def segment(self, image_path: str | Path) -> list[PanelCandidate]:
-        image = imread_unicode(str(image_path))
+        path = Path(image_path)
+        image = imread_unicode(str(path))
         if image is None:
-            return []
+            reason = "undecodable image data"
+            try:
+                if not path.exists():
+                    reason = "missing file"
+                elif path.stat().st_size == 0:
+                    reason = "zero-byte file (truncated render?)"
+            except OSError:
+                reason = "unreadable file"
+            raise PlateImageReadError(f"cannot read plate image {path.name}: {reason}")
         return self.segment_image(image)
 
     def segment_image(self, image: np.ndarray) -> list[PanelCandidate]:
