@@ -2313,16 +2313,23 @@ def _bind_journal_cross_page_captions(
         # caption on the image page. Two+ distinct refs is ambiguous on
         # its own, but an unambiguous adjacent bare title still binds.
         plate_number: int | None = None
+        if len(refs) > 1:
+            # 2026-12-14 (audit extract_llm P1-3): two or more DISTINCT plate
+            # numbers on the caption page means the paragraph explains
+            # several plates. Binding it to the single adjacent bare title
+            # merged every species of that mixed explanation into one plate
+            # ("Figs. 1-3. Genus A ... (Plate 3, fig. 4; Plate 7, figs
+            # 1-3)" landed entirely on Plate 3). Skip instead of guessing.
+            logger.debug(
+                "cross-page strategy: page %s ambiguous (%d distinct Plate "
+                "refs); leaving the caption unbound",
+                cap_page,
+                len(refs),
+            )
+            continue
         if len(refs) == 1:
             plate_number = int(next(iter(refs)))
         else:
-            if len(refs) > 1:
-                logger.debug(
-                    "cross-page strategy: page %s ambiguous (%d distinct "
-                    "Plate refs); trying the adjacent bare title",
-                    cap_page,
-                    len(refs),
-                )
             candidates = [d for d in bare_titles if d.get("page_number") == image_page]
             if len(candidates) == 1:
                 plate_number = candidates[0].get("plate_number")

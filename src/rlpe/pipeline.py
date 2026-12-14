@@ -335,6 +335,42 @@ _ROMAN_MAP = {
     "xi": 11,
     "xii": 12,
 }
+_PANEL_LABEL_SPAN_RE = re.compile(r"\(\s*([0-9]{1,3})\s*\)|([0-9]{1,3})\s*[.)]\s")
+
+
+def _panel_level_captions(caption_text: str, labels: list[str]) -> tuple[dict[str, str], bool]:
+    """Split an enumerated figure caption into per-panel species clauses.
+
+    Returns (label -> clause, enumerated).
+
+    2026-12-14 (audit pipeline_b P1-4): the Round 18 comment at the geology
+    attachment site promises that only panels with a PANEL-level caption get
+    geology, but the code handed every panel the whole figure caption - a
+    27-panel plate was stamped with the same formation 27 times, and each row
+    was labelled geology_scope="panel_caption", which made the fabrication
+    look like evidence. A caption that enumerates its panels ((1) ... (2) ...)
+    is split here: each panel then owns only its own species clause (which
+    carries no figure-level age/formation), and panels the caption never
+    mentions get nothing at all.
+    """
+    text = caption_text or ""
+    if not text or not labels:
+        return {}, False
+    spans: list[tuple[int, int, str]] = []
+    for m in _PANEL_LABEL_SPAN_RE.finditer(text):
+        lab = (m.group(1) or m.group(2) or "").strip()
+        if lab:
+            spans.append((m.start(), m.end(), lab))
+    if len({lab for _, _, lab in spans}) < 3:
+        return {}, False
+    out: dict[str, str] = {}
+    for i, (_start, end, lab) in enumerate(spans):
+        stop = spans[i + 1][0] if i + 1 < len(spans) else len(text)
+        clause = text[end:stop].strip(" ,;.")
+        out[lab] = (out[lab] + " " + clause).strip() if lab in out else clause
+    return out, True
+
+
 # 2026-12-14 (audit pipeline_a P1-1): after a Cancel we still want to write
 # matches.jsonl/manifest/run_output.json so the returned rows and the file
 # agree, but only once no worker can append to matches.jsonl anymore. This
@@ -10785,6 +10821,9 @@ Rules:
         # data gap instead of fabricated content.
         panel_captions: dict[str, str] = {}
         panel_keys: list[str] = []
+        _cap_map, _cap_enumerated = _panel_level_captions(
+            caption.caption or "", [str(m.panel_id or "") for m in matches]
+        )
         for i, m in enumerate(matches):
             base = m.panel_id or f"idx_{i}"
             key = base
@@ -10792,7 +10831,12 @@ Rules:
             while key in panel_captions:
                 key = f"{base}#{j}"
                 j += 1
-            panel_captions[key] = caption.caption or ""
+            # 2026-12-14 (audit pipeline_b P1-4): see _panel_level_captions.
+            panel_captions[key] = (
+                _cap_map.get(str(m.panel_id or "").strip(), "")
+                if _cap_enumerated
+                else (caption.caption or "")
+            )
             panel_keys.append(key)
         panel_geo: dict[str, list[dict[str, Any]]] = {}
         if any(v for v in panel_captions.values()):
@@ -10834,7 +10878,12 @@ Rules:
                 )
                 if _dropped_conflicts:
                     m.metadata["age_conflicts_dropped"] = _dropped_conflicts[:3]
-                m.metadata["geology_scope"] = "panel_caption"
+                # A figure-level caption applies to the whole plate; only an
+                # enumerated caption (or a single-panel figure) is evidence
+                # for THIS panel.
+                m.metadata["geology_scope"] = (
+                    "panel_caption" if _cap_enumerated or len(matches) == 1 else "figure_caption"
+                )
             elif sec_links:
                 geo_list = sec_links
                 m.metadata["geology_scope"] = "section_context"
@@ -10927,6 +10976,9 @@ Rules:
 
         panel_captions: dict[str, str] = {}
         panel_keys: list[str] = []
+        _cap_map, _cap_enumerated = _panel_level_captions(
+            caption.caption or "", [str(row.get("panel_id") or "") for row in rows]
+        )
         for i, row in enumerate(rows):
             base = row.get("panel_id") or f"idx_{i}"
             key = base
@@ -10934,7 +10986,12 @@ Rules:
             while key in panel_captions:
                 key = f"{base}#{j}"
                 j += 1
-            panel_captions[key] = caption.caption or ""
+            # 2026-12-14 (audit pipeline_b P1-4): see _panel_level_captions.
+            panel_captions[key] = (
+                _cap_map.get(str(row.get("panel_id") or "").strip(), "")
+                if _cap_enumerated
+                else (caption.caption or "")
+            )
             panel_keys.append(key)
         panel_geo: dict[str, list[dict[str, Any]]] = {}
         if any(v for v in panel_captions.values()):
@@ -10967,7 +11024,9 @@ Rules:
                 )
                 if _dropped_conflicts:
                     md["age_conflicts_dropped"] = _dropped_conflicts[:3]
-                md["geology_scope"] = "panel_caption"
+                md["geology_scope"] = (
+                    "panel_caption" if _cap_enumerated or len(rows) == 1 else "figure_caption"
+                )
             elif sec_links:
                 geo_list = sec_links
                 md["geology_scope"] = "section_context"

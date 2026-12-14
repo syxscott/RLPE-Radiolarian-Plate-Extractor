@@ -942,8 +942,12 @@ def evaluate(predictions: list[dict[str, Any]], gold: list[GoldPanel]) -> Evalua
     total_panel_match = sum(m.panel_match for m in by_paper.values())
     total_exact = sum(m.exact_match for m in by_paper.values())
 
+    # Papers with an empty gold set contribute no signal to a per-paper mean;
+    # see species_f1_macro below.
+    _scored = [m for m in by_paper.values() if m.n_gold > 0]
     agg = {
         "n_papers": len(by_paper),
+        "n_papers_scored": len(_scored),
         "n_gold": total_gold,
         "species_precision": total_tp / max(1, total_tp + total_fp),
         "species_recall": total_tp / max(1, total_tp + total_fn),
@@ -968,10 +972,15 @@ def evaluate(predictions: list[dict[str, Any]], gold: list[GoldPanel]) -> Evalua
         # number instead of zero. New code MUST use
         # ``species_f1_micro`` / ``species_f1_macro`` explicitly.
         "species_f1": (2 * total_tp / max(1, 2 * total_tp + total_fp + total_fn)),
+        # 2026-12-14 (audit algo P1-1): average only papers the gold set
+        # actually annotates. A paper with n_gold == 0 scores species_f1 = 0.0
+        # by construction, so including it dragged the macro average down
+        # whenever the prediction covered papers gold never annotated
+        # (measured on a one-gold-paper fixture with one extra unannotated
+        # paper: macro 0.5 where it should be 1.0). The paper-facing number
+        # is therefore systematically low.
         "species_f1_macro": (
-            sum(m.species_f1 for m in by_paper.values()) / max(1, len(by_paper))
-            if by_paper
-            else 0.0
+            sum(m.species_f1 for m in _scored) / max(1, len(_scored)) if _scored else 0.0
         ),
         "panel_match_rate": total_panel_match / max(1, total_gold),
         "exact_match_rate": total_exact / max(1, total_gold),
