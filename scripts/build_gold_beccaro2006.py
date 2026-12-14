@@ -16,7 +16,7 @@ Figure_id is taken from the actual pipeline run on this paper
 """
 from __future__ import annotations
 
-import json
+import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -69,6 +69,13 @@ PLATE_FIGURES = {
 }
 
 
+# 2026-12-14 (audit scripts P1-4): data/gold is expert-reviewed
+# after this script runs; the shared writer refuses to clobber it
+# silently.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _gold_io import write_gold_jsonl  # noqa: E402
+
+
 def main() -> int:
     GOLD_DIR.mkdir(parents=True, exist_ok=True)
     out_path = GOLD_DIR / "beccaro2006.jsonl"
@@ -81,11 +88,7 @@ def main() -> int:
                 "panel_id": panel_id,
                 "species": species,
             })
-    with out_path.open("w") as f:
-        for r in rows:
-            f.write(json.dumps(r, ensure_ascii=False) + "\n")
-    print(f"Wrote {len(rows)} rows to {out_path.relative_to(REPO)}")
-    return 0
+    return write_gold_jsonl(out_path, rows)
 
 
 if __name__ == "__main__":
