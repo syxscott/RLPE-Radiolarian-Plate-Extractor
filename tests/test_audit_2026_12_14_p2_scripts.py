@@ -158,10 +158,16 @@ class TestRepoRelativeDefaults:
 
     def test_control_log_is_not_appended_twice(self) -> None:
         mod = _load("run_canary.py", "canary_p2")
-        a = mod._batch_fingerprint([{"paper_id": "P1", "figure_id": "F1", "panel_id": "1", "species": "Genus a"}])
-        b = mod._batch_fingerprint([{"paper_id": "P1", "figure_id": "F1", "panel_id": "1", "species": "Genus a"}])
+        a = mod._batch_fingerprint(
+            [{"paper_id": "P1", "figure_id": "F1", "panel_id": "1", "species": "Genus a"}]
+        )
+        b = mod._batch_fingerprint(
+            [{"paper_id": "P1", "figure_id": "F1", "panel_id": "1", "species": "Genus a"}]
+        )
         assert a == b
-        c = mod._batch_fingerprint([{"paper_id": "P1", "figure_id": "F1", "panel_id": "1", "species": "Genus b"}])
+        c = mod._batch_fingerprint(
+            [{"paper_id": "P1", "figure_id": "F1", "panel_id": "1", "species": "Genus b"}]
+        )
         assert a != c
         src = (SCRIPTS / "run_canary.py").read_text(encoding="utf-8")
         assert "already_logged" in src, "the append must be conditional on the fingerprint"
@@ -193,7 +199,10 @@ class TestMachineSpecificScratch:
             os.utime(p, (1000 + i, 1000 + i))
         mod._prune_pdf_text_cache(tmp_path, keep=2)
         left = sorted(p.name for p in tmp_path.glob("*.txt"))
-        assert left == ["paper3." + mod._PDF_CACHE_VERSION + ".txt", "paper4." + mod._PDF_CACHE_VERSION + ".txt"]
+        assert left == [
+            "paper3." + mod._PDF_CACHE_VERSION + ".txt",
+            "paper4." + mod._PDF_CACHE_VERSION + ".txt",
+        ]
 
     def test_prune_is_a_noop_below_the_limit(self, tmp_path) -> None:
         mod = _load("verify_stage_format.py", "vsf_p2b")
