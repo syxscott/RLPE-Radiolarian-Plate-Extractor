@@ -961,7 +961,13 @@ def _extract_authorship(species: str | None) -> tuple[str | None, str | None, st
             if len(prefix_tokens) >= 2:
                 subgenus = pm.group(1).strip()
 
-    return None, subgenus, authorship
+    # 2026-12-14 (import_norm P2-9): the first element used to be a hard-coded
+    # ``None`` while the docstring advertised ``genus``, so every caller had to
+    # unpack-and-discard it. It now carries the actual genus (empty string when
+    # the name does not start with a Capitalised token), which keeps the arity
+    # stable for existing callers and makes the documented field true.
+    genus = name.split(" ", 1)[0] if name[:1].isupper() else ""
+    return genus or None, subgenus, authorship
 
 
 def _coordinate_uncertainty_for(coord_source: str | None) -> float | None:
