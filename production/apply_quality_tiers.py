@@ -7,20 +7,28 @@
 """
 
 import json
+import os
 import re
 import sys
 import time
 from collections import Counter
 from pathlib import Path
 
-sys.path.insert(0, "/home/user/shenyaxuan/RLPE-Radiolarian-Plate-Extractor/src")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-SRC = Path("/home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches.jsonl")
-OUT = Path("/home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches_tiered.jsonl")
-GENUS_LL = Path("/home/user/shenyaxuan/Radiolaria_Production/production/genus_llm_verdicts.json")
-ROW_LL = Path("/home/user/shenyaxuan/Radiolaria_Production/production/row_llm_verdicts.json")
-T2C_LL = Path("/home/user/shenyaxuan/Radiolaria_Production/production/t2c_caption_verdicts.json")
-VOCAB_PATH = Path("/tmp/genus_vocab.json")  # nosec B108 - operator-machine scratch
+from prod_root import PROD_ROOT  # noqa: E402
+
+SRC = PROD_ROOT / "work" / "manifests" / "matches.jsonl"
+OUT = PROD_ROOT / "work" / "manifests" / "matches_tiered.jsonl"
+GENUS_LL = PROD_ROOT / "production" / "genus_llm_verdicts.json"
+ROW_LL = PROD_ROOT / "production" / "row_llm_verdicts.json"
+T2C_LL = PROD_ROOT / "production" / "t2c_caption_verdicts.json"
+# 2026-12-14 (scripts P2-7): /tmp is a machine-specific scratch path (on Windows
+# it lands at the drive root) and the constant ignored every override. Read it
+# from the environment, default inside the production tree.
+VOCAB_PATH = Path(
+    os.environ.get("RLPE_GENUS_VOCAB", str(PROD_ROOT / "work" / "genus_vocab.json"))
+)
 
 GENUS_RE = r"[A-Z][a-z]{2,}"
 SUBGENUS_RE = r"\([A-Z][a-z]{2,}\)"

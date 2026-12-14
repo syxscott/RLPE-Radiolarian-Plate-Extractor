@@ -63,9 +63,18 @@ def _prepare_workspace(pdf: Path, pdf_dir: Path) -> Path:
     return target
 
 
-def run_one(pdf: Path, work_root: Path, *, with_llm: bool) -> dict:
+def run_one(pdf: Path, work_root: Path, *, with_llm: bool, replace: bool = False) -> dict:
     pdf_dir = work_root / "_input"
     work_dir = work_root / "run"
+    # 2026-12-14 (scripts P2-10): this used to rmtree ``<work-root>/run`` with no
+    # confirmation and no backup. ``--work-root`` is operator-supplied, so one
+    # level too high silently deleted a real run's results. Refuse unless the
+    # caller opts in explicitly.
+    if work_dir.exists() and not replace:
+        raise FileExistsError(
+            f"{work_dir} already exists — pass --yes to delete it and re-run "
+            "(the previous output is not backed up)"
+        )
     if work_dir.exists():
         shutil.rmtree(work_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -126,6 +135,11 @@ def main() -> int:
     parser.add_argument("pdf", type=Path)
     parser.add_argument("--work-root", type=Path, default=_REPO / "work" / "round10_live")
     parser.add_argument("--no-llm", action="store_true", help="Disable LLM (rules-only path)")
+    parser.add_argument(
+        "--yes",
+        action="store_true",
+        help="Delete an existing <work-root>/run and re-run (no backup is kept)",
+    )
     args = parser.parse_args()
 
     pdf = args.pdf.resolve()
@@ -139,7 +153,11 @@ def main() -> int:
     print(f"LLM enabled: {not args.no_llm}")
     print("---")
 
-    summary = run_one(pdf, args.work_root, with_llm=not args.no_llm)
+    try:
+        summary = run_one(pdf, args.work_root, with_llm=not args.no_llm, replace=args.yes)
+    except FileExistsError as exc:
+        print(exc, file=sys.stderr)
+        return 2
     stats = summarise(summary["rows"])
     print("---")
     print(f"Rows emitted:        {stats['n_total']}")

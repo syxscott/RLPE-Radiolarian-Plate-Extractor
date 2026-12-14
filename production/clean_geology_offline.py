@@ -25,9 +25,11 @@ country 42% 与 locality 矛盾(Kerguelen Plateau→USA 实锤);age 大小写混
 import json
 import re
 from collections import Counter
-from pathlib import Path
 
-ROOT = Path("/home/user/shenyaxuan/Radiolaria_Production")
+from prod_root import PROD_ROOT
+
+# 2026-12-14 (scripts P2-7): see production/prod_root.py.
+ROOT = PROD_ROOT
 SRC = ROOT / "work" / "manifests" / "matches_final_enriched.jsonl"
 OUT = ROOT / "work" / "manifests" / "matches_final_enriched_v2.jsonl"
 REPORT = ROOT / "work" / "manifests" / "geology_clean_report.json"
