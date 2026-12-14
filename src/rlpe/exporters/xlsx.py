@@ -32,6 +32,7 @@ they start with ``=``/``+``/``-``/``@``/TAB to defeat CWE-1236.
 
 from __future__ import annotations
 
+import logging
 import math
 from collections.abc import Callable
 from pathlib import Path
@@ -40,6 +41,8 @@ from typing import Any
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
+
+logger = logging.getLogger(__name__)
 
 # CWE-1236 formula-injection sanitiser (mirrors the analysis.py
 # CSV path so behaviour is consistent).
@@ -266,6 +269,28 @@ def _merged_review_reasons(md: dict[str, Any], panel: dict[str, Any]) -> list[st
     return merged
 
 
+def _truthy_flag(value: Any) -> bool:
+    """Coerce a review flag to bool without treating NaN as "needs review".
+
+    2026-12-14 (exporters P2-7): ``metadata.needs_review`` arrives as
+    ``float('nan')`` after a pandas round-trip, and
+    ``production/export_common.needs_review_flag`` documents NaN as the CLEAN
+    state. ``bool(nan)`` is True, so the xlsx sheet marked those rows Needs
+    Review while the production ``_clean.csv`` treated the same rows as
+    clean. The xlsx exporter cannot import the production helper (the
+    dependency runs the other way), so the rule is repeated here — once.
+    """
+    if value is None:
+        return False
+    if isinstance(value, float):
+        return math.isfinite(value) and value != 0.0
+    if isinstance(value, str):
+        return value.strip() not in ("", "False", "false", "0", "None", "null", "nan", "NaN")
+    if isinstance(value, (list, tuple, set)):
+        return len(value) > 0
+    return bool(value)
+
+
 def _row_for_panel(p: dict[str, Any]) -> list[Any]:
     """Project a single ``PanelRecord`` dict (the API response shape
     after schema validation + model_dump) into the panel-sheet row.
@@ -336,7 +361,7 @@ def _row_for_panel(p: dict[str, Any]) -> list[Any]:
         # (converters derives the row flag from review_reasons). OR the
         # two sources so the sheet never downgrades a flagged row;
         # ``_merged_review_reasons`` keeps the reasons in step.
-        bool(md.get("needs_review")) or bool(p.get("needs_review")),
+        _truthy_flag(md.get("needs_review")) or _truthy_flag(p.get("needs_review")),
         "|".join(_merged_review_reasons(md, p)),
         # Phase 64 Plan B (Task B.5): schematic summary column. We
         # collapse the free-form JSON into a compact string so the
@@ -591,6 +616,12 @@ def write_xlsx(
         if panel_filter is not None
         else None
     )
+    panel_geo_source = [
+        (p.get("paper_id") or "", g)
+        for p in panels
+        for g in ((p.get("metadata", {}) or {}).get("geology_links") or [])
+        if isinstance(g, dict)
+    ]
     if run_output.get("geology_contexts"):
         # RunOutput's top-level collection is the canonical, deduplicated
         # geology truth. Panel metadata may contain stale per-panel links.
@@ -602,13 +633,33 @@ def write_xlsx(
             for g in (run_output.get("geology_contexts") or [])
             if isinstance(g, dict)
         ]
+        # 2026-12-14 (exporters P2-8): the top-level collection used to
+        # REPLACE the panel links outright. During a migration or a partial
+        # run it covers only some of the papers, so the rest lost their
+        # geology rows while the panels sheet kept showing the links — two
+        # sheets disagreeing about the same run, with no warning. Merge by
+        # paper: covered papers keep the canonical rows, omitted papers are
+        # appended from metadata and the gap is logged.
+        covered = {pid for pid, _ in geo_source}
+        seen_objs = {id(g) for _, g in geo_source}
+        extra: list[tuple[str, dict[str, Any]]] = []
+        for pid, g in panel_geo_source:
+            if pid in covered or id(g) in seen_objs:
+                continue
+            seen_objs.add(id(g))
+            extra.append((pid, g))
+        if extra:
+            orphan_papers = sorted({pid for pid, _ in extra})
+            logger.warning(
+                "geology sheet: %d paper(s) carry links only in panel metadata "
+                "(run_output.geology_contexts covers %d): %s",
+                len(orphan_papers),
+                len(covered),
+                ", ".join(orphan_papers[:5]),
+            )
+            geo_source = geo_source + extra
     else:
-        geo_source = [
-            (p.get("paper_id") or "", g)
-            for p in panels
-            for g in ((p.get("metadata", {}) or {}).get("geology_links") or [])
-            if isinstance(g, dict)
-        ]
+        geo_source = panel_geo_source
     for paper_id, g in geo_source:
         if surviving_paper_ids is not None and paper_id not in surviving_paper_ids:
             continue
