@@ -364,6 +364,18 @@ class EvaluationReport:
         }
 
 
+# A single token that may belong to a trailing ICZN author citation:
+# a Capitalised surname (at least two characters, possibly hyphenated or
+# apostrophised), the connectives that join two authors, or a bare year.
+# Lower-case epithets and open-nomen qualifiers (``sp.`` / ``cf.`` /
+# ``indet.``) are deliberately absent, and a lone capital letter is not a
+# surname, so the strip above can never merge informal taxa such as
+# "Triassocampe sp. A" with "Triassocampe sp. B".
+_AUTHOR_TOKEN_RE = re.compile(
+    r"^(?:[A-Z][A-Za-z'\u2019.\-]+|&|,|et|al|and|vs|\(?\d{4}[a-z]?\)?)[.,;)]*$"
+)
+
+
 def _strict_norm_species(s: str | None) -> str:
     """Strict-normalised species string for the hard-F1 metric.
 
@@ -566,37 +578,29 @@ def _norm_species(s: str | None) -> str:
     # Strip a bare Capitalised author token when it follows a
     # binomial or open-nomen qualifier — capture single-token and
     # comma-separated ("Dumitrica", "Kemkin & Rudenko", "Tan, 1973").
+    # Audit 2026-12-14 (P2-1): the previous implementation never fired.
+    # Its loop predicate was written without parentheses — Python parses
+    # the body as ``(A and B and C) or D`` — and C required the token to
+    # contain a non-letter, so a plain surname such as ``Dumitrica`` could
+    # never enter the loop: ``i`` stayed on the last token and the "strip"
+    # re-joined the original string. The guard that followed also demanded
+    # ``parts[i][0:1].isupper()`` on the token *before* the author block,
+    # which excludes the lower-case epithet it was meant to protect.
+    # Net effect: every multi-token author survived normalisation, so
+    # ``Canoptum poissoni Dumitrica & Kemkin`` could never match gold
+    # ``Canoptum poissoni`` and the soft F1 was systematically understated
+    # for every caption that carries an ICZN author citation.
     parts = s.split()
-    if len(parts) >= 3 and parts[-1][0:1].isupper():
-        # Author may be one or more comma/&-joined tokens; consume
-        # backward while the tail looks like an author token.
-        tail = []
+    if len(parts) >= 3:
         i = len(parts) - 1
-        while (
-            i >= 0
-            and parts[i][0:1].isupper()
-            and parts[i].rstrip(".,;").isalpha() is False
-            or parts[i] in {"&", ","}
-        ):
-            tail.append(parts[i])
+        consumed = 0
+        while i >= 1 and _AUTHOR_TOKEN_RE.match(parts[i]):
+            consumed += 1
             i -= 1
-            if not tail:
-                break
-        # Only strip when the remaining stem has 1 Capital + 1+ lower
-        # (proper binomial) OR 1 Capital + 1 open-nomen token + epithet.
-        # Conservative: require the LAST remaining token to be all-lowercase
-        # (the actual epithet), so we don't accidentally strip a real
-        # trinomial epithet.
-        if (
-            i >= 1
-            and parts[i][0:1].isupper()
-            and all(ch.islower() or ch.isspace() or ch in {".", ","} for ch in parts[i]) is False
-            and any(ch.islower() for ch in parts[i])
-        ):
-            # Strip the trailing author token(s) only when the preceding
-            # token ends the binomial or open-nomen + epithet. The
-            # preceding token must contain at least one lowercase
-            # letter (the epithet) for safety.
+        # Strip only when what remains still ends in a lower-case
+        # epithet: a Capitalised trinomial epithet can then never be
+        # eaten as a surname, and a bare genus is never shortened.
+        if consumed and i >= 1 and parts[i][0:1].islower() and any(c.isalpha() for c in parts[i]):
             s = " ".join(parts[: i + 1])
     # Comma-separated author-year like "Tan, 1973" already captured
     # above (the comma triggers the loop). Final cleanup: collapse
