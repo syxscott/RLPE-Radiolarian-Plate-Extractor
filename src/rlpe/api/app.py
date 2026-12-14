@@ -5100,8 +5100,8 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
         if completion_flags_dir is not None:
             try:
                 ensure_dir(completion_flags_dir)
-                (completion_flags_dir / 'complete.flag').write_text(
-                    datetime.now().isoformat(), encoding='utf-8'
+                (completion_flags_dir / "complete.flag").write_text(
+                    datetime.now().isoformat(), encoding="utf-8"
                 )
                 # Audit 2026-09-03 (BLOCKER-#2): also write a structured
                 # manifest.json capturing the provenance downstream audit / IRB
@@ -5112,30 +5112,30 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
                 # thing you need on hand when an editor asks whether this
                 # paper's panel image left the lab).
                 try:
-                    (completion_flags_dir / 'manifest.json').write_text(
+                    (completion_flags_dir / "manifest.json").write_text(
                         json.dumps(
                             {
-                                'job_id': job_id,
-                                'completed_at_utc': datetime.now().isoformat(),
-                                'schema_version': 'rlpe-manifest-1.0',
-                                'data_outbound_policy_used': _manifest_data_outbound_policy(
-                                    locals().get('cfg')
+                                "job_id": job_id,
+                                "completed_at_utc": datetime.now().isoformat(),
+                                "schema_version": "rlpe-manifest-1.0",
+                                "data_outbound_policy_used": _manifest_data_outbound_policy(
+                                    locals().get("cfg")
                                 ),
-                                'host_bind': os.environ.get('RLPE_HOST', '127.0.0.1'),
-                                'api_auth_required': bool(os.environ.get('RLPE_API_KEY')),
+                                "host_bind": os.environ.get("RLPE_HOST", "127.0.0.1"),
+                                "api_auth_required": bool(os.environ.get("RLPE_API_KEY")),
                             },
                             ensure_ascii=False,
                             indent=2,
                         ),
-                        encoding='utf-8',
+                        encoding="utf-8",
                     )
                 except Exception:
                     # Manifest is informational, never break the job.
-                    logger.exception('Failed to write manifest.json for job %s', job_id)
+                    logger.exception("Failed to write manifest.json for job %s", job_id)
             except Exception:
                 # Flag is a hint, not a contract - never let it break a
                 # successful job.
-                logger.exception('Failed to write complete.flag for job %s', job_id)
+                logger.exception("Failed to write complete.flag for job %s", job_id)
     except _JobCancelledError:
         # Cancellation raised from the progress callback. Keep the
         # "cancelled" status that /jobs/{id}/cancel set; don't overwrite it

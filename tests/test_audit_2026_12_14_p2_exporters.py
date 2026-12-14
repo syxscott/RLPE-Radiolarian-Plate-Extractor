@@ -48,7 +48,9 @@ class TestSharedImageName:
 
     def test_short_name_is_unchanged(self) -> None:
         ec = _load("prod_ec_short", "export_common.py")
-        assert ec.image_name({"paper_id": "P1", "panel_path": "/tmp/panel_1.png"}) == "P1__panel_1.png"
+        assert (
+            ec.image_name({"paper_id": "P1", "panel_path": "/tmp/panel_1.png"}) == "P1__panel_1.png"
+        )
 
     def test_missing_panel_path_is_empty(self) -> None:
         ec = _load("prod_ec_empty", "export_common.py")

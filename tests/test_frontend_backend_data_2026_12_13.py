@@ -559,9 +559,7 @@ def test_upload_forwards_expert_options_to_the_pipeline() -> None:
         )
 
     for key in ("grobid_max_retries", "grobid_timeout", "disable_od_fallback"):
-        assert f'("{key}", "extra",' in table, (
-            f"JobOptions.{key} never reaches the pipeline extras"
-        )
+        assert f'("{key}", "extra",' in table, f"JobOptions.{key} never reaches the pipeline extras"
 
     # YOLO knobs are forwarded as one block and only when detection is enabled,
     # so they must NOT also be routed by the table (one option, one writer).
@@ -577,9 +575,7 @@ def test_upload_forwards_expert_options_to_the_pipeline() -> None:
             f"JobOptions.{key} is validated but never copied into the "
             "PipelineConfig kwargs, so an API caller's value is silently dropped"
         )
-        assert f'("{key}",' not in table, (
-            f"{key} would be written twice (route table + YOLO block)"
-        )
+        assert f'("{key}",' not in table, f"{key} would be written twice (route table + YOLO block)"
 
 
 def test_run_job_tolerates_a_purged_cache_entry() -> None:

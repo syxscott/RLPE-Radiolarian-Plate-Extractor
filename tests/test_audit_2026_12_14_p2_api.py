@@ -307,4 +307,3 @@ def test_row_match_keeps_legacy_figure_wide_semantics() -> None:
     assert row_matches_correction(
         correction, paper_id="p", figure_id="f", panel_id="9", panel_name="z.png"
     )
-
