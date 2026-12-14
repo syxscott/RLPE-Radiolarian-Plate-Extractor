@@ -212,11 +212,11 @@ python -m http.server 8888
 
 | 文档名称 | 描述 |
 |---------|------|
-| [BEAUTY_IMPROVEMENTS.md](./BEAUTY_IMPROVEMENTS.md) | **详细的改进报告**，包含所有改进的技术细节 |
-| [RESPONSIVE_TEST_GUIDE.md](./RESPONSIVE_TEST_GUIDE.md) | **响应式设计测试指南**，包含完整的测试清单 |
-| [BEAUTY_UPDATE_SUMMARY.md](./BEAUTY_UPDATE_SUMMARY.md) | **改进总结**，概览和关键改进亮点 |
-| [WEB_GUIDE.md](./WEB_GUIDE.md) | **网页使用指南**，用户操作说明 |
-| [README.md](./README.md) | **项目主文档**，项目概览 |
+| [BEAUTY_IMPROVEMENTS.md](BEAUTY_IMPROVEMENTS.md) | **详细的改进报告**，包含所有改进的技术细节 |
+| [RESPONSIVE_TEST_GUIDE.md](../guides/RESPONSIVE_TEST_GUIDE.md) | **响应式设计测试指南**，包含完整的测试清单 |
+| [BEAUTY_UPDATE_SUMMARY.md](BEAUTY_UPDATE_SUMMARY.md) | **改进总结**，概览和关键改进亮点 |
+| [WEB_GUIDE.md](../guides/WEB_GUIDE.md) | **网页使用指南**，用户操作说明 |
+| [README.md](../../README.md) | **项目主文档**，项目概览 |
 
 ---
 

@@ -7,27 +7,27 @@
 ## 🎯 快速导航
 
 ### 🚀 我想立即开始
-1. [DELIVERY_SUMMARY.md](DELIVERY_SUMMARY.md) - 交付总结 (5 分钟读完)
-2. [QUICK_REFERENCE.md](QUICK_REFERENCE.md) - 快速参考卡片 (打开浏览器)
+1. [DELIVERY_SUMMARY.md](reports/DELIVERY_SUMMARY.md) - 交付总结 (5 分钟读完)
+2. [QUICK_REFERENCE.md](guides/QUICK_REFERENCE.md) - 快速参考卡片 (打开浏览器)
 3. 运行命令: `python run_web_server.py`
 4. 访问: `http://localhost:8000`
 
 ### 📖 我想详细了解如何使用
-1. [DEPLOY_QUICK_START.md](DEPLOY_QUICK_START.md) - 快速部署指南
-2. [WEB_GUIDE.md](WEB_GUIDE.md) - 完整使用指南
-3. [QUICK_REFERENCE.md](QUICK_REFERENCE.md) - 快速参考
+1. [DEPLOY_QUICK_START.md](guides/DEPLOY_QUICK_START.md) - 快速部署指南
+2. [WEB_GUIDE.md](guides/WEB_GUIDE.md) - 完整使用指南
+3. [QUICK_REFERENCE.md](guides/QUICK_REFERENCE.md) - 快速参考
 
 ### 🏗️ 我想理解系统架构
-1. [WEB_ARCHITECTURE.md](WEB_ARCHITECTURE.md) - 系统架构文档
-2. [WEB_CHANGES_SUMMARY.md](WEB_CHANGES_SUMMARY.md) - 代码变更总结
-3. [FILE_CHECKLIST.md](FILE_CHECKLIST.md) - 文件清单和结构
+1. [WEB_ARCHITECTURE.md](guides/WEB_ARCHITECTURE.md) - 系统架构文档
+2. [WEB_CHANGES_SUMMARY.md](reports/WEB_CHANGES_SUMMARY.md) - 代码变更总结
+3. [FILE_CHECKLIST.md](reports/FILE_CHECKLIST.md) - 文件清单和结构
 
 ### 📊 我想对比 CLI 和 Web
-1. [COMPARISON_CLI_VS_WEB.md](COMPARISON_CLI_VS_WEB.md) - 详细功能对比
+1. [COMPARISON_CLI_VS_WEB.md](guides/COMPARISON_CLI_VS_WEB.md) - 详细功能对比
 
 ### ✅ 我想验证项目完成情况
-1. [PROJECT_COMPLETION_REPORT.md](PROJECT_COMPLETION_REPORT.md) - 项目完成报告
-2. [FILE_CHECKLIST.md](FILE_CHECKLIST.md) - 文件清单
+1. [PROJECT_COMPLETION_REPORT.md](reports/PROJECT_COMPLETION_REPORT.md) - 项目完成报告
+2. [FILE_CHECKLIST.md](reports/FILE_CHECKLIST.md) - 文件清单
 
 ---
 
@@ -37,25 +37,25 @@
 
 | 文档 | 大小 | 用途 | 阅读时间 |
 |---|---|---|---|
-| [QUICK_REFERENCE.md](QUICK_REFERENCE.md) | 小 | 30 秒快速卡片 | **5 分钟** ⭐ |
-| [DELIVERY_SUMMARY.md](DELIVERY_SUMMARY.md) | 中 | 项目交付总结 | **10 分钟** ⭐ |
-| [DEPLOY_QUICK_START.md](DEPLOY_QUICK_START.md) | 小 | 5 分钟快速开始 | **10 分钟** ⭐ |
+| [QUICK_REFERENCE.md](guides/QUICK_REFERENCE.md) | 小 | 30 秒快速卡片 | **5 分钟** ⭐ |
+| [DELIVERY_SUMMARY.md](reports/DELIVERY_SUMMARY.md) | 中 | 项目交付总结 | **10 分钟** ⭐ |
+| [DEPLOY_QUICK_START.md](guides/DEPLOY_QUICK_START.md) | 小 | 5 分钟快速开始 | **10 分钟** ⭐ |
 
 ### 📖 详细文档 (深入了解)
 
 | 文档 | 大小 | 内容 | 适合对象 |
 |---|---|---|---|
-| [WEB_GUIDE.md](WEB_GUIDE.md) | 大 | 完整使用指南 (300+ 行) | 常规用户 |
-| [WEB_ARCHITECTURE.md](WEB_ARCHITECTURE.md) | 大 | 系统架构设计 (250+ 行) | 开发者 |
-| [COMPARISON_CLI_VS_WEB.md](COMPARISON_CLI_VS_WEB.md) | 中 | CLI vs Web 对比 (250+ 行) | 所有人 |
+| [WEB_GUIDE.md](guides/WEB_GUIDE.md) | 大 | 完整使用指南 (300+ 行) | 常规用户 |
+| [WEB_ARCHITECTURE.md](guides/WEB_ARCHITECTURE.md) | 大 | 系统架构设计 (250+ 行) | 开发者 |
+| [COMPARISON_CLI_VS_WEB.md](guides/COMPARISON_CLI_VS_WEB.md) | 中 | CLI vs Web 对比 (250+ 行) | 所有人 |
 
 ### 📋 参考文档 (技术参考)
 
 | 文档 | 大小 | 用途 | 适合对象 |
 |---|---|---|---|
-| [WEB_CHANGES_SUMMARY.md](WEB_CHANGES_SUMMARY.md) | 中 | 代码变更总结 | 开发者 |
-| [FILE_CHECKLIST.md](FILE_CHECKLIST.md) | 中 | 文件清单和统计 | 维护者 |
-| [PROJECT_COMPLETION_REPORT.md](PROJECT_COMPLETION_REPORT.md) | 大 | 项目完成报告 | 项目管理 |
+| [WEB_CHANGES_SUMMARY.md](reports/WEB_CHANGES_SUMMARY.md) | 中 | 代码变更总结 | 开发者 |
+| [FILE_CHECKLIST.md](reports/FILE_CHECKLIST.md) | 中 | 文件清单和统计 | 维护者 |
+| [PROJECT_COMPLETION_REPORT.md](reports/PROJECT_COMPLETION_REPORT.md) | 大 | 项目完成报告 | 项目管理 |
 
 ---
 
@@ -144,9 +144,9 @@ src/rlpe/api/
 
 ### 👩‍🔬 古生物学者
 **推荐阅读顺序**:
-1. ✅ [QUICK_REFERENCE.md](QUICK_REFERENCE.md) - 快速卡片
-2. ✅ [DEPLOY_QUICK_START.md](DEPLOY_QUICK_START.md) - 快速部署
-3. ✅ [WEB_GUIDE.md](WEB_GUIDE.md) - 完整指南
+1. ✅ [QUICK_REFERENCE.md](guides/QUICK_REFERENCE.md) - 快速卡片
+2. ✅ [DEPLOY_QUICK_START.md](guides/DEPLOY_QUICK_START.md) - 快速部署
+3. ✅ [WEB_GUIDE.md](guides/WEB_GUIDE.md) - 完整指南
 
 **关键步骤**:
 ```
@@ -159,20 +159,20 @@ src/rlpe/api/
 
 ### 👨‍💻 开发者
 **推荐阅读顺序**:
-1. ✅ [WEB_ARCHITECTURE.md](WEB_ARCHITECTURE.md) - 系统架构
-2. ✅ [WEB_CHANGES_SUMMARY.md](WEB_CHANGES_SUMMARY.md) - 代码改进
-3. ✅ [FILE_CHECKLIST.md](FILE_CHECKLIST.md) - 文件结构
+1. ✅ [WEB_ARCHITECTURE.md](guides/WEB_ARCHITECTURE.md) - 系统架构
+2. ✅ [WEB_CHANGES_SUMMARY.md](reports/WEB_CHANGES_SUMMARY.md) - 代码改进
+3. ✅ [FILE_CHECKLIST.md](reports/FILE_CHECKLIST.md) - 文件结构
 
 **关键信息**:
-- API 端点: [WEB_ARCHITECTURE.md](WEB_ARCHITECTURE.md#api-端点详解)
+- API 端点: [WEB_ARCHITECTURE.md](guides/WEB_ARCHITECTURE.md#api-端点详解)
 - 前端代码: `web/` 文件夹
 - 后端代码: `src/rlpe/api/app.py`
 
 ### 🏢 项目管理员
 **推荐阅读顺序**:
-1. ✅ [DELIVERY_SUMMARY.md](DELIVERY_SUMMARY.md) - 交付总结
-2. ✅ [PROJECT_COMPLETION_REPORT.md](PROJECT_COMPLETION_REPORT.md) - 完成报告
-3. ✅ [DEPLOY_QUICK_START.md](DEPLOY_QUICK_START.md) - 部署指南
+1. ✅ [DELIVERY_SUMMARY.md](reports/DELIVERY_SUMMARY.md) - 交付总结
+2. ✅ [PROJECT_COMPLETION_REPORT.md](reports/PROJECT_COMPLETION_REPORT.md) - 完成报告
+3. ✅ [DEPLOY_QUICK_START.md](guides/DEPLOY_QUICK_START.md) - 部署指南
 
 **关键信息**:
 - 启动脚本: `run_web_server.py`
@@ -184,29 +184,29 @@ src/rlpe/api/
 ## 🔍 按功能查找文档
 
 ### 上传和处理
-- [WEB_GUIDE.md#-上传处理-upload-tab](WEB_GUIDE.md#-上传处理-upload-tab)
-- [QUICK_REFERENCE.md#⌨️-快速操作](QUICK_REFERENCE.md#⌨️-快速操作)
+- [WEB_GUIDE.md#-上传处理-upload-tab](guides/WEB_GUIDE.md#-上传处理-upload-tab)
+- [QUICK_REFERENCE.md#⌨️-快速操作](guides/QUICK_REFERENCE.md#⌨️-快速操作)
 
 ### 任务管理
-- [WEB_GUIDE.md#-任务管理-jobs-tab](WEB_GUIDE.md#-任务管理-jobs-tab)
-- [WEB_REFERENCE.md](WEB_REFERENCE.md)
+- [WEB_GUIDE.md#-任务管理-jobs-tab](guides/WEB_GUIDE.md#-任务管理-jobs-tab)
+<!-- 2026-12-14: WEB_REFERENCE.md never existed (broken link removed). -->
 
 ### 结果查看
-- [WEB_GUIDE.md#-结果查看-results-tab](WEB_GUIDE.md#-结果查看-results-tab)
-- [COMPARISON_CLI_VS_WEB.md](COMPARISON_CLI_VS_WEB.md#问题-3-结果审查困难)
+- [WEB_GUIDE.md#-结果查看-results-tab](guides/WEB_GUIDE.md#-结果查看-results-tab)
+- [COMPARISON_CLI_VS_WEB.md](guides/COMPARISON_CLI_VS_WEB.md#问题-3-结果审查困难)
 
 ### 标注纠正
-- [WEB_GUIDE.md#✏️-标注纠正-correction-modal](WEB_GUIDE.md#✏️-标注纠正-correction-modal)
-- [WEB_ARCHITECTURE.md#3-标注纠正流程](WEB_ARCHITECTURE.md#3-标注纠正流程)
+- [WEB_GUIDE.md#✏️-标注纠正-correction-modal](guides/WEB_GUIDE.md#✏️-标注纠正-correction-modal)
+- [WEB_ARCHITECTURE.md#3-标注纠正流程](guides/WEB_ARCHITECTURE.md#3-标注纠正流程)
 
 ### 系统配置
-- [WEB_GUIDE.md#-设置-settings-tab](WEB_GUIDE.md#-设置-settings-tab)
-- [QUICK_REFERENCE.md#🔧-常用配置](QUICK_REFERENCE.md#🔧-常用配置)
+- [WEB_GUIDE.md#-设置-settings-tab](guides/WEB_GUIDE.md#-设置-settings-tab)
+- [QUICK_REFERENCE.md#🔧-常用配置](guides/QUICK_REFERENCE.md#🔧-常用配置)
 
 ### 常见问题
-- [QUICK_REFERENCE.md#❓-快速问题解答](QUICK_REFERENCE.md#❓-快速问题解答)
-- [WEB_GUIDE.md#常见问题-faq](WEB_GUIDE.md#常见问题-faq)
-- [DEPLOY_QUICK_START.md#🐛-故障排查](DEPLOY_QUICK_START.md#🐛-故障排查)
+- [QUICK_REFERENCE.md#❓-快速问题解答](guides/QUICK_REFERENCE.md#❓-快速问题解答)
+- [WEB_GUIDE.md#常见问题-faq](guides/WEB_GUIDE.md#常见问题-faq)
+- [DEPLOY_QUICK_START.md#🐛-故障排查](guides/DEPLOY_QUICK_START.md#🐛-故障排查)
 
 ---
 
@@ -242,22 +242,22 @@ src/rlpe/api/
 ## 🆘 问题求助
 
 ### 快速问题 (30 秒)
-→ 查看 [QUICK_REFERENCE.md](QUICK_REFERENCE.md#❓-快速问题解答)
+→ 查看 [QUICK_REFERENCE.md](guides/QUICK_REFERENCE.md#❓-快速问题解答)
 
 ### 功能问题 (5 分钟)
-→ 查看 [WEB_GUIDE.md](WEB_GUIDE.md#常见问题-faq)
+→ 查看 [WEB_GUIDE.md](guides/WEB_GUIDE.md#常见问题-faq)
 
 ### 部署问题 (10 分钟)
-→ 查看 [DEPLOY_QUICK_START.md](DEPLOY_QUICK_START.md#🐛-故障排查)
+→ 查看 [DEPLOY_QUICK_START.md](guides/DEPLOY_QUICK_START.md#🐛-故障排查)
 
 ### 技术问题 (15 分钟)
-→ 查看 [WEB_ARCHITECTURE.md](WEB_ARCHITECTURE.md)
+→ 查看 [WEB_ARCHITECTURE.md](guides/WEB_ARCHITECTURE.md)
 
 ### 仍未解决?
 1. 查看浏览器控制台 (F12)
 2. 检查服务器日志
 3. 查看 API 文档: `http://localhost:8000/docs`
-4. 阅读 [PROJECT_COMPLETION_REPORT.md](PROJECT_COMPLETION_REPORT.md#🔐-安全和质量)
+4. 阅读 [PROJECT_COMPLETION_REPORT.md](reports/PROJECT_COMPLETION_REPORT.md#🔐-安全和质量)
 
 ---
 
@@ -285,7 +285,7 @@ src/rlpe/api/
 
 在开始使用前，请确认:
 
-- [ ] 已阅读 [QUICK_REFERENCE.md](QUICK_REFERENCE.md)
+- [ ] 已阅读 [QUICK_REFERENCE.md](guides/QUICK_REFERENCE.md)
 - [ ] 已安装必要依赖 (fastapi, uvicorn)
 - [ ] 已下载所有文件
 - [ ] GROBID 服务已运行
@@ -307,10 +307,10 @@ http://localhost:8000/docs
 ```
 
 ### 查看完整使用指南
-→ [WEB_GUIDE.md](WEB_GUIDE.md)
+→ [WEB_GUIDE.md](guides/WEB_GUIDE.md)
 
 ### 查看快速参考
-→ [QUICK_REFERENCE.md](QUICK_REFERENCE.md)
+→ [QUICK_REFERENCE.md](guides/QUICK_REFERENCE.md)
 
 ---
 

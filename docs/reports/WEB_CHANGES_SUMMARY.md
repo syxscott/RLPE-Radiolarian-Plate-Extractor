@@ -300,9 +300,9 @@ http://localhost:8000
 ## 📞 技术支持
 
 遇到问题？查看:
-1. [WEB_GUIDE.md](WEB_GUIDE.md) - 完整使用指南
-2. [DEPLOY_QUICK_START.md](DEPLOY_QUICK_START.md) - 快速部署
-3. [WEB_ARCHITECTURE.md](WEB_ARCHITECTURE.md) - 系统架构
+1. [WEB_GUIDE.md](../guides/WEB_GUIDE.md) - 完整使用指南
+2. [DEPLOY_QUICK_START.md](../guides/DEPLOY_QUICK_START.md) - 快速部署
+3. [WEB_ARCHITECTURE.md](../guides/WEB_ARCHITECTURE.md) - 系统架构
 4. API 文档: `http://localhost:8000/docs`
 
 ---

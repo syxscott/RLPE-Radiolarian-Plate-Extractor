@@ -19,6 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote as _url_quote
+from urllib.parse import unquote as _url_unquote
 from urllib.parse import urlsplit
 
 logger = logging.getLogger("rlpe.api")
@@ -45,7 +46,8 @@ try:
 except Exception as exc:  # pragma: no cover
     raise RuntimeError(f"FastAPI dependencies not available: {exc}")
 
-from ..config import PipelineConfig
+from .. import file_store
+from ..config import PipelineConfig, data_outbound_policy_of
 
 # audit 2026-08-01 W1 / M19: result-row deletes now persist back to
 # ``matches.jsonl`` using the same atomic-tmp + fsync + os.replace
@@ -53,9 +55,12 @@ from ..config import PipelineConfig
 # top of test fixtures — if pydantic changes the export path, this
 # fails loudly here rather than at first request.
 from ..export import _atomic_write_text
+from ..llm_backends import FallbackCancelled
 from ..llm_settings import settings_path as llm_settings_path
 from ..pipeline import RadiolarianPipeline
+from ..review_match import correction_basename, job_id_from_files_url, row_matches_correction
 from ..utils import ensure_dir
+from . import retention
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 # Use project root so dirs are predictable regardless of launch directory.
@@ -77,6 +82,14 @@ if _RLPE_API_TEST_TMP is not None:
 else:
     UPLOAD_DIR = ensure_dir(APP_ROOT / "uploads")
     WORK_DIR = ensure_dir(APP_ROOT / "service_work")
+
+# 2026-12-14: content-addressed store for uploaded PDFs. Every upload used
+# to become a private copy under ``service_work/<job>/pdfs/``, so re-running
+# the same paper paid its full size again: on the dev box the 489.8 MB of
+# ``service_work`` held 228.2 MB of PDFs whose unique content was 17.0 MB
+# (one paper was stored 12 times, another 34 times). Blobs live BESIDE the
+# jobs, never inside one, so ``_purge_job`` can never walk them.
+PDF_BLOB_DIR = ensure_dir(WORK_DIR / "_pdf_blobs")
 
 
 def _env_int(name: str, default: int) -> int:
@@ -150,6 +163,80 @@ def _resolve_job_root_for_read(job_id: str) -> Path:
     if not any(job_root.is_relative_to(base) for base in _job_base_dirs()):
         raise HTTPException(status_code=400, detail="Invalid job id.")
     return job_root
+
+
+def _is_known_job(job_id: str) -> bool:
+    """True when *job_id* names a job this server actually knows about.
+
+    ``_validate_job_id`` only proves the id is well formed, so every
+    alphanumeric directory under ``WORK_DIR`` used to pass the job-scoped
+    endpoints: ``GET /jobs/corrections/files/corrections.jsonl`` was served
+    the GLOBAL review log and its ``.1``-``.5`` rotations, i.e. every job's
+    human species corrections and verification bits (audit 2026-12-14 P2-4).
+
+    A job is known when it is in ``RESULT_CACHE`` or when its directory
+    carries a job artefact (``output/manifests`` or ``matches.jsonl``), which
+    covers a run that finished before this process started and has not been
+    loaded into the cache yet.
+    """
+    if job_id in RESULT_CACHE:
+        return True
+    root = WORK_DIR / job_id
+    return (root / "output" / "manifests").is_dir() or (root / "matches.jsonl").is_file()
+
+
+def _sweep_orphan_uploads(max_age_sec: int | None = None) -> tuple[int, int]:
+    """Delete uploaded PDFs whose job this process does not know about.
+
+    ``POST /jobs/upload`` streams the body to ``UPLOAD_DIR/<job>_<name>.pdf``
+    and only the worker moves it into the job directory. A restart between
+    the two — or a crash before the pipeline wrote ``matches.jsonl`` — left
+    that copy behind forever: the job never enters ``RESULT_CACHE``, so
+    ``DELETE /jobs/{id}`` returned 404 before reaching its ``UPLOAD_DIR``
+    cleanup, and nothing on the startup path ever looked at ``UPLOAD_DIR``
+    (audit 2026-12-14 P2-5). One such file per restart, up to
+    ``RLPE_MAX_UPLOAD_MB`` each, with no way to reclaim it.
+
+    Only files whose name does not start with ``<known job id>_`` AND whose
+    mtime is older than ``RLPE_ORPHAN_UPLOAD_MAX_AGE_HOURS`` (default 24) are
+    removed, so an upload that is still queued behind a restart is never
+    deleted out from under its job. Returns ``(files_removed, bytes_freed)``.
+    """
+    if max_age_sec is None:
+        try:
+            hours = float(os.environ.get("RLPE_ORPHAN_UPLOAD_MAX_AGE_HOURS", "24"))
+        except ValueError:
+            hours = 24.0
+        max_age_sec = int(max(hours, 0.0) * 3600)
+    known = tuple(RESULT_CACHE.keys())
+    now = datetime.now().timestamp()
+    removed = 0
+    freed = 0
+    try:
+        candidates = list(UPLOAD_DIR.glob("*"))
+    except OSError:
+        return (0, 0)
+    for path in candidates:
+        try:
+            if not path.is_file() or path.name.startswith("."):
+                continue
+            if any(path.name.startswith(f"{jid}_") for jid in known):
+                continue
+            stat = path.stat()
+            if now - stat.st_mtime < max_age_sec:
+                continue
+            path.unlink()
+            removed += 1
+            freed += stat.st_size
+        except OSError:
+            continue
+    if removed:
+        logger.info(
+            "Startup upload sweep removed %d orphan upload(s), %d bytes",
+            removed,
+            freed,
+        )
+    return (removed, freed)
 
 
 def _safe_paleodb_cache_dir(value: str | None) -> str | None:
@@ -567,6 +654,11 @@ class JobStatus(BaseModel):
     progress: int = 0
     stage: str | None = None  # human-readable "what is the pipeline doing right now"
     elapsed_sec: int | None = None  # how long the job has been running
+    # 2026-12-14 (audit api P1-2): ``queued_timeout`` means the job never
+    # started because no concurrency slot freed up in time. Say so in a
+    # machine-readable way so a client can re-submit without string
+    # matching ``detail``.
+    retryable: bool = False
 
 
 class ReviewCorrection(BaseModel):
@@ -592,6 +684,15 @@ class ReviewCorrection(BaseModel):
     # PATCH endpoint — keeps the API surface small and reuses the
     # existing JSONL rotation behaviour.
     image_verified: bool | None = None
+    # 2026-12-13: the web UI sends the row's panel_id so a correction can
+    # address one panel even when the row has no panel image/path. The
+    # replay prefers it over the (URL-rewritten) panel_path.
+    panel_id: str | None = None
+    # 2026-12-14: the row's job. Without it a correction for a panel that
+    # appears in two jobs (the same PDF uploaded twice, or two papers
+    # whose captions both read "Fig. 1 / 1") mutated - and now persisted -
+    # the human verification bit into both matches.jsonl files.
+    job_id: str | None = None
 
 
 class ResultRecord(BaseModel):
@@ -683,6 +784,15 @@ class JobOptions(BaseModel):
     # Default to OpenDataLoader: it runs in-process and doesn't need a
     # separate GROBID server. Override to False to use GROBID explicitly.
     use_opendataloader: bool = True
+    # 2026-12-14: disk-footprint knob. ``_run_job`` used to hardcode
+    # ``save_intermediate=True`` for EVERY server job, which turns on the
+    # per-region / per-figure JSON dump that ``config.py`` documents as
+    # ~9000 files / ~117 GB on a 5-paper 200-page run. Nothing in the API
+    # reads those files: the review UI, the exporters and ``--resume`` all
+    # consume ``manifests/matches.jsonl`` + ``run_output.json``. The
+    # default is therefore OFF, and a caller that really wants the
+    # per-figure dump opts in through the ``options`` JSON.
+    save_intermediate: bool | None = None
     # ---- LLM 5-stage engine overrides ----
     llm_enhanced_mode: bool | None = None
     llm_stage_1: bool | None = None
@@ -1037,6 +1147,60 @@ def _purge_stale_fallback_pending() -> int:
 import contextlib
 
 
+def _run_retention_pass() -> None:
+    """Delete job directories past RLPE_JOB_RETENTION_DAYS; no-op by default.
+
+    2026-12-14: the API could delete one job on request, but nothing bounded
+    the pile -- the dev box reached 489.8 MB / 1739 files across 51 jobs.
+    Retention is opt-in because deleting finished results is irreversible and
+    re-running cannot restore them; with the variable unset this returns
+    immediately, so a default install never loses a job.
+    """
+    days = retention.ttl_days_from_env()
+    if days <= 0:
+        return
+    with RESULT_LOCK:
+        active = {
+            job_id
+            for job_id, job in RESULT_CACHE.items()
+            if job.get("status") in {"running", "queued", "awaiting_user_decision"}
+        }
+    victims = retention.plan(WORK_DIR, days, active_ids=active)
+    deleted = 0
+    freed = 0
+    for root in victims:
+        try:
+            _files, nbytes = retention.remove(root)
+        except OSError as exc:
+            logger.warning("retention: could not delete %s (%s)", root.name, exc)
+            continue
+        with RESULT_LOCK:
+            RESULT_CACHE.pop(root.name, None)
+        if not root.name.startswith("cli_"):
+            _remember_deleted_job(root.name)
+        deleted += 1
+        freed += nbytes
+    if not deleted:
+        return
+    # Reclaim the PDF blobs those jobs held. A blob that no job links to any
+    # more has a link count of 1, so this can only touch orphans.
+    blobs = 0
+    blob_bytes = 0
+    try:
+        blobs, blob_bytes = file_store.sweep_unreferenced(PDF_BLOB_DIR, min_age_sec=0)
+    except OSError:
+        pass
+    logger.info(
+        "retention: deleted %d job(s) older than %d day(s), freed %d bytes, "
+        "reclaimed %d PDF blob(s) (%d bytes)",
+        deleted,
+        days,
+        freed,
+        blobs,
+        blob_bytes,
+    )
+
+
 @contextlib.asynccontextmanager
 async def _lifespan(_app: FastAPI):
     n = _load_existing_jobs_from_disk()
@@ -1044,6 +1208,29 @@ async def _lifespan(_app: FastAPI):
         import logging as _log
 
         _log.getLogger("rlpe.api").info("Loaded %d existing job(s) from disk", n)
+    # 2026-12-14: opt-in age-based retention. Runs after the disk scan so an
+    # in-flight job is known and excluded, and before the blob sweep so the
+    # blobs it orphans are reclaimed in the same pass. No-op unless
+    # RLPE_JOB_RETENTION_DAYS is set to a positive number of days.
+    # 2026-12-14 (P2-5): reclaim uploads whose job never made it into the
+    # cache (restart between upload and worker start, or a crash before
+    # matches.jsonl). Runs before the retention pass so a job the retention
+    # pass is about to remove keeps its upload only if it is still known.
+    _sweep_orphan_uploads()
+    _run_retention_pass()
+    # 2026-12-14: reclaim PDF blobs orphaned by a crash (a delete that
+    # never reached the post-rmtree sweep, or a killed upload). Cheap: one
+    # stat per blob, no job directory is walked.
+    try:
+        swept, freed = file_store.sweep_unreferenced(PDF_BLOB_DIR)
+        if swept:
+            import logging as _log_blob
+
+            _log_blob.getLogger("rlpe.api").info(
+                "Startup blob sweep freed %d PDF blob(s), %d bytes", swept, freed
+            )
+    except OSError:
+        pass
     # Phase F-3 NIT-4 (TTL cleanup): one full sweep at startup so
     # any stale FALLBACK_PENDING entries left over from a previous
     # server process are evicted before the first request lands.
@@ -1455,6 +1642,118 @@ if WEB_DIR is not None:
 # ------------------------------------------------------------------
 # Startup: load previously completed jobs from disk into RESULT_CACHE
 # ------------------------------------------------------------------
+def _deleted_jobs_path() -> Path:
+    """Path of the persisted "deleted job" tombstone list.
+
+    DELETE /jobs/{id}?delete_files=false only drops the in-memory cache
+    entry, so the next startup scan used to resurrect the job from its
+    on-disk matches.jsonl. The tombstone records those ids so a restart
+    keeps the user's deletion.
+    """
+
+    return WORK_DIR / ".deleted_jobs.json"
+
+
+_DELETED_JOB_ID_RE = re.compile(r'"([^"\\\r\n]{1,128})"')
+
+
+def _salvage_deleted_job_ids(path: Path) -> set[str]:
+    """Recover whatever ids survive in a damaged tombstone.
+
+    A truncated write must not silently resurrect every job the operator
+    deleted: the file only ever holds ids, so the quoted strings that are
+    still intact are exactly the ones worth keeping.
+    """
+
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return set()
+    return {match for match in _DELETED_JOB_ID_RE.findall(text) if match.strip()}
+
+
+def _load_deleted_job_ids() -> set[str]:
+    path = _deleted_jobs_path()
+    try:
+        if not path.is_file():
+            return set()
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        salvaged = _salvage_deleted_job_ids(path)
+        logger.warning(
+            "deleted-job tombstone %s is unreadable; recovered %d id(s) from it",
+            path,
+            len(salvaged),
+        )
+        return salvaged
+    if isinstance(data, list):
+        return {str(item) for item in data if isinstance(item, str)}
+    return set()
+
+
+def _remember_deleted_job(job_id: str) -> None:
+    ids = _load_deleted_job_ids()
+    ids.add(job_id)
+    path = _deleted_jobs_path()
+    try:
+        ensure_dir(path.parent)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(sorted(ids), ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)
+    except OSError:
+        logger.exception("could not persist deleted-job tombstone for %s", job_id)
+
+
+def _load_paper_views_from_disk(root: Path) -> dict[str, list[Any]]:
+    """Load the paper-level collections the xlsx export needs.
+
+    _run_job reads these from run_output.json for live jobs, but the
+    startup loader used to skip them, so after a restart the
+    geology_contexts / localities / paleo_coordinates sheets came out
+    empty. Only keys that carry data are returned, so the exporter can
+    still fall back to per-panel geology links when a collection is empty.
+    """
+
+    path = root / "output" / "manifests" / "run_output.json"
+    if not path.is_file():
+        return {}
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        logger.warning("could not read %s; paper-level views stay empty", path)
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    views: dict[str, list[Any]] = {}
+    for key in ("geology_contexts", "localities", "paleo_coordinates"):
+        value = data.get(key)
+        # 2026-12-14: an EMPTY list is not data. run_output.json always
+        # carries the three keys, so keying the exporter fallback on
+        # "key present" left 34 of 36 real jobs exporting three empty
+        # sheets while their rows held 70 geology links.
+        if isinstance(value, list) and value:
+            views[key] = value
+    return views
+
+
+def _panel_basename(value: Any) -> str:
+    """Return the file name of a panel path, tolerating URL forms."""
+
+    # Audit 2026-12-14 (P2-10): the pipeline carries a byte-identical copy of
+    # this helper (``_correction_basename``) and the two had to agree for a
+    # correction to mean the same thing live and on replay. One implementation
+    # now lives in ``rlpe.review_match``; this is a thin alias so existing
+    # callers and tests keep working.
+    return correction_basename(value)
+
+
+def _job_id_from_files_url(value: Any) -> str:
+    """Recover the job id from a /jobs/<id>/files/... panel URL."""
+
+    return job_id_from_files_url(value)
+
+
 def _load_existing_jobs_from_disk() -> int:
     """Scan WORK_DIR and PROJECT_ROOT/work for completed jobs and populate
     RESULT_CACHE so the Web UI's results view shows them after a server restart.
@@ -1469,7 +1768,9 @@ def _load_existing_jobs_from_disk() -> int:
     roots: list[tuple[Path, str]] = []
     if WORK_DIR.exists():
         for child in sorted(WORK_DIR.iterdir()):
-            if child.is_dir():
+            # 2026-12-14: skip helper directories such as "_pdf_blobs"
+            # (the content-addressed PDF store); they never hold a job.
+            if child.is_dir() and not child.name.startswith("_"):
                 roots.append((child, child.name))
     # Also scan project root work/ for ad-hoc CLI runs.
     cli_work = APP_ROOT / "work"
@@ -1483,7 +1784,12 @@ def _load_existing_jobs_from_disk() -> int:
         )
         roots.append((cli_work, jid))
 
+    deleted_jids = _load_deleted_job_ids()
     for root, jid in roots:
+        # 2026-12-14: a CLI id names the shared work/ directory, so an
+        # older tombstone entry must not hide a brand-new CLI run.
+        if jid in deleted_jids and not jid.startswith("cli_"):
+            continue
         matches_path = root / "output" / "manifests" / "matches.jsonl"
         if not matches_path.exists():
             continue
@@ -1555,6 +1861,11 @@ def _load_existing_jobs_from_disk() -> int:
             "elapsed_sec": elapsed_from_meta,
             "_root": str(root.resolve()),
         }
+        # 2026-12-13: a restart used to drop the paper-level collections
+        # the xlsx exporter reads, silently emptying three sheets.
+        _paper_views = _load_paper_views_from_disk(root)
+        if _paper_views:
+            RESULT_CACHE[jid].update(_paper_views)
         # Rewrite absolute panel_path to a URL the browser can fetch
         # (frontend's resolveAssetUrl treats /-prefixed paths as API URLs).
         for row in rows:
@@ -1562,7 +1873,7 @@ def _load_existing_jobs_from_disk() -> int:
             if p and not str(p).startswith("/jobs/"):
                 try:
                     rel = _resolve_under(p, root).relative_to(root.resolve())
-                    row["panel_path"] = f"/jobs/{jid}/files/{rel.as_posix()}"
+                    row["panel_path"] = f"/jobs/{jid}/files/{_url_quote(rel.as_posix(), safe='/')}"
                 except ValueError:
                     # path is outside the job root; leave it as-is
                     pass
@@ -1852,13 +2163,22 @@ async def upload_pdf(
     # forever if ``RLPE_MAX_JOBS`` was lower than the upload burst.
     # The 5th concurrent job sat in "queued" indefinitely with no
     # timeout, no client-side cancellation, and no health-check.
-    # Bounded acquire + return 503 lets the client retry with
-    # backoff instead of waiting forever.
+    # Bounded acquire + a terminal state lets the client retry instead
+    # of waiting forever.
+    #
+    # 2026-12-14 (audit api P1-2): the old comment on this wrapper
+    # promised a 503. That contract never existed - Starlette runs
+    # BackgroundTasks AFTER the response has been sent, so this function
+    # cannot touch the HTTP status of the upload anymore. The observable
+    # contract is the terminal ``queued_timeout`` state instead:
+    # /jobs/{id}/status, the SSE stream and the WebSocket all report it
+    # with ``retryable=True``, and web/js/app.js renders it as
+    # "排队超时，任务从未开始" with a delete affordance.
     def _run_job_with_concurrency(*args, **kwargs) -> None:
         if not JOB_CONCURRENCY.acquire(timeout=_JOB_QUEUE_TIMEOUT):
-            # Slot unavailable within the deadline — surface as a
-            # 503 Service Unavailable so the client knows to retry
-            # rather than polling /jobs/{id}/status forever.
+            # Slot unavailable within the deadline. Nothing here can
+            # change the already-sent response, so record the terminal
+            # state the polling clients read (see the P1-2 note above).
             with RESULT_LOCK:
                 entry = RESULT_CACHE.get(args[0])
                 if entry is not None:
@@ -1894,6 +2214,7 @@ def job_status(job_id: str, _auth: None = Depends(require_api_key)):
         progress=job.get("progress", 0),
         stage=job.get("stage"),
         elapsed_sec=job.get("elapsed_sec"),
+        retryable=job.get("status") == "queued_timeout",
     )
 
 
@@ -1922,6 +2243,7 @@ def _job_status_payload(job_id: str) -> dict[str, Any] | None:
         "progress": job.get("progress", 0),
         "stage": job.get("stage"),
         "elapsed_sec": job.get("elapsed_sec"),
+        "retryable": job.get("status") == "queued_timeout",
     }
 
 
@@ -2131,6 +2453,12 @@ def job_file(
     # reaches the filesystem. ``%2e%2e`` ("..") used to escape the
     # work dir and serve arbitrary host files.
     _validate_job_id(job_id)
+    # 2026-12-14 (P2-4): the id whitelist alone does NOT make this a
+    # job-scoped endpoint. ``corrections`` passes it and has no cache entry,
+    # so the root fell back to ``WORK_DIR/corrections`` and the global review
+    # log was served. Require proof that the id names a known job.
+    if not _is_known_job(job_id):
+        raise HTTPException(status_code=404, detail="Job not found")
     # Path-traversal defense (audit): reject literal traversal payloads
     # BEFORE filesystem resolution so the safe-input contract is
     # obvious from a quick read of the function.
@@ -2190,7 +2518,7 @@ def job_result(
     # 202 "not finished" and never closed the poll). Surfacing cancelled
     # here also lets the UI render a "this run was cancelled at X" view
     # instead of an infinite spinner.
-    if job["status"] not in {"done", "failed", "cancelled", "queued_timeout"}:
+    if job["status"] not in {"done", "partial", "failed", "cancelled", "queued_timeout"}:
         raise HTTPException(status_code=202, detail="Job not finished")
     # audit 2026-07-26: return a shallow copy so concurrent mutation
     # of the cached job dict (e.g. a worker finalising the result list)
@@ -2253,7 +2581,7 @@ def export_job_xlsx(
     job = RESULT_CACHE.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
-    if job.get("status") != "done":
+    if job.get("status") not in {"done", "partial"}:
         raise HTTPException(
             status_code=409,
             detail=f"Job {job_id} is not finished (status={job.get('status')})",
@@ -2326,17 +2654,18 @@ def export_job_xlsx(
                     return False
             return True
 
-        run_output = {
-            "panels": job["result"],
-            # Localities, geology_contexts, and paleo_coordinates
-            # are stored separately on the job dict. The frontend
-            # /results endpoint reconstructs them via the
-            # converters' helpers, but for the xlsx export we
-            # read them directly from the cached job.
-            "geology_contexts": job.get("geology_contexts", []) or [],
-            "localities": job.get("localities", []) or [],
-            "paleo_coordinates": job.get("paleo_coordinates", []) or [],
-        }
+        # 2026-12-13: only forward the paper-level views the job actually
+        # carries. write_xlsx falls back to the panels
+        # metadata.geology_links when a key is absent; always supplying an
+        # empty list defeated that fallback, so a job reloaded from disk
+        # exported three empty sheets even though its rows carried links.
+        run_output: dict[str, Any] = {"panels": job["result"]}
+        for _view_key in ("geology_contexts", "localities", "paleo_coordinates"):
+            # 2026-12-14: an empty collection is treated as absent so the
+            # exporter fallback still runs; otherwise the jobs that carry
+            # [] exported three empty sheets.
+            if job.get(_view_key):
+                run_output[_view_key] = job[_view_key]
         xlsx_bytes = write_xlsx(run_output, panel_filter=_panel_filter)
     except Exception as exc:
         logger.exception("xlsx export failed for %s", job_id)
@@ -2550,6 +2879,12 @@ def _purge_job(job_id: str, delete_files: bool) -> dict[str, Any]:
         # will see 404 immediately and stop hammering us.
         RESULT_CACHE.pop(job_id, None)
         FALLBACK_PENDING.pop(job_id, None)
+        # Keep the deletion across a restart even when the files stay.
+        # 2026-12-14: never record a CLI-derived id. cli_<md5(path)> names
+        # the SHARED work/ directory, not one run, so a tombstone for it
+        # would hide every future CLI result forever.
+        if not job_id.startswith("cli_"):
+            _remember_deleted_job(job_id)
 
     # (b) Lock-free file operations. At worst this races with a worker
     # whose ``_run_job`` hasn't entered the pre-flight cancel check
@@ -2606,11 +2941,36 @@ def _purge_job(job_id: str, delete_files: bool) -> dict[str, Any]:
                     if cleanup_error is None:
                         try:
                             # Compute size before deletion for reporting.
-                            bytes_freed += sum(
-                                f.stat().st_size for f in root.rglob("*") if f.is_file()
-                            )
+                            # 2026-12-14: a hard-linked PDF shares its
+                            # bytes with the blob store, so counting it
+                            # here would overstate what this delete freed.
+                            # Only unshared files count.
+                            for _f in root.rglob("*"):
+                                try:
+                                    if not _f.is_file():
+                                        continue
+                                    _st = _f.stat()
+                                    if _st.st_nlink > 1:
+                                        continue
+                                    bytes_freed += _st.st_size
+                                except OSError:
+                                    continue
                             shutil.rmtree(root)
                             files_removed = True
+                            # Reclaim blobs whose last job link just went
+                            # away. The sweep is bounded by link count and
+                            # a one-hour grace window, so a paper the user
+                            # is about to re-upload is not re-copied.
+                            try:
+                                _swept, _freed = file_store.sweep_unreferenced(PDF_BLOB_DIR)
+                                if _swept:
+                                    logger.info(
+                                        "blob sweep freed %d PDF blob(s), %d bytes",
+                                        _swept,
+                                        _freed,
+                                    )
+                            except OSError:
+                                logger.debug("blob sweep failed", exc_info=True)
                         except Exception as exc:
                             cleanup_error = str(exc)
                     else:
@@ -2837,9 +3197,30 @@ def submit_correction(
     # restart can replay it; no separate run_output rewrite is
     # needed for the cache hit, which keeps this handler fast and
     # avoids touching the immutable matches.jsonl artefact.
+    # 2026-12-13: the flip is now persisted to the job's matches.jsonl
+    # too. The old comment claimed a server restart could replay the
+    # corrections file, but nothing on the startup path ever read it,
+    # so every human verification vanished on restart.
+    applied: int | None = None
     if payload.image_verified is not None:
-        _flip_image_verified_in_cache(payload)
-    return {"status": "ok", "saved_to": str(target)}
+        applied = _flip_image_verified_in_cache(payload)
+    # 2026-12-14 (P2-6): this used to be ``str(target)``, i.e. the server's
+    # absolute path (``...\\service_work\\corrections\\corrections.jsonl``),
+    # which let a client enumerate the deployment layout and the account
+    # name. The file name identifies the log well enough for the UI.
+    response_body: dict[str, Any] = {"status": "ok", "saved_to": target.name}
+    if applied is not None:
+        response_body["image_verified_applied"] = applied
+        if applied == 0:
+            # 2026-12-14: the flag used to return 200 while nothing was
+            # marked. Say so instead of letting the caller believe the
+            # human verification landed.
+            response_body["status"] = "saved_only"
+            response_body["warning"] = (
+                "no cached result row matched this correction; the flag was "
+                "recorded in corrections.jsonl but not applied to any row"
+            )
+    return response_body
 
 
 def _flip_image_verified_in_cache(payload: ReviewCorrection) -> int:
@@ -2861,32 +3242,89 @@ def _flip_image_verified_in_cache(payload: ReviewCorrection) -> int:
     pipeline run replayed corrections.jsonl. The list is now the
     primary shape; the dict-with-"panels" form is still accepted
     (legacy callers / the original 2026-08-05 fixtures used it).
+
+    2026-12-14 (audit api P1-1 / P1-3): the job scope is now REQUIRED
+    and the whole read-modify-write - including the ``matches.jsonl``
+    rewrite - runs under ``RESULT_LOCK``. See the two comments in the
+    body for the trigger of each change.
     """
     flipped = 0
-    target_panel = (payload.panel_path or "").rstrip("/").split("/")[-1]
-    for job_id, entry in RESULT_CACHE.items():
-        result = entry.get("result") if isinstance(entry, dict) else None
+    target_panel = _panel_basename(payload.panel_path)
+    target_panel_id = str(payload.panel_id) if payload.panel_id else ""
+    # 2026-12-13: a web correction always carries a panel id or a path.
+    # With neither we cannot tell which row the operator meant, and the
+    # old behaviour (flip every panel of the figure) silently verified
+    # rows the user never saw. Require an identifier.
+    if not target_panel and not target_panel_id:
+        return 0
+    # 2026-12-14 (audit api P1-1): the job scope is now REQUIRED. A panel
+    # id is only unique inside one job, so the previous fallback - a full
+    # RESULT_CACHE scan - also flipped the matching row of every unrelated
+    # job: the same PDF uploaded twice, or two papers whose captions both
+    # read "Fig. 1 / 1". The polluted bit then rode along in THOSE jobs'
+    # own matches.jsonl rewrites, so a later delete/reload of an innocent
+    # job permanently recorded a verification the operator never made.
+    # With no job id and no /jobs/<id>/files/ URL the row's owner is
+    # unprovable, so refuse instead of guessing. The caller sees
+    # image_verified_applied == 0 and the "saved_only" warning - the same
+    # contract as the missing-identifier branch above.
+    scope = (payload.job_id or "").strip() or _job_id_from_files_url(payload.panel_path)
+    if not scope:
+        logger.warning(
+            "review correction has no job scope; image_verified not applied "
+            "(paper_id=%s figure_id=%s panel_id=%s panel_path=%s)",
+            payload.paper_id,
+            payload.figure_id,
+            target_panel_id or "-",
+            payload.panel_path or "-",
+        )
+        return 0
+    # 2026-12-14 (audit api P1-3): the read-modify-write below is one
+    # critical section. The previous code read entry["result"] with no
+    # lock and then rewrote matches.jsonl from that snapshot, so an
+    # interleaved DELETE /results/batch rewrote the file with the rows it
+    # had just removed (resurrection on the next restart); the opposite
+    # order silently dropped the human verification (last writer wins).
+    # RESULT_LOCK is a plain (non-reentrant) lock: this helper must never
+    # be called while the caller already holds it.
+    with RESULT_LOCK:
+        entry = RESULT_CACHE.get(scope)
+        if not isinstance(entry, dict):
+            return 0
+        result = entry.get("result")
         if isinstance(result, dict):
             panels = result.get("panels") or []
         elif isinstance(result, list):
             panels = result
         else:
-            continue
+            return 0
+        # 2026-12-14 (P2-10): the match predicate is shared with the
+        # pipeline's corrections replay (``rlpe.review_match
+        # .row_matches_correction``). The two sides used to be hand-copied and
+        # had already diverged once, so one correction could apply to the live
+        # view and silently miss on the next run.
+        correction = payload.model_dump()
         for panel in panels:
             if not isinstance(panel, dict):
                 continue
-            if panel.get("paper_id") != payload.paper_id:
+            if not row_matches_correction(
+                correction,
+                paper_id=str(panel.get("paper_id") or ""),
+                figure_id=str(panel.get("figure_id") or ""),
+                panel_id=str(panel.get("panel_id") or ""),
+                panel_name=_panel_basename(panel.get("panel_path")),
+            ):
                 continue
-            if panel.get("figure_id") != payload.figure_id:
-                continue
-            if target_panel:
-                panel_path = (panel.get("panel_path") or "").rstrip("/").split("/")[-1]
-                if panel_path != target_panel:
-                    continue
             meta = panel.get("metadata") or {}
             meta["image_verified"] = bool(payload.image_verified)
             panel["metadata"] = meta
             flipped += 1
+        if not flipped:
+            return 0
+        # Rewrite the job's matches.jsonl from the list just mutated, with
+        # the lock still held so a concurrent delete cannot interleave
+        # between our snapshot and our write.
+        _persist_results_to_disk(scope, entry.get("_root"), list(panels))
     return flipped
 
 
@@ -2959,11 +3397,23 @@ def get_results(
     # new field to the schema is the only change needed.
     allowed = set(ResultRecord.model_fields.keys()) - {"job_id", "row_id"}
     for job_id, job in items:
-        if job.get("status") != "done" or not job.get("result"):
+        if job.get("status") not in {"done", "partial"} or not job.get("result"):
             continue
-        for row in job["result"]:
+        seen_rows: dict[str, int] = {}
+        for row_index, row in enumerate(job["result"]):
             if not isinstance(row, dict):
                 continue
+            # 2026-12-14: number the content-fingerprint occurrences
+            # BEFORE the offset skip. Counting per page would hand the
+            # same row a different row_id on every page and
+            # ``delete_results_batch`` numbers occurrences over the
+            # whole job, so a row selected on page 2 either deleted a
+            # sibling or came back not_found.
+            occurrence: int | None = None
+            if not row.get("panel_id") and not row.get("bbox"):
+                digest = _row_fingerprint(row)
+                occurrence = seen_rows.get(digest, 0)
+                seen_rows[digest] = occurrence + 1
             # Skip the first ``offset`` rows so callers can paginate.
             if skipped < offset:
                 skipped += 1
@@ -2983,8 +3433,9 @@ def get_results(
             # to 0.0 so a partial row still serialises.
             filtered.setdefault("confidence", 0.0)
             # Inject the synthetic row_id so the frontend can
-            # address rows for /results/batch DELETE.
-            filtered["row_id"] = _row_id(job_id, filtered)
+            # address rows for /results/batch DELETE. ``occurrence``
+            # was computed above, before the pagination skip.
+            filtered["row_id"] = _row_id(job_id, row, row_index, occurrence)
             try:
                 results.append(ResultRecord(job_id=job_id, **filtered))
             except Exception as exc:
@@ -3011,7 +3462,32 @@ def get_results(
 # ---------------------------------------------------------------------------
 
 
-def _row_id(job_id: str, row: dict[str, Any]) -> str:
+def _row_fingerprint(row: dict[str, Any]) -> str:
+    """Content digest for a row that carries neither panel_id nor bbox."""
+
+    import hashlib
+
+    marker = chr(31).join(
+        str(row.get(key) or "")
+        for key in (
+            "paper_id",
+            "figure_id",
+            "species",
+            "label_text",
+            "caption_snippet",
+            "panel_path",
+            "confidence",
+        )
+    )
+    return hashlib.sha1(marker.encode("utf-8"), usedforsecurity=False).hexdigest()[:12]
+
+
+def _row_id(
+    job_id: str,
+    row: dict[str, Any],
+    index: int | None = None,
+    occurrence: int | None = None,
+) -> str:
     """Stable identifier for one result row.
 
     The default key is ``(job_id, paper_id, figure_id, panel_id)``
@@ -3019,9 +3495,9 @@ def _row_id(job_id: str, row: dict[str, Any]) -> str:
     (LLM-first paths, panel_index=None, caption parser gave up),
     the figure might still contain multiple distinct rows; we fall
     back to ``bbox`` so two panels in the same figure that lack a
-    panel id are still distinguishable. The last-resort key is the
-    row's pipeline-synthesised position (``_seq`` / position from
-    the source list / a hashed blob of the row).
+    panel id are still distinguishable. The last resort is the row's
+    content fingerprint plus its occurrence among identical rows, which
+    stays valid when a sibling row is deleted.
     """
     panel_id = row.get("panel_id")
     if panel_id:
@@ -3032,13 +3508,58 @@ def _row_id(job_id: str, row: dict[str, Any]) -> str:
             f"{job_id}:{row.get('paper_id', '')}:{row.get('figure_id', '')}:"
             f"bbox:{','.join(str(v) for v in bbox)}"
         )
-    # Last resort: stable hash of the row's identifying fields so two
-    # identical rows collapse but two differing rows don't.
+    # 2026-12-13: duplicate rows used to collapse onto one hash id, so
+    # selecting one row deleted every copy.
+    # 2026-12-14: a positional key is not stable - deleting one row shifts
+    # every later index, so an id captured before that delete removed a
+    # DIFFERENT row. Key on the content plus the row's occurrence among
+    # identical rows instead; both survive a sibling deletion.
+    if occurrence is not None:
+        return (
+            f"{job_id}:{row.get('paper_id', '')}:{row.get('figure_id', '')}:"
+            f"fp:{_row_fingerprint(row)}:{occurrence}"
+        )
+    if index is not None:
+        return f"{job_id}:{row.get('paper_id', '')}:{row.get('figure_id', '')}:row:{index}"
     import hashlib
 
     blob = repr(sorted(row.items())).encode("utf-8")
     digest = hashlib.sha1(blob, usedforsecurity=False).hexdigest()[:12]
     return f"{job_id}:{row.get('paper_id', '')}:{row.get('figure_id', '')}:hash:{digest}"
+
+
+def _restore_panel_paths(
+    job_id: str, root: Path, rows: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Return copies of rows with browser URLs mapped back to paths.
+
+    The in-memory cache stores panel_path as /jobs/<id>/files/... so the
+    browser can fetch it. matches.jsonl is a filesystem artefact:
+    downstream consumers (GUI preview, CLI export, the converters) open
+    the value directly. Writing the URL back made every remaining row of
+    that job unreadable on disk.
+    """
+
+    prefix = f"/jobs/{job_id}/files/"
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            out.append(row)
+            continue
+        copy = dict(row)
+        raw = copy.get("panel_path")
+        if isinstance(raw, str) and raw.startswith(prefix):
+            local = copy.get("panel_local_path")
+            if isinstance(local, str) and local:
+                copy["panel_path"] = local
+            else:
+                rel = _url_unquote(raw[len(prefix) :])
+                try:
+                    copy["panel_path"] = str((root / rel).resolve())
+                except (OSError, ValueError):
+                    copy["panel_path"] = rel
+        out.append(copy)
+    return out
 
 
 def _persist_results_to_disk(job_id: str, root_str: str | None, rows: list[dict[str, Any]]) -> bool:
@@ -3070,7 +3591,8 @@ def _persist_results_to_disk(job_id: str, root_str: str | None, rows: list[dict[
         # (or in-memory-only) job's on-disk state untouched.
         return False
     try:
-        text = "\n".join(json.dumps(r, ensure_ascii=False) for r in rows)
+        persisted_rows = _restore_panel_paths(job_id, root, rows)
+        text = "\n".join(json.dumps(r, ensure_ascii=False) for r in persisted_rows)
         if text:
             text += "\n"
         _atomic_write_text(matches_path, text, encoding="utf-8")
@@ -3101,6 +3623,17 @@ def delete_all_results(
     total_removed = 0
     with RESULT_LOCK:
         for job_id, job in RESULT_CACHE.items():
+            # Only terminal jobs: a running job's partial rows were never
+            # shown in the table, so wiping them deleted data the operator
+            # had never seen (and the docstring promises the done ones).
+            if job.get("status") not in {
+                "done",
+                "partial",
+                "failed",
+                "cancelled",
+                "queued_timeout",
+            }:
+                continue
             result_list = job.get("result")
             if isinstance(result_list, list):
                 total_removed += len(result_list)
@@ -3154,11 +3687,17 @@ def delete_results_batch(
                 continue
             kept: list[dict[str, Any]] = []
             job_touched = False
-            for row in result_list:
+            seen_rows: dict[str, int] = {}
+            for row_index, row in enumerate(result_list):
                 if not isinstance(row, dict):
                     kept.append(row)
                     continue
-                rid = _row_id(job_id, row)
+                occurrence: int | None = None
+                if not row.get("panel_id") and not row.get("bbox"):
+                    digest = _row_fingerprint(row)
+                    occurrence = seen_rows.get(digest, 0)
+                    seen_rows[digest] = occurrence + 1
+                rid = _row_id(job_id, row, row_index, occurrence)
                 if rid in row_ids:
                     removed += 1
                     matched_ids.add(rid)
@@ -3809,14 +4348,37 @@ def _get_package_version() -> str:
 
 
 def _manifest_data_outbound_policy(cfg: Any) -> str:
-    """Return the policy actually stored on a ``PipelineConfig``."""
-    if cfg is None:
-        return "unknown"
-    extra = getattr(cfg, "extra", {}) or {}
-    policy = extra.get("data_outbound_policy") if isinstance(extra, dict) else None
-    if policy is None:
-        policy = getattr(cfg, "data_outbound_policy", None)
-    return str(policy or "unknown")
+    """Return the policy actually stored on a ``PipelineConfig``.
+
+    2026-12-14 (P2-10): this used to be a second implementation of a
+    resolution the pipeline performs itself, with a different default
+    (``unknown`` here, ``api_redacted`` there) - two possible answers in one
+    provenance record. Both now call :func:`rlpe.config.data_outbound_policy_of`.
+    """
+    return data_outbound_policy_of(cfg)
+
+
+# An absolute Windows (C:\...) or POSIX (/a/b/...) path inside an error
+# message. Used to redact the deployment layout before a message reaches an
+# API client; the message itself stays, only the path is replaced.
+_HOST_PATH_RE = re.compile(
+    r"(?:[A-Za-z]:[\\/](?:[^\s\"'<>|:*?]+[\\/])*[^\s\"'<>|:*?]*"
+    r"|/(?:[^\s\"'<>|:*?/]+/)+[^\s\"'<>|:*?]*)"
+)
+
+
+def _strip_host_paths(text: str) -> str:
+    """Replace absolute filesystem paths in *text* with ``<path>``.
+
+    2026-12-14 (P2-6): ``str(exc)`` on a ``FileNotFoundError`` / ``OSError``
+    carries the absolute path that failed - e.g. a caller-supplied
+    ``yolo_model_path`` - so the job status body handed the client the
+    server's directory layout and account name. The surrounding message is
+    kept (it is what makes the failure actionable); only the path is hidden.
+    """
+    if not text:
+        return text
+    return _HOST_PATH_RE.sub("<path>", text)
 
 
 def _safe_value(v: Any, _depth: int = 0) -> Any:
@@ -3914,12 +4476,19 @@ def _safe_value(v: Any, _depth: int = 0) -> Any:
             return "<unserializable>"
 
 
-class _JobCancelledError(Exception):
-    """Raised from the pipeline progress callback when the user cancels.
+class _JobCancelledError(FallbackCancelled):
+    """Raised when the user cancels a running job.
 
-    The progress callback polls ``RESULT_CACHE[job_id]["status"]``; if it
-    sees ``"cancelled"`` (set by ``/jobs/{id}/cancel``), it raises this
-    exception. The outer try/except in ``_run_job`` catches it and writes
+    Two raisers: the progress callback, which polls
+    ``RESULT_CACHE[job_id]["status"]`` and sees ``"cancelled"`` (set by
+    ``/jobs/{id}/cancel``), and ``_web_fallback_popup``, which is woken by
+    the same cancel while the job waits on a human decision.
+
+    Derives from :class:`rlpe.llm_backends.FallbackCancelled`, i.e. from
+    ``BaseException``, so neither the fallback handler's ``except
+    Exception`` nor the pipeline's per-call retry blocks can downgrade a
+    cancellation into "continue with the default action" (audit 2026-12-14
+    P2-8). The outer try/except in ``_run_job`` still catches it and writes
     a "cancelled" terminal state without re-marking the job as failed.
     """
 
@@ -3953,6 +4522,116 @@ def _sanitize_row(row: dict[str, Any]) -> dict[str, Any]:
         else:
             out[k] = _safe_value(v)
     return out
+
+
+def _store_uploaded_pdf(pdf_path: Path, moved_path: Path, job_id: str) -> None:
+    """Place the uploaded PDF in the job, storing its bytes once per content.
+
+    2026-12-14: this used to be a bare ``shutil.move``, so re-running the same
+    paper wrote another full copy -- the dev box held 228.2 MB of stored PDFs
+    whose unique content was 17.0 MB. The bytes now live in
+    ``PDF_BLOB_DIR`` once and the job gets a hard link. Extracted from
+    ``_run_job`` so deduplication can be tested without running the whole
+    pipeline.
+
+    Never leaves the job without a PDF: a hard link that the volume refuses
+    degrades to a copy, and an unusable blob store degrades to the original
+    move.
+    """
+    blob: Path | None = None
+    try:
+        blob, digest = file_store.adopt(pdf_path, PDF_BLOB_DIR)
+        mode = file_store.link_or_copy(blob, moved_path)
+        logger.info(
+            "pdf digest=%s mode=%s job=%s bytes=%d",
+            digest[:12],
+            mode,
+            job_id,
+            moved_path.stat().st_size,
+        )
+    except Exception as exc:
+        logger.warning(
+            "content-addressed store unavailable for %s (%s: %s); "
+            "falling back to a plain copy/move",
+            job_id,
+            type(exc).__name__,
+            exc,
+        )
+        if blob is not None and Path(blob).exists():
+            # adopt() already consumed the upload; rebuild the job copy from
+            # the blob rather than losing the PDF. Always rewrite: a copy
+            # that failed midway leaves a TRUNCATED moved_path behind, and
+            # skipping the rebuild on "it exists" would hand the job a
+            # corrupt PDF.
+            shutil.copyfile(str(blob), str(moved_path))
+        elif pdf_path.exists():
+            shutil.move(str(pdf_path), moved_path)
+        else:
+            raise
+
+
+# 2026-12-14 (P2-9): the ten fields below used to be written TWICE - once by
+# a blanket copy loop and once by a per-field special case with its own
+# coercion - so the two copies had to be kept in sync by hand. They were not:
+# three options silently stopped reaching the pipeline that way
+# (``gemma_conf_threshold``, ``llm_prompt_lang``, ``caption_window``), and the
+# API validated every other new ``JobOptions`` field while quietly dropping it
+# on the floor. One table now decides both the destination and the coercion.
+#
+# Each entry is (JobOptions field, destination, coercion):
+#   destination  "top"   -> a first-class ``PipelineConfig`` field
+#                "extra" -> an ``extra`` key the pipeline reads at runtime
+#   coercion     "int" | "float" | "str" | "true" (one-way flag: forwarded
+#                only when the caller turned it on, otherwise skipped)
+_JOB_OPTION_ROUTES: tuple[tuple[str, str, str], ...] = (
+    ("ocr_backend", "top", "str"),
+    ("num_workers", "top", "int"),
+    ("min_panel_score", "top", "float"),
+    ("caption_window", "top", "int"),
+    ("od_caption_window", "top", "int"),
+    ("llm_morphology_max_species_per_paper", "top", "int"),
+    ("llm_morphology_max_context_chars", "top", "int"),
+    ("llm_morphology_min_caption_chars", "top", "int"),
+    ("grobid_max_retries", "extra", "int"),
+    ("grobid_timeout", "extra", "int"),
+    ("disable_od_fallback", "extra", "true"),
+)
+
+
+def _apply_job_option_routes(
+    options: dict[str, Any],
+    extra: dict[str, Any],
+    pipeline_kwargs: dict[str, Any],
+) -> None:
+    """Route :data:`_JOB_OPTION_ROUTES` from the request into the config dicts.
+
+    Runs AFTER the blanket ``extra`` copy so a coerced value always wins over
+    the raw one, and BEFORE ``PipelineConfig(**pipeline_kwargs)`` so
+    ``__post_init__`` validates the coerced value.
+    """
+    for name, dest, kind in _JOB_OPTION_ROUTES:
+        if name not in options:
+            continue
+        value = options[name]
+        if value is None:
+            continue
+        if kind == "true":
+            if not value:
+                continue
+            (extra if dest == "extra" else pipeline_kwargs)[name] = True
+            continue
+        (extra if dest == "extra" else pipeline_kwargs)[name] = _coerce_job_option(value, kind)
+
+
+def _coerce_job_option(value: Any, kind: str) -> Any:
+    """Coerce a JSON-supplied option to the type the pipeline expects."""
+    if kind == "int":
+        return int(value)
+    if kind == "float":
+        return float(value)
+    if kind == "str":
+        return str(value)
+    return value
 
 
 def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None) -> None:
@@ -4012,7 +4691,9 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
         ensure_dir(APP_ROOT / "static")
         pdf_dir = ensure_dir(WORK_DIR / job_id / "pdfs")
         moved_path = pdf_dir / pdf_path.name
-        shutil.move(str(pdf_path), moved_path)
+        # 2026-12-14: one blob per distinct content + a hard link for this
+        # job, instead of a private copy. See _store_uploaded_pdf.
+        _store_uploaded_pdf(pdf_path, moved_path, job_id)
         with RESULT_LOCK:
             if job_id in RESULT_CACHE:
                 RESULT_CACHE[job_id]["progress"] = 20
@@ -4093,6 +4774,12 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
             # pipeline.py:5708/6106.
             "gemma_conf_threshold",
             "llm_prompt_lang",
+            # 2026-12-13: declared on JobOptions and read from
+            # config.extra by the pipeline, but missing from this
+            # forwarding list, so API callers silently lost them.
+            "grobid_max_retries",
+            "grobid_timeout",
+            "disable_od_fallback",
             # Audit 2026-09-06 (B11): deterministic decode parity.
             "deterministic",
             "deterministic_seed",
@@ -4136,10 +4823,18 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
             "pdf_dir": pdf_dir,
             "work_dir": WORK_DIR / job_id,
             "output_dir": None,
-            "save_intermediate": True,
+            "save_intermediate": bool(options.get("save_intermediate", False)),
             "use_gpu": use_gpu_flag,
             "extra": extra,
         }
+        # 2026-12-13: JobOptions declares these top-level PipelineConfig
+        # fields, but the upload endpoint never forwarded them, so an API
+        # caller's value was validated and silently ignored.
+        # 2026-12-14 (P2-9): the YOLO knobs are forwarded as one block below,
+        # only when detection is enabled, so they are deliberately absent from
+        # the route table - listing them here as well made one option have two
+        # writers.
+        _apply_job_option_routes(options, extra, pipeline_kwargs)
         if options.get("grobid_url"):
             # Audit 2026-10-21 (B3): re-run the SSRF guard here, i.e.
             # immediately BEFORE the pipeline starts and therefore
@@ -4154,16 +4849,8 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
             pipeline_kwargs["grobid_url"] = options["grobid_url"]
         if options.get("ocr_backend"):
             pipeline_kwargs["ocr_backend"] = options["ocr_backend"]
-        if options.get("num_workers") is not None:
-            pipeline_kwargs["num_workers"] = int(options["num_workers"])
-        if options.get("min_panel_score") is not None:
-            pipeline_kwargs["min_panel_score"] = float(options["min_panel_score"])
-        # Phase 28: forward the two caption-page-distance windows.
-        # These are first-class PipelineConfig fields, not extras.
-        if options.get("caption_window") is not None:
-            pipeline_kwargs["caption_window"] = int(options["caption_window"])
-        if options.get("od_caption_window") is not None:
-            pipeline_kwargs["od_caption_window"] = int(options["od_caption_window"])
+        # ``num_workers`` / ``min_panel_score`` / the two caption-page-distance
+        # windows are routed by ``_apply_job_option_routes`` above.
         # YOLO figure detection is opt-in; forward its complete configuration
         # only when enabled so the PipelineConfig defaults remain unchanged.
         # Audit 2026-09-06 (truthfulness audit B2): an empty
@@ -4179,32 +4866,11 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
             pipeline_kwargs["yolo_conf_threshold"] = float(options.get("yolo_conf_threshold", 0.25))
             pipeline_kwargs["yolo_iou_threshold"] = float(options.get("yolo_iou_threshold", 0.45))
             pipeline_kwargs["yolo_device"] = options.get("yolo_device", "auto")
-        # Phase 29: forward GROBID retry + timeout + OD-fallback opt-out.
-        # ``caption_window`` (GROBID) and ``od_caption_window`` (OD) are
-        # first-class PipelineConfig fields; the GROBID retry + OD-fallback
-        # knobs are extras consumed by ``RadiolarianPipeline.__init__``.
-        if options.get("grobid_max_retries") is not None:
-            extra["grobid_max_retries"] = int(options["grobid_max_retries"])
-        if options.get("grobid_timeout") is not None:
-            extra["grobid_timeout"] = int(options["grobid_timeout"])
-        if options.get("disable_od_fallback"):
-            extra["disable_od_fallback"] = True
-        # Audit 2026-08-02: Stage-6 morphology int overrides are
-        # first-class PipelineConfig fields (not extras) — set them
-        # before constructing PipelineConfig so ``__post_init__``
-        # validation runs against the user-supplied values.
-        if options.get("llm_morphology_max_species_per_paper") is not None:
-            pipeline_kwargs["llm_morphology_max_species_per_paper"] = int(
-                options["llm_morphology_max_species_per_paper"]
-            )
-        if options.get("llm_morphology_max_context_chars") is not None:
-            pipeline_kwargs["llm_morphology_max_context_chars"] = int(
-                options["llm_morphology_max_context_chars"]
-            )
-        if options.get("llm_morphology_min_caption_chars") is not None:
-            pipeline_kwargs["llm_morphology_min_caption_chars"] = int(
-                options["llm_morphology_min_caption_chars"]
-            )
+        # Phase 29 / Audit 2026-08-02: the GROBID retry + timeout +
+        # OD-fallback knobs (extras) and the Stage-6 morphology int overrides
+        # (first-class ``PipelineConfig`` fields) used to be written here a
+        # second time. ``_apply_job_option_routes`` above owns them now, and
+        # it runs before the coercion-sensitive ``PipelineConfig`` call.
         cfg = PipelineConfig(**pipeline_kwargs)
 
         # If using LLM, register a web-popup fallback handler.
@@ -4261,13 +4927,23 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
                         break  # user posted a decision (or cancelled)
                     waited_ms += TICK_MS
                     # Cancellation check: if /cancel ran, the event was
-                    # set AND FALLBACK_PENDING[job_id] was popped. Treat
-                    # the absence of the entry as "cancelled" and
-                    # return the default action so the pipeline can
-                    # continue past this point (or fail cleanly — either
-                    # way, the worker is no longer blocked).
+                    # set AND FALLBACK_PENDING[job_id] was popped.
+                    # 2026-12-14 (P2-8): this used to RETURN
+                    # ``handler.default_action``, i.e. the cancellation was
+                    # turned into "carry on with the rules fallback". The
+                    # pipeline then kept extracting, writing images and
+                    # calling the LLM until the next progress tick happened
+                    # to notice - and if no tick came soon enough, the 30 s
+                    # grace period in ``_purge_job`` expired first and a
+                    # delete started rmtree while the worker was alive.
+                    # ``_JobCancelledError`` derives from
+                    # ``FallbackCancelled`` (a BaseException) precisely so
+                    # the handler's ``except Exception`` and the pipeline's
+                    # retry blocks cannot swallow it.
                     if job_id not in FALLBACK_PENDING:
-                        return handler.default_action
+                        raise _JobCancelledError(
+                            f"Job {job_id} cancelled while awaiting a fallback decision"
+                        )
                 # Race fix: ``FALLBACK_PENDING.pop(job_id, {})`` was
                 # dropping the user's decision when ``post_llm_fallback``
                 # had already popped the entry on another thread (the
@@ -4321,7 +4997,18 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
                     raise _JobCancelledError(f"Job {job_id} was deleted")
                 if entry.get("status") == "cancelled":
                     raise _JobCancelledError(f"Job {job_id} cancelled by user")
-                entry["progress"] = max(30, min(89, pct))
+                # 2026-12-14 (UI audit): the pipeline feeds FOUR different
+                # (current, total) domains through this one callback —
+                # per-PDF in run(), per-figure in the extraction loop,
+                # per-caption, and per-region. Mapping them all into the
+                # same 30-89 band made the bar jump BACKWARDS whenever a
+                # finer-grained domain restarted at 1/N (e.g. PDF 2 of 5
+                # sits at 42%, then its first figure emits 1/9 -> 36%).
+                # ``_emit_progress`` only serialises callbacks, it does
+                # not promise monotonicity, so clamp here.
+                new_pct = max(30, min(89, pct))
+                prev_pct = entry.get("progress") or 0
+                entry["progress"] = max(prev_pct, new_pct)
                 entry["stage"] = message
 
         # Phase 69 (2026-08-18, audit N5): bind the pipeline into a
@@ -4336,19 +5023,12 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
         # permanently empty for web jobs. Load the pipeline's canonical
         # run_output.json (written by run()) and cache the three
         # paper-level views alongside the rows.
-        paper_views: dict[str, list] = {}
-        try:
-            _ro_path = WORK_DIR / job_id / "output" / "manifests" / "run_output.json"
-            if _ro_path.is_file():
-                with open(_ro_path, encoding="utf-8") as _ro_fh:
-                    _run_output = json.load(_ro_fh)
-                paper_views = {
-                    "geology_contexts": _run_output.get("geology_contexts") or [],
-                    "localities": _run_output.get("localities") or [],
-                    "paleo_coordinates": _run_output.get("paleo_coordinates") or [],
-                }
-        except Exception:
-            logger.debug("could not load run_output.json for %s; xlsx views stay empty", job_id)
+        # 2026-12-14: reuse the startup loader so a live job and the same
+        # job after a restart hand the exporter the same views. The old
+        # inline copy always supplied three keys (or []), which made a live
+        # job claim "canonical empty" while a reloaded one fell back to the
+        # per-panel geology links.
+        paper_views: dict[str, list] = _load_paper_views_from_disk(WORK_DIR / job_id)
         normalized_rows: list[dict[str, Any]] = []
         job_root = (WORK_DIR / job_id).resolve()
         for row in rows:
@@ -4381,6 +5061,7 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
                     # Keep original path when file is outside this job workspace.
                     pass
             normalized_rows.append(normalized)
+        completion_flags_dir = None
         with RESULT_LOCK:
             entry = RESULT_CACHE.get(job_id)
             if entry is not None:
@@ -4391,7 +5072,7 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
                     entry.update(paper_views)
                 # If a cancel/delete slipped in between run() returning and
                 # this lock, don't resurrect the job into "done".
-            if entry.get("status") not in {"cancelled"}:
+            if entry is not None and entry.get("status") not in {"cancelled"}:
                 entry["progress"] = 90
                 entry["status"] = "done"
                 entry["result"] = normalized_rows
@@ -4400,60 +5081,61 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
                 else:
                     entry["detail"] = "Pipeline finished but no panels/matches were produced"
                 entry["progress"] = 100
-                # audit 2026-08-01 W1 / M18: drop the
-                # ``complete.flag`` so a future restart of the
-                # server (or a ``_load_existing_jobs_from_disk``
-                # call) loads this job with ``status="done"``
-                # rather than ``"partial"``. The flag is written
-                # AFTER the cache transition so a crash between
-                # the flag write and the cache write would just
-                # show the job as "partial" on next load (safe
-                # under-reporting) — never "done" with stale
-                # rows (unsafe over-reporting).
+                # 2026-12-14 (P2-7): the flag writes that used to live here
+                # ran INSIDE this global lock. RESULT_LOCK is one lock for the
+                # whole process, so a slow disk (Windows Defender, a large
+                # directory) turned every completion into a multi-hundred-ms
+                # stall for /jobs, /jobs/{id}/status, /results and the
+                # heartbeat thread - and concurrent completions multiplied it.
+                # The state transition above is the part that must be atomic;
+                # the flag file only has to land afterwards, so the two writes
+                # are emitted below, outside the lock.
+                completion_flags_dir = WORK_DIR / job_id / "output" / "manifests"
+        # Audit 2026-08-01 W1 / M18: drop the complete.flag so a future
+        # restart of the server (or a _load_existing_jobs_from_disk call)
+        # loads this job with status=done rather than status=partial. The flag
+        # is written AFTER the cache transition so a crash between the two just
+        # shows the job as partial on next load (safe under-reporting) - never
+        # done with stale rows (unsafe over-reporting).
+        if completion_flags_dir is not None:
+            try:
+                ensure_dir(completion_flags_dir)
+                (completion_flags_dir / "complete.flag").write_text(
+                    datetime.now().isoformat(), encoding="utf-8"
+                )
+                # Audit 2026-09-03 (BLOCKER-#2): also write a structured
+                # manifest.json capturing the provenance downstream audit / IRB
+                # review can rely on, especially the data_outbound_policy actually
+                # used at runtime (the default flipped from api_full to
+                # api_redacted so external reviewers can confirm what data left the
+                # machine for THIS job - a paid LLM API receipt is the kind of
+                # thing you need on hand when an editor asks whether this
+                # paper's panel image left the lab).
                 try:
-                    manifests_dir = WORK_DIR / job_id / "output" / "manifests"
-                    ensure_dir(manifests_dir)
-                    (manifests_dir / "complete.flag").write_text(
-                        datetime.now().isoformat(), encoding="utf-8"
+                    (completion_flags_dir / "manifest.json").write_text(
+                        json.dumps(
+                            {
+                                "job_id": job_id,
+                                "completed_at_utc": datetime.now().isoformat(),
+                                "schema_version": "rlpe-manifest-1.0",
+                                "data_outbound_policy_used": _manifest_data_outbound_policy(
+                                    locals().get("cfg")
+                                ),
+                                "host_bind": os.environ.get("RLPE_HOST", "127.0.0.1"),
+                                "api_auth_required": bool(os.environ.get("RLPE_API_KEY")),
+                            },
+                            ensure_ascii=False,
+                            indent=2,
+                        ),
+                        encoding="utf-8",
                     )
-                    # Audit 2026-09-03 (BLOCKER-#2): also write a
-                    # structured ``manifest.json`` capturing the
-                    # provenance that downstream audit / IRB review
-                    # can rely on, especially the data_outbound_policy
-                    # actually used at runtime (the default flipped
-                    # from ``api_full`` to ``api_redacted`` so
-                    # external reviewers can confirm what data left
-                    # the machine for THIS job — a paid LLM API
-                    # receipt is the kind of thing you need on hand
-                    # when an editor asks "did this paper's panel
-                    # image leave the lab?").
-                    try:
-                        import json as _json
-
-                        _cfg_for_manifest = locals().get("cfg")
-                        _policy_used = _manifest_data_outbound_policy(_cfg_for_manifest)
-                        (manifests_dir / "manifest.json").write_text(
-                            _json.dumps(
-                                {
-                                    "job_id": job_id,
-                                    "completed_at_utc": datetime.now().isoformat(),
-                                    "schema_version": "rlpe-manifest-1.0",
-                                    "data_outbound_policy_used": _policy_used,
-                                    "host_bind": os.environ.get("RLPE_HOST", "127.0.0.1"),
-                                    "api_auth_required": bool(os.environ.get("RLPE_API_KEY")),
-                                },
-                                ensure_ascii=False,
-                                indent=2,
-                            ),
-                            encoding="utf-8",
-                        )
-                    except Exception:
-                        # Manifest is informational, never break the job.
-                        logger.exception("Failed to write manifest.json for job %s", job_id)
                 except Exception:
-                    # Flag is a hint, not a contract — never let
-                    # it break a successful job.
-                    logger.exception("Failed to write complete.flag for job %s", job_id)
+                    # Manifest is informational, never break the job.
+                    logger.exception("Failed to write manifest.json for job %s", job_id)
+            except Exception:
+                # Flag is a hint, not a contract - never let it break a
+                # successful job.
+                logger.exception("Failed to write complete.flag for job %s", job_id)
     except _JobCancelledError:
         # Cancellation raised from the progress callback. Keep the
         # "cancelled" status that /jobs/{id}/cancel set; don't overwrite it
@@ -4479,6 +5161,9 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
                 f"{err}. Possible PyMuPDF/fitz package conflict. "
                 "Install `pymupdf` and uninstall non-PyMuPDF `fitz`."
             )
+        # 2026-12-14 (P2-6): keep the message, drop the absolute paths it
+        # quotes. The traceback stays server-side (it always did).
+        err = _strip_host_paths(err)
         logger.error("Pipeline failed for %s: %s\n%s", job_id, exc, tb)
         with RESULT_LOCK:
             entry = RESULT_CACHE.get(job_id)

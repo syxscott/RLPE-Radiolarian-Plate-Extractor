@@ -770,30 +770,60 @@ body {
     font-size: 0.825rem;
 }
 
+/* 2026-12-14 (UI audit): this rule used to lose to the later, unscoped
+   .job-detail-item { flex-direction: column } written for the details
+   modal, so every job card degraded into a two-line label/value pair with
+   ragged alignment. The card keeps label+value on one baseline row; the
+   modal rule is now scoped to .job-detail-grid below. */
 .job-detail-item {
     display: flex;
-    justify-content: space-between;
-    gap: 0.5rem;
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: flex-start;
+    gap: 0.45rem;
+    min-width: 0;
 }
 
 .job-detail-label {
     font-weight: 500;
     color: var(--text-muted);
+    /* 2026-12-14 (UI audit): with label and value on one baseline row the
+       label was being squeezed into "当前阶 / 段". It never wraps; only the
+       value does. */
+    flex: 0 0 auto;
+    white-space: nowrap;
 }
 
 .job-detail-value {
     color: var(--text-dark);
-    text-align: right;
+    text-align: left;
+    min-width: 0;
     overflow-wrap: anywhere;
 }
 
 .job-progress {
-    margin: 0.5rem 0 0.75rem;
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    margin: 0.6rem 0 0.8rem;
+}
+
+/* The percentage used to live in the details grid, hundreds of pixels away
+   from a 5px bar. Keep them adjacent and give the bar enough height to read
+   at a glance. */
+.job-progress-pct {
+    flex: 0 0 auto;
+    min-width: 3.4em;
+    text-align: right;
+    font-size: 0.8rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-muted);
 }
 
 .progress-bar {
+    flex: 1 1 auto;
     width: 100%;
-    height: 5px;
+    height: 8px;
     background: var(--bg-lighter);
     border-radius: 999px;
     overflow: hidden;
@@ -1719,7 +1749,7 @@ body {
     gap: 1rem;
 }
 
-.job-detail-item {
+.job-detail-grid .job-detail-item {
     display: flex;
     flex-direction: column;
     gap: 0.25rem;
@@ -2756,4 +2786,58 @@ body {
         transition-duration: 0.01ms !important;
         scroll-behavior: auto !important;
     }
+}
+/* ==================== 2026-12-14 UI audit additions ==================== */
+.job-title {
+    display: flex;
+    align-items: baseline;
+    gap: 0.6rem;
+    min-width: 0;
+}
+
+.job-filename {
+    font-weight: 600;
+    color: var(--text-dark);
+    font-size: 0.9rem;
+    overflow-wrap: anywhere;
+}
+
+/* The UUID stays available for support, but it is no longer the headline. */
+.job-title .job-id {
+    font-size: 0.72rem;
+    color: var(--text-muted);
+    flex: 0 0 auto;
+}
+
+.job-progress-live {
+    margin: 0.5rem 0 1rem;
+}
+
+.job-detail-note {
+    margin-top: 1rem;
+    font-size: 0.85rem;
+    color: var(--text-muted);
+}
+
+/* Styled confirm() replacement (app.js: appConfirm). */
+.app-confirm-modal {
+    max-width: 480px;
+}
+
+.app-confirm-body {
+    margin: 0.75rem 0 1.25rem;
+    line-height: 1.6;
+    color: var(--text-dark);
+}
+
+.app-confirm-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.6rem;
+}
+
+/* 一键删除全部 sits next to 导出 Excel; push the destructive button to the
+   far end so a misclick cannot land on it. */
+#results-delete-all-btn {
+    margin-left: auto;
 }

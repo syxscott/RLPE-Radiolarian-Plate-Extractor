@@ -134,4 +134,13 @@ backups/
 hs_err_pid*.log
 replay_pid*.log
 /--tb=no
+/-q
 /~
+
+# Coverage / hypothesis / pytest caches: regenerated on every test run.
+# 2026-12-14: `.coverage` was committed by accident (binary DB, rewritten
+# each run, no consumer in the repo); it is now ignored.
+.coverage
+.coverage.*
+/htmlcov/
+/coverage.xml

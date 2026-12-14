@@ -21,6 +21,7 @@ import time
 from pathlib import Path
 
 from export_common import (
+    image_name,
     is_stub_row,
     load_journal_rows,
 )
@@ -77,50 +78,11 @@ def cell(v):
 
 
 # (中文表头, 取值函数)
-def g(r, *path, default=""):
-    cur = r
-    for p in path:
-        if not isinstance(cur, dict):
-            return default
-        cur = cur.get(p)
-        if cur is None:
-            return default
-    return cur
-
-
-def joinlist(v, sep="; "):
-    if isinstance(v, list):
-        return sep.join(str(x) for x in v)
-    return v if v else ""
-
-
-def geo_links_col(r, field):
-    links = g(r, "metadata", "geology_links", default=[])
-    if isinstance(links, list):
-        vals = [str(l.get(field, "")) for l in links if isinstance(l, dict) and l.get(field)]
-        return " | ".join(vals)
-    return ""
-
-
-def _panel_index(r):
-    v = r.get("panel_index")
-    if v is None:
-        v = g(r, "metadata", "panel_index")
-    return v
-
-
-def _species_source(r):
-    v = g(r, "metadata", "species_source")
-    if v:
-        return v
-    return g(r, "metadata", "extraction_method")
-
-
-def _llm_model_version(r):
-    v = g(r, "metadata", "llm_model_version")
-    if v:
-        return v
-    return r.get("llm_model_version")
+# 2026-12-14 (exporters P2-9): ``g`` / ``joinlist`` / ``geo_links_col`` /
+# ``_panel_index`` / ``_species_source`` / ``_llm_model_version`` used to be
+# copied here. ``COLUMNS`` is imported from export_csv, so these six had NO
+# caller left in this file (verified by grep) — they only re-created the
+# drift that produced P2-6. The shared versions live in export_common.
 
 
 # 2026-10-25 (round-6 P1): the column list is now SHARED with
@@ -136,13 +98,10 @@ COLUMNS = _CSV_COLUMNS
 IMG_COL = next(i for i, (h, _) in enumerate(COLUMNS) if h == "图像文件(image文件夹)")
 
 
-def image_name(r):
-    pp = r.get("panel_path") or ""
-    if not pp:
-        return ""
-    base = os.path.basename(pp)
-    pid = r.get("paper_id") or "nopaper"
-    return f"{pid}__{base}"
+# ``image_name`` moved to export_common (exporters P2-6). The bare
+# concatenation that lived here produced a file name the CSV writer never
+# agreed with, and overflowed the 255-byte filesystem limit instead of
+# truncating, so the image column went empty for those rows.
 
 
 def main():

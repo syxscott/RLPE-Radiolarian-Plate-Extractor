@@ -19,7 +19,9 @@ The journal file itself is never modified — all filtering happens here,
 at export time, so the raw run stays auditable and re-exportable.
 """
 
+import hashlib
 import json
+import os
 from collections import OrderedDict
 from pathlib import Path
 
@@ -324,8 +326,43 @@ def bbox_xyxy(r: dict):
         # 非数字分量:矩形无法判定 —— 原始 x1/y1 原样透传(保留源值便于
         # 排查),派生量 x2/y2 不可信 → 留空。
         return b[0], b[1], "", ""
+    # 2026-12-14 (audit exporters P1-4): the "x2 >= x1 and y2 >= y1" test is
+    # degenerate - a legacy [x, y, w, h] row usually satisfies it (w >= x for
+    # any right-hand-half panel), so [112, 40, 475, 105] passed through as a
+    # "corner" rectangle and the four exported columns were silently wrong
+    # while still looking legal. Two inputs make the form decidable; use them
+    # in this order:
+    #   1. an explicit row marker (bbox_form = "xywh" / "xyxy");
+    #   2. the plate pixel size, when the row carries it.
+    form = (
+        str(r.get("bbox_form") or (r.get("metadata") or {}).get("bbox_form") or "").strip().lower()
+    )
+    if form == "xywh":
+        return x1, y1, x1 + abs(x2), y1 + abs(y2)
+    if form == "xyxy":
+        return x1, y1, x2, y2
+    width = _num(b[4]) if len(b) > 5 else None
+    height = _num(b[5]) if len(b) > 5 else None
+    if width is None or height is None:
+        for _wk, _hk in (
+            ("panel_width", "panel_height"),
+            ("image_width", "image_height"),
+            ("plate_width", "plate_height"),
+        ):
+            width = _num(r.get(_wk))
+            height = _num(r.get(_hk))
+            if width is not None and height is not None:
+                break
+    if width is not None and height is not None and width > 0 and height > 0:
+        if x2 <= width and y2 <= height:
+            return x1, y1, x2, y2
+        if x1 + abs(x2) <= width and y1 + abs(y2) <= height:
+            return x1, y1, x1 + abs(x2), y1 + abs(y2)
     if x2 >= x1 and y2 >= y1:
-        # 角点形式(F4 标准)—— 原样透传。
+        # 角点形式(F4 标准)—— 原样透传。Still ambiguous without one of
+        # the inputs above; the pipeline canonicalises every new bbox to
+        # corner form (pipeline.normalize_bbox), so this is the right
+        # default for rows produced after 2026-09-28.
         return x1, y1, x2, y2
     # 老格式 [x, y, w, h] —— 换算成角点,而不是交换(交换会把宽度放到左边)。
     return x1, y1, x1 + abs(x2), y1 + abs(y2)
@@ -373,3 +410,96 @@ def clean_abstract_cell(raw):
     if boiler is not None and boiler(str(raw)):
         return ""
     return raw
+
+
+# ---------------------------------------------------------------------------
+# 2026-12-14 (exporters P2-6 / P2-9): row helpers shared by the delivery writers.
+#
+# ``g`` / ``joinlist`` / ``geo_col`` were copied verbatim into export_csv.py and
+# export_xlsx.py; ``image_name`` was a copy that had already DRIFTED (the CSV
+# side truncated an over-long name and added a content hash, the xlsx side
+# concatenated raw, so one row produced two different 图像文件 values and a
+# >255-byte name simply failed on the xlsx side). One definition each, imported
+# by both writers.
+# ---------------------------------------------------------------------------
+
+
+def g(r, *path, default=""):
+    """Nested ``dict.get`` used by the column lambdas of both writers."""
+    cur = r
+    for p in path:
+        if not isinstance(cur, dict):
+            return default
+        cur = cur.get(p)
+        if cur is None:
+            return default
+    return cur
+
+
+def joinlist(v, sep="; "):
+    if isinstance(v, list):
+        return sep.join(str(x) for x in v)
+    return v if v else ""
+
+
+def geo_col(r, field, sep=" | "):
+    """Join one field of ``metadata.geology_links`` into a single cell."""
+    links = g(r, "metadata", "geology_links", default=[])
+    if isinstance(links, list):
+        vals = [
+            str(link.get(field, "")) for link in links if isinstance(link, dict) and link.get(field)
+        ]
+        return sep.join(vals)
+    return ""
+
+
+def image_name(r):
+    """Deliverable file name for a panel: ``<paper_id>__<basename>``.
+
+    Over-long names are truncated with a content hash appended. The threshold
+    is 200 UTF-8 bytes because the consumer is a filesystem: a name past 255
+    bytes cannot be created at all, and the hash keeps two truncated names
+    from colliding. Both the CSV and the xlsx deliverable must agree on this,
+    otherwise the same row points at two different image files.
+    """
+    panel_path = r.get("panel_path") or ""
+    if not panel_path:
+        return ""
+    pid = r.get("paper_id") or "nopaper"
+    base = os.path.basename(panel_path)
+    name = f"{pid}__{base}"
+    if len(name.encode("utf-8")) <= 200:
+        return name
+    stem, ext = os.path.splitext(base)
+    digest = hashlib.md5(panel_path.encode("utf-8"), usedforsecurity=False).hexdigest()[:12]
+    # Budget in BYTES, not characters: the previous version sliced the stem by
+    # character count against a byte budget, so a 120-character Chinese name
+    # (360 bytes) still produced a 380-byte file name and kept failing. Total
+    # = pid + "__" + stem + "_" + 12-char digest + ext.
+    budget = max(0, 185 - len(pid.encode("utf-8")) - len(ext.encode("utf-8")))
+    stem_trunc = stem.encode("utf-8")[:budget].decode("utf-8", "ignore")
+    return f"{pid}__{stem_trunc}_{digest}{ext}"
+
+
+def panel_index(r):
+    """``panel_index`` lives on the row; ``metadata`` never carried it."""
+    v = r.get("panel_index")
+    if v is None:
+        v = g(r, "metadata", "panel_index")
+    return v
+
+
+def species_source(r):
+    """Hybrid rows carry an explicit source; the rest fall back to the method."""
+    v = g(r, "metadata", "species_source")
+    if v:
+        return v
+    return g(r, "metadata", "extraction_method")
+
+
+def llm_model_version(r):
+    """Gemma rows write it on the row; the classic path writes it in metadata."""
+    v = g(r, "metadata", "llm_model_version")
+    if v:
+        return v
+    return r.get("llm_model_version")

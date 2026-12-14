@@ -21,8 +21,11 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-ROOT = Path("/home/user/shenyaxuan/Radiolaria_Production")
-REPO = Path("/home/user/shenyaxuan/RLPE-Radiolarian-Plate-Extractor")
+ROOT = Path(os.environ.get("RLPE_PROD_ROOT") or "/home/user/shenyaxuan/Radiolaria_Production")
+# REPO used to be hardcoded next to ROOT. Default to the checkout this file
+# lives in instead, so the module can be imported (and tested) anywhere, and
+# let the operator point it at another tree explicitly.
+REPO = Path(os.environ.get("RLPE_REPO") or Path(__file__).resolve().parents[1])
 PDF_DIR = ROOT / "pdfs"
 WORK = ROOT / "work"
 OUT = ROOT / "output"
@@ -40,71 +43,72 @@ STORM_THRESHOLD = 6
 WINDOW_LINES = 400
 
 # MiniMax 周额度耗尽 → 切换到火山方舟预设;周一 0 点周额度刷新后自动切回
-PROVIDER_FILE = Path("/home/user/.rlpe/llm_api.json")
+#
+# 2026-12-14 (audit scripts P1-6): this section used to keep its OWN
+# read-modify-write of ~/.rlpe/llm_api.json while
+# rlpe.llm_settings is the managed writer of that very file (it owns
+# _SETTINGS_LOCK and the v1→v2 migration). Two uncoordinated writers meant
+# last-writer-wins: a switch from here could drop a preset the GUI had just
+# saved, or persist a pre-migration layout. Worse, it flipped the user's
+# GLOBAL "current" preset as a side effect of a batch run and flipped it
+# back next Monday at 00:05 - nobody asked for either.
+#
+# Now every write goes through rlpe.llm_settings.set_current_provider(), and
+# switching only happens when the operator opted in, so an unattended batch
+# never silently changes which model the user's GUI will use next.
 SWITCH_MARKER = ROOT / ".provider_switch.json"
 FALLBACK_KEYWORDS = ("火山", "方舟", "volc")
+ALLOW_SWITCH_ENV = "RLPE_PROD_ALLOW_SWITCH"
+
+sys.path.insert(0, str(REPO / "src"))
+
+import rlpe.llm_settings as llm_settings  # noqa: E402
 
 
-def _load_provider_store():
-    try:
-        with PROVIDER_FILE.open(encoding="utf-8") as fh:
-            return json.load(fh)
-    except (OSError, ValueError):
-        return None
+def switch_allowed() -> bool:
+    """Whether this run may repoint the user's global current preset."""
+    return os.environ.get(ALLOW_SWITCH_ENV) == "1"
 
 
-def _save_provider_store(store) -> None:
-    tmp = PROVIDER_FILE.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(store, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, PROVIDER_FILE)
-
-
-def _find_fallback(store):
-    for p in store.get("providers") or []:
-        hay = (str(p.get("name", "")) + " " + str(p.get("base_url", ""))).lower()
+def _find_fallback():
+    """First stored preset that looks like the 火山/方舟 fallback."""
+    for preset in llm_settings.list_providers():
+        hay = (preset.name + " " + preset.base_url).lower()
         if any(k.lower() in hay for k in FALLBACK_KEYWORDS):
-            return p
-    return None
-
-
-def _current_provider(store):
-    cid = store.get("current")
-    for p in store.get("providers") or []:
-        if p.get("id") == cid:
-            return p
+            return preset
     return None
 
 
 def switch_to_fallback() -> str | None:
-    """把 current 切到火山方舟预设并记录标记;已在火山方舟则返回 None。"""
-    store = _load_provider_store()
-    if not store or not store.get("providers"):
+    """把 current 切到火山方舟预设并记录标记;未 opt-in 或已是该预设则返回 None。"""
+    if not switch_allowed():
         return None
-    fb = _find_fallback(store)
-    if not fb:
+    fb = _find_fallback()
+    if fb is None or not fb.id:
         return None
-    cur = _current_provider(store)
-    if cur and cur.get("id") == fb.get("id"):
+    cur = llm_settings.load_llm_settings()
+    if cur.profile_id == fb.id:
         return None
-    store["current"] = fb.get("id")
-    _save_provider_store(store)
+    if not llm_settings.set_current_provider(fb.id):
+        return None
     SWITCH_MARKER.write_text(
         json.dumps(
             {
                 "switched_at": datetime.now().isoformat(),
-                "primary_id": (cur or {}).get("id"),
-                "fallback_id": fb.get("id"),
+                "primary_id": cur.profile_id,
+                "fallback_id": fb.id,
             },
             ensure_ascii=False,
         ),
         encoding="utf-8",
     )
-    return f"{fb.get('name')} ({fb.get('model')})"
+    return f"{fb.name} ({fb.model})"
 
 
 def maybe_switch_back() -> str | None:
-    """周一 0 点 MiniMax 周额度刷新后,自动切回原主供应商。"""
+    """周一 0 点 MiniMax 周额度刷新后,自动切回原主供应商(同样需要 opt-in)。"""
+    if not switch_allowed():
+        return None
     try:
         marker = json.loads(SWITCH_MARKER.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -112,18 +116,13 @@ def maybe_switch_back() -> str | None:
     now = datetime.now()
     if now.weekday() != 0 or (now.hour, now.minute) < (0, 5):
         return None
-    store = _load_provider_store()
-    if not store:
-        return None
     pid = marker.get("primary_id")
-    for p in store.get("providers") or []:
-        if p.get("id") == pid:
-            store["current"] = pid
-            _save_provider_store(store)
-            SWITCH_MARKER.unlink(missing_ok=True)
-            return f"{p.get('name')} ({p.get('model')})"
+    if not pid or not llm_settings.set_current_provider(pid):
+        SWITCH_MARKER.unlink(missing_ok=True)
+        return None
+    preset = llm_settings.get_provider(pid)
     SWITCH_MARKER.unlink(missing_ok=True)
-    return None
+    return f"{preset.name} ({preset.model})" if preset is not None else pid
 
 
 def total_pdfs() -> int:
@@ -228,6 +227,11 @@ def main() -> int:
     log_fh = LOG.open("a", encoding="utf-8", buffering=1)
     log_fh.write(
         f"\n===== production driver start {datetime.now().isoformat()} total={total} =====\n"
+    )
+    log_fh.write(
+        "quota-storm provider switch: "
+        + ("ENABLED" if switch_allowed() else f"disabled (set {ALLOW_SWITCH_ENV}=1)")
+        + "\n"
     )
     log_fh.flush()
 
@@ -357,7 +361,8 @@ def main() -> int:
                 write_status("running", f"MiniMax quota exhausted → switched to {fb}")
                 time.sleep(5)
                 continue
-            # 已在火山方舟仍风暴:睡到 MiniMax 刷新点兜底重试
+            # 已在火山方舟,或未开启切换(RLPE_PROD_ALLOW_SWITCH != 1):
+            # 不改用户的全局预设,睡到 MiniMax 刷新点兜底重试
             quota_pauses += 1
             now_dt = datetime.now()
             resume_at = next_refresh(now_dt)

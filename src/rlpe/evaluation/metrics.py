@@ -364,6 +364,18 @@ class EvaluationReport:
         }
 
 
+# A single token that may belong to a trailing ICZN author citation:
+# a Capitalised surname (at least two characters, possibly hyphenated or
+# apostrophised), the connectives that join two authors, or a bare year.
+# Lower-case epithets and open-nomen qualifiers (``sp.`` / ``cf.`` /
+# ``indet.``) are deliberately absent, and a lone capital letter is not a
+# surname, so the strip above can never merge informal taxa such as
+# "Triassocampe sp. A" with "Triassocampe sp. B".
+_AUTHOR_TOKEN_RE = re.compile(
+    r"^(?:[A-Z][A-Za-z'\u2019.\-]+|&|,|et|al|and|vs|\(?\d{4}[a-z]?\)?)[.,;)]*$"
+)
+
+
 def _strict_norm_species(s: str | None) -> str:
     """Strict-normalised species string for the hard-F1 metric.
 
@@ -566,37 +578,29 @@ def _norm_species(s: str | None) -> str:
     # Strip a bare Capitalised author token when it follows a
     # binomial or open-nomen qualifier — capture single-token and
     # comma-separated ("Dumitrica", "Kemkin & Rudenko", "Tan, 1973").
+    # Audit 2026-12-14 (P2-1): the previous implementation never fired.
+    # Its loop predicate was written without parentheses — Python parses
+    # the body as ``(A and B and C) or D`` — and C required the token to
+    # contain a non-letter, so a plain surname such as ``Dumitrica`` could
+    # never enter the loop: ``i`` stayed on the last token and the "strip"
+    # re-joined the original string. The guard that followed also demanded
+    # ``parts[i][0:1].isupper()`` on the token *before* the author block,
+    # which excludes the lower-case epithet it was meant to protect.
+    # Net effect: every multi-token author survived normalisation, so
+    # ``Canoptum poissoni Dumitrica & Kemkin`` could never match gold
+    # ``Canoptum poissoni`` and the soft F1 was systematically understated
+    # for every caption that carries an ICZN author citation.
     parts = s.split()
-    if len(parts) >= 3 and parts[-1][0:1].isupper():
-        # Author may be one or more comma/&-joined tokens; consume
-        # backward while the tail looks like an author token.
-        tail = []
+    if len(parts) >= 3:
         i = len(parts) - 1
-        while (
-            i >= 0
-            and parts[i][0:1].isupper()
-            and parts[i].rstrip(".,;").isalpha() is False
-            or parts[i] in {"&", ","}
-        ):
-            tail.append(parts[i])
+        consumed = 0
+        while i >= 1 and _AUTHOR_TOKEN_RE.match(parts[i]):
+            consumed += 1
             i -= 1
-            if not tail:
-                break
-        # Only strip when the remaining stem has 1 Capital + 1+ lower
-        # (proper binomial) OR 1 Capital + 1 open-nomen token + epithet.
-        # Conservative: require the LAST remaining token to be all-lowercase
-        # (the actual epithet), so we don't accidentally strip a real
-        # trinomial epithet.
-        if (
-            i >= 1
-            and parts[i][0:1].isupper()
-            and all(ch.islower() or ch.isspace() or ch in {".", ","} for ch in parts[i]) is False
-            and any(ch.islower() for ch in parts[i])
-        ):
-            # Strip the trailing author token(s) only when the preceding
-            # token ends the binomial or open-nomen + epithet. The
-            # preceding token must contain at least one lowercase
-            # letter (the epithet) for safety.
+        # Strip only when what remains still ends in a lower-case
+        # epithet: a Capitalised trinomial epithet can then never be
+        # eaten as a surname, and a bare genus is never shortened.
+        if consumed and i >= 1 and parts[i][0:1].islower() and any(c.isalpha() for c in parts[i]):
             s = " ".join(parts[: i + 1])
     # Comma-separated author-year like "Tan, 1973" already captured
     # above (the comma triggers the loop). Final cleanup: collapse
@@ -942,8 +946,12 @@ def evaluate(predictions: list[dict[str, Any]], gold: list[GoldPanel]) -> Evalua
     total_panel_match = sum(m.panel_match for m in by_paper.values())
     total_exact = sum(m.exact_match for m in by_paper.values())
 
+    # Papers with an empty gold set contribute no signal to a per-paper mean;
+    # see species_f1_macro below.
+    _scored = [m for m in by_paper.values() if m.n_gold > 0]
     agg = {
         "n_papers": len(by_paper),
+        "n_papers_scored": len(_scored),
         "n_gold": total_gold,
         "species_precision": total_tp / max(1, total_tp + total_fp),
         "species_recall": total_tp / max(1, total_tp + total_fn),
@@ -968,10 +976,15 @@ def evaluate(predictions: list[dict[str, Any]], gold: list[GoldPanel]) -> Evalua
         # number instead of zero. New code MUST use
         # ``species_f1_micro`` / ``species_f1_macro`` explicitly.
         "species_f1": (2 * total_tp / max(1, 2 * total_tp + total_fp + total_fn)),
+        # 2026-12-14 (audit algo P1-1): average only papers the gold set
+        # actually annotates. A paper with n_gold == 0 scores species_f1 = 0.0
+        # by construction, so including it dragged the macro average down
+        # whenever the prediction covered papers gold never annotated
+        # (measured on a one-gold-paper fixture with one extra unannotated
+        # paper: macro 0.5 where it should be 1.0). The paper-facing number
+        # is therefore systematically low.
         "species_f1_macro": (
-            sum(m.species_f1 for m in by_paper.values()) / max(1, len(by_paper))
-            if by_paper
-            else 0.0
+            sum(m.species_f1 for m in _scored) / max(1, len(_scored)) if _scored else 0.0
         ),
         "panel_match_rate": total_panel_match / max(1, total_gold),
         "exact_match_rate": total_exact / max(1, total_gold),
@@ -1108,6 +1121,14 @@ def compare_before_after(
     merged = df_b.merge(df_a, on=key_cols, suffixes=("_before", "_after"))
     merged = merged.merge(df_g[key_cols + ["species"]], on=key_cols, how="left")
     merged = merged.rename(columns={"species": "gold_species"})
+    # 2026-12-14 audit (P0): the gold merge above is a LEFT join, so a
+    # predicted row the gold never annotated keeps gold_species = NaN.
+    # NaN normalises to an empty string and _species_compatible("", "") is
+    # True, so an EMPTY prediction on an unannotated panel scored as
+    # correct and match_acc climbed to 1.0 whenever the gold covered only
+    # part of the corpus. A row without a gold annotation is not evaluable:
+    # drop it from the denominator instead of crediting it.
+    merged = merged[merged["gold_species"].notna()]
 
     # Note: ``panel_id`` is part of the merge key, so it appears ONCE in
     # the merged DataFrame (no _before/_after suffix). The species

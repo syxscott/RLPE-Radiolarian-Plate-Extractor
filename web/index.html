@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>放射虫图版提取系统 - RLPE</title>
-    <link rel="stylesheet" href="/web/css/style.css?v=20260907a">
+    <link rel="stylesheet" href="/web/css/style.css?v=20261214b">
     <!-- CSP: must stay in sync with the response header in src/rlpe/api/app.py.
          frame-ancestors is deliberately absent here — it is ignored in a <meta>
          and only meaningful as a response header. connect-src keeps http:/https:
@@ -63,6 +63,36 @@
             <!-- Upload & Process Tab -->
             <section id="upload-tab" class="tab-pane active">
 
+                <!-- 外发同意横幅（app.js: _renderOutboundConsent）的落点：
+                     横幅会被插到本容器的第一个子节点，即上传面板顶部。 -->
+                <div id="run-panel">
+                    <div class="card">
+                        <h2>① 上传 PDF 文件</h2>
+                        <div class="upload-area" id="upload-area" role="button" tabindex="0" aria-label="选择或拖拽 PDF 文件">
+                            <svg class="upload-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                <polyline points="17 8 12 3 7 8"></polyline>
+                                <line x1="12" y1="3" x2="12" y2="15"></line>
+                            </svg>
+                            <h3>拖拽 PDF 文件到此</h3>
+                            <p>或点击选择文件（支持多选）</p>
+                            <p class="upload-area-hint">仅支持 PDF 格式 · 单文件最大 100 MB</p>
+                            <input type="file" id="pdf-input" accept=".pdf" multiple hidden>
+                        </div>
+                        <div id="file-list" class="file-list"></div>
+                        <div id="cost-estimate" class="cost-estimate hidden">
+                            <span class="cost-estimate-icon">💰</span>
+                            <span id="cost-estimate-text">预估调用 LLM 约 — 次，约 ¥—</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 2026-12-14 (UI audit): the onboarding banner and the LLM
+                     status card used to sit ABOVE the upload card. At 1280x720
+                     they pushed the drop zone to y=726 - entirely below the
+                     fold - so the first screen held no actionable control.
+                     They now follow the upload card; the copy still refers to
+                     them as being below. -->
                 <!-- ============== 首次使用引导横幅 ============== -->
                 <div id="onboarding-banner" class="onboarding-banner hidden">
                     <button class="onboarding-close" id="onboarding-close-btn" aria-label="关闭引导">&times;</button>
@@ -99,30 +129,6 @@
                     </div>
                     <div id="llm-status-body" class="llm-status-body">
                         <div class="llm-status-loading">正在检查 API Key 配置...</div>
-                    </div>
-                </div>
-
-                <!-- 外发同意横幅（app.js: _renderOutboundConsent）的落点：
-                     横幅会被插到本容器的第一个子节点，即上传面板顶部。 -->
-                <div id="run-panel">
-                    <div class="card">
-                        <h2>① 上传 PDF 文件</h2>
-                        <div class="upload-area" id="upload-area" role="button" tabindex="0" aria-label="选择或拖拽 PDF 文件">
-                            <svg class="upload-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor">
-                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                                <polyline points="17 8 12 3 7 8"></polyline>
-                                <line x1="12" y1="3" x2="12" y2="15"></line>
-                            </svg>
-                            <h3>拖拽 PDF 文件到此</h3>
-                            <p>或点击选择文件（支持多选）</p>
-                            <p class="upload-area-hint">仅支持 PDF 格式 · 单文件最大 100 MB</p>
-                            <input type="file" id="pdf-input" accept=".pdf" multiple hidden>
-                        </div>
-                        <div id="file-list" class="file-list"></div>
-                        <div id="cost-estimate" class="cost-estimate hidden">
-                            <span class="cost-estimate-icon">💰</span>
-                            <span id="cost-estimate-text">预估调用 LLM 约 — 次，约 ¥—</span>
-                        </div>
                     </div>
                 </div>
 
@@ -334,7 +340,7 @@
                             <input type="checkbox" id="jobs-select-all">
                             <span>全选</span>
                         </label>
-                        <input type="text" id="job-search" placeholder="搜索任务 ID...">
+                        <input type="text" id="job-search" placeholder="搜索文件名或任务 ID…">
                         <select id="job-filter">
                             <option value="">全部状态</option>
                             <option value="queued">队列中</option>
@@ -612,6 +618,6 @@
         <div id="toast-container" aria-live="polite" aria-atomic="false"></div>
     </div>
 
-    <script src="/web/js/app.js?v=20260907a"></script>
+    <script src="/web/js/app.js?v=20261214b"></script>
 </body>
 </html>

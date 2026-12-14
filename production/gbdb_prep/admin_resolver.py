@@ -124,7 +124,7 @@ def main() -> int:
 
     if not args.db.exists():
         print(
-            f"GBDB index not found: {args.db} — build it first (UBUNTU_DEPLOY.md §13)",
+            f"GBDB index not found: {args.db} — build it first (docs/guides/UBUNTU_DEPLOY.md §13)",
             file=sys.stderr,
         )
         return 2

@@ -13,12 +13,15 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, "/home/user/shenyaxuan/RLPE-Radiolarian-Plate-Extractor/src")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from prod_root import PROD_ROOT  # noqa: E402
+
 from rlpe.llm_backends import AnthropicCompatBackend
 from rlpe.llm_settings import load_llm_settings
 
-SRC = Path("/home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches.jsonl")
-VERDICTS_PATH = Path("/home/user/shenyaxuan/Radiolaria_Production/production/row_llm_verdicts.json")
+# 2026-12-14 (scripts P2-7): see production/prod_root.py.
+SRC = PROD_ROOT / "work" / "manifests" / "matches.jsonl"
+VERDICTS_PATH = PROD_ROOT / "production" / "row_llm_verdicts.json"
 BATCH_SIZE = 10
 MAX_CONCURRENT = 4
 

@@ -32,7 +32,7 @@ sys.path.insert(0, str(SRC))
 
 import cv2
 
-from rlpe.segmentation import PanelSegmenter, SegmentationConfig
+from rlpe.segmentation import PanelImageReadError, PanelSegmenter, SegmentationConfig
 
 PREDICTIONS_IN = ROOT / "work" / "combined_7_v6.jsonl"
 PREDICTIONS_OUT = ROOT / "work" / "combined_7_v7.jsonl"
@@ -175,7 +175,14 @@ def main() -> int:
             new_rows.extend(old_preds)
             continue
         figs_re_seg += 1
-        panels = segmenter.segment(img_path)
+        try:
+            panels = segmenter.segment(img_path)
+        except PanelImageReadError as exc:
+            # 2026-12-14 (P2): an unreadable figure image used to look
+            # like "0 panels" and silently keep the old predictions.
+            print(f"skip unreadable image: {exc}", file=sys.stderr)
+            new_rows.extend(old_preds)
+            continue
         if not panels:
             new_rows.extend(old_preds)
             continue

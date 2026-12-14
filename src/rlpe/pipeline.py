@@ -55,7 +55,7 @@ from .association import (
     is_valid_panel_label,
     match_panels,
 )
-from .config import PipelineConfig
+from .config import PipelineConfig, data_outbound_policy_of
 from .converters import match_result_from_dict, run_output_from_provenance
 from .engine_mix import engine_mix
 from .gemma_postprocess import apply_gemma_to_matches, build_gemma_backend_from_config
@@ -83,6 +83,7 @@ from .range_chart_extractor import (
     classify_figure_type,
     extract_range_chart,
 )
+from .review_match import correction_basename, row_matches_correction
 from .scale_bar import (
     detect_scale_bar_length_px,
     extract_scale_from_caption,
@@ -334,6 +335,81 @@ _ROMAN_MAP = {
     "xi": 11,
     "xii": 12,
 }
+_PANEL_LABEL_SPAN_RE = re.compile(r"\(\s*([0-9]{1,3})\s*\)|([0-9]{1,3})\s*[.)]\s")
+
+
+def _panel_level_captions(caption_text: str, labels: list[str]) -> tuple[dict[str, str], bool]:
+    """Split an enumerated figure caption into per-panel species clauses.
+
+    Returns (label -> clause, enumerated).
+
+    2026-12-14 (audit pipeline_b P1-4): the Round 18 comment at the geology
+    attachment site promises that only panels with a PANEL-level caption get
+    geology, but the code handed every panel the whole figure caption - a
+    27-panel plate was stamped with the same formation 27 times, and each row
+    was labelled geology_scope="panel_caption", which made the fabrication
+    look like evidence. A caption that enumerates its panels ((1) ... (2) ...)
+    is split here: each panel then owns only its own species clause (which
+    carries no figure-level age/formation), and panels the caption never
+    mentions get nothing at all.
+    """
+    text = caption_text or ""
+    if not text or not labels:
+        return {}, False
+    spans: list[tuple[int, int, str]] = []
+    for m in _PANEL_LABEL_SPAN_RE.finditer(text):
+        lab = (m.group(1) or m.group(2) or "").strip()
+        if lab:
+            spans.append((m.start(), m.end(), lab))
+    if len({lab for _, _, lab in spans}) < 3:
+        return {}, False
+    out: dict[str, str] = {}
+    for i, (_start, end, lab) in enumerate(spans):
+        stop = spans[i + 1][0] if i + 1 < len(spans) else len(text)
+        clause = text[end:stop].strip(" ,;.")
+        out[lab] = (out[lab] + " " + clause).strip() if lab in out else clause
+    return out, True
+
+
+# 2026-12-14 (audit pipeline_a P1-1): after a Cancel we still want to write
+# matches.jsonl/manifest/run_output.json so the returned rows and the file
+# agree, but only once no worker can append to matches.jsonl anymore. This
+# is how long we are willing to wait for in-flight LLM calls to unwind.
+_CANCEL_DRAIN_TIMEOUT = 5.0
+
+
+def _pending_futures(futures) -> int:
+    return sum(1 for f in futures if not f.done())
+
+
+def _drain_pool_writers(futures, timeout: float) -> bool:
+    """Wait up to timeout seconds for every submitted paper to finish.
+
+    Returns True only when no worker can still append to matches.jsonl, so
+    replacing the file is safe. Worker THREADS are useless as a signal -
+    ThreadPoolExecutor threads stay alive after their task returns - so the
+    futures themselves are the witness: a future is done only after its
+    callable (append + checkpoint marker included) returned.
+    """
+    import time as _time
+
+    pending = [f for f in futures if not f.done()]
+    if not pending:
+        return True
+    deadline = _time.monotonic() + timeout
+    for f in pending:
+        remaining = deadline - _time.monotonic()
+        if remaining <= 0:
+            return False
+        try:
+            f.result(timeout=remaining)
+        except Exception:
+            # A failed/cancelled paper is still a FINISHED paper: it cannot
+            # append anything more.
+            pass
+    return all(f.done() for f in futures)
+
+
 _PLATE_NO_RE = re.compile(r"_pl([IVXivx0-9]+)")
 _PLATE_HEAD_RE = re.compile(
     # A plate capture's caption head must declare what it is. Many
@@ -344,7 +420,13 @@ _PLATE_HEAD_RE = re.compile(
     # What we're rejecting is a capture whose head declares NEITHER
     # (Baumgartner p009: a body page whose prose references "(Plate 4)"
     # minted a fake plate).
-    r"^\s*(?:explanation\s+of\s+)?(?:plates?\s+[IVX0-9]+|fig(?:ure)?s?\.\s*\d+)\b",
+    # 2026-12-14 (audit pipeline_a P1-4): the paragraph above promises the
+    # "Pl. 4" abbreviation, but the pattern only accepted "plate(s) 4" — a
+    # capture whose OD id came from _pl04 and whose caption reads
+    # "Pl. 4. Radiolarians from ..." was dropped as a fake plate and its
+    # whole specimen set disappeared.
+    r"^\s*(?:explanation\s+of\s+)?"
+    r"(?:pl(?:ate)?s?\.?\s*[IVX0-9]+|fig(?:ure)?s?\.?\s*\d+)\b",
     re.IGNORECASE,
 )
 
@@ -374,6 +456,10 @@ def _dedup_plate_figures(figures):
         return figures
     groups: dict[int, list] = {}
     keep_others = []
+    # 2026-12-14 (audit pipeline_a P1-4): a plain count so an operator can
+    # see how many plate captures the head check rejected (the per-figure
+    # line is debug-only and invisible at the default log level).
+    dropped_no_head = 0
     for f in figures:
         fid = getattr(f, "figure_id", "") or ""
         cap = getattr(f, "caption_text", "") or ""
@@ -394,8 +480,15 @@ def _dedup_plate_figures(figures):
                 "'Plate N' declaration (in-text reference or rescue noise)",
                 fid,
             )
+            dropped_no_head += 1
             continue
         groups.setdefault(no, []).append(f)
+    if dropped_no_head:
+        logger.info(
+            "dedup_plate_figures: dropped %d plate capture(s) whose caption "
+            "head declares neither a plate nor a figure",
+            dropped_no_head,
+        )
     out = list(keep_others)
     for no, group in sorted(groups.items()):
         if len(group) == 1:
@@ -581,6 +674,66 @@ def _run_worker_process(cmd: list[str], *, timeout: float, **kwargs) -> Any:
     return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
 
 
+# ``metadata.extraction_source`` values produced by the non-plate vision paths.
+# Such a row describes a whole figure (a map, a stratigraphic column, a
+# schematic, a range chart) and never a specimen panel.
+_NON_SPECIES_SOURCES = frozenset({"geo_vision", "schematic_vision", "range_chart", "map"})
+_NON_SPECIES_PANEL_PREFIXES = (
+    "GEO_VISION_",
+    "SCHEMATIC_",
+    "RANGE_CHART",
+    "_RANGE_CHART_SKIPPED",
+    "MAP_CONTEXT",
+)
+
+
+def flag_review(md: dict[str, Any], reason: str, *, hard: bool = False) -> None:
+    """Mark a row for human review and record *reason* exactly once.
+
+    Audit 2026-12-14 (pipeline_b P2-9): the same five-line
+    ``setdefault + list() + in + append + write back`` dance was copy-pasted
+    into ``_finalize_rows`` seven times, so any change to the flag contract had
+    to be made in every copy. ``hard=True`` overrides an explicit
+    ``needs_review=False`` for defects that make a row unusable without review;
+    the default keeps an existing verdict so a later soft flag cannot downgrade
+    an earlier decision.
+    """
+    if hard:
+        md["needs_review"] = True
+    else:
+        md.setdefault("needs_review", True)
+    reasons = list(md.get("review_reasons") or [])
+    if reason not in reasons:
+        reasons.append(reason)
+    md["review_reasons"] = reasons
+
+
+def is_non_species_stub_row(row: dict[str, Any]) -> bool:
+    """True when *row* came from a non-plate vision path.
+
+    Audit 2026-12-14 (pipeline_a P2-8): the species-aware GROBID fallback used
+    to discard every row produced so far, including the geo-vision /
+    schematic / range-chart stubs this pass had just paid LLM calls for.
+    Those rows describe figures GROBID never re-examines, so they must survive
+    the fallback.
+    """
+    meta = row.get("metadata") or {}
+    if str(meta.get("extraction_source") or "") in _NON_SPECIES_SOURCES:
+        return True
+    return str(row.get("panel_id") or "").startswith(_NON_SPECIES_PANEL_PREFIXES)
+
+
+def _correction_basename(value: object) -> str:
+    """Return the file name of a panel path, tolerating URL forms.
+
+    2026-12-14 (P2-10): the API carries a byte-identical copy of this helper
+    and the two had to agree for a correction to mean the same thing live and
+    on replay. One implementation now lives in ``rlpe.review_match``; this is
+    a thin alias so existing call sites and tests keep working.
+    """
+    return correction_basename(value)
+
+
 class RadiolarianPipeline:
     # 2026-09-17 (speed fix D): guards the lazy-created plate-OCR token
     # cache; class-level so bare instances (tests) still serialize.
@@ -760,11 +913,20 @@ class RadiolarianPipeline:
         # F6 (audit 2026-09-07): captions already processed through the
         # range-chart path — dedups OD's duplicate range-chart figures
         # (Munasri p007_09/p007_10 burned one LLM call each).
-        # IMPORTANT: this set is per-PAPER, not per-run. It must be
-        # cleared at each paper boundary (see _process_one_pdf) to
-        # avoid incorrectly skipping duplicate captions from DIFFERENT
-        # papers in a batch run.
-        self._seen_range_chart_captions: set[str] = set()
+        # 2026-12-14 (audit pipeline_a P1-3): the scope is ONE PAPER. This
+        # used to be a single set cleared at every paper boundary, but the
+        # default inprocess batch isolation runs N worker threads against
+        # this one instance (num_workers defaults to 4), so paper B's clear
+        # wiped paper A's keys (re-processing and re-charging the same
+        # chart) while paper A's keys leaked into B (silently skipping B's
+        # identically-captioned chart, e.g. the generic "Fig. 5.
+        # Stratigraphic distribution of radiolarians"). Keyed by paper_id
+        # now, so no cross-paper clearing is needed.
+        self._seen_range_chart_captions: dict[str, set[str]] = {}
+        # 2026-12-14 (audit pipeline_a P1-2): papers whose OD extraction was
+        # ABANDONED by the depth guard. They get a zero-rows stub upstream,
+        # and that stub must NOT earn a .done marker (see _process_one_pdf).
+        self._od_abandoned_papers: set[str] = set()
         # Phase 59 (Bug 2.5): serialise progress-callback invocations.
         # Multiple worker threads can finish PDFs concurrently and
         # invoke ``_progress_cb`` simultaneously; without this lock,
@@ -1304,6 +1466,27 @@ class RadiolarianPipeline:
                                 rows.extend(done_fut.result())
                             except Exception:
                                 logger.debug("cancelled worker result discarded", exc_info=True)
+                        # 2026-12-14 (audit pipeline_a P1-1): the old code
+                        # returned right here, so nothing was merged, stamped
+                        # or written: the returned rows were not the rows on
+                        # disk, yet both gui/pipeline_worker.py and
+                        # gui/main_window.py document this path as having
+                        # written matches.jsonl already. Workers append their
+                        # own rows to matches.jsonl as they finish, so give
+                        # in-flight appenders a bounded grace period and then
+                        # fall through to the SAME tail as a normal run -
+                        # matches.jsonl, the manifest and run_output.json then
+                        # describe exactly the rows we hand back. Workers that
+                        # outlive the grace period keep the old behaviour (the
+                        # per-paper journal is the durable --resume handoff).
+                        if _drain_pool_writers(futures, _CANCEL_DRAIN_TIMEOUT):
+                            break
+                        logger.warning(
+                            "cancel: %d paper(s) still running after %.0fs; "
+                            "leaving the aggregate to the per-paper journal",
+                            _pending_futures(futures),
+                            _CANCEL_DRAIN_TIMEOUT,
+                        )
                         return rows
                     pdf = futures[fut]
                     if fut.cancelled():
@@ -1710,10 +1893,10 @@ class RadiolarianPipeline:
         # recursion bound is per-paper by design.
         self._od_grobid_depth.depth = 0
 
-        # F6 (audit 2026-09-07): also clear the range-chart caption
-        # dedup set — otherwise paper B's identically-captioned range
-        # chart would be incorrectly skipped after paper A's.
-        self._seen_range_chart_captions.clear()
+        # F6 (audit 2026-09-07): reset THIS paper's range-chart caption
+        # dedup bucket. 2026-12-14 (audit pipeline_a P1-3): never clear the
+        # whole mapping — sibling worker threads are mid-paper.
+        self._seen_range_chart_captions.pop(paper_id, None)
 
         # ------ OpenDataLoader path (opt-in) -----------------------------------
         if self.config.extra.get("use_opendataloader", False):
@@ -1876,13 +2059,28 @@ class RadiolarianPipeline:
                 }
                 for r in rows
             )
-            if _has_ingestion_stub:
+            # 2026-12-14 (audit pipeline_a P1-2): the stub-id list above
+            # cannot see every abort, so two more conditions block the
+            # marker:
+            #   (a) a mid-paper Cancel leaves a PARTIAL figure set — rows are
+            #       non-empty and carry no stub, yet the paper is unfinished;
+            #   (b) the OD↔GROBID depth guard returns [] on purpose, which
+            #       upstream becomes an _ingestion_zero_rows stub, i.e. an id
+            #       that is explicitly allowed to write the marker.
+            _aborted_now = bool(self._cancel_event is not None and self._cancel_event.is_set())
+            _od_abandoned = paper_id in self._od_abandoned_papers
+            self._od_abandoned_papers.discard(paper_id)
+            if _has_ingestion_stub or _aborted_now or _od_abandoned:
                 # 2026-09-17 (Nakae probe): cycle stubs used to earn a .done
                 # marker too — the paper stayed hidden from --resume forever.
                 logger.warning(
-                    "Paper %s produced only an ingestion stub — no .done "
-                    "marker written, resume will retry it",
+                    "Paper %s did not complete (stub=%s cancelled=%s "
+                    "od_abandoned=%s) — no .done marker written, resume will "
+                    "retry it",
                     paper_id,
+                    _has_ingestion_stub,
+                    _aborted_now,
+                    _od_abandoned,
                 )
                 return rows
             _ensure_dir(self.config.work_dir / "_checkpoints")
@@ -2504,6 +2702,12 @@ class RadiolarianPipeline:
                 "(zero-rows stub will be recorded upstream)",
                 paper_id,
             )
+            # 2026-12-14 (audit pipeline_a P1-2): remember that this paper
+            # was ABANDONED, not merely empty. Upstream turns the empty
+            # return into an _ingestion_zero_rows stub, and that id is one
+            # of the ones allowed to earn a .done marker — which would hide
+            # the paper from --resume forever.
+            self._od_abandoned_papers.add(paper_id)
             return []
         try:
             return self._process_one_pdf_od_inner(paper_id, pdf_path)
@@ -2938,7 +3142,8 @@ class RadiolarianPipeline:
                 # LLM vision call. Skip when an identical caption already
                 # went through the range-chart path in this paper.
                 _rc_cap_key = (pair.caption_text or "").strip().lower()
-                if _rc_cap_key and _rc_cap_key in self._seen_range_chart_captions:
+                _rc_seen = self._seen_range_chart_captions.setdefault(paper_id, set())
+                if _rc_cap_key and _rc_cap_key in _rc_seen:
                     logger.info(
                         "range_chart %s skipped: duplicate of an already-"
                         "processed range-chart caption",
@@ -2948,7 +3153,7 @@ class RadiolarianPipeline:
                         fig_idx, n_figs, f"[{fig_idx}/{n_figs}] range_chart (duplicate) → skip"
                     )
                     continue
-                self._seen_range_chart_captions.add(_rc_cap_key)
+                _rc_seen.add(_rc_cap_key)
                 # OD sometimes fails to associate the chart image with
                 # its caption (the chart has no embedded image metadata
                 # in the PDF text layer, so the caption-image pairing
@@ -3279,7 +3484,6 @@ class RadiolarianPipeline:
                 {
                     "fig_idx": fig_idx,
                     "pair": pair,
-                    "region_img": region_img,
                     "region": region,
                     "caption": caption,
                     "fig_type": fig_type,
@@ -3292,6 +3496,26 @@ class RadiolarianPipeline:
         # LLM-first extraction, classical matching) is independent of the
         # other figures'. Concurrency is bounded by llm_max_concurrent —
         # the shared backend semaphore absorbs the fan-out.
+        def _plate_region_img(item: dict[str, Any]) -> Any:
+            """Decode a plate figure on demand.
+
+            2026-12-14 (pipeline_a P2-6): the work item used to carry the
+            decoded array (``region_img``) for EVERY figure until the parallel
+            dispatch ran, so peak memory grew with the plate count - a
+            4000x3000 plate is ~36 MB, so a 40-plate paper held ~1.4 GB per
+            worker before the first LLM call. ``region_img`` is exactly
+            ``imread_unicode(primary_path)`` (see the candidate loop above), so
+            the item now carries the path and the array is decoded inside the
+            worker and released when that figure is done.
+
+            Returns ``None`` when the file is gone or unreadable; the caller
+            skips that figure instead of crashing on ``None.shape``.
+            """
+            path = item.get("primary_path")
+            if not path:
+                return None
+            return imread_unicode(path)
+
         def _stamp_plate_match(
             m: dict[str, Any], item: dict[str, Any], fm: list[dict[str, Any]]
         ) -> None:
@@ -3321,12 +3545,19 @@ class RadiolarianPipeline:
             def _run_plate(item: dict[str, Any]) -> tuple[int, list[dict[str, Any]]]:
                 if self._cancel_event is not None and self._cancel_event.is_set():
                     return item["fig_idx"], []
+                _item_img = _plate_region_img(item)
+                if _item_img is None:
+                    logger.warning(
+                        "parallel figure %s: image no longer readable; skipping",
+                        item["pair"].figure_id,
+                    )
+                    return item["fig_idx"], []
                 try:
                     fm = self._process_region(
                         paper_id=paper_id,
                         figure_id=item["pair"].figure_id,
                         caption=item["caption"],
-                        region_img=item["region_img"],
+                        region_img=_item_img,
                         region=item["region"],
                         figure_index=item["fig_idx"],
                         section_links=section_links,
@@ -3371,11 +3602,18 @@ class RadiolarianPipeline:
                 _executor.shutdown(wait=True)
         else:
             for item in plate_work_items:
+                _item_img = _plate_region_img(item)
+                if _item_img is None:
+                    logger.warning(
+                        "figure %s: image no longer readable; skipping",
+                        item["pair"].figure_id,
+                    )
+                    continue
                 fm = self._process_region(
                     paper_id=paper_id,
                     figure_id=item["pair"].figure_id,
                     caption=item["caption"],
-                    region_img=item["region_img"],
+                    region_img=_item_img,
                     region=item["region"],
                     figure_index=item["fig_idx"],
                     section_links=section_links,
@@ -3477,7 +3715,36 @@ class RadiolarianPipeline:
             )
             if bool(self.config.extra.get("disable_grobid", False)):
                 return results
-            return self._process_one_pdf_grobid(paper_id, pdf_path)
+            # 2026-12-14 (pipeline_a P2-8): ``results`` is NOT empty here - it
+            # holds the geo-vision / schematic / range-chart stub rows this pass
+            # paid LLM calls for. Returning ``_process_one_pdf_grobid(...)``
+            # alone threw them away, so the same paper produced different geo
+            # and stratigraphy columns depending on whether OD happened to find
+            # a species row. Carry the non-plate rows across the fallback.
+            _kept_stubs = [r for r in results if is_non_species_stub_row(r)]
+            _grobid_rows = self._process_one_pdf_grobid(paper_id, pdf_path)
+            if not _kept_stubs:
+                return _grobid_rows
+            _merged: list[dict[str, Any]] = []
+            _seen_keys: set[tuple[str, str, str]] = set()
+            for _row in list(_grobid_rows) + _kept_stubs:
+                _key = (
+                    str(_row.get("figure_id") or ""),
+                    str(_row.get("panel_id") or ""),
+                    str(_row.get("species") or ""),
+                )
+                if _key in _seen_keys:
+                    continue
+                _seen_keys.add(_key)
+                _merged.append(_row)
+            logger.info(
+                "species-free OD pass for %s: kept %d non-plate stub row(s) "
+                "across the GROBID fallback (%d grobid row(s))",
+                paper_id,
+                len(_kept_stubs),
+                len(_grobid_rows),
+            )
+            return _merged
         # Cross-figure panel reassignment: orphan figures (no species, no real
         # caption) sitting between two real plate figures on adjacent pages
         # are likely a sub-image of one of those plates. Move their panels
@@ -4653,6 +4920,14 @@ class RadiolarianPipeline:
             On any backend error / parse failure / exception, returns
             silently so the regex-matched species survives.
             """
+            # 2026-12-14 (pipeline_a P2-7): the dispatch below fans this out
+            # over up to ``llm_per_panel_max_per_paper`` (default 200) panels,
+            # so the function-entry cancel check alone let a Cancel keep
+            # issuing vision calls for minutes - the docstring promises exit
+            # within ~100 ms. ``_run_plate`` already guards per item; this is
+            # the same short-circuit.
+            if self._cancel_event is not None and self._cancel_event.is_set():
+                return
             try:
                 with Image.open(crop) as img:
                     panel_img = img.convert("RGB")
@@ -4878,7 +5153,18 @@ class RadiolarianPipeline:
         """Content fingerprint used to reject stale plate-OCR cache hits."""
         import hashlib
 
-        payload = np.ascontiguousarray(image).tobytes()
+        # 2026-12-14 (pipeline_a P2-6): ``ascontiguousarray(image).tobytes()``
+        # copied the WHOLE plate (~36 MB for 4000x3000x3) on every call, on top
+        # of the array the caller already holds. The digest only has to reject a
+        # stale cache entry for the same (paper_id, figure_id), so a strided
+        # subsample plus the shape/dtype is both sufficient and ~50x cheaper.
+        # The stride is fixed, so the same array always hashes the same way.
+        sampled = np.ascontiguousarray(image[::7, ::7])
+        # ``int(image.sum())`` is a full-array reduction (no 36 MB copy) and makes
+        # the digest sensitive to EVERY pixel, including the ones the 7x7 stride
+        # skips - the subsample alone would miss a one-pixel edit.
+        header = f"{image.shape}:{image.dtype}:{int(image.sum())}".encode()
+        payload = header + sampled.tobytes()
         return hashlib.sha1(payload, usedforsecurity=False).hexdigest()
 
     def _plate_ocr_tokens_cache_get(
@@ -5283,9 +5569,12 @@ class RadiolarianPipeline:
         # still work.
         n_panels = len(sorted_results)
         n_segs = len(segmented)
-        if n_panels < len(sorted_results) or n_segs < len(segmented):
-            # Defensive — should be equal to inputs.
-            pass
+        # 2026-12-14 (pipeline_a P2-5): this used to open with
+        # ``if n_panels < len(sorted_results) or n_segs < len(segmented): pass``.
+        # Both operands were just assigned from those same ``len()`` calls, so
+        # the comparison was ALWAYS False and the branch could never run — while
+        # the real length handling lives in the warning below. Removed rather
+        # than kept as a "defensive" no-op that hides the missing pre-check.
         if n_panels > n_segs:
             logger.warning(
                 "Phase 67 bbox recovery: %s/%s LLM declared %d panels but "
@@ -6586,7 +6875,10 @@ class RadiolarianPipeline:
         # this read used the stale ``api_full`` default, silently
         # sending body morphology to the cloud when the operator never
         # chose a policy.
-        policy = str(self.config.extra.get("data_outbound_policy", "api_redacted"))
+        # 2026-12-14 (P2-10): resolved by the same helper the API uses for the
+        # job manifest, so the value recorded as provenance and the value
+        # enforced here cannot disagree.
+        policy = data_outbound_policy_of(self.config)
         if policy == "local_only":
             logger.info(
                 "_apply_morphology_enrichment: data_outbound_policy=local_only; "
@@ -7391,7 +7683,7 @@ class RadiolarianPipeline:
             # version of any panel that two regions both detect.
             all_region_results: list[dict[str, Any]] = []
             seen_panels: set[tuple[Any, Any]] = set()
-            for region in chosen_regions:
+            for _region_pos, region in enumerate(chosen_regions):
                 region_img = (
                     imread_unicode(region.crop_path)
                     if region.crop_path
@@ -7403,6 +7695,10 @@ class RadiolarianPipeline:
                 figure_matches = self._process_region(
                     paper_id=paper_id,
                     figure_id=caption.figure_id,
+                    # P0 2026-12-14: give every region after the first its own
+                    # crop-filename prefix, otherwise the regions share one
+                    # directory and overwrite each other's panel images.
+                    panel_name_prefix="" if _region_pos == 0 else f"r{_region_pos + 1}_",
                     caption=caption,
                     region_img=region_img,
                     region=region,
@@ -7712,6 +8008,16 @@ class RadiolarianPipeline:
         # this finalize gate silently dropped those rows.
         SHAPE = _re_stub.compile(r"^(?:[A-H]|[1-9]\d{0,2}[a-z]?|0[a-z]?)$")
 
+        # audit 2026-07-31 / 2026-12-14 (pipeline_b P2-6): apply human review
+        # corrections to the RAW rows, i.e. before the dedup and Phase-1.5
+        # filters below. The overlay used to run on the surviving list only, so a
+        # correction whose target had been de-duplicated away (two rows for the
+        # same (figure_id, panel_id)) or dropped for low confidence could never
+        # take effect: automatic filtering outranked a human decision. Overlaying
+        # first also lets the corrected species / label participate in the keys
+        # those filters use.
+        rows = self._apply_review_corrections(rows)
+
         # Phase 1: dedup by (figure_id, panel_id) keeping best row.
         # Skip stub panel_ids — they should be unique (one per figure)
         # but they shouldn't shadow real panel rows. We dedup them
@@ -7876,18 +8182,10 @@ class RadiolarianPipeline:
             _cap_text = f"{r.get('caption_text') or ''}\n{r.get('caption_snippet') or ''}"
             if "(Reconstructed from systematic descriptions)" in _cap_text:
                 _syn_md = r.setdefault("metadata", {})
-                _syn_md.setdefault("needs_review", True)
-                _syn_reasons = list(_syn_md.get("review_reasons") or [])
-                if "synthesized_caption" not in _syn_reasons:
-                    _syn_reasons.append("synthesized_caption")
-                _syn_md["review_reasons"] = _syn_reasons
+                flag_review(_syn_md, "synthesized_caption")
             elif "(systematic backfill)" in _cap_text:
                 _syn_md = r.setdefault("metadata", {})
-                _syn_md.setdefault("needs_review", True)
-                _syn_reasons = list(_syn_md.get("review_reasons") or [])
-                if "backfilled_caption_items" not in _syn_reasons:
-                    _syn_reasons.append("backfilled_caption_items")
-                _syn_md["review_reasons"] = _syn_reasons
+                flag_review(_syn_md, "backfilled_caption_items")
             if sp_raw:
                 _san = sanitize_species_value(str(sp_raw), caption=r.get("caption_snippet") or "")
                 if _san.action == "drop":
@@ -7994,7 +8292,10 @@ class RadiolarianPipeline:
         # letters. Corrections key on (paper_id, figure_id) with an
         # optional panel_path prefix; they override species and/or
         # panel label on the matching rows.
-        kept = self._apply_review_corrections(kept)
+        # 2026-12-14 (pipeline_b P2-6): the overlay now runs BEFORE the dedup /
+        # Phase-1.5 filters (see the call above the dedup split). Applying it
+        # here meant a correction aimed at a row that dedup or the
+        # low-confidence filter had already removed was silently discarded.
 
         # Audit 2026-09-05 (tier3-A4/A5): stamp per-panel identifiers
         # that the schema declares but no stage produced.
@@ -8253,11 +8554,7 @@ class RadiolarianPipeline:
             )
             if not has_caption_text:
                 md = r.setdefault("metadata", {})
-                md.setdefault("needs_review", True)
-                reasons = list(md.get("review_reasons") or [])
-                if "missing_caption_text" not in reasons:
-                    reasons.append("missing_caption_text")
-                md["review_reasons"] = reasons
+                flag_review(md, "missing_caption_text")
             # F19 production review: heuristic-fallback rows with a
             # low-confidence species are frequently OCR misreads of
             # non-Latin text (Cyrillic-latinised garbage like
@@ -8271,18 +8568,10 @@ class RadiolarianPipeline:
                 and 0.0 < conf < 0.7
             ):
                 md = r.setdefault("metadata", {})
-                md.setdefault("needs_review", True)
-                reasons = list(md.get("review_reasons") or [])
-                if "heuristic_low_conf_species" not in reasons:
-                    reasons.append("heuristic_low_conf_species")
-                md["review_reasons"] = reasons
+                flag_review(md, "heuristic_low_conf_species")
             if 0.0 < conf < 0.5:
                 md = r.setdefault("metadata", {})
-                md.setdefault("needs_review", True)
-                reasons = list(md.get("review_reasons") or [])
-                if "low_confidence" not in reasons:
-                    reasons.append("low_confidence")
-                md["review_reasons"] = reasons
+                flag_review(md, "low_confidence")
 
         # F15 (audit 2026-09-08): rename panel images to include their
         # species name. The user requested this for database building —
@@ -8978,9 +9267,17 @@ class RadiolarianPipeline:
         Reads ``<work_dir>/corrections/corrections.jsonl`` (one JSON
         object per line, shape of the ``ReviewCorrection`` API model).
         A correction matches rows whose ``paper_id`` and ``figure_id``
-        equal the entry and whose ``panel_path`` starts with the
-        entry's ``panel_path`` (when given). ``corrected_species`` and
-        ``corrected_label`` override the row fields; matched rows get
+        equal the entry and whose identity the entry names: a given
+        ``panel_id`` must equal the row's ``panel_id``, otherwise a
+        given ``panel_path`` must name the same panel file. 2026-12-14:
+        the web stores ``/jobs/<id>/files/...`` URLs while rows carry
+        absolute paths, so the match compares file names; the previous
+        ``startswith`` prefix test that this docstring promised never
+        matched a web correction (and matched the wrong rows for a
+        directory-style entry). An entry with neither field keeps the
+        legacy figure-wide semantics used by the CLI corrections file.
+        ``corrected_species`` and ``corrected_label`` override the row
+        fields; matched rows get
         ``metadata.review_corrected = True`` so the provenance trail
         shows the overlay.
 
@@ -9010,33 +9307,75 @@ class RadiolarianPipeline:
                 break
         if corr_path is None:
             return rows
-        try:
-            with corr_path.open(encoding="utf-8") as fh:
-                corrections = [json.loads(line) for line in fh if line.strip()]
-        except (OSError, json.JSONDecodeError):
-            logger.warning("Review corrections file unreadable: %s", corr_path)
-            return rows
+        # P1 2026-12-14: submit_correction rotates corrections.jsonl once it
+        # grows past 1 MB (.1 = newest ... .5 = oldest) and its own comment
+        # says a restart replays that file. This loader only ever opened the
+        # live file, so every rotation silently retired the history behind
+        # it - human review decisions disappeared with no warning at all.
+        # Replay oldest-first so a later entry still wins over an earlier one.
+        corr_paths = [corr_path.with_suffix(corr_path.suffix + f".{i}") for i in range(5, 0, -1)]
+        corr_paths.append(corr_path)
+        corrections: list[dict[str, Any]] = []
+        for one_path in corr_paths:
+            if not one_path.exists():
+                continue
+            try:
+                with one_path.open(encoding="utf-8") as fh:
+                    corrections.extend(json.loads(line) for line in fh if line.strip())
+            except (OSError, json.JSONDecodeError):
+                logger.warning("Review corrections file unreadable: %s", one_path)
         if not corrections:
             return rows
         applied = 0
         verified = 0
         for row in rows:
+            # 2026-12-14: ``panel_id`` is BOTH the match key and the
+            # payload -- ``corrected_label`` below rewrites
+            # ``row["panel_id"]``. Matching against the live field meant a
+            # label correction changed which rows the NEXT correction
+            # matched: a row relabelled "2" was then hit by the "2"
+            # correction meant for another panel (both rows ended up with
+            # the same species), and a species-only correction could be
+            # dropped because its comparison ran against an already
+            # rewritten label. Snapshot the row identity once, before any
+            # overlay, and match against the snapshot.
+            row_panel_id = str(row.get("panel_id") or "")
+            row_panel_name = _correction_basename(row.get("panel_path"))
+            # 2026-12-14 (P2-10 / pipeline_b P2-7): one shared predicate, so
+            # the replay agrees with the API's live flip. ``allow_suffix``
+            # tolerates the exporter rename: a correction captured against
+            # ``panel_01.png`` in a previous export is addressed to a row that
+            # this run will name ``{属}_{种}_{年}_{作者}_{短名}_panel_01.png``.
+            # Without it the documented ``panel_path`` matching silently
+            # missed with no warning at all.
             for c in corrections:
-                if not isinstance(c, dict):
-                    continue
-                if c.get("paper_id") != row.get("paper_id"):
-                    continue
-                if c.get("figure_id") and c.get("figure_id") != row.get("figure_id"):
-                    continue
-                pp = c.get("panel_path")
-                if pp and not str(row.get("panel_path") or "").startswith(str(pp)):
+                if not row_matches_correction(
+                    c,
+                    paper_id=str(row.get("paper_id") or ""),
+                    figure_id=str(row.get("figure_id") or ""),
+                    panel_id=row_panel_id,
+                    panel_name=row_panel_name,
+                    allow_suffix=True,
+                ):
                     continue
                 changed = False
-                if c.get("corrected_species"):
-                    row["species"] = c["corrected_species"]
-                    # 2026-09-28 (F3): 用户手工 corrected_species 走中央 sanitize
-                    # 二次校验,避免人工值带 watermark/verdict echo 渗入导出
-                    sanitize_species_for_writer(row)
+                # 2026-12-14 (pipeline_b P2-5): this was ``if c.get(
+                # "corrected_species")``, i.e. a truthiness test, so an empty
+                # string could never clear a wrong species - the row kept the
+                # OCR/LLM value no matter what the reviewer submitted.
+                # The API writes ``model_dump()``, which emits
+                # ``"corrected_species": null`` on every correction that has no
+                # species opinion (an image-verified-only row), so ``None`` must
+                # keep meaning "no opinion" or every verification would wipe the
+                # species. ``""`` is the API's explicit "this row has no
+                # species" signal and now clears the field.
+                if c.get("corrected_species") is not None:
+                    _new_species = str(c["corrected_species"]).strip()
+                    row["species"] = _new_species
+                    if _new_species:
+                        # 2026-09-28 (F3): 用户手工 corrected_species 走中央 sanitize
+                        # 二次校验,避免人工值带 watermark/verdict echo 渗入导出
+                        sanitize_species_for_writer(row)
                     changed = True
                 if c.get("corrected_label"):
                     row["panel_id"] = c["corrected_label"]
@@ -9308,9 +9647,29 @@ Rules:
         # v1.1.0+ declaring the field as a recoverable integer, the
         # natural position-in-panels_data is the right value to stamp.
         for _panel_idx, p in enumerate(panels_data, start=1):
-            label = str(p.get("label", "")).strip()
+            # P1 2026-12-14: a malformed entry used to raise right here -
+            # a bare string instead of an object (AttributeError),
+            # "confidence": null (TypeError from float(None)) or
+            # "confidence": "high" (ValueError). Nothing between this loop
+            # and the top of the worker catches it, so ONE bad panel
+            # collapsed the whole paper into a crash stub and discarded every
+            # panel that had already been extracted. Skip the bad entry.
+            if not isinstance(p, dict):
+                logger.warning(
+                    "LLM-first: non-object panel entry skipped (type=%s, fig=%s)",
+                    type(p).__name__,
+                    figure_id,
+                )
+                continue
+            try:
+                _conf_raw = p.get("confidence", 0.0)
+                conf = 0.0 if _conf_raw is None else float(_conf_raw)
+            except (TypeError, ValueError):
+                conf = 0.0
+            # str(None) is the truthy string "None", which used to slip past
+            # the empty-label gate below as a genuine panel called "None".
+            label = str(p.get("label") or "").strip()
             species = p.get("species")
-            conf = float(p.get("confidence", 0.0))
             # Phase 54 audit M8: drop panels whose label is empty/None.
             # Without this, str(None).strip() would become "None" and
             # survive the gate, polluting downstream stages with a fake
@@ -9505,6 +9864,7 @@ Rules:
         best_page_index: int | None,
         paper_metadata: PaperMetadata | None = None,
         prefetched_pairs: list | None = None,
+        panel_name_prefix: str = "",
     ) -> list[dict[str, Any]]:
         """Shared region processing: segment, OCR, match, (optional) Gemma, scale, geology.
 
@@ -9559,6 +9919,12 @@ Rules:
                 # LLM count vs caption count without parsing twice.
                 missing_species = [r for r in llm_results if not r.get("species")]
                 pair_lookup: dict[str, str] = {}
+                # 2026-12-14 (pipeline_b P2-10): the caption pairs carry the
+                # parser's own confidence, but only the species string survived
+                # into ``pair_lookup``. Hybrid-filled rows therefore reported the
+                # plate detection confidence instead - a caption-derived species
+                # presented as if a vision model had read it.
+                pair_conf_lookup: dict[str, float] = {}
                 # The regex parser is faster + more reliable for
                 # caption species extraction on standard layouts
                 # (Pouille, Danelian, Beccaro). LLM stage 1 adds API
@@ -9567,6 +9933,14 @@ Rules:
                 # Use regex as the primary source; only fall back
                 # to LLM if regex returns nothing.
                 regex_pairs: list = []
+                # 2026-12-14 (pipeline_b P2-8): ``caption_pairs`` is assigned in
+                # both parser branches below but never when the regex parser
+                # produced pairs, so downstream code reached for
+                # ``locals().get("caption_pairs")`` - an implicit "which parser
+                # ran?" probe that silently degrades to ``None or regex_pairs``
+                # and turns a control-flow question into runtime state. Bind it
+                # explicitly.
+                caption_pairs: list = []
                 try:
                     from .association import _add_label_base_aliases as _alias_bases
                     from .semantic_engine import _regex_parse_caption as _regex
@@ -9575,6 +9949,10 @@ Rules:
                     for cp in regex_pairs:
                         for lbl in cp.labels or []:
                             pair_lookup.setdefault(lbl.strip(), cp.species)
+                            pair_conf_lookup.setdefault(
+                                lbl.strip(),
+                                float(getattr(cp, "confidence", 0.9) or 0.9),
+                            )
                         # Round-6 P1: keep the LLM-first path consistent
                         # with the association layer's base-alias rescue
                         # (panel label "14" vs caption key "14b").
@@ -9590,6 +9968,10 @@ Rules:
                         for cp in caption_pairs:
                             for lbl in cp.labels or []:
                                 pair_lookup.setdefault(lbl.strip(), cp.species)
+                                pair_conf_lookup.setdefault(
+                                    lbl.strip(),
+                                    float(getattr(cp, "confidence", 0.9) or 0.9),
+                                )
                             _alias_bases(cp, pair_lookup)
                     else:
                         try:
@@ -9603,6 +9985,10 @@ Rules:
                             for cp in caption_pairs:
                                 for lbl in cp.labels or []:
                                     pair_lookup.setdefault(lbl.strip(), cp.species)
+                                    pair_conf_lookup.setdefault(
+                                        lbl.strip(),
+                                        float(getattr(cp, "confidence", 0.9) or 0.9),
+                                    )
                                 _alias_bases(cp, pair_lookup)
                         except Exception as exc:
                             logger.debug("LLM caption parser failed: %s", exc)
@@ -9705,6 +10091,16 @@ Rules:
                                     )
                                     continue
                                 r["species"] = candidate_species
+                                _cap_conf = pair_conf_lookup.get(matched_key)
+                                if _cap_conf is not None:
+                                    # Caption-derived, not vision-derived: report the
+                                    # parser's certainty so the low-confidence review
+                                    # flag and the (figure_id, panel_id) dedup no longer
+                                    # treat this row as a confident LLM read.
+                                    r["confidence"] = float(_cap_conf)
+                                    r.setdefault("metadata", {})["confidence_source"] = (
+                                        "caption_parser_hybrid"
+                                    )
                                 r.setdefault("metadata", {})["species_source"] = (
                                     "caption_parser_hybrid"
                                     if self.semantic_engine is not None
@@ -9990,11 +10386,7 @@ Rules:
                             )
                             for r in _dropped_rows:
                                 md_r = r.setdefault("metadata", {})
-                                md_r.setdefault("needs_review", True)
-                                reasons = list(md_r.get("review_reasons") or [])
-                                if "caption_parse_incomplete" not in reasons:
-                                    reasons.append("caption_parse_incomplete")
-                                md_r["review_reasons"] = reasons
+                                flag_review(md_r, "caption_parse_incomplete")
                         else:
                             llm_results = _kept_rows
                             logger.info(
@@ -10025,11 +10417,10 @@ Rules:
                 # underlying list in ``regex_pairs`` / ``caption_pairs``.
                 # See the classical-path call above for the rationale.
                 if llm_results:
-                    # ``caption_pairs`` is only assigned when the regex
-                    # parser returned nothing AND LLM is configured; use
-                    # ``locals().get`` so the unbound-name case doesn't
-                    # blow up at import / no-LLM sites.
-                    llm_caption_pairs = locals().get("caption_pairs") or regex_pairs
+                    # ``caption_pairs`` is initialised to ``[]`` next to
+                    # ``regex_pairs`` above, so this is a plain read: the LLM
+                    # pairs when that branch ran, otherwise the regex pairs.
+                    llm_caption_pairs = caption_pairs or regex_pairs
                     self._attach_stage4_5_context(
                         llm_results,
                         caption_pairs=llm_caption_pairs,
@@ -10359,7 +10750,15 @@ Rules:
             panel_dir = ensure_dir(
                 self.config.panels_dir() / paper_id / (figure_id or f"fig_{figure_index}")
             )
-            panel_path = panel_dir / f"panel_{panel_index:02d}.png"
+            # P0 2026-12-14: one caption can select several regions
+            # (max_regions_per_caption, default 3) and every region used to
+            # write into this SAME directory, restarting at panel_01.png.
+            # Region B therefore overwrote region A's crops while the merged
+            # rows still pointed at them - panel image and species no longer
+            # matched. Regions after the first carry a prefix so filenames
+            # stay unique; the first region keeps the canonical
+            # panel_NN.png name that evaluate_image_verified.py expects.
+            panel_path = panel_dir / f"{panel_name_prefix}panel_{panel_index:02d}.png"
             # Round 15 audit: cv2.imwrite returns False on failure
             # (disk full, invalid path, encoding error) but the previous
             # code stored image_path anyway — leaving the panel referenced
@@ -10588,6 +10987,9 @@ Rules:
         # data gap instead of fabricated content.
         panel_captions: dict[str, str] = {}
         panel_keys: list[str] = []
+        _cap_map, _cap_enumerated = _panel_level_captions(
+            caption.caption or "", [str(m.panel_id or "") for m in matches]
+        )
         for i, m in enumerate(matches):
             base = m.panel_id or f"idx_{i}"
             key = base
@@ -10595,7 +10997,12 @@ Rules:
             while key in panel_captions:
                 key = f"{base}#{j}"
                 j += 1
-            panel_captions[key] = caption.caption or ""
+            # 2026-12-14 (audit pipeline_b P1-4): see _panel_level_captions.
+            panel_captions[key] = (
+                _cap_map.get(str(m.panel_id or "").strip(), "")
+                if _cap_enumerated
+                else (caption.caption or "")
+            )
             panel_keys.append(key)
         panel_geo: dict[str, list[dict[str, Any]]] = {}
         if any(v for v in panel_captions.values()):
@@ -10637,7 +11044,12 @@ Rules:
                 )
                 if _dropped_conflicts:
                     m.metadata["age_conflicts_dropped"] = _dropped_conflicts[:3]
-                m.metadata["geology_scope"] = "panel_caption"
+                # A figure-level caption applies to the whole plate; only an
+                # enumerated caption (or a single-panel figure) is evidence
+                # for THIS panel.
+                m.metadata["geology_scope"] = (
+                    "panel_caption" if _cap_enumerated or len(matches) == 1 else "figure_caption"
+                )
             elif sec_links:
                 geo_list = sec_links
                 m.metadata["geology_scope"] = "section_context"
@@ -10730,6 +11142,9 @@ Rules:
 
         panel_captions: dict[str, str] = {}
         panel_keys: list[str] = []
+        _cap_map, _cap_enumerated = _panel_level_captions(
+            caption.caption or "", [str(row.get("panel_id") or "") for row in rows]
+        )
         for i, row in enumerate(rows):
             base = row.get("panel_id") or f"idx_{i}"
             key = base
@@ -10737,7 +11152,12 @@ Rules:
             while key in panel_captions:
                 key = f"{base}#{j}"
                 j += 1
-            panel_captions[key] = caption.caption or ""
+            # 2026-12-14 (audit pipeline_b P1-4): see _panel_level_captions.
+            panel_captions[key] = (
+                _cap_map.get(str(row.get("panel_id") or "").strip(), "")
+                if _cap_enumerated
+                else (caption.caption or "")
+            )
             panel_keys.append(key)
         panel_geo: dict[str, list[dict[str, Any]]] = {}
         if any(v for v in panel_captions.values()):
@@ -10770,7 +11190,9 @@ Rules:
                 )
                 if _dropped_conflicts:
                     md["age_conflicts_dropped"] = _dropped_conflicts[:3]
-                md["geology_scope"] = "panel_caption"
+                md["geology_scope"] = (
+                    "panel_caption" if _cap_enumerated or len(rows) == 1 else "figure_caption"
+                )
             elif sec_links:
                 geo_list = sec_links
                 md["geology_scope"] = "section_context"

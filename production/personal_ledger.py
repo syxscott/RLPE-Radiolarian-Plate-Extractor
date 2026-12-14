@@ -47,6 +47,8 @@ import csv
 import hashlib
 import json
 import re
+import shutil
+import sys
 from copy import copy
 from pathlib import Path
 
@@ -428,6 +430,7 @@ def apply_docs(xlsx_path, docs, ledger_csv, state_path=None) -> dict:
     # —— 搬 sheet 放在最后:搬动会改变行号,所有定位须在此之前完成 ——
     if moves:
         _apply_moves(wb, moves, n)
+    _backup_workbook(xlsx_path)
     wb.save(xlsx_path)
     if state_path is not None:
         Path(state_path).parent.mkdir(parents=True, exist_ok=True)
@@ -455,6 +458,22 @@ def write_gold(gold: list, out_dir, name: str) -> Path | None:
     return out
 
 
+def _backup_workbook(xlsx_path) -> None:
+    """Copy the workbook next to itself before an in-place save.
+
+    2026-12-14 (audit scripts P1-1): this module is the only writer of the
+    human-reviewed 放射虫提取数据库.xlsx, and it saved straight over it with no
+    backup, no dry run and no rollback - one bad run (or an interrupted
+    save) destroyed the previous verdicts and notes.
+    """
+    src_path = Path(xlsx_path)
+    if not src_path.exists():
+        return
+    backup = src_path.with_name(src_path.name + ".bak")
+    shutil.copy2(src_path, backup)
+    print(f"personal_ledger: backed up {src_path} -> {backup}", file=sys.stderr)
+
+
 def relabel_notes(xlsx_path, old: str, new: str) -> int:
     """把备注里与事实不符的核验口径改成实际口径。返回改动的行数。"""
     wb = openpyxl.load_workbook(xlsx_path)
@@ -465,5 +484,6 @@ def relabel_notes(xlsx_path, old: str, new: str) -> int:
             if cell.value and old in str(cell.value):
                 cell.value = str(cell.value).replace(old, new)
                 n += 1
+    _backup_workbook(xlsx_path)
     wb.save(xlsx_path)
     return n

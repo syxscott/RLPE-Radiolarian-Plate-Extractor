@@ -11,6 +11,14 @@ extractor on environments without GROBID", which was not true. It is kept
 for the caption helpers its tests exercise; the pipeline's GROBID-less
 frontends are OpenDataLoader (``opendataloader_extractor``) and the local
 layout path in ``pipeline.py``.
+
+Status (2026-12-14): ``detect_pdf_extraction_source`` was REMOVED. It had no
+caller anywhere in the repository, yet it answered ``"local_pdf_parser"`` for
+any PDF whose pages were more than half text — wiring it up would have
+imported this module's "parse failure == no plates" behaviour into the
+pipeline. Both parse entry points now also report ``success=False`` when no
+page yields text, so a scanned PDF can never again look like a paper that
+simply has no plates.
 """
 
 from __future__ import annotations
@@ -480,6 +488,21 @@ def _parse_fulltext_sections(pages: list[dict[str, Any]]) -> list[dict[str, str]
 # ---------------------------------------------------------------------------
 
 
+def _page_text_stats(pages_text: list[dict[str, Any]]) -> tuple[int, int]:
+    """Return ``(pages_total, pages_with_text)`` for the extracted pages.
+
+    2026-12-14 (P2): both parse entry points used to return
+    ``success=True`` with ``captions=[]`` for a scanned / image-only PDF.
+    "The parser failed" and "this paper has no plates" therefore produced
+    an identical object, and no downstream consumer could tell a broken run
+    from an empty one. Counting pages with non-blank text is what
+    distinguishes the two.
+    """
+    total = len(pages_text)
+    with_text = sum(1 for page in pages_text if str(page.get("text") or "").strip())
+    return total, with_text
+
+
 def parse_pdf(pdf_path: Path) -> LocalParserResult:
     """Parse a PDF with pdfplumber, returning a GROBID-shaped result.
 
@@ -503,6 +526,23 @@ def parse_pdf(pdf_path: Path) -> LocalParserResult:
     except Exception as exc:  # noqa: BLE001
         logger.warning("pdfplumber failed on %s: %s; falling back to pypdf", pdf_path, exc)
         return _parse_pdf_pypdf(pdf_path)
+
+    pages_total, pages_with_text = _page_text_stats(pages_text)
+    if pages_with_text == 0:
+        logger.warning(
+            "local_pdf_parser: no extractable text on any of %d page(s) of %s",
+            pages_total,
+            pdf_path,
+        )
+        return LocalParserResult(
+            paper_id=paper_id,
+            pdf_path=pdf_path,
+            success=False,
+            error=(
+                f"no extractable text on any of {pages_total} page(s); scanned or image-only PDF"
+            ),
+            confidence=0.0,
+        )
 
     captions = _parse_captions(pages_text, paper_id)
     sections = _parse_fulltext_sections(pages_text)
@@ -544,6 +584,22 @@ def _parse_pdf_pypdf(pdf_path: Path) -> LocalParserResult:
             success=False,
             error=f"pypdf failed: {exc}",
         )
+    pages_total, pages_with_text = _page_text_stats(pages_text)
+    if pages_with_text == 0:
+        logger.warning(
+            "local_pdf_parser: no extractable text on any of %d page(s) of %s",
+            pages_total,
+            pdf_path,
+        )
+        return LocalParserResult(
+            paper_id=paper_id,
+            pdf_path=pdf_path,
+            success=False,
+            error=(
+                f"no extractable text on any of {pages_total} page(s); scanned or image-only PDF"
+            ),
+            confidence=0.0,
+        )
     captions = _parse_captions(pages_text, paper_id)
     sections = _parse_fulltext_sections(pages_text)
     metadata = _parse_paper_metadata(pages_text, paper_id)
@@ -555,32 +611,3 @@ def _parse_pdf_pypdf(pdf_path: Path) -> LocalParserResult:
         paper_metadata=metadata,
         success=True,
     )
-
-
-def detect_pdf_extraction_source(pdf_path: Path) -> str:
-    """Decide which extractor to use for ``pdf_path``.
-
-    Returns one of:
-      * ``"local_pdf_parser"`` if pdfplumber is installed and the
-        PDF was produced by a typical word processor (i.e. text
-        extraction succeeds for > 50% of pages)
-      * ``"opendataloader"`` if opendataloader-pdf is installed
-      * ``"grobid"`` as a final fallback
-    """
-    try:
-        import pdfplumber  # type: ignore
-
-        with pdfplumber.open(str(pdf_path)) as pdf:
-            n = len(pdf.pages)
-            ok = sum(1 for p in pdf.pages if (p.extract_text() or "").strip())
-        if n > 0 and ok / n > 0.5:
-            return "local_pdf_parser"
-    except Exception:  # noqa: BLE001
-        pass
-    try:
-        import opendataloader_pdf  # type: ignore  # noqa: F401
-
-        return "opendataloader"
-    except ImportError:
-        pass
-    return "grobid"

@@ -61,15 +61,15 @@ http://localhost:8888
 ## 📚 相关文档
 
 ### 详细文档
-- 📖 [BEAUTY_IMPROVEMENTS.md](./BEAUTY_IMPROVEMENTS.md) - 详细的改进报告
-- 🧪 [RESPONSIVE_TEST_GUIDE.md](./RESPONSIVE_TEST_GUIDE.md) - 测试指南
-- 📋 [BEAUTY_UPDATE_SUMMARY.md](./BEAUTY_UPDATE_SUMMARY.md) - 改进总结
-- ✅ [COMPLETION_CONFIRMATION.md](./COMPLETION_CONFIRMATION.md) - 完成确认
+- 📖 [BEAUTY_IMPROVEMENTS.md](BEAUTY_IMPROVEMENTS.md) - 详细的改进报告
+- 🧪 [RESPONSIVE_TEST_GUIDE.md](../guides/RESPONSIVE_TEST_GUIDE.md) - 测试指南
+- 📋 [BEAUTY_UPDATE_SUMMARY.md](BEAUTY_UPDATE_SUMMARY.md) - 改进总结
+- ✅ [COMPLETION_CONFIRMATION.md](COMPLETION_CONFIRMATION.md) - 完成确认
 
 ### 使用文档
-- 📱 [WEB_GUIDE.md](./WEB_GUIDE.md) - 网页使用指南
-- 🏗️ [WEB_ARCHITECTURE.md](./WEB_ARCHITECTURE.md) - 架构说明
-- 📖 [README.md](./README.md) - 项目文档
+- 📱 [WEB_GUIDE.md](../guides/WEB_GUIDE.md) - 网页使用指南
+- 🏗️ [WEB_ARCHITECTURE.md](../guides/WEB_ARCHITECTURE.md) - 架构说明
+- 📖 [README.md](../../README.md) - 项目文档
 
 ---
 

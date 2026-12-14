@@ -257,4 +257,15 @@ def test_grobid_path_no_longer_indexes_chosen_regions_zero() -> None:
         "GROBID path regressed to processing only the best-scoring region; "
         "it must iterate all chosen_regions (audit 2026-08-02)."
     )
-    assert "for region in chosen_regions:" in src
+    # 2026-12-14: the loop now also carries the region position, because
+    # regions after the first need a distinct crop-filename prefix (they
+    # share one panels directory and used to overwrite each other).
+    assert (
+        "for region in chosen_regions:" in src
+        or "for _region_pos, region in enumerate(chosen_regions):" in src
+    )
+    if "for _region_pos, region in enumerate(chosen_regions):" in src:
+        assert "panel_name_prefix=" in src, (
+            "the multi-region loop lost its panel_name_prefix argument; "
+            "regions would clobber each other's panel_NN.png crops again."
+        )

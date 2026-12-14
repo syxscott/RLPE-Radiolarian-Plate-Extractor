@@ -5,6 +5,292 @@ All notable changes to RLPE are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased 39] - 2026-12-14 — P2 sweep across all eight audit reports
+
+Closing the remaining P2 findings from the 2026-12-14 read-only audit
+(`api`, `pipeline_a`, `pipeline_b`, `import_norm`, `extract_llm`, `algo`,
+`exporters`, `scripts`). Those reports hold 36 P2 findings: 31 are fixed in
+full below, 3 are fixed in part, and 2 were not taken. All five exceptions are
+listed at the end with their reasons.
+
+### Fixed
+- **`algo`** — `evaluation._norm_species` never stripped an author citation:
+  its while-loop predicate let a plain capitalised surname fall out of the
+  loop, so soft F1 was systematically underestimated. Author blocks are now
+  consumed from the tail by a module-level pattern, and the remainder must
+  still end in a lower-case epithet. `range_chart` confidence is parsed once
+  per response (explicit `0` vs inherited value are now distinguishable).
+- **`api`** — job-scoped file endpoint returns 404 for unknown ids instead of
+  serving the global corrections log; orphan uploads are swept at startup;
+  absolute host paths are stripped from client-visible errors (`saved_to` is
+  a basename); completion flags are written outside the global result lock;
+  cancellation raises through the LLM fallback popup instead of being
+  answered with `default_action`; the eight per-field option special cases
+  became one declarative route table; the correction-match predicate and the
+  outbound-policy reader are shared modules now.
+- **`pipeline`** — dead branch removed; plate work items no longer carry a
+  decoded image (decoded in the worker); per-panel species extraction
+  short-circuits on cancellation; the species-aware GROBID fallback keeps
+  the non-species stub rows it used to drop; `corrected_species` treats the
+  empty string as "clear" (`None` still means "no opinion", because
+  `model_dump()` writes `null` for pure-verification entries); review
+  corrections are applied before dedup; the six copies of the review-flag
+  loop became `flag_review()`; hybrid caption seeding records the pair
+  confidence.
+- **`extract_llm`** — `total_calls` / `total_attempts` are one property-backed
+  number (they used to be two counters incremented side by side, i.e. two
+  chances to drift), with `successful_calls` as the honest cost denominator.
+  This also turned 11 pre-existing red tests green (`bad40fc`).
+  `local_pdf_parser` reports `success=False` when no page yields text instead
+  of pretending a scanned PDF has no plates, and the unowned
+  `detect_pdf_extraction_source` router is gone. `PanelSegmenter.segment`
+  raises `PlateImageReadError` for a missing / zero-byte / undecodable page
+  image instead of returning `[]`, and `render_pdf_pages` deletes the pages
+  it wrote when a render dies mid-loop.
+- **`import_norm`** — `_extract_authorship` returns the genus its docstring
+  promised instead of a hard-coded `None`; `merge_occurrence_rows` seeds its
+  de-duplication set from the plate rows too.
+- **`exporters`** — one shared `image_name` (the xlsx copy had drifted and
+  failed past the 255-byte filesystem limit; the "≤200 bytes" truncation was
+  itself byte/character confused for CJK names); `needs_review` NaN no longer
+  counts as "needs review"; the geology sheet merges papers the top-level
+  collection omits instead of silently dropping them; `g` / `joinlist` /
+  `geo_col` / `panel_index` / `species_source` / `llm_model_version` live in
+  `production/export_common.py` once.
+- **`scripts`** — nine production scripts stop hard-coding one operator's
+  `/home/user/...` tree and read `RLPE_PROD_ROOT` through the new
+  `production/prod_root.py` (missing -> explicit exit); five one-off scripts
+  whose only input is a frozen v16-v18 artifact moved to `scripts/archive/`;
+  `round10_live_pdf.py` refuses to `rmtree` an existing `<work-root>/run`
+  without `--yes`; `run_canary` / `evaluate` / `run_research_eval` defaults
+  are repository-relative and the SPC control log no longer records the same
+  batch twice; machine-specific scratch defaults (a `D:/数据集` corpus path,
+  `/tmp/genus_vocab.json`) are required/configured instead, the paddle health
+  check uses a unique temp file, and the PDF text cache is bounded to 400
+  entries.
+
+### Fixed in part, or not taken (and why)
+- **`pipeline_b` P2-8, in part.** `_process_region` (1213 lines, six stages)
+  was NOT split into stage functions. Mechanically extracting them changes no
+  logic, but no test drives those six stages, so a mis-passed local would only
+  surface in a real production deliverable. The confirmable half of the
+  finding - a `locals()` probe standing in for explicit state - was fixed.
+- **`pipeline_b` P2-9, in part.** The seven hand-rolled
+  `needs_review + review_reasons` blocks inside `_finalize_rows` are one
+  `flag_review()` now (a grep for `review_reasons` + `setdefault` in that
+  function returns 0). The second helper the audit asked for,
+  `_stamp_geology_summary`, was NOT extracted: the geology-summary stamping
+  reads `kept` and `md` from the enclosing scope in three places that no test
+  covers.
+- **`exporters` P2-9, in part.** The shared helpers are deduplicated (see
+  above). NOT done: a `write_workbook` split (~690 lines: three verification
+  sweeps, then inheritance, then writing), a shared row writer for the four
+  `main()` skeletons, and named constants for `export_stage_format`'s bare
+  column indices. All three are layout debt whose breakage is silent and whose
+  only oracle is a full production run.
+- **`import_norm` P2-8, not taken.** The four species-name normalisers
+  (`converters`, `gbdb`, `taxon`, `collect_taxon_names`) were NOT collapsed.
+  A probe showed different contracts: `converters._normalise_species_name`
+  returns a display string that preserves case (`Genus sp`), while
+  `gbdb.normalize_species_key` returns a lower-case 3-tuple key. Merging them
+  as the audit suggested would have changed every taxon name in every
+  deliverable.
+- **`scripts` P2-9, not taken.** The eval / smoke family dedup (~2600 lines)
+  is development-tool restructuring, not a confirmable defect: no probe
+  produced divergent output between the copies, so the duplication is a
+  maintainability cost only. Rewriting the harness in the same pass would also
+  remove the instrument that measured the rest of this sweep.
+## [Unreleased 38] - 2026-12-14 — import/normalisation follow-up: panel and taxa taxon_id must agree
+
+The P0 fix for unstable `taxon_id`s landed on
+`converters.taxon_records_from_matches` only. `panel_record_from_match` kept
+hashing the raw normalised string, so the two producers disagreed for every
+species carrying an author citation, a subgenus or a caption letter case.
+Measured: five spellings of "Podocyrtis amphora" produced five panel
+taxon_ids against a single taxa taxon_id (5/5 mismatches).
+
+### Fixed
+- **`panel.taxon_id` pointed at a taxa row that did not exist.** Both
+  producers now hash the same canonical key (`_canonical_taxon_id`, built on
+  `gbdb.normalize_species_key`), so the two cannot drift apart again.
+  `exporters/analysis.py` joins exactly that pair to pick the authorship;
+  before the fix the join missed on every qualified/author-carrying species,
+  fell back to `_taxa[0]`, and could stamp a sibling taxon authorship onto
+  the row. After the fix: one distinct id per species across all five
+  spellings, 0/5 mismatches.
+- The GBDB index test now also pins the range check the audit asked for
+  (`-90..90` / `-180..180`), not just the (0, 0) sentinel.
+
+Verified: `tests/test_audit_2026_12_14_import_norm_fixes.py` 10 passed; the
+taxon/GBDB/export regression group 168 passed; the exporters wildcard group
+187 passed / 3 skipped; `ruff check` and `ruff format --check` clean
+(608 files).
+
+## [Unreleased 37] - 2026-12-14 — storage-footprint pass: leaked scratch files, duplicated PDF storage
+
+Measuring `service_work/` on the dev box (489.8 MB / 1739 files across 51
+jobs) separated data that must exist from bytes that were pure waste:
+228.2 MB of stored PDFs whose unique content was 17.0 MB (one paper was
+stored 12 times, another 34 times), plus scratch files that only a timeout
+could create and nothing ever deleted. Each fix below is pinned by
+`tests/test_audit_2026_12_14_storage.py` (19 cases, including the API upload
+path itself: two identical uploads share one inode, a volume without hard
+links still yields a usable PDF, and a copy that dies midway is rebuilt).
+
+### Fixed — process data that outlived its run
+- **A rescue-OCR timeout leaked its scratch files forever.**
+  `_run_rescue_ocr_batch` returned straight out of the `TimeoutExpired`
+  branch, before the unlink loop at the end of the function, so
+  `.rescue_ocr_tasks.json` and `.rescue_ocr_results.json` stayed in
+  `<output_dir>/od_output` — a directory no code prunes. Cleanup now runs
+  on the timeout path, on a worker that cannot start (`OSError`), and on
+  the success path (one helper, three call sites).
+- **`gold_eval_anchored` minted a temp directory per call.** Asking for the
+  prediction path created `<tempdir>/gold_eval_v4_*` as a side effect, so a
+  run that raised before the dump — and the uniqueness test — left an empty
+  directory behind; 11 had accumulated. `_preds_out_path` is now pure
+  (`uuid4` name, no mkdir), the writer creates the directory, and
+  `_purge_stale_preds_dirs` sweeps our own prefix older than 7 days.
+- **Every server job turned the debug dump on.** `api/app.py` hardcoded
+  `save_intermediate=True`, which `config.py` documents as ~9000 files /
+  ~117 GB on a 5-paper 200-page run, and `JobOptions` declared no field, so
+  no caller could turn it off. The default is now off and
+  `save_intermediate` is a declared option; nothing in the API reads those
+  files (the review UI, the exporters and `--resume` all use
+  `matches.jsonl` + `run_output.json`).
+
+### Changed — one copy per distinct PDF
+- **Uploads are content-addressed.** `rlpe.file_store` hashes the upload,
+  keeps one blob per distinct content under `service_work/_pdf_blobs/`, and
+  gives each job a hard link. Measured on a real 15.83 MB paper: three
+  uploads occupy 47.50 MB before and one physical inode (15.83 MB) after.
+- **Deleting a job cannot damage another job PDF.** A blob is removed only
+  when its link count proves nothing else points at it, so
+  `sweep_unreferenced` runs off the filesystem refcount instead of sidecar
+  bookkeeping; a one-hour grace window keeps a just-orphaned blob around for
+  the common re-upload. The startup sweep and the post-delete sweep both
+  use it.
+- `_purge_job` no longer counts a hard-linked PDF as freed bytes, and
+  `_load_existing_jobs_from_disk` skips `_`-prefixed helper directories.
+
+### Added — opt-in job retention (default OFF)
+- `RLPE_JOB_RETENTION_DAYS` deletes finished job directories older than N
+  days at startup and reclaims the PDF blobs they held. It stays inert
+  unless the variable is set to a positive number: deleting finished results
+  is irreversible and re-running cannot restore them, so a default install
+  never loses a job.
+- Nothing in flight or shared is a candidate: a job whose status is
+  `running` / `queued` / `awaiting_user_decision` is excluded by id,
+  `_`-prefixed helper directories (`_pdf_blobs`) are skipped, and a directory
+  must have a job shape (`pdfs/` or `output/manifests/`) to qualify at all —
+  which is what keeps the shared `corrections/` log safe.
+- A job age is measured from its newest completion marker
+  (`complete.flag` / `matches.jsonl` / `run_output.json`), not the directory
+  mtime, which stops moving once a job stops adding entries. A
+  retained-away job is tombstoned so the next disk scan cannot resurrect it.
+
+## [Unreleased 36] - 2026-12-14 — the 2026-12-13 data-chain fixes, second pass; repository root tidy-up
+
+A full read of the [Unreleased 35] successor series (7c5a940 / c5d673a /
+859b928) found ten defects **inside the new code**, not in what it
+replaced. All ten are fixed here and pinned by
+`tests/test_review_fixes_2026_12_14.py` (20 cases); 18 of them fail on
+859b928, which is the evidence that they catch the defects rather than
+restate the implementation.
+
+### Fixed — corrections, row ids, CLI results
+- **A correction from job A also verified job B.** A panel id is unique
+  only inside one job, so the unscoped `image_verified` scan hit every
+  job holding the same (paper, figure, panel) — the same PDF uploaded
+  twice, or two papers whose captions both read "Fig. 1 / 1" — and the
+  2026-12-13 series had started persisting that write into each of their
+  `matches.jsonl` files. `ReviewCorrection` now carries `job_id` (the web
+  client sends it, a `/jobs/<id>/files/` URL is the fallback), the flip
+  walks only that job, and an unscoped legacy call keeps its in-memory
+  behaviour but never writes a file it cannot prove it owns.
+- **A cached `row_id` addressed a row by position.** Deleting one row
+  shifted every later index, so an id captured before the delete removed
+  a different row. The last resort is now a content fingerprint plus the
+  occurrence among identical rows, numbered **before** the pagination
+  skip so one row keeps one id across pages.
+- **`corrected_label` retargeted the next correction.** It rewrites
+  `row["panel_id"]`, which is also the replay match key; the identity is
+  now snapshotted per row before any overlay.
+- **A `cli_<md5(path)>` tombstone hid every future CLI run.** That id
+  names the shared `work/` directory, not one run. Such ids are no longer
+  recorded and their tombstones are ignored on load.
+- **A correction with no panel identifier answered 200** while nothing
+  was marked. It now returns `image_verified_applied=0`,
+  `status=saved_only` and a warning; the web client says so instead of
+  "saved".
+
+### Fixed — export and web
+- **"Needs Review" could never win.** `PanelMetadata.needs_review` is a
+  bool defaulting to `False`, so the `is not None` test always chose
+  metadata: 37 of 70 rows in the real data export as not-flagged while
+  the pipeline flagged them. The two sources are OR-ed and the reason
+  lists merged.
+- **The geology fallback never ran for real jobs.** `run_output.json`
+  always carries the three paper-level keys, so keying the fallback on
+  "key present" left 34 of 36 real jobs with three empty sheets while
+  their rows held 70 geology links. An empty list now counts as absent in
+  the loader, in `export_job_xlsx` and in `write_xlsx`.
+- **The correction modal held an index, not an identity.** A background
+  results refresh rebuilt `__rlpeRecords`, so the flip landed on an
+  unrelated row. The row is resolved by `row_id` at submit time.
+- **A half-failed upload batch left stale rows on screen** whose remove
+  buttons addressed shifted indices; the `finally` block re-renders the
+  list.
+
+### Changed — repository layout
+- Root markdown: 23 files → 2 (`README.md`, `CHANGELOG.md`). The user
+  guides moved to `docs/guides/`, the historical delivery / audit reports
+  to `docs/reports/`, and the resource index to `docs/INDEX.md`. 98 moved
+  link targets were recomputed across 8 files, 3 links to the root README
+  and one dead `WEB_REFERENCE.md` link repaired; a link check over 112
+  relative targets reports one remaining pre-existing break
+  (`project_stage4_5_llm_per_panel.md`, referenced by a 2026-08-17 plan).
+- The e2e fixture `Xiao Yifan et al 2017a micro-XCT.pdf` moved to
+  `tests/fixtures/`; `tests/test_e2e_real_pdf_smoke.py`,
+  `tests/test_e2e_web_upload.py` and `run_test.sh` follow it. The note in
+  [Unreleased 35] that the fixture sits at the root is superseded.
+- `.coverage` is no longer tracked (binary database, rewritten by every
+  run, no consumer in the repo) and is ignored together with `htmlcov/`
+  and `coverage.xml`.
+- Removed 18 JVM `hs_err_pid*` / `replay_pid*` logs and three stray
+  directories (`--tb=no`, `-q`, the root `__pycache__`). `/-q` joins the
+  already-ignored `/--tb=no` and `/~`.
+
+### Fixed — CI scheduling
+- **`cancel-in-progress` never fired on a push.** The `concurrency.group`
+  in `ci.yml` ended in
+  `${{ github.event.pull_request.number || github.run_number }}`. A
+  `pull_request` event carries that number, so successive pushes to one
+  pull request shared a group and were cancelled — runs 47743835585,
+  47744348004 and 47744609745 on 2026-12-07 are cancelled for exactly that
+  reason. A `push` event does not, so the expression fell through to
+  `run_number`, which is unique per run: each of the four pushes on
+  2026-12-13 (859b928 at 16:12Z, 88d76d2 at 16:39Z, 7a5253c at 16:52Z,
+  ee2d8c7 at 16:56Z) opened its own CI and bot-review runs, and no later
+  push cancelled an earlier one. The group is now
+  `${{ github.workflow }}-${{ github.ref }}`, which is what
+  `bot_review.yml` has always used, so a branch and its pull request each
+  keep one live run. `tests/test_audit_all_2026_12_05_ci_packaging.py`
+  pins the group so a run-scoped id cannot come back. While billing is
+  blocked the duplication costs nothing: every one of those jobs recorded
+  0 steps.
+
+### Verified
+- 37 related test files: 672 passed, 40 skipped, 1 xfailed, 0 failed (the
+  skips are the PySide6 >= 6.11 + Python 3.11 SIGSEGV guards and
+  source-guard fallbacks, not passes). ruff check / format clean; mypy
+  clean on the three changed source files; `node --check` on `app.js`.
+- CI could not be used as evidence: every job of both workflows fails
+  with zero steps executed (account payment / spending limit), the same
+  condition that blocked run 49132590234. The `concurrency` fix above
+  changes scheduling only; it cannot make a job start, so CI stays red
+  until the account billing block is lifted.
+
 ## [Unreleased 35] - 2026-11-24 — the gate joins the production path; claim-aware emission rule; evidence-tiered workbook
 
 A whole-project review found the verification layer of [Unreleased 34]

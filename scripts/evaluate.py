@@ -64,7 +64,9 @@ def main() -> int:
     parser.add_argument(
         "--image-label-cache",
         type=Path,
-        default=Path("work/image_label_ocr_cache.json"),
+        # 2026-12-14 (scripts P2-11): CWD-relative default wrote the cache into
+        # whatever directory the eval was launched from.
+        default=ROOT / "work" / "image_label_ocr_cache.json",
         help=(
             "Path to the on-disk cache of OCR results for "
             "--image-label-check. Reusing the same path across runs "

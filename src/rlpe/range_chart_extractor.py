@@ -978,18 +978,44 @@ def _parse_extraction_response(
                 coordinates=str(sec.get("coordinates", "")),
             )
         )
+    # Phase 62 Plan 5 (Bug 5.7) + audit 2026-12-14 (P2-2): the chart-wide
+    # confidence is parsed BEFORE the per-species loop so a row that omits
+    # its own value can inherit it here. The previous shape stored 0.0 for
+    # "the JSON omitted this field" and then promoted every 0.0 to the
+    # chart-wide value, which made "the model explicitly said 0.0 for this
+    # row" indistinguishable from "the model said nothing". A row the model
+    # flagged as uncertain was therefore promoted to the chart's high
+    # confidence and then passed downstream confidence filters as if it were
+    # well supported — the opposite of what the model asked for.
+    try:
+        result.confidence = float(parsed.get("confidence", 0.0))
+    except (TypeError, ValueError):
+        result.confidence = 0.0
+    # M21: clamp confidence into [0.0, 1.0]. The LLM occasionally emits NaN,
+    # Inf, or out-of-range floats (e.g. 1.5 or -0.1); downstream sort/display
+    # code then does the wrong thing (NaN sort order is undefined, 1.5 breaks
+    # colour-bar binning). Non-finite values become 0.0, the rest are clipped.
+    if not math.isfinite(result.confidence):
+        result.confidence = 0.0
+    result.confidence = max(0.0, min(1.0, result.confidence))
     for sp in parsed.get("species_ranges") or []:
         if not isinstance(sp, dict):
             continue
-        # Phase 62 Plan 5 (Bug 5.7): per-species confidence. Read
-        # ``sp["confidence"]`` if present; otherwise fall back to the
-        # chart-wide confidence parsed below. We stash the raw value
-        # first and rewrite it after parsing the chart-wide conf so
-        # the fallback uses the same post-clamp value.
-        try:
-            raw_sp_conf = float(sp.get("confidence", 0.0))
-        except (TypeError, ValueError):
-            raw_sp_conf = 0.0
+        # Per-row certainty. ``None`` means the JSON omitted the field (or
+        # gave something unparsable) and only then is the chart-wide value
+        # inherited; an explicit 0.0 from the model is kept as 0.0.
+        raw_sp = sp.get("confidence")
+        if raw_sp is None:
+            raw_sp_conf = result.confidence
+        else:
+            try:
+                raw_sp_conf = float(raw_sp)
+            except (TypeError, ValueError):
+                raw_sp_conf = result.confidence
+            else:
+                if not math.isfinite(raw_sp_conf):
+                    raw_sp_conf = 0.0
+                raw_sp_conf = max(0.0, min(1.0, raw_sp_conf))
         # Phase 3E audit 2026-08-19 (Bug M-11): numeric Ma bounds
         # parsed from the JSON's ``range_top_ma`` / ``range_base_ma``
         # fields. These default to ``None`` when the chart has no Ma
@@ -1088,35 +1114,8 @@ def _parse_extraction_response(
     of = parsed.get("other_fossils") or []
     if isinstance(of, list):
         result.other_fossils = [str(x) for x in of if str(x).strip()]
-    try:
-        result.confidence = float(parsed.get("confidence", 0.0))
-    except (TypeError, ValueError):
-        result.confidence = 0.0
-    # M21: clamp confidence into [0.0, 1.0]. The LLM occasionally
-    # emits NaN, Inf, or out-of-range floats (e.g. 1.5 or -0.1);
-    # downstream sort/display code then does the wrong thing
-    # (NaN sort order is undefined, 1.5 breaks colour-bar binning).
-    # Treat non-finite values as 0.0 and clip the rest into range.
-    if not math.isfinite(result.confidence):
-        result.confidence = 0.0
-    result.confidence = max(0.0, min(1.0, result.confidence))
-
-    # Phase 62 Plan 5 (Bug 5.7): any species whose JSON omitted a
-    # per-row confidence value inherits the (now clamped) chart-wide
-    # value. Species that DID provide a per-row value keep theirs
-    # (clamped to [0,1] for safety).
-    for sr in result.species_ranges:
-        if not math.isfinite(sr.confidence):
-            sr.confidence = 0.0
-        sr.confidence = max(0.0, min(1.0, sr.confidence))
-        # 0.0 is the sentinel we wrote when JSON omitted the field.
-        # Promote to chart-wide confidence in that case so the
-        # emitted link is honest about the model's uncertainty.
-        if sr.confidence == 0.0 and parsed.get("confidence") is not None:
-            # Only promote if the JSON had a chart-wide confidence.
-            # If the chart-wide is also 0.0, leave as 0.0 (model gave
-            # us nothing — don't pretend otherwise).
-            sr.confidence = result.confidence
+    # Per-row confidences were already resolved and clamped in the
+    # species_ranges loop above; nothing left to promote here.
 
     logger.info(
         "range_chart %s/%s: %d sections, %d species_ranges, %d biozones, conf=%.2f",
