@@ -13,6 +13,7 @@
 - 新增 *_clean.csv 分流(needs_review 行不进 clean 版)
 """
 
+import contextlib
 import csv
 import json
 import math
@@ -20,6 +21,30 @@ import os
 import sys
 import time
 from pathlib import Path
+
+
+@contextlib.contextmanager
+def _atomic_csv(path):
+    """Write a delivery CSV through a sibling .part file, then replace.
+
+    2026-12-14 (audit exporters P1-3): the three delivery CSVs were opened
+    with "w" up front, so one exception mid-loop (s() meeting a set/datetime
+    in metadata, or a full disk) truncated all three - destroying the
+    previous good delivery before the new one existed.
+    """
+    path = Path(path)
+    tmp = path.with_name(path.name + ".part")
+    try:
+        with open(tmp, "w", encoding="utf-8-sig", newline="") as fh:
+            yield fh
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+
 
 from export_common import (
     bbox_xyxy,
@@ -316,9 +341,9 @@ def main():
     n_fail = 0
 
     with (
-        open(CSVP, "w", encoding="utf-8-sig", newline="") as fh,
-        open(CLEANP, "w", encoding="utf-8-sig", newline="") as fh_clean,
-        open(FAILP, "w", encoding="utf-8-sig", newline="") as fh_fail,
+        _atomic_csv(CSVP) as fh,
+        _atomic_csv(CLEANP) as fh_clean,
+        _atomic_csv(FAILP) as fh_fail,
     ):
         w = csv.writer(fh)
         w.writerow([h for h, _ in COLUMNS])

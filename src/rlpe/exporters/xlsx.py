@@ -668,9 +668,19 @@ def write_xlsx(
     # Write to ``path + ".tmp"``, fsync, then ``os.replace`` (atomic on
     # POSIX and Windows).
     import os
+    import tempfile
 
     path_obj = Path(path)
-    tmp = path_obj.with_suffix(path_obj.suffix + ".tmp")
+    # 2026-12-14 (audit exporters P1-5): the temp name was the fixed
+    # "name.xlsx.tmp", so two writers (a GUI download and a CLI --out, or
+    # two processes in one directory) shared it and either os.replace could
+    # publish the other's half-written workbook - a corrupt delivery with no
+    # error. src/rlpe/export.py:549 already uses mkstemp; align with it.
+    fd, _tmp_name = tempfile.mkstemp(
+        prefix=path_obj.name + ".", suffix=".tmp", dir=str(path_obj.parent or ".")
+    )
+    os.close(fd)
+    tmp = Path(_tmp_name)
     try:
         wb.save(tmp)
         os.replace(tmp, path_obj)

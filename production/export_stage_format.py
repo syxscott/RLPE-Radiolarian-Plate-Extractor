@@ -1307,7 +1307,13 @@ def write_workbook(rows, papers, stats, stage_src, mapping):
             row, marks = rv["row"], rv["marks"]
             for ci, v in enumerate(row):
                 fmt = MARK_FORMATS.get(marks.get(ci))
-                if ci in (10, 11) and isinstance(v, (int, float)) and not isinstance(v, bool):
+                # 2026-12-14 (audit exporters P1-2): columns 8/9 are the
+                # ORIGINAL longitude/latitude copied from the paper and
+                # 10/11 are the normalised lng/lat. Only the latter were
+                # written as numbers, so the same concept shipped as two
+                # cell types - Excel refuses to sort/plot/filter the text
+                # pair and reports "number stored as text".
+                if ci in (8, 9, 10, 11) and isinstance(v, (int, float)) and not isinstance(v, bool):
                     ws.write_number(ri, ci, v, num)
                 elif v == "":
                     ws.write_blank(ri, ci, fmt)  # 空格上的红底也要看得见
