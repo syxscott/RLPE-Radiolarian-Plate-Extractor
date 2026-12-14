@@ -272,3 +272,119 @@ def test_no_script_hand_scans_env_for_the_api_key():
         if 'startswith("ANTHROPIC_API_KEY=")' in src:
             offenders.append(path.name)
     assert not offenders, "hand-rolled .env scans reappeared in: " + ", ".join(offenders)
+
+
+# --- production_driver: provider switching (P1-6) ----------------------------
+#
+# The driver used to keep its own read-modify-write of ~/.rlpe/llm_api.json
+# while rlpe.llm_settings is the managed writer of that same file, and it
+# repointed the user global "current" preset on a 429 storm without asking.
+
+_PRESET_STORE = {
+    "version": 2,
+    "current": "mm",
+    "providers": [
+        {
+            "id": "mm",
+            "name": "MiniMax",
+            "base_url": "https://api.example/anthropic",
+            "api_key": "k-primary",
+            "model": "M-Primary",
+            "updated_at": "2026-09-01T00:00:00+00:00",
+        },
+        {
+            "id": "ark",
+            "name": "火山方舟",
+            "base_url": "https://ark.example/api",
+            "api_key": "k-fallback",
+            "model": "M-Fallback",
+            "updated_at": "2026-09-01T00:00:00+00:00",
+        },
+    ],
+}
+
+
+def _driver_with_temp_store(tmp_path, monkeypatch):
+    """Load production_driver against a throwaway llm_api.json, not the real one."""
+    from rlpe import llm_settings
+
+    store_path = tmp_path / "llm_api.json"
+    store_path.write_text(json.dumps(_PRESET_STORE), encoding="utf-8")
+    monkeypatch.setattr(llm_settings, "settings_path", lambda *a, **k: store_path)
+    mod = _load("production_driver_under_test", "production/production_driver.py")
+    monkeypatch.setattr(mod, "SWITCH_MARKER", tmp_path / ".provider_switch.json")
+    return mod, store_path
+
+
+def _current_id(store_path):
+    return json.loads(store_path.read_text(encoding="utf-8"))["current"]
+
+
+def test_quota_storm_does_not_change_the_global_provider_without_opt_in(tmp_path, monkeypatch):
+    monkeypatch.delenv("RLPE_PROD_ALLOW_SWITCH", raising=False)
+    mod, store_path = _driver_with_temp_store(tmp_path, monkeypatch)
+    assert mod.switch_allowed() is False
+    assert mod.switch_to_fallback() is None
+    assert _current_id(store_path) == "mm", "an unattended batch must not repoint the user preset"
+    assert not (tmp_path / ".provider_switch.json").exists()
+
+
+def test_opted_in_switch_goes_through_llm_settings(tmp_path, monkeypatch):
+    monkeypatch.setenv("RLPE_PROD_ALLOW_SWITCH", "1")
+    mod, store_path = _driver_with_temp_store(tmp_path, monkeypatch)
+    label = mod.switch_to_fallback()
+    assert label is not None and "M-Fallback" in label
+    assert _current_id(store_path) == "ark"
+    marker = json.loads((tmp_path / ".provider_switch.json").read_text(encoding="utf-8"))
+    assert marker["primary_id"] == "mm"
+    assert marker["fallback_id"] == "ark"
+    # Already on the fallback: a second storm must be a no-op.
+    assert mod.switch_to_fallback() is None
+
+
+def test_switch_back_needs_the_same_opt_in(tmp_path, monkeypatch):
+    mod, store_path = _driver_with_temp_store(tmp_path, monkeypatch)
+    (tmp_path / ".provider_switch.json").write_text(
+        json.dumps(
+            {"switched_at": "2026-01-01T00:00:00", "primary_id": "mm", "fallback_id": "ark"}
+        ),
+        encoding="utf-8",
+    )
+    store_path.write_text(json.dumps({**_PRESET_STORE, "current": "ark"}), encoding="utf-8")
+    monkeypatch.delenv("RLPE_PROD_ALLOW_SWITCH", raising=False)
+    assert mod.maybe_switch_back() is None
+    assert _current_id(store_path) == "ark", "no opt-in means no write, not even switch-back"
+
+
+def test_switch_back_runs_on_monday_after_the_refresh_point(tmp_path, monkeypatch):
+    from datetime import datetime as real_datetime
+
+    mod, store_path = _driver_with_temp_store(tmp_path, monkeypatch)
+    (tmp_path / ".provider_switch.json").write_text(
+        json.dumps(
+            {"switched_at": "2026-01-01T00:00:00", "primary_id": "mm", "fallback_id": "ark"}
+        ),
+        encoding="utf-8",
+    )
+    store_path.write_text(json.dumps({**_PRESET_STORE, "current": "ark"}), encoding="utf-8")
+    monkeypatch.setenv("RLPE_PROD_ALLOW_SWITCH", "1")
+    monday_0010 = real_datetime(2024, 1, 1, 0, 10)  # 2024-01-01 was a Monday
+    assert monday_0010.weekday() == 0
+
+    class _FrozenDatetime:
+        @staticmethod
+        def now():
+            return monday_0010
+
+    monkeypatch.setattr(mod, "datetime", _FrozenDatetime)
+    label = mod.maybe_switch_back()
+    assert label is not None and "M-Primary" in label
+    assert _current_id(store_path) == "mm"
+    assert not (tmp_path / ".provider_switch.json").exists()
+
+
+def test_driver_no_longer_writes_the_provider_file_itself():
+    src = (REPO / "production" / "production_driver.py").read_text(encoding="utf-8")
+    assert "_save_provider_store" not in src
+    assert "PROVIDER_FILE" not in src, "the second writer of llm_api.json is back"
+    assert "set_current_provider" in src
