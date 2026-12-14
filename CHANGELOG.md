@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Closing the remaining P2 findings from the 2026-12-14 read-only audit
 (`api`, `pipeline_a`, `pipeline_b`, `import_norm`, `extract_llm`, `algo`,
-`exporters`, `scripts`). Two P2 items were deliberately NOT taken and are
+`exporters`, `scripts`). Those reports hold 36 P2 findings: 31 are fixed in
+full below, 3 are fixed in part, and 2 were not taken. All five exceptions are
 listed at the end with their reasons.
 
 ### Fixed
@@ -68,20 +69,37 @@ listed at the end with their reasons.
   check uses a unique temp file, and the PDF text cache is bounded to 400
   entries.
 
-### Not changed (and why)
-- `pipeline._process_region` (1213 lines, six stages) and
-  `production/export_stage_format.write_workbook` (~690 lines, three
-  verification sweeps + inheritance + writing) were NOT split. Mechanically
-  extracting functions changes no logic, but neither function has test
-  coverage of its sweeps, so a mis-passed local would only surface in a real
-  production deliverable. The confirmable part of the pipeline finding (a
-  `locals()` probe standing in for explicit state) was fixed.
-- The four species-name normalisers (`converters`, `gbdb`, `taxon`,
-  `collect_taxon_names`) were NOT collapsed into one. A probe showed they
-  return different contracts: `converters._normalise_species_name` returns a
-  display string that preserves case (`Genus sp`), `gbdb.normalize_species_key`
-  returns a lower-case 3-tuple key. Merging them as the audit suggested would
-  have changed every taxon name in every deliverable.
+### Fixed in part, or not taken (and why)
+- **`pipeline_b` P2-8, in part.** `_process_region` (1213 lines, six stages)
+  was NOT split into stage functions. Mechanically extracting them changes no
+  logic, but no test drives those six stages, so a mis-passed local would only
+  surface in a real production deliverable. The confirmable half of the
+  finding - a `locals()` probe standing in for explicit state - was fixed.
+- **`pipeline_b` P2-9, in part.** The seven hand-rolled
+  `needs_review + review_reasons` blocks inside `_finalize_rows` are one
+  `flag_review()` now (a grep for `review_reasons` + `setdefault` in that
+  function returns 0). The second helper the audit asked for,
+  `_stamp_geology_summary`, was NOT extracted: the geology-summary stamping
+  reads `kept` and `md` from the enclosing scope in three places that no test
+  covers.
+- **`exporters` P2-9, in part.** The shared helpers are deduplicated (see
+  above). NOT done: a `write_workbook` split (~690 lines: three verification
+  sweeps, then inheritance, then writing), a shared row writer for the four
+  `main()` skeletons, and named constants for `export_stage_format`'s bare
+  column indices. All three are layout debt whose breakage is silent and whose
+  only oracle is a full production run.
+- **`import_norm` P2-8, not taken.** The four species-name normalisers
+  (`converters`, `gbdb`, `taxon`, `collect_taxon_names`) were NOT collapsed.
+  A probe showed different contracts: `converters._normalise_species_name`
+  returns a display string that preserves case (`Genus sp`), while
+  `gbdb.normalize_species_key` returns a lower-case 3-tuple key. Merging them
+  as the audit suggested would have changed every taxon name in every
+  deliverable.
+- **`scripts` P2-9, not taken.** The eval / smoke family dedup (~2600 lines)
+  is development-tool restructuring, not a confirmable defect: no probe
+  produced divergent output between the copies, so the duplication is a
+  maintainability cost only. Rewriting the harness in the same pass would also
+  remove the instrument that measured the rest of this sweep.
 ## [Unreleased 38] - 2026-12-14 — import/normalisation follow-up: panel and taxa taxon_id must agree
 
 The P0 fix for unstable `taxon_id`s landed on
