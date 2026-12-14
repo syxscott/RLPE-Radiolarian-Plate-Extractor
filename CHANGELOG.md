@@ -12,7 +12,7 @@ jobs) separated data that must exist from bytes that were pure waste:
 228.2 MB of stored PDFs whose unique content was 17.0 MB (one paper was
 stored 12 times, another 34 times), plus scratch files that only a timeout
 could create and nothing ever deleted. Each fix below is pinned by
-`tests/test_audit_2026_12_14_storage.py` (14 cases, including the API upload
+`tests/test_audit_2026_12_14_storage.py` (19 cases, including the API upload
 path itself: two identical uploads share one inode, a volume without hard
 links still yields a usable PDF, and a copy that dies midway is rebuilt).
 
@@ -51,6 +51,22 @@ links still yields a usable PDF, and a copy that dies midway is rebuilt).
   use it.
 - `_purge_job` no longer counts a hard-linked PDF as freed bytes, and
   `_load_existing_jobs_from_disk` skips `_`-prefixed helper directories.
+
+### Added — opt-in job retention (default OFF)
+- `RLPE_JOB_RETENTION_DAYS` deletes finished job directories older than N
+  days at startup and reclaims the PDF blobs they held. It stays inert
+  unless the variable is set to a positive number: deleting finished results
+  is irreversible and re-running cannot restore them, so a default install
+  never loses a job.
+- Nothing in flight or shared is a candidate: a job whose status is
+  `running` / `queued` / `awaiting_user_decision` is excluded by id,
+  `_`-prefixed helper directories (`_pdf_blobs`) are skipped, and a directory
+  must have a job shape (`pdfs/` or `output/manifests/`) to qualify at all —
+  which is what keeps the shared `corrections/` log safe.
+- A job age is measured from its newest completion marker
+  (`complete.flag` / `matches.jsonl` / `run_output.json`), not the directory
+  mtime, which stops moving once a job stops adding entries. A
+  retained-away job is tombstoned so the next disk scan cannot resurrect it.
 
 ## [Unreleased 36] - 2026-12-14 — the 2026-12-13 data-chain fixes, second pass; repository root tidy-up
 

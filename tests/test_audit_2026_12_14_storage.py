@@ -294,3 +294,119 @@ def test_api_store_upload_rebuilds_a_truncated_copy(tmp_path, monkeypatch):
     api._store_uploaded_pdf(upload, dest, "jobY")
 
     assert dest.read_bytes() == payload, "the truncated leftover must be rebuilt"
+
+
+# --- opt-in job retention --------------------------------------------------
+#
+# Retention deletes finished results, which re-running cannot restore, so it
+# must stay inert until an operator sets RLPE_JOB_RETENTION_DAYS. These cases
+# pin the switch, the exclusions (fresh / in-flight / shared dirs), and the
+# accounting (hard-linked PDF bytes are not ours to claim).
+
+
+def test_retention_is_off_unless_the_env_var_says_otherwise():
+    from rlpe.api import retention
+
+    assert retention.ttl_days_from_env({}) == 0
+    assert retention.ttl_days_from_env({"RLPE_JOB_RETENTION_DAYS": ""}) == 0
+    assert retention.ttl_days_from_env({"RLPE_JOB_RETENTION_DAYS": "  "}) == 0
+    assert retention.ttl_days_from_env({"RLPE_JOB_RETENTION_DAYS": "0"}) == 0
+    assert retention.ttl_days_from_env({"RLPE_JOB_RETENTION_DAYS": "-5"}) == 0
+    assert retention.ttl_days_from_env({"RLPE_JOB_RETENTION_DAYS": "abc"}) == 0
+    assert retention.ttl_days_from_env({"RLPE_JOB_RETENTION_DAYS": "30"}) == 30
+
+
+def test_retention_plan_spares_fresh_active_and_helper_dirs(tmp_path):
+    from rlpe.api import retention
+
+    old = time.time() - 40 * 86400
+
+    def job(name, age=None):
+        root = tmp_path / name
+        (root / "pdfs").mkdir(parents=True)
+        if age is not None:
+            os.utime(root, (age, age))
+        return root
+
+    stale = job("job_stale", old)
+    fresh = job("job_fresh")
+    running = job("job_running", old)
+    shared_blobs = tmp_path / "_pdf_blobs"
+    shared_blobs.mkdir()
+    corrections = tmp_path / "corrections"
+    corrections.mkdir()
+    (corrections / "corrections.jsonl").write_text("{}\n", encoding="utf-8")
+    os.utime(corrections, (old, old))
+
+    victims = retention.plan(tmp_path, 30, active_ids={"job_running"})
+
+    assert victims == [stale], [p.name for p in victims]
+    for kept in (fresh, running, shared_blobs, corrections):
+        assert kept.exists(), kept.name
+
+
+def test_retention_remove_spares_hardlinked_bytes_in_its_accounting(tmp_path):
+    from rlpe import file_store
+    from rlpe.api import retention
+
+    root = tmp_path / "job"
+    (root / "pdfs").mkdir(parents=True)
+    (root / "logs").mkdir()
+    (root / "logs" / "run.log").write_bytes(b"x" * 1000)
+    blob = tmp_path / "blob.pdf"
+    blob.write_bytes(b"y" * 5000)
+    if file_store.link_or_copy(blob, root / "pdfs" / "paper.pdf") != "link":
+        pytest.skip("volume does not support hard links; accounting cannot be exercised")
+
+    files, freed = retention.remove(root)
+
+    assert not root.exists()
+    assert files == 2
+    assert freed == 1000, "the shared PDF bytes are not freed by deleting the job"
+
+
+def test_api_retention_pass_deletes_only_old_jobs_when_enabled(tmp_path, monkeypatch):
+    import rlpe.api.app as api
+    from rlpe.api import retention
+
+    work = tmp_path / "service_work"
+    stale_age = time.time() - 40 * 86400
+    old_job = work / "old_job"
+    (old_job / "output" / "manifests").mkdir(parents=True)
+    (old_job / "output" / "run_output.json").write_text("{}", encoding="utf-8")
+    os.utime(old_job / "output" / "run_output.json", (stale_age, stale_age))
+    os.utime(old_job, (stale_age, stale_age))
+    fresh_job = work / "fresh_job"
+    (fresh_job / "pdfs").mkdir(parents=True)
+
+    monkeypatch.setattr(api, "WORK_DIR", work)
+    monkeypatch.setattr(api, "PDF_BLOB_DIR", tmp_path / "blobs")
+    monkeypatch.setenv(retention.RETENTION_ENV, "30")
+
+    api._run_retention_pass()
+
+    assert not old_job.exists(), "a job past the retention window is deleted"
+    assert fresh_job.exists(), "a job inside the window is kept"
+    tombstone = work / ".deleted_jobs.json"
+    assert "old_job" in tombstone.read_text(encoding="utf-8"), (
+        "a retained-away job must not be resurrected by the next disk scan"
+    )
+
+
+def test_api_retention_pass_is_a_noop_when_disabled(tmp_path, monkeypatch):
+    import rlpe.api.app as api
+    from rlpe.api import retention
+
+    work = tmp_path / "service_work"
+    stale_age = time.time() - 400 * 86400
+    old_job = work / "old_job"
+    (old_job / "pdfs").mkdir(parents=True)
+    os.utime(old_job, (stale_age, stale_age))
+
+    monkeypatch.setattr(api, "WORK_DIR", work)
+    monkeypatch.setattr(api, "PDF_BLOB_DIR", tmp_path / "blobs")
+    monkeypatch.delenv(retention.RETENTION_ENV, raising=False)
+
+    api._run_retention_pass()
+
+    assert old_job.exists(), "retention must do nothing until it is switched on"
