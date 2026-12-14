@@ -1071,6 +1071,24 @@ def _review_priority_from_reasons(reasons: list[str]) -> int:
     return 0
 
 
+def _canonical_taxon_id(species: str | None) -> str | None:
+    """Stable taxon id, hashed from the canonical binomial.
+
+    2026-12-14 audit (P0 follow-up): the id has to come from the SAME key in
+    both producers. ``taxon_records_from_matches`` was switched to
+    ``normalize_species_key`` while ``panel_record_from_match`` kept hashing
+    the raw normalised string, so every species carrying an author citation,
+    a subgenus or a caption letter case minted a panel ``taxon_id`` that
+    matched no row in the taxa table. ``exporters/analysis.py`` joins the two
+    on exactly that pair, so it silently fell back to ``_taxa[0]`` and could
+    attribute a synonym or sibling taxon authorship to the row.
+    """
+    name = _normalise_species_name(species)
+    if not name:
+        return None
+    return _stable_id("taxon", normalize_species_key(name)[2] or name)
+
+
 def panel_record_from_match(match: MatchResult) -> PanelRecord:
     """Convert an internal ``MatchResult`` to a published ``PanelRecord``."""
     meta = match.metadata or {}
@@ -1082,9 +1100,9 @@ def panel_record_from_match(match: MatchResult) -> PanelRecord:
     printed_panel_id = meta.get("printed_panel_id") or meta.get("image_panel_id")
     canonical_panel_id = meta.get("canonical_panel_id") or match.panel_id
     panel_id_source = meta.get("panel_id_source") or ("image_ocr" if printed_panel_id else "legacy")
-    taxon_id = (
-        _stable_id("taxon", _normalise_species_name(match.species)) if match.species else None
-    )
+    # 2026-12-14 (P0 follow-up): must be the same canonical key the taxa
+    # table uses, or panel.taxon_id joins to nothing. See _canonical_taxon_id.
+    taxon_id = _canonical_taxon_id(match.species)
     geology_context_id = None
     geos = meta.get("geology_links") or []
     if geos and isinstance(geos[0], dict):
@@ -1541,7 +1559,7 @@ def taxon_records_from_matches(matches: list[MatchResult]) -> list[dict[str, Any
         # arrived first - silently discarding the later row's PBDB
         # family/order/class. normalize_species_key is the canonical
         # genus/epithet splitter the GBDB index already uses.
-        taxon_id = _stable_id("taxon", normalize_species_key(sp)[2] or sp)
+        taxon_id = _canonical_taxon_id(m.species) or _stable_id("taxon", sp)
         if taxon_id in seen:
             continue
         parts = _taxon_parts(sp)

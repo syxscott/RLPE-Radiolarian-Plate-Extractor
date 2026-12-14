@@ -221,3 +221,59 @@ def test_gbdb_index_skips_zero_coordinates():
         "the formation centroid averaged the (0, 0) placeholder rows, while "
         "admin_resolver.resolve_admin excludes them explicitly"
     )
+    assert "-90.0 <= lat <= 90.0" in src and "-180.0 <= lon <= 180.0" in src, (
+        "the audit also asked for a range check on the raw values, not just the "
+        "(0, 0) sentinel: a latitude of 950 must never reach the centroid"
+    )
+
+
+# ---------------------------------------------------------------------------
+# P0 follow-up: panel.taxon_id and the taxa table must agree
+# ---------------------------------------------------------------------------
+
+
+def test_panel_and_taxon_records_agree_on_the_taxon_id():
+    """The panel -> taxa join key must be the canonical binomial.
+
+    ``taxon_records_from_matches`` was switched to ``normalize_species_key``
+    by the P0 fix, but ``panel_record_from_match`` kept hashing the raw
+    normalised string. Measured before the fix: five spellings of one species
+    produced five panel taxon_ids against a single taxa taxon_id (5/5
+    mismatches), so ``exporters/analysis.py`` -- which joins on exactly that
+    pair -- fell back to ``_taxa[0]`` and could attribute a sibling taxon
+    authorship to the row.
+    """
+    from rlpe.converters import panel_record_from_match, taxon_records_from_matches
+    from rlpe.types import MatchResult
+
+    spellings = [
+        "Podocyrtis amphora (Haeckel, 1887)",
+        "Podocyrtis amphora Haeckel, 1887",
+        "Podocyrtis (Podocyrtites) amphora",
+        "PODOCYRTIS amphora",
+        "cf. Podocyrtis amphora",
+    ]
+    panel_ids = set()
+    taxa_ids = set()
+    for sp in spellings:
+        match = MatchResult(
+            paper_id="p1",
+            figure_id="f1",
+            panel_id="1",
+            species=sp,
+            panel_path=None,
+            bbox=None,
+            confidence=0.9,
+            metadata={},
+        )
+        panel_ids.add(panel_record_from_match(match).taxon_id)
+        taxa_ids.update(rec["taxon_id"] for rec in taxon_records_from_matches([match]))
+
+    assert len(panel_ids) == 1, f"one species must yield one panel taxon_id, got {panel_ids}"
+    assert len(taxa_ids) == 1, f"one species must yield one taxa taxon_id, got {taxa_ids}"
+    assert panel_ids == taxa_ids, (
+        "panel.taxon_id must equal the taxa table key or the join in "
+        "exporters/analysis.py silently drops the taxon record",
+        panel_ids,
+        taxa_ids,
+    )
