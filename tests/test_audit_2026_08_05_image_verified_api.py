@@ -97,10 +97,14 @@ class TestFlipImageVerifiedInCache:
                 },
             ],
         )
+        # 2026-12-14 (audit api P1-1): the flip requires a job scope, so the
+        # fixture states the cache key it lives under instead of leaning on
+        # the unscoped scan that also flipped unrelated jobs.
         payload = ReviewCorrection(
             paper_id="p1",
             figure_id="f1",
             panel_path="/work/panels/panel_01.png",
+            job_id="job1",
             image_verified=True,
         )
         flipped = _flip_image_verified_in_cache(payload)
@@ -128,6 +132,7 @@ class TestFlipImageVerifiedInCache:
             paper_id="p1",
             figure_id="f1",
             panel_path="/work/panels/panel_01.png",
+            job_id="job1",
             image_verified=False,
         )
         flipped = _flip_image_verified_in_cache(payload)
@@ -169,11 +174,14 @@ class TestFlipImageVerifiedInCache:
             paper_id="p1",
             figure_id="f1",
             panel_path="/work/panels/panel_01.png",
+            job_id="job1",
             image_verified=True,
         )
         flipped = _flip_image_verified_in_cache(payload)
         # No match: every panel differs in either paper_id, figure_id,
-        # OR panel_path basename (the helper keys on all three).
+        # OR panel_path basename (the helper keys on all three). The job
+        # scope is stated so the assertion still exercises the field
+        # predicate rather than the missing-scope guard.
         assert flipped == 0
         for p in _app.RESULT_CACHE["job1"]["result"]["panels"]:
             assert p["metadata"]["image_verified"] is False

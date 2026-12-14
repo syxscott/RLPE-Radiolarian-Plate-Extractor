@@ -190,7 +190,7 @@ def test_correction_flip_infers_the_job_from_a_files_url(tmp_path: Path, monkeyp
     assert persisted == ["jobB"]
 
 
-def test_correction_flip_without_a_scope_never_persists(monkeypatch) -> None:
+def test_correction_flip_without_a_scope_is_refused(monkeypatch) -> None:
     rows_a = [_row(panel_id="1", metadata={})]
     rows_b = [_row(panel_id="1", metadata={})]
     monkeypatch.setattr(api_app, "RESULT_CACHE", {"jobA": _job(rows_a), "jobB": _job(rows_b)})
@@ -204,7 +204,15 @@ def test_correction_flip_without_a_scope_never_persists(monkeypatch) -> None:
     )
     flipped = api_app._flip_image_verified_in_cache(payload)
 
-    assert flipped == 2, "legacy unscoped callers keep the in-memory behaviour"
+    # 2026-12-14 (audit api P1-1): the unscoped scan itself is the bug, not
+    # just the write. It flipped every job holding the same
+    # (paper, figure, panel) in memory and left the pollution to whichever
+    # unrelated delete/persist ran next on those jobs.
+    assert flipped == 0, (
+        "without a job id the row owner is unproven; flipping every match is a guess"
+    )
+    assert "image_verified" not in rows_a[0]["metadata"]
+    assert "image_verified" not in rows_b[0]["metadata"]
     assert persisted == [], (
         "without a job id the row owner is unproven, so writing would corrupt an unrelated job"
     )

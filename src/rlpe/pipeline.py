@@ -335,6 +335,45 @@ _ROMAN_MAP = {
     "xi": 11,
     "xii": 12,
 }
+# 2026-12-14 (audit pipeline_a P1-1): after a Cancel we still want to write
+# matches.jsonl/manifest/run_output.json so the returned rows and the file
+# agree, but only once no worker can append to matches.jsonl anymore. This
+# is how long we are willing to wait for in-flight LLM calls to unwind.
+_CANCEL_DRAIN_TIMEOUT = 5.0
+
+
+def _pending_futures(futures) -> int:
+    return sum(1 for f in futures if not f.done())
+
+
+def _drain_pool_writers(futures, timeout: float) -> bool:
+    """Wait up to timeout seconds for every submitted paper to finish.
+
+    Returns True only when no worker can still append to matches.jsonl, so
+    replacing the file is safe. Worker THREADS are useless as a signal -
+    ThreadPoolExecutor threads stay alive after their task returns - so the
+    futures themselves are the witness: a future is done only after its
+    callable (append + checkpoint marker included) returned.
+    """
+    import time as _time
+
+    pending = [f for f in futures if not f.done()]
+    if not pending:
+        return True
+    deadline = _time.monotonic() + timeout
+    for f in pending:
+        remaining = deadline - _time.monotonic()
+        if remaining <= 0:
+            return False
+        try:
+            f.result(timeout=remaining)
+        except Exception:
+            # A failed/cancelled paper is still a FINISHED paper: it cannot
+            # append anything more.
+            pass
+    return all(f.done() for f in futures)
+
+
 _PLATE_NO_RE = re.compile(r"_pl([IVXivx0-9]+)")
 _PLATE_HEAD_RE = re.compile(
     # A plate capture's caption head must declare what it is. Many
@@ -345,7 +384,13 @@ _PLATE_HEAD_RE = re.compile(
     # What we're rejecting is a capture whose head declares NEITHER
     # (Baumgartner p009: a body page whose prose references "(Plate 4)"
     # minted a fake plate).
-    r"^\s*(?:explanation\s+of\s+)?(?:plates?\s+[IVX0-9]+|fig(?:ure)?s?\.\s*\d+)\b",
+    # 2026-12-14 (audit pipeline_a P1-4): the paragraph above promises the
+    # "Pl. 4" abbreviation, but the pattern only accepted "plate(s) 4" — a
+    # capture whose OD id came from _pl04 and whose caption reads
+    # "Pl. 4. Radiolarians from ..." was dropped as a fake plate and its
+    # whole specimen set disappeared.
+    r"^\s*(?:explanation\s+of\s+)?"
+    r"(?:pl(?:ate)?s?\.?\s*[IVX0-9]+|fig(?:ure)?s?\.?\s*\d+)\b",
     re.IGNORECASE,
 )
 
@@ -375,6 +420,10 @@ def _dedup_plate_figures(figures):
         return figures
     groups: dict[int, list] = {}
     keep_others = []
+    # 2026-12-14 (audit pipeline_a P1-4): a plain count so an operator can
+    # see how many plate captures the head check rejected (the per-figure
+    # line is debug-only and invisible at the default log level).
+    dropped_no_head = 0
     for f in figures:
         fid = getattr(f, "figure_id", "") or ""
         cap = getattr(f, "caption_text", "") or ""
@@ -395,8 +444,15 @@ def _dedup_plate_figures(figures):
                 "'Plate N' declaration (in-text reference or rescue noise)",
                 fid,
             )
+            dropped_no_head += 1
             continue
         groups.setdefault(no, []).append(f)
+    if dropped_no_head:
+        logger.info(
+            "dedup_plate_figures: dropped %d plate capture(s) whose caption "
+            "head declares neither a plate nor a figure",
+            dropped_no_head,
+        )
     out = list(keep_others)
     for no, group in sorted(groups.items()):
         if len(group) == 1:
@@ -771,11 +827,20 @@ class RadiolarianPipeline:
         # F6 (audit 2026-09-07): captions already processed through the
         # range-chart path — dedups OD's duplicate range-chart figures
         # (Munasri p007_09/p007_10 burned one LLM call each).
-        # IMPORTANT: this set is per-PAPER, not per-run. It must be
-        # cleared at each paper boundary (see _process_one_pdf) to
-        # avoid incorrectly skipping duplicate captions from DIFFERENT
-        # papers in a batch run.
-        self._seen_range_chart_captions: set[str] = set()
+        # 2026-12-14 (audit pipeline_a P1-3): the scope is ONE PAPER. This
+        # used to be a single set cleared at every paper boundary, but the
+        # default inprocess batch isolation runs N worker threads against
+        # this one instance (num_workers defaults to 4), so paper B's clear
+        # wiped paper A's keys (re-processing and re-charging the same
+        # chart) while paper A's keys leaked into B (silently skipping B's
+        # identically-captioned chart, e.g. the generic "Fig. 5.
+        # Stratigraphic distribution of radiolarians"). Keyed by paper_id
+        # now, so no cross-paper clearing is needed.
+        self._seen_range_chart_captions: dict[str, set[str]] = {}
+        # 2026-12-14 (audit pipeline_a P1-2): papers whose OD extraction was
+        # ABANDONED by the depth guard. They get a zero-rows stub upstream,
+        # and that stub must NOT earn a .done marker (see _process_one_pdf).
+        self._od_abandoned_papers: set[str] = set()
         # Phase 59 (Bug 2.5): serialise progress-callback invocations.
         # Multiple worker threads can finish PDFs concurrently and
         # invoke ``_progress_cb`` simultaneously; without this lock,
@@ -1315,6 +1380,27 @@ class RadiolarianPipeline:
                                 rows.extend(done_fut.result())
                             except Exception:
                                 logger.debug("cancelled worker result discarded", exc_info=True)
+                        # 2026-12-14 (audit pipeline_a P1-1): the old code
+                        # returned right here, so nothing was merged, stamped
+                        # or written: the returned rows were not the rows on
+                        # disk, yet both gui/pipeline_worker.py and
+                        # gui/main_window.py document this path as having
+                        # written matches.jsonl already. Workers append their
+                        # own rows to matches.jsonl as they finish, so give
+                        # in-flight appenders a bounded grace period and then
+                        # fall through to the SAME tail as a normal run -
+                        # matches.jsonl, the manifest and run_output.json then
+                        # describe exactly the rows we hand back. Workers that
+                        # outlive the grace period keep the old behaviour (the
+                        # per-paper journal is the durable --resume handoff).
+                        if _drain_pool_writers(futures, _CANCEL_DRAIN_TIMEOUT):
+                            break
+                        logger.warning(
+                            "cancel: %d paper(s) still running after %.0fs; "
+                            "leaving the aggregate to the per-paper journal",
+                            _pending_futures(futures),
+                            _CANCEL_DRAIN_TIMEOUT,
+                        )
                         return rows
                     pdf = futures[fut]
                     if fut.cancelled():
@@ -1721,10 +1807,10 @@ class RadiolarianPipeline:
         # recursion bound is per-paper by design.
         self._od_grobid_depth.depth = 0
 
-        # F6 (audit 2026-09-07): also clear the range-chart caption
-        # dedup set — otherwise paper B's identically-captioned range
-        # chart would be incorrectly skipped after paper A's.
-        self._seen_range_chart_captions.clear()
+        # F6 (audit 2026-09-07): reset THIS paper's range-chart caption
+        # dedup bucket. 2026-12-14 (audit pipeline_a P1-3): never clear the
+        # whole mapping — sibling worker threads are mid-paper.
+        self._seen_range_chart_captions.pop(paper_id, None)
 
         # ------ OpenDataLoader path (opt-in) -----------------------------------
         if self.config.extra.get("use_opendataloader", False):
@@ -1887,13 +1973,28 @@ class RadiolarianPipeline:
                 }
                 for r in rows
             )
-            if _has_ingestion_stub:
+            # 2026-12-14 (audit pipeline_a P1-2): the stub-id list above
+            # cannot see every abort, so two more conditions block the
+            # marker:
+            #   (a) a mid-paper Cancel leaves a PARTIAL figure set — rows are
+            #       non-empty and carry no stub, yet the paper is unfinished;
+            #   (b) the OD↔GROBID depth guard returns [] on purpose, which
+            #       upstream becomes an _ingestion_zero_rows stub, i.e. an id
+            #       that is explicitly allowed to write the marker.
+            _aborted_now = bool(self._cancel_event is not None and self._cancel_event.is_set())
+            _od_abandoned = paper_id in self._od_abandoned_papers
+            self._od_abandoned_papers.discard(paper_id)
+            if _has_ingestion_stub or _aborted_now or _od_abandoned:
                 # 2026-09-17 (Nakae probe): cycle stubs used to earn a .done
                 # marker too — the paper stayed hidden from --resume forever.
                 logger.warning(
-                    "Paper %s produced only an ingestion stub — no .done "
-                    "marker written, resume will retry it",
+                    "Paper %s did not complete (stub=%s cancelled=%s "
+                    "od_abandoned=%s) — no .done marker written, resume will "
+                    "retry it",
                     paper_id,
+                    _has_ingestion_stub,
+                    _aborted_now,
+                    _od_abandoned,
                 )
                 return rows
             _ensure_dir(self.config.work_dir / "_checkpoints")
@@ -2515,6 +2616,12 @@ class RadiolarianPipeline:
                 "(zero-rows stub will be recorded upstream)",
                 paper_id,
             )
+            # 2026-12-14 (audit pipeline_a P1-2): remember that this paper
+            # was ABANDONED, not merely empty. Upstream turns the empty
+            # return into an _ingestion_zero_rows stub, and that id is one
+            # of the ones allowed to earn a .done marker — which would hide
+            # the paper from --resume forever.
+            self._od_abandoned_papers.add(paper_id)
             return []
         try:
             return self._process_one_pdf_od_inner(paper_id, pdf_path)
@@ -2949,7 +3056,8 @@ class RadiolarianPipeline:
                 # LLM vision call. Skip when an identical caption already
                 # went through the range-chart path in this paper.
                 _rc_cap_key = (pair.caption_text or "").strip().lower()
-                if _rc_cap_key and _rc_cap_key in self._seen_range_chart_captions:
+                _rc_seen = self._seen_range_chart_captions.setdefault(paper_id, set())
+                if _rc_cap_key and _rc_cap_key in _rc_seen:
                     logger.info(
                         "range_chart %s skipped: duplicate of an already-"
                         "processed range-chart caption",
@@ -2959,7 +3067,7 @@ class RadiolarianPipeline:
                         fig_idx, n_figs, f"[{fig_idx}/{n_figs}] range_chart (duplicate) → skip"
                     )
                     continue
-                self._seen_range_chart_captions.add(_rc_cap_key)
+                _rc_seen.add(_rc_cap_key)
                 # OD sometimes fails to associate the chart image with
                 # its caption (the chart has no embedded image metadata
                 # in the PDF text layer, so the caption-image pairing
@@ -9039,9 +9147,7 @@ class RadiolarianPipeline:
         # live file, so every rotation silently retired the history behind
         # it - human review decisions disappeared with no warning at all.
         # Replay oldest-first so a later entry still wins over an earlier one.
-        corr_paths = [
-            corr_path.with_suffix(corr_path.suffix + f".{i}") for i in range(5, 0, -1)
-        ]
+        corr_paths = [corr_path.with_suffix(corr_path.suffix + f".{i}") for i in range(5, 0, -1)]
         corr_paths.append(corr_path)
         corrections: list[dict[str, Any]] = []
         for one_path in corr_paths:

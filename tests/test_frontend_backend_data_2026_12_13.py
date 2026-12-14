@@ -453,8 +453,11 @@ def test_flip_image_verified_targets_one_panel(monkeypatch) -> None:
     rows = [_row(panel_id="1", metadata={}), _row(panel_id="2", metadata={})]
     monkeypatch.setattr(api_app, "RESULT_CACHE", {"j1": _job(rows)})
 
+    # 2026-12-14 (audit api P1-1): the flip now requires a job scope, so the
+    # fixture names the cache key it lives under instead of relying on the
+    # unscoped scan that also flipped unrelated jobs.
     payload = api_app.ReviewCorrection(
-        paper_id="p1", figure_id="f1", panel_id="2", image_verified=True
+        paper_id="p1", figure_id="f1", panel_id="2", job_id="j1", image_verified=True
     )
     assert api_app._flip_image_verified_in_cache(payload) == 1
     assert "image_verified" not in rows[0]["metadata"]
