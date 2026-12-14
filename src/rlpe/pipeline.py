@@ -7402,7 +7402,7 @@ class RadiolarianPipeline:
             # version of any panel that two regions both detect.
             all_region_results: list[dict[str, Any]] = []
             seen_panels: set[tuple[Any, Any]] = set()
-            for region in chosen_regions:
+            for _region_pos, region in enumerate(chosen_regions):
                 region_img = (
                     imread_unicode(region.crop_path)
                     if region.crop_path
@@ -7414,6 +7414,10 @@ class RadiolarianPipeline:
                 figure_matches = self._process_region(
                     paper_id=paper_id,
                     figure_id=caption.figure_id,
+                    # P0 2026-12-14: give every region after the first its own
+                    # crop-filename prefix, otherwise the regions share one
+                    # directory and overwrite each other's panel images.
+                    panel_name_prefix="" if _region_pos == 0 else f"r{_region_pos + 1}_",
                     caption=caption,
                     region_img=region_img,
                     region=region,
@@ -9550,6 +9554,7 @@ Rules:
         best_page_index: int | None,
         paper_metadata: PaperMetadata | None = None,
         prefetched_pairs: list | None = None,
+        panel_name_prefix: str = "",
     ) -> list[dict[str, Any]]:
         """Shared region processing: segment, OCR, match, (optional) Gemma, scale, geology.
 
@@ -10404,7 +10409,15 @@ Rules:
             panel_dir = ensure_dir(
                 self.config.panels_dir() / paper_id / (figure_id or f"fig_{figure_index}")
             )
-            panel_path = panel_dir / f"panel_{panel_index:02d}.png"
+            # P0 2026-12-14: one caption can select several regions
+            # (max_regions_per_caption, default 3) and every region used to
+            # write into this SAME directory, restarting at panel_01.png.
+            # Region B therefore overwrote region A's crops while the merged
+            # rows still pointed at them - panel image and species no longer
+            # matched. Regions after the first carry a prefix so filenames
+            # stay unique; the first region keeps the canonical
+            # panel_NN.png name that evaluate_image_verified.py expects.
+            panel_path = panel_dir / f"{panel_name_prefix}panel_{panel_index:02d}.png"
             # Round 15 audit: cv2.imwrite returns False on failure
             # (disk full, invalid path, encoding error) but the previous
             # code stored image_path anyway — leaving the panel referenced
