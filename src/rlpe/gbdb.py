@@ -492,9 +492,20 @@ def build_index(
                 pc = form_prov.setdefault(fold, Counter())
                 if province:
                     pc[province] += 1
-                if lat is not None:
+                # 2026-12-14 (audit import_norm P1-7): the index averaged
+                # every row, including the (0, 0) placeholders the snapshot
+                # carries, so a formation's lat_mean/lon_mean was dragged
+                # toward the Gulf of Guinea. admin_resolver.resolve_admin
+                # already excludes (0, 0) explicitly; the index now uses the
+                # same rule (plus a range check on the raw values).
+                if (
+                    lat is not None
+                    and lon is not None
+                    and -90.0 <= lat <= 90.0
+                    and -180.0 <= lon <= 180.0
+                    and not (abs(lat) < 1e-9 and abs(lon) < 1e-9)
+                ):
                     form_lat.setdefault(fold, []).append(lat)
-                if lon is not None:
                     form_lon.setdefault(fold, []).append(lon)
                 if year:
                     form_years.setdefault(fold, Counter())[year] += 1

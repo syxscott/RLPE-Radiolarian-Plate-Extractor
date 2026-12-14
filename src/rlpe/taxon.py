@@ -218,6 +218,19 @@ def _is_valid_species(species: str | None) -> bool:
         s.strip(),
     ):
         return True
+    # 2026-12-14 (audit import_norm P1-6): _taxon_parts now accepts a
+    # lower-cased genus (OCR drops the capital: "podocyrtis amphora"), but
+    # this hallucination gate stays conservative - it must not start
+    # accepting English words as genera. A real ICZN genus begins with an
+    # upper-case letter; a leading cf./aff. qualifier is skipped first so
+    # "cf. Podocyrtis amphora" is still judged on its genus.
+    _head = s
+    for _q in ("cf.", "cf", "aff.", "aff"):
+        if _head.lower().startswith(_q + " "):
+            _head = _head[len(_q) :].lstrip()
+            break
+    if _head[:1].islower():
+        return False
     if re.match(r"^\S+\s+(?:plots?|data|values|records)$", s.strip(), re.IGNORECASE):
         return False
     # Audit 2026-09-07 (F11): ultra-short fragments ("Ih") are OCR noise
