@@ -1108,6 +1108,14 @@ def compare_before_after(
     merged = df_b.merge(df_a, on=key_cols, suffixes=("_before", "_after"))
     merged = merged.merge(df_g[key_cols + ["species"]], on=key_cols, how="left")
     merged = merged.rename(columns={"species": "gold_species"})
+    # 2026-12-14 audit (P0): the gold merge above is a LEFT join, so a
+    # predicted row the gold never annotated keeps gold_species = NaN.
+    # NaN normalises to an empty string and _species_compatible("", "") is
+    # True, so an EMPTY prediction on an unannotated panel scored as
+    # correct and match_acc climbed to 1.0 whenever the gold covered only
+    # part of the corpus. A row without a gold annotation is not evaluable:
+    # drop it from the denominator instead of crediting it.
+    merged = merged[merged["gold_species"].notna()]
 
     # Note: ``panel_id`` is part of the merge key, so it appears ONCE in
     # the merged DataFrame (no _before/_after suffix). The species

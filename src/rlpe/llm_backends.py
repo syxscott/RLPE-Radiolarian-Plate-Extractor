@@ -105,6 +105,26 @@ class FallbackRecommendedError(Exception):
         self.recommended_backend = recommended_backend
 
 
+class ImageRedactionError(RuntimeError):
+    """Raised when ``api_redacted`` cannot downscale an outbound image.
+
+    2026-12-14 (P1 silent-drop fix): ``_redact_image`` used to return
+    ``None`` on ANY failure (missing Pillow, non-array payload, thumbnail
+    error). ``_build_user_content`` then emitted NO image block but still
+    sent the request, so the model answered from the 200-char caption
+    alone while ``infer_panel`` reported ``fallback_used=False`` with no
+    ``error`` — a silent success with no vision input. The caller now
+    gets a typed error that ``infer_panel`` converts into
+    ``_make_error_result`` (``fallback_used=True``, ``error_type=
+    "ImageRedactionError"``), so a redaction failure can never masquerade
+    as an image-grounded prediction.
+
+    ``api_full`` never calls the redactor, and ``panel_image is None`` is
+    a legitimate text-only request (not a degradation), so neither path
+    raises.
+    """
+
+
 class LLMHTTPError(Exception):
     """Base class for HTTP errors raised by LLM backends.
 
@@ -1900,7 +1920,16 @@ class AnthropicCompatBackend(BaseLLMBackend):
         self._lock = threading.Lock()
         self.total_input_tokens: int = 0
         self.total_output_tokens: int = 0
-        self.total_calls: int = 0
+        # 2026-12-14 (P2 metering): ``total_calls`` counts ATTEMPTS, not
+        # billable calls — it is bumped once per HTTP attempt (retries
+        # included, see ``_call_api``), while tokens are only added on a
+        # successful response. Reading ``total_calls`` as "calls billed"
+        # therefore over-estimates by the retry factor. The two new
+        # counters split the meanings; ``total_calls`` is kept as the
+        # attempt alias so existing dashboards keep working.
+        self.total_calls: int = 0  # DEPRECATED alias of total_attempts
+        self.total_attempts: int = 0  # every HTTP attempt (retries included)
+        self.total_successful_calls: int = 0  # attempts that returned a response
         self.total_errors: int = 0
         # Phase 61 Plan 4 (Bug 4.8): dedicated counter for "JSON parse
         # failure but extended thinking was present". Operators need to
@@ -2192,11 +2221,16 @@ class AnthropicCompatBackend(BaseLLMBackend):
             # would require another lock + read-modify-write and is
             # more error-prone than the ``+1 at entry`` pattern.
             with self._lock:
-                self.total_calls += 1
+                self.total_calls += 1  # DEPRECATED alias — attempt count
+                self.total_attempts += 1
             try:
                 with self._sem:
                     resp = self._client.messages.create(**kwargs)
                 with self._lock:
+                    # 2026-12-14 (P2): tokens only accumulate on success,
+                    # so the call counter must too — otherwise
+                    # ``tokens / calls`` understates per-call cost.
+                    self.total_successful_calls += 1
                     usage = getattr(resp, "usage", None)
                     if usage:
                         self.total_input_tokens += int(getattr(usage, "input_tokens", 0) or 0)
@@ -2595,38 +2629,77 @@ class AnthropicCompatBackend(BaseLLMBackend):
         (58 panels -> 1 species row on the sampled paper). 768 px keeps
         printed labels legible while still downsampling full plates;
         ``api_full`` remains the option for maximum fidelity.
+
+        Raises
+        ------
+        ImageRedactionError
+            When a NON-None ``panel_image`` cannot be converted /
+            downscaled (Pillow or numpy missing, unsupported array
+            shape, thumbnail failure). 2026-12-14 (P1): this used to
+            ``return None`` and the caller kept going without an image
+            block, producing a silent "success" that had no vision
+            input at all. Returns ``None`` ONLY for a None input.
         """
         if panel_image is None:
+            # Legitimate text-only request (``infer_text``, or a caller
+            # that genuinely has no image). NOT a degradation: there is
+            # nothing to redact and nothing was dropped.
             return None
         try:
+            import numpy as np
             from PIL import Image  # local import: PaddleOCR/EasyOCR users
 
             # may not have PIL in the path.
-            if isinstance(panel_image, Image.Image):
-                img = panel_image.copy()
-                img.thumbnail((768, 768), Image.LANCZOS)
-                return img
-        except Exception:
-            pass
-        # Numpy / cv2 path: convert to PIL Image, resize, return PIL.
-        # The previous version returned raw JPEG bytes here, which
-        # broke ``_encode_image_anthropic_block`` (it only accepts
-        # PIL Image or numpy ndarray -- neither of which is a
-        # ``bytes`` object). Returning a PIL Image keeps the type
-        # contract consistent across all call sites.
-        try:
-            import numpy as np
-            from PIL import Image
+        except ImportError as exc:
+            # 2026-12-14 (P1): was ``except Exception: pass`` + ``return
+            # None`` — a missing Pillow silently produced an image-less
+            # request that still "succeeded". Raise instead;
+            # ``infer_panel`` turns this into ``_make_error_result``.
+            raise ImageRedactionError(
+                "Pillow/numpy unavailable ("
+                f"{type(exc).__name__}: {exc}); cannot build a redacted image for "
+                "data_outbound_policy=api_redacted"
+            ) from exc
 
+        resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS", None)
+
+        def _thumbnail(img):
+            if resample is None:
+                raise ImageRedactionError("Pillow exposes no LANCZOS resampling filter")
+            try:
+                img.thumbnail((768, 768), resample)
+            except Exception as exc:  # noqa: BLE001
+                raise ImageRedactionError(
+                    f"thumbnail() failed ({type(exc).__name__}: {exc})"
+                ) from exc
+            return img
+
+        try:
+            if isinstance(panel_image, Image.Image):
+                return _thumbnail(panel_image.copy())
+            # Numpy / cv2 path: convert to PIL Image, resize, return PIL.
+            # The previous version returned raw JPEG bytes here, which
+            # broke ``_encode_image_anthropic_block`` (it only accepts
+            # PIL Image or numpy ndarray -- neither of which is a
+            # ``bytes`` object). Returning a PIL Image keeps the type
+            # contract consistent across all call sites.
             arr = np.asarray(panel_image)
             if arr.ndim == 3 and arr.shape[-1] == 3:
                 img = Image.fromarray(arr[..., ::-1])  # BGR -> RGB
-            else:
+            elif arr.ndim in (2, 3):
                 img = Image.fromarray(arr)
-            img.thumbnail((768, 768), Image.LANCZOS)
-            return img
-        except Exception:
-            return None
+            else:
+                raise ImageRedactionError(
+                    f"unsupported panel array shape {arr.shape}; expected HxW or HxWx3/4"
+                )
+        except ImageRedactionError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            # 2026-12-14 (P1): was ``except Exception: return None``.
+            raise ImageRedactionError(
+                f"panel image could not be converted to PIL ({type(exc).__name__}: {exc})"
+            ) from exc
+        return _thumbnail(img)
 
     def _redact_text(self, text: str, limit: int = 200) -> str:
         """Truncate long text payloads to a hard length cap.
@@ -2662,6 +2735,14 @@ class AnthropicCompatBackend(BaseLLMBackend):
         still left the machine. Fix: redact caption_text /
         ocr_labels HERE and return them in the tuple so the
         thread-local stores the redacted version, not the original.
+
+        Raises
+        ------
+        ImageRedactionError
+            Propagated from ``_redact_image`` when a supplied image
+            cannot be downscaled. Callers (``infer_panel``) convert it
+            into an error result instead of sending an image-less
+            request.
         """
         if self.data_outbound_policy == "api_full":
             return panel_image, user_prompt, caption_text, ocr_labels
@@ -2778,10 +2859,21 @@ class AnthropicCompatBackend(BaseLLMBackend):
         with self._lock:
             in_t = self.total_input_tokens
             out_t = self.total_output_tokens
+            attempts = self.total_attempts
+            ok_calls = self.total_successful_calls
             calls = self.total_calls
             errs = self.total_errors
             failed_thinking = self.failed_with_thinking
         return {
+            # 2026-12-14 (P2 metering): the honest billing denominator.
+            # ``attempts`` counts every HTTP attempt (retries included);
+            # ``successful_calls`` counts the subset that returned a
+            # response (and therefore contributed tokens).
+            "attempts": attempts,
+            "successful_calls": ok_calls,
+            # DEPRECATED compatibility alias: ``calls`` == ``attempts``
+            # (historical behaviour, retries included). Use
+            # ``successful_calls`` for per-call cost maths.
             "calls": calls,
             "errors": errs,
             "input_tokens": in_t,

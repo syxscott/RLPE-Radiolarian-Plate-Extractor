@@ -18,6 +18,7 @@ from collections import Counter
 from typing import Any
 
 from .evaluation.metrics import wilson_score_interval
+from .gbdb import normalize_species_key
 from .schema_models import (
     FigureRecord,
     GeologyContextRecord,
@@ -1501,7 +1502,17 @@ def taxon_records_from_matches(matches: list[MatchResult]) -> list[dict[str, Any
         # downstream taxonomy linking.
         verbatim_name_raw = _verbatim_species_name(m.species)
         normalized_name = _normalize_dwc_name(m.species) or sp
-        taxon_id = _stable_id("taxon", sp)
+        # 2026-12-14 audit (P0): hash the canonical match key, not the raw
+        # string. sp still carries the author citation, a subgenus in
+        # parentheses and the caption letter case, so one species minted up
+        # to four taxon_ids ("Podocyrtis amphora (Haeckel, 1887)" vs
+        # "Podocyrtis amphora Haeckel, 1887" vs
+        # "Podocyrtis (Podocyrtites) amphora" vs "PODOCYRTIS amphora"), and
+        # the "if taxon_id in seen" guard below then kept whichever variant
+        # arrived first - silently discarding the later row's PBDB
+        # family/order/class. normalize_species_key is the canonical
+        # genus/epithet splitter the GBDB index already uses.
+        taxon_id = _stable_id("taxon", normalize_species_key(sp)[2] or sp)
         if taxon_id in seen:
             continue
         parts = _taxon_parts(sp)
