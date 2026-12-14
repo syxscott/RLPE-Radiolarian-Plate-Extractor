@@ -976,7 +976,12 @@ async function loadJobs() {
             if (refreshIntervalId) startJobPolling();
         }
 
-        renderJobsList();
+        // 2026-12-14 (UI audit): every poll assigned jobsList.innerHTML
+        // wholesale, which threw away text selection, hover state and focus
+        // (and made element refs go stale mid-interaction). Skip the visual
+        // rebuild while the user is interacting with the list; the next tick
+        // after they stop picks the fresh data up.
+        if (!_jobsListBusy()) renderJobsList();
         maybeStopPolling();
         // After we refresh job state, check whether any of them is
         // blocked on a LLM LLM user decision and pop the modal.
@@ -1082,6 +1087,153 @@ window.stopJobPolling = function() {
     console.warn('轮询已手动停止（window.stopJobPolling()）；点击「刷新」恢复。');
 };
 
+// True while a rebuild of the list would destroy something the user is
+// doing: a focused control, a live text selection, or an open details
+// dialog. Polling keeps running; only the DOM rebuild is skipped.
+function _jobsListBusy() {
+    const list = document.getElementById('jobs-list');
+    if (!list) return false;
+    if (list.contains(document.activeElement)) return true;
+    const sel = window.getSelection && window.getSelection();
+    if (sel && sel.rangeCount > 0 && !sel.isCollapsed) {
+        const node = sel.anchorNode;
+        if (node && list.contains(node.nodeType === 1 ? node : node.parentNode)) return true;
+    }
+    const modal = document.getElementById('job-details-modal');
+    if (modal && !modal.classList.contains('hidden')) return true;
+    return false;
+}
+
+// The pipeline emits English operator strings ("[5/9] p07 region 2 -> 14
+// vision links", "Loading x.pdf..."). They used to be shown verbatim in a
+// Chinese UI. Map the known shapes; anything unrecognised passes through
+// unchanged so a new upstream message degrades to the old behaviour
+// instead of disappearing.
+const _STAGE_RULES = [
+    [/^Starting pipeline \((\d+) PDF\(s\)\)$/, (m) => '开始处理 ' + m[1] + ' 篇 PDF'],
+    [/^Loading (.+?)…$/, (m) => '正在加载 ' + m[1] + '…'],
+    [/^Finished (.+?) \((\d+) matches\)$/, (m) => '完成 ' + m[1] + '（' + m[2] + ' 条匹配）'],
+    [/^Processed (.+?) \((\d+) matches so far\)$/, (m) => '已处理 ' + m[1] + '（累计 ' + m[2] + ' 条匹配）'],
+    [/^Done — (\d+) matches$/, (m) => '全部完成，共 ' + m[1] + ' 条匹配'],
+    [/^Cancelled by user after (\d+)\/(\d+) PDFs$/, (m) => '已取消（完成 ' + m[1] + '/' + m[2] + ' 篇）'],
+];
+
+function formatStage(stage) {
+    const raw = (stage == null) ? '' : String(stage).trim();
+    if (!raw) return '';
+    let m = raw.match(/^\[(\d+)\/(\d+)\]\s*(?:p(\d+)\s+)?region\s+(\d+)\s*(?:→|->)\s*(\d+)\s+vision links$/);
+    if (m) {
+        const page = m[3] ? '第 ' + Number(m[3]) + ' 页 ' : '';
+        return '图版 ' + m[1] + '/' + m[2] + ' · ' + page + '区域 ' + m[4] + ' · 视觉匹配 ' + m[5] + ' 条';
+    }
+    m = raw.match(/^\[(\d+)\/(\d+)\]\s*(?:p(\d+)\s+)?region\s+(\d+)$/);
+    if (m) {
+        const page = m[3] ? '第 ' + Number(m[3]) + ' 页 ' : '';
+        return '图版 ' + m[1] + '/' + m[2] + ' · ' + page + '区域 ' + m[4];
+    }
+    m = raw.match(/^\[(\d+)\/(\d+)\]\s*(\S.*?)\s*(?:→|->)\s*(.+)$/);
+    if (m) {
+        let tail = m[4].trim();
+        if (/^skip$/.test(tail)) {
+            tail = '跳过';
+        } else {
+            tail = tail.replace(/^(\d+)\s+species links$/, '$1 条物种关联')
+                       .replace(/^(\d+)\s+text elements$/, '$1 个文本元素')
+                       .replace(/^(\d+)\s+vision links$/, '$1 条视觉匹配')
+                       .replace(/^(\d+)\s+links$/, '$1 条关联');
+        }
+        return '图版 ' + m[1] + '/' + m[2] + ' · ' + m[3] + ' · ' + tail;
+    }
+    m = raw.match(/^\[(\d+)\/(\d+)\]\s*(.+)$/);
+    if (m) return '图版 ' + m[1] + '/' + m[2] + ' · ' + m[3];
+    for (let i = 0; i < _STAGE_RULES.length; i += 1) {
+        const hit = raw.match(_STAGE_RULES[i][0]);
+        if (hit) return _STAGE_RULES[i][1](hit);
+    }
+    return raw;
+}
+
+// Styled replacement for window.confirm(): same look as the app's own
+// modals, one code path for every destructive prompt. Resolves true only
+// when the user clicks the confirm button.
+function appConfirm(message, opts) {
+    const options = opts || {};
+    return new Promise((resolve) => {
+        const overlay = document.createElement('div');
+        overlay.className = 'modal';
+        overlay.setAttribute('role', 'dialog');
+        overlay.setAttribute('aria-modal', 'true');
+        const danger = options.danger !== false;
+        const okLabel = options.confirmLabel || '确认';
+        const parts = [];
+        parts.push('<div class="modal-content app-confirm-modal">');
+        parts.push('<h2>' + escapeHtml(options.title || '请确认') + '</h2>');
+        parts.push('<p class="app-confirm-body">' + escapeHtml(message) + '</p>');
+        parts.push('<div class="app-confirm-actions">');
+        parts.push('<button type="button" class="btn btn-secondary" data-confirm="cancel">取消</button>');
+        parts.push('<button type="button" class="btn ' + (danger ? 'btn-danger' : 'btn-primary') + '" data-confirm="ok">' + escapeHtml(okLabel) + '</button>');
+        parts.push('</div></div>');
+        overlay.innerHTML = parts.join('');
+        const onKey = (ev) => {
+            if (ev.key === 'Escape') done(false);
+            if (ev.key === 'Enter') done(true);
+        };
+        const done = (value) => {
+            overlay.remove();
+            document.removeEventListener('keydown', onKey);
+            resolve(value);
+        };
+        overlay.addEventListener('click', (ev) => {
+            if (ev.target === overlay) return done(false);
+            const btn = ev.target.closest('[data-confirm]');
+            if (!btn) return;
+            done(btn.getAttribute('data-confirm') === 'ok');
+        });
+        document.addEventListener('keydown', onKey);
+        document.body.appendChild(overlay);
+        const okBtn = overlay.querySelector('[data-confirm="ok"]');
+        if (okBtn) okBtn.focus();
+    });
+}
+
+// The backend writes the job detail field as short English operator notes.
+// Map the ones it actually emits today (see app.py); anything unrecognised
+// passes through so a new message shows up instead of vanishing.
+function formatDetail(detail) {
+    const raw = (detail == null) ? '' : String(detail).trim();
+    if (!raw) return '';
+    let m = raw.match(/^Generated (\d+) result rows$/);
+    if (m) return '生成 ' + m[1] + ' 条结果';
+    m = raw.match(/^loaded from disk \((\d+) rows\)$/);
+    if (m) return '从磁盘恢复（' + m[1] + ' 行）';
+    m = raw.match(/^Server at max concurrency \(RLPE_MAX_JOBS=(\d+)\); could not acquire slot within ([\d.]+)s\. Retry\.$/);
+    if (m) return '服务已达到最大并发（RLPE_MAX_JOBS=' + m[1] + '），' + m[2] + ' 秒内未拿到执行槽位，请重试';
+    if (raw === 'Pipeline finished but no panels/matches were produced') {
+        return '流水线结束，但没有产出任何图版或匹配';
+    }
+    return raw;
+}
+
+// Badge tooltips so "等待用户决策" / "部分完成（中断）" explain themselves.
+function _statusHint(status) {
+    const hints = {
+        queued: '已排队，等待空闲的工作线程',
+        running: '正在提取中',
+        awaiting_user_decision: '云端 LLM 调用失败，正在等你选择：重试 / 回退到规则流水线 / 切换本地模型 / 中止（5 分钟内未选将自动应用默认策略）',
+        done: '提取完成，可查看结果',
+        partial: '流水线中途中断（服务重启或崩溃），已有结果可查看，但可能不完整',
+        failed: '任务失败，点击「详情」查看错误',
+        cancelled: '已被用户取消',
+        queued_timeout: '排队超时，任务从未开始',
+    };
+    return hints[status] || '';
+}
+
+function _statusHintAttr(status) {
+    const hint = _statusHint(status);
+    return hint ? ' title="' + escapeHtml(hint) + '"' : '';
+}
+
 function renderJobsList() {
     const jobsList = document.getElementById('jobs-list');
     const searchTerm = document.getElementById('job-search')?.value.toLowerCase() || '';
@@ -1089,7 +1241,12 @@ function renderJobsList() {
 
     const jobs = Object.values(jobsData)
         .filter(job => {
-            const matchesSearch = !searchTerm || job.job_id.includes(searchTerm);
+            // 2026-12-14 (UI audit): this only matched job_id, so typing the
+            // file name a user actually remembers returned 0 rows. Match the
+            // filename too (case-insensitive) and keep job_id as a fallback.
+            const matchesSearch = !searchTerm
+                || job.job_id.toLowerCase().includes(searchTerm)
+                || (job.filename || '').toLowerCase().includes(searchTerm);
             const matchesFilter = !filterStatus || job.status === filterStatus;
             return matchesSearch && matchesFilter;
         })
@@ -1116,42 +1273,38 @@ function renderJobsList() {
             <input type="checkbox" class="job-card-checkbox" data-job-id="${escapeHtml(job.job_id)}"
                    ${selectedJobIds.has(job.job_id) ? 'checked' : ''}>
             <div class="job-header">
-                <div class="job-id">ID: ${escapeHtml(job.job_id.substring(0, 12))}...</div>
-                <span class="job-status status-${escapeHtml(job.status)}">${escapeHtml(getStatusLabel(job.status))}</span>
+                <div class="job-title">
+                    <span class="job-filename" title="${escapeHtml(job.filename || '')}">${escapeHtml(job.filename || '未命名文件')}</span>
+                    <span class="job-id" title="${escapeHtml(job.job_id)}">${escapeHtml(job.job_id.substring(0, 12))}…</span>
+                </div>
+                <span class="job-status status-${escapeHtml(job.status)}"${_statusHintAttr(job.status)}>${escapeHtml(getStatusLabel(job.status))}</span>
             </div>
             <div class="job-details">
                 <div class="job-detail-item">
-                    <span class="job-detail-label">创建时间:</span>
+                    <span class="job-detail-label">创建时间</span>
                     <span class="job-detail-value">${escapeHtml(formatDate(job.created_at))}</span>
-                </div>
-                <div class="job-detail-item">
-                    <span class="job-detail-label">文件:</span>
-                    <span class="job-detail-value">${escapeHtml(job.filename || 'N/A')}</span>
-                </div>
-                <div class="job-detail-item">
-                    <span class="job-detail-label">进度:</span>
-                    <span class="job-detail-value">${escapeHtml(job.progress || 0)}%</span>
                 </div>
                 ${job.stage ? `
                 <div class="job-detail-item">
-                    <span class="job-detail-label">阶段:</span>
-                    <span class="job-detail-value">${escapeHtml(job.stage)}</span>
+                    <span class="job-detail-label">当前阶段</span>
+                    <span class="job-detail-value" title="${escapeHtml(job.stage)}">${escapeHtml(formatStage(job.stage))}</span>
                 </div>` : ''}
                 ${job.elapsed_sec != null ? `
                 <div class="job-detail-item">
-                    <span class="job-detail-label">已用时:</span>
+                    <span class="job-detail-label">已用时</span>
                     <span class="job-detail-value">${escapeHtml(formatElapsed(job.elapsed_sec))}</span>
                 </div>` : ''}
                 ${job.detail ? `
                 <div class="job-detail-item">
-                    <span class="job-detail-label">说明:</span>
-                    <span class="job-detail-value">${escapeHtml(job.detail)}</span>
+                    <span class="job-detail-label">说明</span>
+                    <span class="job-detail-value">${escapeHtml(formatDetail(job.detail))}</span>
                 </div>` : ''}
             </div>
             <div class="job-progress">
                 <div class="progress-bar">
                     <div class="progress-fill" style="width: ${escapeHtml(job.progress || 0)}%"></div>
                 </div>
+                <span class="job-progress-pct">${escapeHtml(job.progress || 0)}%</span>
             </div>
             <div class="job-actions">
                 <button type="button" class="btn btn-small" data-action="details" data-job-id="${escapeHtml(job.job_id)}">
@@ -1735,11 +1888,40 @@ async function viewJobDetails(jobId) {
         const response = await fetchWithTimeout(`${CONFIG.apiBaseUrl}/jobs/${jobId}/result`);
 
         if (response.status === 202) {
+            // 2026-12-14 (UI audit): a running job reported only “not ready”
+            // here, even though the poll loop already holds progress / stage /
+            // elapsed for it. That is exactly the moment a user opens 详情,
+            // so show what is known instead of an empty dialog.
+            const live = jobsData[jobId] || {};
+            const pct = live.progress || 0;
             content.innerHTML = `
                 <div class="job-detail-section">
-                    <p style="text-align: center; color: var(--text-muted); padding: 2rem;">
-                        任务尚未完成，请稍后再查看详情。
-                    </p>
+                    <h3>正在进行</h3>
+                    <div class="job-progress job-progress-live">
+                        <div class="progress-bar">
+                            <div class="progress-fill" style="width: ${escapeHtml(pct)}%"></div>
+                        </div>
+                        <span class="job-progress-pct">${escapeHtml(pct)}%</span>
+                    </div>
+                    <div class="job-detail-grid">
+                        <div class="job-detail-item">
+                            <span class="label">文件名</span>
+                            <span class="value">${escapeHtml(live.filename || 'N/A')}</span>
+                        </div>
+                        <div class="job-detail-item">
+                            <span class="label">状态</span>
+                            <span class="value">${escapeHtml(getStatusLabel(live.status))}</span>
+                        </div>
+                        <div class="job-detail-item">
+                            <span class="label">当前阶段</span>
+                            <span class="value">${escapeHtml(formatStage(live.stage) || '—')}</span>
+                        </div>
+                        <div class="job-detail-item">
+                            <span class="label">已用时</span>
+                            <span class="value">${escapeHtml(live.elapsed_sec != null ? formatElapsed(live.elapsed_sec) : '—')}</span>
+                        </div>
+                    </div>
+                    <p class="job-detail-note">结果尚未生成；任务完成后这里会显示匹配明细。</p>
                 </div>
             `;
             return;
@@ -1802,7 +1984,7 @@ async function viewJobDetails(jobId) {
                     </div>
                     <div class="job-detail-item">
                         <span class="label">说明</span>
-                        <span class="value">${escapeHtml(job.detail || '无')}</span>
+                        <span class="value">${escapeHtml(formatDetail(job.detail) || '无')}</span>
                     </div>
                 </div>
             </div>
@@ -1890,7 +2072,9 @@ async function viewJobResults(jobId) {
 }
 
 async function cancelJob(jobId, cancelBtn) {
-    if (!confirm('确认取消此任务？')) return;
+    if (!(await appConfirm('确认取消此任务？已产生的中间结果会保留在任务目录中。', {
+        title: '取消任务', confirmLabel: '取消任务',
+    }))) return;
 
     const originalText = cancelBtn.innerHTML;
     cancelBtn.disabled = true;
@@ -2042,6 +2226,20 @@ function _paperFilterLabel(paperId) {
     // 标题里已经带年份就别再拼一次（否则会变成 "Beccaro 2006 2006"）。
     const withYear = (year && !readable.includes(year)) ? `${readable} ${year}` : readable;
     return `${withYear} · ${shortId}`;
+}
+
+// 表格「论文 ID」列过去显示原始哈希（paper_9f2c1ab7d34e），而下拉框显示
+// 论文标题 —— 同一实体两套标识，普通用户对不上。单元格改为可读标题，
+// 完整哈希仍在 title 属性里，需要精确定位时悬停即可。
+function _paperCellLabel(paperId) {
+    const id = String(paperId || '');
+    if (!id) return 'N/A';
+    const shortId = id.length > 12 ? id.substring(0, 12) + '…' : id;
+    const row = resultsData.find(r => r.paper_id === id);
+    const meta = (row && row.paper_metadata) || {};
+    const title = String(meta.title || '').trim();
+    const filename = String(meta.filename || meta.source_file || '').trim();
+    return title || filename || shortId;
 }
 
 function populateResultFilter() {
@@ -2346,7 +2544,7 @@ function renderResults() {
             <td class="col-check">
                 <input type="checkbox" class="results-row-check" data-row-id="${escapeHtml(r.row_id || '')}" aria-label="选中此行">
             </td>
-            <td class="col-paper-id" title="${paperId}">${escapeHtml(r.paper_id)}</td>
+            <td class="col-paper-id" title="${paperId}">${escapeHtml(_paperCellLabel(r.paper_id))}</td>
             <td class="col-figure-id" title="${figureId}">${escapeHtml(r.figure_id)}</td>
             <td>${escapeHtml(r.panel_id) || 'N/A'}</td>
             <td>${ocrCell}</td>
@@ -2485,7 +2683,7 @@ async function deleteAllResults() {
     const msg = total > 0
         ? `确认清空全部 ${total} 条结果？此操作不可撤销（仅清空结果行，任务与磁盘文件保留）。`
         : '确认清空全部结果？此操作不可撤销。';
-    if (!confirm(msg)) return;
+    if (!(await appConfirm(msg, { title: '清空全部结果', confirmLabel: '清空全部' }))) return;
     try {
         const resp = await fetchWithTimeout(`${CONFIG.apiBaseUrl}/results`, { method: 'DELETE' });
         if (!resp.ok) {
