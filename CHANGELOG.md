@@ -5,6 +5,51 @@ All notable changes to RLPE are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased 37] - 2026-12-14 — storage-footprint pass: leaked scratch files, duplicated PDF storage
+
+Measuring `service_work/` on the dev box (489.8 MB / 1739 files across 51
+jobs) separated data that must exist from bytes that were pure waste:
+228.2 MB of stored PDFs whose unique content was 17.0 MB (one paper was
+stored 12 times, another 34 times), plus scratch files that only a timeout
+could create and nothing ever deleted. Each fix below is pinned by
+`tests/test_audit_2026_12_14_storage.py` (11 cases).
+
+### Fixed — process data that outlived its run
+- **A rescue-OCR timeout leaked its scratch files forever.**
+  `_run_rescue_ocr_batch` returned straight out of the `TimeoutExpired`
+  branch, before the unlink loop at the end of the function, so
+  `.rescue_ocr_tasks.json` and `.rescue_ocr_results.json` stayed in
+  `<output_dir>/od_output` — a directory no code prunes. Cleanup now runs
+  on the timeout path, on a worker that cannot start (`OSError`), and on
+  the success path (one helper, three call sites).
+- **`gold_eval_anchored` minted a temp directory per call.** Asking for the
+  prediction path created `<tempdir>/gold_eval_v4_*` as a side effect, so a
+  run that raised before the dump — and the uniqueness test — left an empty
+  directory behind; 11 had accumulated. `_preds_out_path` is now pure
+  (`uuid4` name, no mkdir), the writer creates the directory, and
+  `_purge_stale_preds_dirs` sweeps our own prefix older than 7 days.
+- **Every server job turned the debug dump on.** `api/app.py` hardcoded
+  `save_intermediate=True`, which `config.py` documents as ~9000 files /
+  ~117 GB on a 5-paper 200-page run, and `JobOptions` declared no field, so
+  no caller could turn it off. The default is now off and
+  `save_intermediate` is a declared option; nothing in the API reads those
+  files (the review UI, the exporters and `--resume` all use
+  `matches.jsonl` + `run_output.json`).
+
+### Changed — one copy per distinct PDF
+- **Uploads are content-addressed.** `rlpe.file_store` hashes the upload,
+  keeps one blob per distinct content under `service_work/_pdf_blobs/`, and
+  gives each job a hard link. Measured on a real 15.83 MB paper: three
+  uploads occupy 47.50 MB before and one physical inode (15.83 MB) after.
+- **Deleting a job cannot damage another job PDF.** A blob is removed only
+  when its link count proves nothing else points at it, so
+  `sweep_unreferenced` runs off the filesystem refcount instead of sidecar
+  bookkeeping; a one-hour grace window keeps a just-orphaned blob around for
+  the common re-upload. The startup sweep and the post-delete sweep both
+  use it.
+- `_purge_job` no longer counts a hard-linked PDF as freed bytes, and
+  `_load_existing_jobs_from_disk` skips `_`-prefixed helper directories.
+
 ## [Unreleased 36] - 2026-12-14 — the 2026-12-13 data-chain fixes, second pass; repository root tidy-up
 
 A full read of the [Unreleased 35] successor series (7c5a940 / c5d673a /

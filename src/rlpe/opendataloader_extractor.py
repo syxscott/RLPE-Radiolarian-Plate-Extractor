@@ -3835,6 +3835,22 @@ def _run_rescue_ocr_batch(
     scratch_dir.mkdir(parents=True, exist_ok=True)
     tasks_path = scratch_dir / ".rescue_ocr_tasks.json"
     results_path = scratch_dir / ".rescue_ocr_results.json"
+
+    def _drop_scratch() -> None:
+        """Remove both scratch files; never raise from cleanup.
+
+        2026-12-14: the timeout branch used to ``return`` directly,
+        skipping the unlink loop at the end of this function, so every
+        rescue-OCR timeout left ``.rescue_ocr_tasks.json`` +
+        ``.rescue_ocr_results.json`` behind in the output dir
+        (``<output_dir>/od_output``), which is never pruned.
+        """
+        for _p in (tasks_path, results_path):
+            try:
+                _p.unlink(missing_ok=True)
+            except OSError:
+                pass
+
     tasks = {
         "pdf": str(pdf_path),
         "lang": ocr_lang,
@@ -3870,6 +3886,18 @@ def _run_rescue_ocr_batch(
             timeout,
             len(jobs),
         )
+        _drop_scratch()
+        return [None] * len(jobs)
+    except OSError as exc:
+        # 2026-12-14: a worker that cannot even start (missing
+        # ``sys.executable``, EMFILE, ...) used to propagate out of the
+        # extractor and leak the already-written tasks file. Degrade to
+        # no-op like the timeout branch does.
+        logger.warning(
+            "rescue-ocr worker failed to start (%s); rescue degraded",
+            exc,
+        )
+        _drop_scratch()
         return [None] * len(jobs)
     results: list[str | None] = [None] * len(jobs)
     if proc.returncode != 0:
@@ -3886,11 +3914,7 @@ def _run_rescue_ocr_batch(
             ] * len(jobs)
         except (OSError, ValueError):
             logger.warning("rescue-ocr results unreadable; rescue degraded")
-    for p in (tasks_path, results_path):
-        try:
-            p.unlink(missing_ok=True)
-        except OSError:
-            pass
+    _drop_scratch()
     return results
 
 
