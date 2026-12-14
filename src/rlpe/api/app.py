@@ -58,6 +58,7 @@ from ..export import _atomic_write_text
 from ..llm_settings import settings_path as llm_settings_path
 from ..pipeline import RadiolarianPipeline
 from ..utils import ensure_dir
+from . import retention
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 # Use project root so dirs are predictable regardless of launch directory.
@@ -1070,6 +1071,60 @@ def _purge_stale_fallback_pending() -> int:
 import contextlib
 
 
+def _run_retention_pass() -> None:
+    """Delete job directories past RLPE_JOB_RETENTION_DAYS; no-op by default.
+
+    2026-12-14: the API could delete one job on request, but nothing bounded
+    the pile -- the dev box reached 489.8 MB / 1739 files across 51 jobs.
+    Retention is opt-in because deleting finished results is irreversible and
+    re-running cannot restore them; with the variable unset this returns
+    immediately, so a default install never loses a job.
+    """
+    days = retention.ttl_days_from_env()
+    if days <= 0:
+        return
+    with RESULT_LOCK:
+        active = {
+            job_id
+            for job_id, job in RESULT_CACHE.items()
+            if job.get("status") in {"running", "queued", "awaiting_user_decision"}
+        }
+    victims = retention.plan(WORK_DIR, days, active_ids=active)
+    deleted = 0
+    freed = 0
+    for root in victims:
+        try:
+            _files, nbytes = retention.remove(root)
+        except OSError as exc:
+            logger.warning("retention: could not delete %s (%s)", root.name, exc)
+            continue
+        with RESULT_LOCK:
+            RESULT_CACHE.pop(root.name, None)
+        if not root.name.startswith("cli_"):
+            _remember_deleted_job(root.name)
+        deleted += 1
+        freed += nbytes
+    if not deleted:
+        return
+    # Reclaim the PDF blobs those jobs held. A blob that no job links to any
+    # more has a link count of 1, so this can only touch orphans.
+    blobs = 0
+    blob_bytes = 0
+    try:
+        blobs, blob_bytes = file_store.sweep_unreferenced(PDF_BLOB_DIR, min_age_sec=0)
+    except OSError:
+        pass
+    logger.info(
+        "retention: deleted %d job(s) older than %d day(s), freed %d bytes, "
+        "reclaimed %d PDF blob(s) (%d bytes)",
+        deleted,
+        days,
+        freed,
+        blobs,
+        blob_bytes,
+    )
+
+
 @contextlib.asynccontextmanager
 async def _lifespan(_app: FastAPI):
     n = _load_existing_jobs_from_disk()
@@ -1077,6 +1132,11 @@ async def _lifespan(_app: FastAPI):
         import logging as _log
 
         _log.getLogger("rlpe.api").info("Loaded %d existing job(s) from disk", n)
+    # 2026-12-14: opt-in age-based retention. Runs after the disk scan so an
+    # in-flight job is known and excluded, and before the blob sweep so the
+    # blobs it orphans are reclaimed in the same pass. No-op unless
+    # RLPE_JOB_RETENTION_DAYS is set to a positive number of days.
+    _run_retention_pass()
     # 2026-12-14: reclaim PDF blobs orphaned by a crash (a delete that
     # never reached the post-rmtree sweep, or a killed upload). Cheap: one
     # stat per blob, no job directory is walked.
