@@ -3002,6 +3002,24 @@ def cli_fallback_prompt(error_info: dict[str, Any]) -> FallbackAction:
     )
 
 
+class FallbackCancelled(BaseException):
+    """Control-flow signal raised from an ``on_error`` callback to abort a run.
+
+    Deliberately a ``BaseException``, like ``asyncio.CancelledError`` and
+    ``KeyboardInterrupt``. Two layers would otherwise eat it:
+    ``FallbackHandler.__call__`` swallows ordinary callback failures (a
+    broken popup must not kill a batch), and the pipeline wraps LLM calls in
+    broad ``except Exception`` retry blocks. A cancellation is control flow,
+    not a failure, so neither may catch it: it has to travel all the way to
+    the job runner, which flips the job to ``cancelled`` and stops.
+
+    Audit 2026-12-14 (api P2-8): the web fallback popup used to RETURN
+    ``default_action`` when the job was cancelled, so the pipeline carried on
+    with the rules fallback — burning CPU, writing images and consuming
+    LLM calls — until the next progress tick happened to raise.
+    """
+
+
 @dataclass(slots=True)
 class FallbackHandler:
     """Resolves what to do when LLM LLM API encounters an error.
@@ -3029,8 +3047,15 @@ class FallbackHandler:
         with self._lock:
             self.error_count += 1
         if self.on_error is not None:
+            # ``except Exception`` deliberately swallows a broken callback:
+            # a popup that raises must not kill a batch. A cancellation is
+            # not a failure, though — see ``FallbackCancelled`` — and it
+            # derives from ``BaseException`` precisely so it passes through
+            # this clause and reaches the job runner.
             try:
                 action = self.on_error(error_info)
+            except FallbackCancelled:
+                raise
             except Exception:
                 logger.exception("FallbackHandler callback raised; using default_action.")
                 action = self.default_action

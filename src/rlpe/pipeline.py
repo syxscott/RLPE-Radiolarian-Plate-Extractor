@@ -13,7 +13,6 @@ from contextlib import nullcontext
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote
 
 import cv2
 import numpy as np
@@ -56,7 +55,7 @@ from .association import (
     is_valid_panel_label,
     match_panels,
 )
-from .config import PipelineConfig
+from .config import PipelineConfig, data_outbound_policy_of
 from .converters import match_result_from_dict, run_output_from_provenance
 from .engine_mix import engine_mix
 from .gemma_postprocess import apply_gemma_to_matches, build_gemma_backend_from_config
@@ -84,6 +83,7 @@ from .range_chart_extractor import (
     classify_figure_type,
     extract_range_chart,
 )
+from .review_match import correction_basename, row_matches_correction
 from .scale_bar import (
     detect_scale_bar_length_px,
     extract_scale_from_caption,
@@ -675,13 +675,14 @@ def _run_worker_process(cmd: list[str], *, timeout: float, **kwargs) -> Any:
 
 
 def _correction_basename(value: object) -> str:
-    """Return the file name of a panel path, tolerating URL forms."""
+    """Return the file name of a panel path, tolerating URL forms.
 
-    raw = str(value or "").strip().replace("\\", "/").rstrip("/")
-    if not raw:
-        return ""
-    raw = unquote(raw.split("?", 1)[0].split("#", 1)[0])
-    return raw.rsplit("/", 1)[-1]
+    2026-12-14 (P2-10): the API carries a byte-identical copy of this helper
+    and the two had to agree for a correction to mean the same thing live and
+    on replay. One implementation now lives in ``rlpe.review_match``; this is
+    a thin alias so existing call sites and tests keep working.
+    """
+    return correction_basename(value)
 
 
 class RadiolarianPipeline:
@@ -6741,7 +6742,10 @@ class RadiolarianPipeline:
         # this read used the stale ``api_full`` default, silently
         # sending body morphology to the cloud when the operator never
         # chose a policy.
-        policy = str(self.config.extra.get("data_outbound_policy", "api_redacted"))
+        # 2026-12-14 (P2-10): resolved by the same helper the API uses for the
+        # job manifest, so the value recorded as provenance and the value
+        # enforced here cannot disagree.
+        policy = data_outbound_policy_of(self.config)
         if policy == "local_only":
             logger.info(
                 "_apply_morphology_enrichment: data_outbound_policy=local_only; "
@@ -9211,30 +9215,23 @@ class RadiolarianPipeline:
             # overlay, and match against the snapshot.
             row_panel_id = str(row.get("panel_id") or "")
             row_panel_name = _correction_basename(row.get("panel_path"))
+            # 2026-12-14 (P2-10 / pipeline_b P2-7): one shared predicate, so
+            # the replay agrees with the API's live flip. ``allow_suffix``
+            # tolerates the exporter rename: a correction captured against
+            # ``panel_01.png`` in a previous export is addressed to a row that
+            # this run will name ``{属}_{种}_{年}_{作者}_{短名}_panel_01.png``.
+            # Without it the documented ``panel_path`` matching silently
+            # missed with no warning at all.
             for c in corrections:
-                if not isinstance(c, dict):
+                if not row_matches_correction(
+                    c,
+                    paper_id=str(row.get("paper_id") or ""),
+                    figure_id=str(row.get("figure_id") or ""),
+                    panel_id=row_panel_id,
+                    panel_name=row_panel_name,
+                    allow_suffix=True,
+                ):
                     continue
-                if c.get("paper_id") != row.get("paper_id"):
-                    continue
-                if c.get("figure_id") and c.get("figure_id") != row.get("figure_id"):
-                    continue
-                c_panel_id = c.get("panel_id")
-                pp = c.get("panel_path")
-                if c_panel_id:
-                    if str(c_panel_id) != row_panel_id:
-                        continue
-                elif pp:
-                    # 2026-12-13: the web stores panel_path as a
-                    # /jobs/<id>/files/... URL while the row carries an
-                    # absolute filesystem path, so a raw startswith()
-                    # never matched and every web correction was
-                    # silently dropped. Compare the file name instead
-                    # (figure_id is already matched above).
-                    target_name = _correction_basename(pp)
-                    if not target_name or row_panel_name != target_name:
-                        continue
-                # No panel_path / panel_id: keep the legacy figure-wide
-                # semantics used by the CLI corrections file.
                 changed = False
                 if c.get("corrected_species"):
                     row["species"] = c["corrected_species"]
