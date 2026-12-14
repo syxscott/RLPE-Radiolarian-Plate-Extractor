@@ -28,11 +28,15 @@ def render_pdf_pages(pdf_path: Path, out_dir: Path, dpi: int = 200) -> list[Page
     fitz = _import_pymupdf()
 
     doc = fitz.open(str(pdf_path))
+    # 2026-12-14 (P2): track what THIS call wrote so a mid-loop failure can
+    # clean up after itself (see the ``except`` below).
+    written: list[Path] = []
     try:
         for idx, page in enumerate(doc, start=1):
             pix = page.get_pixmap(dpi=dpi, alpha=False)
             image_path = out_dir / f"page_{idx:03d}.png"
             pix.save(str(image_path))
+            written.append(image_path)
             text = page.get_text("text") or ""
             pages.append(
                 PageRecord(
@@ -45,6 +49,18 @@ def render_pdf_pages(pdf_path: Path, out_dir: Path, dpi: int = 200) -> list[Page
                 )
             )
         return pages
+    except BaseException:
+        # 2026-12-14 (P2): a render that dies mid-loop (disk full, PyMuPDF
+        # error, KeyboardInterrupt) used to leave a truncated
+        # ``page_NNN.png`` on disk. ``imread_unicode`` returns None for it
+        # and the page was then silently treated as "no panels". Drop what
+        # this call wrote and re-raise so the real failure surfaces.
+        for written_path in written:
+            try:
+                written_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise
     finally:
         doc.close()
 

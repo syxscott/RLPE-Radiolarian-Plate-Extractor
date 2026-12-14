@@ -1924,12 +1924,16 @@ class AnthropicCompatBackend(BaseLLMBackend):
         # billable calls — it is bumped once per HTTP attempt (retries
         # included, see ``_call_api``), while tokens are only added on a
         # successful response. Reading ``total_calls`` as "calls billed"
-        # therefore over-estimates by the retry factor. The two new
-        # counters split the meanings; ``total_calls`` is kept as the
-        # attempt alias so existing dashboards keep working.
-        self.total_calls: int = 0  # DEPRECATED alias of total_attempts
-        self.total_attempts: int = 0  # every HTTP attempt (retries included)
-        self.total_successful_calls: int = 0  # attempts that returned a response
+        # therefore over-estimates by the retry factor.
+        #
+        # The attempt counters are PROPERTIES (defined just before
+        # ``_call_api``) over the two backing fields here. Keeping them as
+        # independent ints bumped in lock-step meant every new call site had
+        # to remember BOTH ``total_calls += 1`` and ``total_attempts += 1``
+        # — exactly the drift this review found. One increment now feeds
+        # both names.
+        self._total_attempts: int = 0  # every HTTP attempt (retries included)
+        self._total_successful_calls: int = 0  # attempts that returned a response
         self.total_errors: int = 0
         # Phase 61 Plan 4 (Bug 4.8): dedicated counter for "JSON parse
         # failure but extended thinking was present". Operators need to
@@ -2163,6 +2167,45 @@ class AnthropicCompatBackend(BaseLLMBackend):
         except Exception:
             return 0.0
 
+    # --- 2026-12-14 (P2 metering): attempt counters as properties -----
+    # ``total_calls`` is the historical (DEPRECATED) name for "HTTP
+    # attempts, retries included"; ``total_attempts`` is the honest name
+    # for the same number. Both are properties over ONE backing field, so
+    # the alias can never drift from the real counter.
+    #
+    # ``total_successful_calls`` counts the subset of attempts that actually
+    # returned a response (and therefore contributed tokens):
+    # ``tokens / successful_calls`` is the per-call cost, while ``attempts``
+    # is what the provider saw.
+    #
+    # The getters fall back to 0 through ``getattr`` because several audit
+    # fixtures build a backend with ``object.__new__`` and only assign
+    # ``total_calls``; a plain attribute would raise AttributeError from
+    # inside the retry loop.
+    @property
+    def total_calls(self) -> int:
+        return getattr(self, "_total_attempts", 0)
+
+    @total_calls.setter
+    def total_calls(self, value: int) -> None:
+        self._total_attempts = value
+
+    @property
+    def total_attempts(self) -> int:
+        return getattr(self, "_total_attempts", 0)
+
+    @total_attempts.setter
+    def total_attempts(self, value: int) -> None:
+        self._total_attempts = value
+
+    @property
+    def total_successful_calls(self) -> int:
+        return getattr(self, "_total_successful_calls", 0)
+
+    @total_successful_calls.setter
+    def total_successful_calls(self, value: int) -> None:
+        self._total_successful_calls = value
+
     def _call_api(self, system_prompt: str, messages: list[dict[str, Any]]):
         """Make API call with retry + rate-limit handling.
 
@@ -2220,9 +2263,15 @@ class AnthropicCompatBackend(BaseLLMBackend):
             # still reflects the slot used. Decrementing on success
             # would require another lock + read-modify-write and is
             # more error-prone than the ``+1 at entry`` pattern.
+            #
+            # 2026-12-14 (P2): ``total_calls`` is a property alias of
+            # ``total_attempts``, so this ONE increment advances both names.
+            # The statement must stay a bare ``self.total_calls += 1`` (no
+            # second counter, no trailing comment): the M7 source guard in
+            # ``tests/test_cached_data_replay.py`` asserts this exact
+            # three-line sequence.
             with self._lock:
-                self.total_calls += 1  # DEPRECATED alias — attempt count
-                self.total_attempts += 1
+                self.total_calls += 1
             try:
                 with self._sem:
                     resp = self._client.messages.create(**kwargs)
