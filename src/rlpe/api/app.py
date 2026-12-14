@@ -47,7 +47,7 @@ except Exception as exc:  # pragma: no cover
     raise RuntimeError(f"FastAPI dependencies not available: {exc}")
 
 from .. import file_store
-from ..config import PipelineConfig
+from ..config import PipelineConfig, data_outbound_policy_of
 
 # audit 2026-08-01 W1 / M19: result-row deletes now persist back to
 # ``matches.jsonl`` using the same atomic-tmp + fsync + os.replace
@@ -55,8 +55,10 @@ from ..config import PipelineConfig
 # top of test fixtures — if pydantic changes the export path, this
 # fails loudly here rather than at first request.
 from ..export import _atomic_write_text
+from ..llm_backends import FallbackCancelled
 from ..llm_settings import settings_path as llm_settings_path
 from ..pipeline import RadiolarianPipeline
+from ..review_match import correction_basename, job_id_from_files_url, row_matches_correction
 from ..utils import ensure_dir
 from . import retention
 
@@ -161,6 +163,80 @@ def _resolve_job_root_for_read(job_id: str) -> Path:
     if not any(job_root.is_relative_to(base) for base in _job_base_dirs()):
         raise HTTPException(status_code=400, detail="Invalid job id.")
     return job_root
+
+
+def _is_known_job(job_id: str) -> bool:
+    """True when *job_id* names a job this server actually knows about.
+
+    ``_validate_job_id`` only proves the id is well formed, so every
+    alphanumeric directory under ``WORK_DIR`` used to pass the job-scoped
+    endpoints: ``GET /jobs/corrections/files/corrections.jsonl`` was served
+    the GLOBAL review log and its ``.1``-``.5`` rotations, i.e. every job's
+    human species corrections and verification bits (audit 2026-12-14 P2-4).
+
+    A job is known when it is in ``RESULT_CACHE`` or when its directory
+    carries a job artefact (``output/manifests`` or ``matches.jsonl``), which
+    covers a run that finished before this process started and has not been
+    loaded into the cache yet.
+    """
+    if job_id in RESULT_CACHE:
+        return True
+    root = WORK_DIR / job_id
+    return (root / "output" / "manifests").is_dir() or (root / "matches.jsonl").is_file()
+
+
+def _sweep_orphan_uploads(max_age_sec: int | None = None) -> tuple[int, int]:
+    """Delete uploaded PDFs whose job this process does not know about.
+
+    ``POST /jobs/upload`` streams the body to ``UPLOAD_DIR/<job>_<name>.pdf``
+    and only the worker moves it into the job directory. A restart between
+    the two — or a crash before the pipeline wrote ``matches.jsonl`` — left
+    that copy behind forever: the job never enters ``RESULT_CACHE``, so
+    ``DELETE /jobs/{id}`` returned 404 before reaching its ``UPLOAD_DIR``
+    cleanup, and nothing on the startup path ever looked at ``UPLOAD_DIR``
+    (audit 2026-12-14 P2-5). One such file per restart, up to
+    ``RLPE_MAX_UPLOAD_MB`` each, with no way to reclaim it.
+
+    Only files whose name does not start with ``<known job id>_`` AND whose
+    mtime is older than ``RLPE_ORPHAN_UPLOAD_MAX_AGE_HOURS`` (default 24) are
+    removed, so an upload that is still queued behind a restart is never
+    deleted out from under its job. Returns ``(files_removed, bytes_freed)``.
+    """
+    if max_age_sec is None:
+        try:
+            hours = float(os.environ.get("RLPE_ORPHAN_UPLOAD_MAX_AGE_HOURS", "24"))
+        except ValueError:
+            hours = 24.0
+        max_age_sec = int(max(hours, 0.0) * 3600)
+    known = tuple(RESULT_CACHE.keys())
+    now = datetime.now().timestamp()
+    removed = 0
+    freed = 0
+    try:
+        candidates = list(UPLOAD_DIR.glob("*"))
+    except OSError:
+        return (0, 0)
+    for path in candidates:
+        try:
+            if not path.is_file() or path.name.startswith("."):
+                continue
+            if any(path.name.startswith(f"{jid}_") for jid in known):
+                continue
+            stat = path.stat()
+            if now - stat.st_mtime < max_age_sec:
+                continue
+            path.unlink()
+            removed += 1
+            freed += stat.st_size
+        except OSError:
+            continue
+    if removed:
+        logger.info(
+            "Startup upload sweep removed %d orphan upload(s), %d bytes",
+            removed,
+            freed,
+        )
+    return (removed, freed)
 
 
 def _safe_paleodb_cache_dir(value: str | None) -> str | None:
@@ -1136,6 +1212,11 @@ async def _lifespan(_app: FastAPI):
     # in-flight job is known and excluded, and before the blob sweep so the
     # blobs it orphans are reclaimed in the same pass. No-op unless
     # RLPE_JOB_RETENTION_DAYS is set to a positive number of days.
+    # 2026-12-14 (P2-5): reclaim uploads whose job never made it into the
+    # cache (restart between upload and worker start, or a crash before
+    # matches.jsonl). Runs before the retention pass so a job the retention
+    # pass is about to remove keeps its upload only if it is still known.
+    _sweep_orphan_uploads()
     _run_retention_pass()
     # 2026-12-14: reclaim PDF blobs orphaned by a crash (a delete that
     # never reached the post-rmtree sweep, or a killed upload). Cheap: one
@@ -1659,21 +1740,18 @@ def _load_paper_views_from_disk(root: Path) -> dict[str, list[Any]]:
 def _panel_basename(value: Any) -> str:
     """Return the file name of a panel path, tolerating URL forms."""
 
-    raw = str(value or "").strip().replace("\\", "/").rstrip("/")
-    if not raw:
-        return ""
-    raw = _url_unquote(raw.split("?", 1)[0].split("#", 1)[0])
-    return raw.rsplit("/", 1)[-1]
-
-
-_FILES_URL_RE = re.compile(r"^/jobs/([^/]+)/files/")
+    # Audit 2026-12-14 (P2-10): the pipeline carries a byte-identical copy of
+    # this helper (``_correction_basename``) and the two had to agree for a
+    # correction to mean the same thing live and on replay. One implementation
+    # now lives in ``rlpe.review_match``; this is a thin alias so existing
+    # callers and tests keep working.
+    return correction_basename(value)
 
 
 def _job_id_from_files_url(value: Any) -> str:
     """Recover the job id from a /jobs/<id>/files/... panel URL."""
 
-    match = _FILES_URL_RE.match(str(value or "").strip())
-    return match.group(1) if match else ""
+    return job_id_from_files_url(value)
 
 
 def _load_existing_jobs_from_disk() -> int:
@@ -2375,6 +2453,12 @@ def job_file(
     # reaches the filesystem. ``%2e%2e`` ("..") used to escape the
     # work dir and serve arbitrary host files.
     _validate_job_id(job_id)
+    # 2026-12-14 (P2-4): the id whitelist alone does NOT make this a
+    # job-scoped endpoint. ``corrections`` passes it and has no cache entry,
+    # so the root fell back to ``WORK_DIR/corrections`` and the global review
+    # log was served. Require proof that the id names a known job.
+    if not _is_known_job(job_id):
+        raise HTTPException(status_code=404, detail="Job not found")
     # Path-traversal defense (audit): reject literal traversal payloads
     # BEFORE filesystem resolution so the safe-input contract is
     # obvious from a quick read of the function.
@@ -3120,7 +3204,11 @@ def submit_correction(
     applied: int | None = None
     if payload.image_verified is not None:
         applied = _flip_image_verified_in_cache(payload)
-    response_body: dict[str, Any] = {"status": "ok", "saved_to": str(target)}
+    # 2026-12-14 (P2-6): this used to be ``str(target)``, i.e. the server's
+    # absolute path (``...\\service_work\\corrections\\corrections.jsonl``),
+    # which let a client enumerate the deployment layout and the account
+    # name. The file name identifies the log well enough for the UI.
+    response_body: dict[str, Any] = {"status": "ok", "saved_to": target.name}
     if applied is not None:
         response_body["image_verified_applied"] = applied
         if applied == 0:
@@ -3210,17 +3298,22 @@ def _flip_image_verified_in_cache(payload: ReviewCorrection) -> int:
             panels = result
         else:
             return 0
+        # 2026-12-14 (P2-10): the match predicate is shared with the
+        # pipeline's corrections replay (``rlpe.review_match
+        # .row_matches_correction``). The two sides used to be hand-copied and
+        # had already diverged once, so one correction could apply to the live
+        # view and silently miss on the next run.
+        correction = payload.model_dump()
         for panel in panels:
             if not isinstance(panel, dict):
                 continue
-            if panel.get("paper_id") != payload.paper_id:
-                continue
-            if panel.get("figure_id") != payload.figure_id:
-                continue
-            if target_panel_id:
-                if str(panel.get("panel_id") or "") != target_panel_id:
-                    continue
-            elif _panel_basename(panel.get("panel_path")) != target_panel:
+            if not row_matches_correction(
+                correction,
+                paper_id=str(panel.get("paper_id") or ""),
+                figure_id=str(panel.get("figure_id") or ""),
+                panel_id=str(panel.get("panel_id") or ""),
+                panel_name=_panel_basename(panel.get("panel_path")),
+            ):
                 continue
             meta = panel.get("metadata") or {}
             meta["image_verified"] = bool(payload.image_verified)
@@ -4255,14 +4348,37 @@ def _get_package_version() -> str:
 
 
 def _manifest_data_outbound_policy(cfg: Any) -> str:
-    """Return the policy actually stored on a ``PipelineConfig``."""
-    if cfg is None:
-        return "unknown"
-    extra = getattr(cfg, "extra", {}) or {}
-    policy = extra.get("data_outbound_policy") if isinstance(extra, dict) else None
-    if policy is None:
-        policy = getattr(cfg, "data_outbound_policy", None)
-    return str(policy or "unknown")
+    """Return the policy actually stored on a ``PipelineConfig``.
+
+    2026-12-14 (P2-10): this used to be a second implementation of a
+    resolution the pipeline performs itself, with a different default
+    (``unknown`` here, ``api_redacted`` there) - two possible answers in one
+    provenance record. Both now call :func:`rlpe.config.data_outbound_policy_of`.
+    """
+    return data_outbound_policy_of(cfg)
+
+
+# An absolute Windows (C:\...) or POSIX (/a/b/...) path inside an error
+# message. Used to redact the deployment layout before a message reaches an
+# API client; the message itself stays, only the path is replaced.
+_HOST_PATH_RE = re.compile(
+    r"(?:[A-Za-z]:[\\/](?:[^\s\"'<>|:*?]+[\\/])*[^\s\"'<>|:*?]*"
+    r"|/(?:[^\s\"'<>|:*?/]+/)+[^\s\"'<>|:*?]*)"
+)
+
+
+def _strip_host_paths(text: str) -> str:
+    """Replace absolute filesystem paths in *text* with ``<path>``.
+
+    2026-12-14 (P2-6): ``str(exc)`` on a ``FileNotFoundError`` / ``OSError``
+    carries the absolute path that failed - e.g. a caller-supplied
+    ``yolo_model_path`` - so the job status body handed the client the
+    server's directory layout and account name. The surrounding message is
+    kept (it is what makes the failure actionable); only the path is hidden.
+    """
+    if not text:
+        return text
+    return _HOST_PATH_RE.sub("<path>", text)
 
 
 def _safe_value(v: Any, _depth: int = 0) -> Any:
@@ -4360,12 +4476,19 @@ def _safe_value(v: Any, _depth: int = 0) -> Any:
             return "<unserializable>"
 
 
-class _JobCancelledError(Exception):
-    """Raised from the pipeline progress callback when the user cancels.
+class _JobCancelledError(FallbackCancelled):
+    """Raised when the user cancels a running job.
 
-    The progress callback polls ``RESULT_CACHE[job_id]["status"]``; if it
-    sees ``"cancelled"`` (set by ``/jobs/{id}/cancel``), it raises this
-    exception. The outer try/except in ``_run_job`` catches it and writes
+    Two raisers: the progress callback, which polls
+    ``RESULT_CACHE[job_id]["status"]`` and sees ``"cancelled"`` (set by
+    ``/jobs/{id}/cancel``), and ``_web_fallback_popup``, which is woken by
+    the same cancel while the job waits on a human decision.
+
+    Derives from :class:`rlpe.llm_backends.FallbackCancelled`, i.e. from
+    ``BaseException``, so neither the fallback handler's ``except
+    Exception`` nor the pipeline's per-call retry blocks can downgrade a
+    cancellation into "continue with the default action" (audit 2026-12-14
+    P2-8). The outer try/except in ``_run_job`` still catches it and writes
     a "cancelled" terminal state without re-marking the job as failed.
     """
 
@@ -4445,6 +4568,70 @@ def _store_uploaded_pdf(pdf_path: Path, moved_path: Path, job_id: str) -> None:
             shutil.move(str(pdf_path), moved_path)
         else:
             raise
+
+
+# 2026-12-14 (P2-9): the ten fields below used to be written TWICE - once by
+# a blanket copy loop and once by a per-field special case with its own
+# coercion - so the two copies had to be kept in sync by hand. They were not:
+# three options silently stopped reaching the pipeline that way
+# (``gemma_conf_threshold``, ``llm_prompt_lang``, ``caption_window``), and the
+# API validated every other new ``JobOptions`` field while quietly dropping it
+# on the floor. One table now decides both the destination and the coercion.
+#
+# Each entry is (JobOptions field, destination, coercion):
+#   destination  "top"   -> a first-class ``PipelineConfig`` field
+#                "extra" -> an ``extra`` key the pipeline reads at runtime
+#   coercion     "int" | "float" | "str" | "true" (one-way flag: forwarded
+#                only when the caller turned it on, otherwise skipped)
+_JOB_OPTION_ROUTES: tuple[tuple[str, str, str], ...] = (
+    ("ocr_backend", "top", "str"),
+    ("num_workers", "top", "int"),
+    ("min_panel_score", "top", "float"),
+    ("caption_window", "top", "int"),
+    ("od_caption_window", "top", "int"),
+    ("llm_morphology_max_species_per_paper", "top", "int"),
+    ("llm_morphology_max_context_chars", "top", "int"),
+    ("llm_morphology_min_caption_chars", "top", "int"),
+    ("grobid_max_retries", "extra", "int"),
+    ("grobid_timeout", "extra", "int"),
+    ("disable_od_fallback", "extra", "true"),
+)
+
+
+def _apply_job_option_routes(
+    options: dict[str, Any],
+    extra: dict[str, Any],
+    pipeline_kwargs: dict[str, Any],
+) -> None:
+    """Route :data:`_JOB_OPTION_ROUTES` from the request into the config dicts.
+
+    Runs AFTER the blanket ``extra`` copy so a coerced value always wins over
+    the raw one, and BEFORE ``PipelineConfig(**pipeline_kwargs)`` so
+    ``__post_init__`` validates the coerced value.
+    """
+    for name, dest, kind in _JOB_OPTION_ROUTES:
+        if name not in options:
+            continue
+        value = options[name]
+        if value is None:
+            continue
+        if kind == "true":
+            if not value:
+                continue
+            (extra if dest == "extra" else pipeline_kwargs)[name] = True
+            continue
+        (extra if dest == "extra" else pipeline_kwargs)[name] = _coerce_job_option(value, kind)
+
+
+def _coerce_job_option(value: Any, kind: str) -> Any:
+    """Coerce a JSON-supplied option to the type the pipeline expects."""
+    if kind == "int":
+        return int(value)
+    if kind == "float":
+        return float(value)
+    if kind == "str":
+        return str(value)
+    return value
 
 
 def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None) -> None:
@@ -4643,20 +4830,11 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
         # 2026-12-13: JobOptions declares these top-level PipelineConfig
         # fields, but the upload endpoint never forwarded them, so an API
         # caller's value was validated and silently ignored.
-        for _top_key in (
-            "caption_window",
-            "od_caption_window",
-            "use_yolo_figures",
-            "yolo_model_path",
-            "yolo_conf_threshold",
-            "yolo_iou_threshold",
-            "yolo_device",
-            "llm_morphology_max_species_per_paper",
-            "llm_morphology_max_context_chars",
-            "llm_morphology_min_caption_chars",
-        ):
-            if _top_key in options and options[_top_key] is not None:
-                pipeline_kwargs[_top_key] = options[_top_key]
+        # 2026-12-14 (P2-9): the YOLO knobs are forwarded as one block below,
+        # only when detection is enabled, so they are deliberately absent from
+        # the route table - listing them here as well made one option have two
+        # writers.
+        _apply_job_option_routes(options, extra, pipeline_kwargs)
         if options.get("grobid_url"):
             # Audit 2026-10-21 (B3): re-run the SSRF guard here, i.e.
             # immediately BEFORE the pipeline starts and therefore
@@ -4671,16 +4849,8 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
             pipeline_kwargs["grobid_url"] = options["grobid_url"]
         if options.get("ocr_backend"):
             pipeline_kwargs["ocr_backend"] = options["ocr_backend"]
-        if options.get("num_workers") is not None:
-            pipeline_kwargs["num_workers"] = int(options["num_workers"])
-        if options.get("min_panel_score") is not None:
-            pipeline_kwargs["min_panel_score"] = float(options["min_panel_score"])
-        # Phase 28: forward the two caption-page-distance windows.
-        # These are first-class PipelineConfig fields, not extras.
-        if options.get("caption_window") is not None:
-            pipeline_kwargs["caption_window"] = int(options["caption_window"])
-        if options.get("od_caption_window") is not None:
-            pipeline_kwargs["od_caption_window"] = int(options["od_caption_window"])
+        # ``num_workers`` / ``min_panel_score`` / the two caption-page-distance
+        # windows are routed by ``_apply_job_option_routes`` above.
         # YOLO figure detection is opt-in; forward its complete configuration
         # only when enabled so the PipelineConfig defaults remain unchanged.
         # Audit 2026-09-06 (truthfulness audit B2): an empty
@@ -4696,32 +4866,11 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
             pipeline_kwargs["yolo_conf_threshold"] = float(options.get("yolo_conf_threshold", 0.25))
             pipeline_kwargs["yolo_iou_threshold"] = float(options.get("yolo_iou_threshold", 0.45))
             pipeline_kwargs["yolo_device"] = options.get("yolo_device", "auto")
-        # Phase 29: forward GROBID retry + timeout + OD-fallback opt-out.
-        # ``caption_window`` (GROBID) and ``od_caption_window`` (OD) are
-        # first-class PipelineConfig fields; the GROBID retry + OD-fallback
-        # knobs are extras consumed by ``RadiolarianPipeline.__init__``.
-        if options.get("grobid_max_retries") is not None:
-            extra["grobid_max_retries"] = int(options["grobid_max_retries"])
-        if options.get("grobid_timeout") is not None:
-            extra["grobid_timeout"] = int(options["grobid_timeout"])
-        if options.get("disable_od_fallback"):
-            extra["disable_od_fallback"] = True
-        # Audit 2026-08-02: Stage-6 morphology int overrides are
-        # first-class PipelineConfig fields (not extras) — set them
-        # before constructing PipelineConfig so ``__post_init__``
-        # validation runs against the user-supplied values.
-        if options.get("llm_morphology_max_species_per_paper") is not None:
-            pipeline_kwargs["llm_morphology_max_species_per_paper"] = int(
-                options["llm_morphology_max_species_per_paper"]
-            )
-        if options.get("llm_morphology_max_context_chars") is not None:
-            pipeline_kwargs["llm_morphology_max_context_chars"] = int(
-                options["llm_morphology_max_context_chars"]
-            )
-        if options.get("llm_morphology_min_caption_chars") is not None:
-            pipeline_kwargs["llm_morphology_min_caption_chars"] = int(
-                options["llm_morphology_min_caption_chars"]
-            )
+        # Phase 29 / Audit 2026-08-02: the GROBID retry + timeout +
+        # OD-fallback knobs (extras) and the Stage-6 morphology int overrides
+        # (first-class ``PipelineConfig`` fields) used to be written here a
+        # second time. ``_apply_job_option_routes`` above owns them now, and
+        # it runs before the coercion-sensitive ``PipelineConfig`` call.
         cfg = PipelineConfig(**pipeline_kwargs)
 
         # If using LLM, register a web-popup fallback handler.
@@ -4778,13 +4927,23 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
                         break  # user posted a decision (or cancelled)
                     waited_ms += TICK_MS
                     # Cancellation check: if /cancel ran, the event was
-                    # set AND FALLBACK_PENDING[job_id] was popped. Treat
-                    # the absence of the entry as "cancelled" and
-                    # return the default action so the pipeline can
-                    # continue past this point (or fail cleanly — either
-                    # way, the worker is no longer blocked).
+                    # set AND FALLBACK_PENDING[job_id] was popped.
+                    # 2026-12-14 (P2-8): this used to RETURN
+                    # ``handler.default_action``, i.e. the cancellation was
+                    # turned into "carry on with the rules fallback". The
+                    # pipeline then kept extracting, writing images and
+                    # calling the LLM until the next progress tick happened
+                    # to notice - and if no tick came soon enough, the 30 s
+                    # grace period in ``_purge_job`` expired first and a
+                    # delete started rmtree while the worker was alive.
+                    # ``_JobCancelledError`` derives from
+                    # ``FallbackCancelled`` (a BaseException) precisely so
+                    # the handler's ``except Exception`` and the pipeline's
+                    # retry blocks cannot swallow it.
                     if job_id not in FALLBACK_PENDING:
-                        return handler.default_action
+                        raise _JobCancelledError(
+                            f"Job {job_id} cancelled while awaiting a fallback decision"
+                        )
                 # Race fix: ``FALLBACK_PENDING.pop(job_id, {})`` was
                 # dropping the user's decision when ``post_llm_fallback``
                 # had already popped the entry on another thread (the
@@ -4902,6 +5061,7 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
                     # Keep original path when file is outside this job workspace.
                     pass
             normalized_rows.append(normalized)
+        completion_flags_dir = None
         with RESULT_LOCK:
             entry = RESULT_CACHE.get(job_id)
             if entry is not None:
@@ -4921,60 +5081,61 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
                 else:
                     entry["detail"] = "Pipeline finished but no panels/matches were produced"
                 entry["progress"] = 100
-                # audit 2026-08-01 W1 / M18: drop the
-                # ``complete.flag`` so a future restart of the
-                # server (or a ``_load_existing_jobs_from_disk``
-                # call) loads this job with ``status="done"``
-                # rather than ``"partial"``. The flag is written
-                # AFTER the cache transition so a crash between
-                # the flag write and the cache write would just
-                # show the job as "partial" on next load (safe
-                # under-reporting) — never "done" with stale
-                # rows (unsafe over-reporting).
+                # 2026-12-14 (P2-7): the flag writes that used to live here
+                # ran INSIDE this global lock. RESULT_LOCK is one lock for the
+                # whole process, so a slow disk (Windows Defender, a large
+                # directory) turned every completion into a multi-hundred-ms
+                # stall for /jobs, /jobs/{id}/status, /results and the
+                # heartbeat thread - and concurrent completions multiplied it.
+                # The state transition above is the part that must be atomic;
+                # the flag file only has to land afterwards, so the two writes
+                # are emitted below, outside the lock.
+                completion_flags_dir = WORK_DIR / job_id / "output" / "manifests"
+        # Audit 2026-08-01 W1 / M18: drop the complete.flag so a future
+        # restart of the server (or a _load_existing_jobs_from_disk call)
+        # loads this job with status=done rather than status=partial. The flag
+        # is written AFTER the cache transition so a crash between the two just
+        # shows the job as partial on next load (safe under-reporting) - never
+        # done with stale rows (unsafe over-reporting).
+        if completion_flags_dir is not None:
+            try:
+                ensure_dir(completion_flags_dir)
+                (completion_flags_dir / 'complete.flag').write_text(
+                    datetime.now().isoformat(), encoding='utf-8'
+                )
+                # Audit 2026-09-03 (BLOCKER-#2): also write a structured
+                # manifest.json capturing the provenance downstream audit / IRB
+                # review can rely on, especially the data_outbound_policy actually
+                # used at runtime (the default flipped from api_full to
+                # api_redacted so external reviewers can confirm what data left the
+                # machine for THIS job - a paid LLM API receipt is the kind of
+                # thing you need on hand when an editor asks whether this
+                # paper's panel image left the lab).
                 try:
-                    manifests_dir = WORK_DIR / job_id / "output" / "manifests"
-                    ensure_dir(manifests_dir)
-                    (manifests_dir / "complete.flag").write_text(
-                        datetime.now().isoformat(), encoding="utf-8"
+                    (completion_flags_dir / 'manifest.json').write_text(
+                        json.dumps(
+                            {
+                                'job_id': job_id,
+                                'completed_at_utc': datetime.now().isoformat(),
+                                'schema_version': 'rlpe-manifest-1.0',
+                                'data_outbound_policy_used': _manifest_data_outbound_policy(
+                                    locals().get('cfg')
+                                ),
+                                'host_bind': os.environ.get('RLPE_HOST', '127.0.0.1'),
+                                'api_auth_required': bool(os.environ.get('RLPE_API_KEY')),
+                            },
+                            ensure_ascii=False,
+                            indent=2,
+                        ),
+                        encoding='utf-8',
                     )
-                    # Audit 2026-09-03 (BLOCKER-#2): also write a
-                    # structured ``manifest.json`` capturing the
-                    # provenance that downstream audit / IRB review
-                    # can rely on, especially the data_outbound_policy
-                    # actually used at runtime (the default flipped
-                    # from ``api_full`` to ``api_redacted`` so
-                    # external reviewers can confirm what data left
-                    # the machine for THIS job — a paid LLM API
-                    # receipt is the kind of thing you need on hand
-                    # when an editor asks "did this paper's panel
-                    # image leave the lab?").
-                    try:
-                        import json as _json
-
-                        _cfg_for_manifest = locals().get("cfg")
-                        _policy_used = _manifest_data_outbound_policy(_cfg_for_manifest)
-                        (manifests_dir / "manifest.json").write_text(
-                            _json.dumps(
-                                {
-                                    "job_id": job_id,
-                                    "completed_at_utc": datetime.now().isoformat(),
-                                    "schema_version": "rlpe-manifest-1.0",
-                                    "data_outbound_policy_used": _policy_used,
-                                    "host_bind": os.environ.get("RLPE_HOST", "127.0.0.1"),
-                                    "api_auth_required": bool(os.environ.get("RLPE_API_KEY")),
-                                },
-                                ensure_ascii=False,
-                                indent=2,
-                            ),
-                            encoding="utf-8",
-                        )
-                    except Exception:
-                        # Manifest is informational, never break the job.
-                        logger.exception("Failed to write manifest.json for job %s", job_id)
                 except Exception:
-                    # Flag is a hint, not a contract — never let
-                    # it break a successful job.
-                    logger.exception("Failed to write complete.flag for job %s", job_id)
+                    # Manifest is informational, never break the job.
+                    logger.exception('Failed to write manifest.json for job %s', job_id)
+            except Exception:
+                # Flag is a hint, not a contract - never let it break a
+                # successful job.
+                logger.exception('Failed to write complete.flag for job %s', job_id)
     except _JobCancelledError:
         # Cancellation raised from the progress callback. Keep the
         # "cancelled" status that /jobs/{id}/cancel set; don't overwrite it
@@ -5000,6 +5161,9 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
                 f"{err}. Possible PyMuPDF/fitz package conflict. "
                 "Install `pymupdf` and uninstall non-PyMuPDF `fitz`."
             )
+        # 2026-12-14 (P2-6): keep the message, drop the absolute paths it
+        # quotes. The traceback stays server-side (it always did).
+        err = _strip_host_paths(err)
         logger.error("Pipeline failed for %s: %s\n%s", job_id, exc, tb)
         with RESULT_LOCK:
             entry = RESULT_CACHE.get(job_id)

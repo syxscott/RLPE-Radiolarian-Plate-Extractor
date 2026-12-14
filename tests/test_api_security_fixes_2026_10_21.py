@@ -159,6 +159,10 @@ class TestB1JobFileTraversal:
         for job_id in ("3f2504e0-4f89-11d3-9a0c-0305e82c3301", "cli_0123456789ab"):
             job_dir = app_module.WORK_DIR / job_id
             job_dir.mkdir(parents=True, exist_ok=True)
+            # 2026-12-14 (api P2-4): a job-scoped read now also requires the id
+            # to name a KNOWN job, so an empty directory is no longer enough.
+            # Every real job carries its manifest directory; give the fixture one.
+            (job_dir / "output" / "manifests").mkdir(parents=True, exist_ok=True)
             (job_dir / "panel.png").write_bytes(b"PNG-DATA")
             r = client.get(f"/jobs/{job_id}/files/panel.png")
             assert r.status_code == 200, f"{job_id}: {r.status_code} {r.text}"
@@ -179,6 +183,8 @@ class TestB1JobFileTraversal:
         job_id = "job-with-key"
         job_dir = authed_app_module.WORK_DIR / job_id
         job_dir.mkdir(parents=True, exist_ok=True)
+        # 2026-12-14 (api P2-4): the id must name a known job.
+        (job_dir / "output" / "manifests").mkdir(parents=True, exist_ok=True)
         (job_dir / "panel.png").write_bytes(b"PNG-DATA")
         r = authed_client.get(
             f"/jobs/{job_id}/files/panel.png",
@@ -195,6 +201,8 @@ class TestB1JobFileTraversal:
         job_id = "no-key-job"
         root = app_module.WORK_DIR / job_id
         root.mkdir(parents=True, exist_ok=True)
+        # 2026-12-14 (api P2-4): the id must name a known job.
+        (root / "output" / "manifests").mkdir(parents=True, exist_ok=True)
         (root / "panel.png").write_bytes(b"PNG-DATA")
         r = client.get(f"/jobs/{job_id}/files/panel.png")
         assert r.status_code == 200, f"{r.status_code} {r.text}"

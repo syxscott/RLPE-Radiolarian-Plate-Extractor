@@ -536,28 +536,50 @@ def test_upload_forwards_expert_options_to_the_pipeline() -> None:
     end = src.index("cfg = PipelineConfig(**pipeline_kwargs)", start)
     block = src[start:end]
 
+    # 2026-12-14 (P2-9): the options that used to be copied TWICE (a blanket
+    # `extra` loop / `_top_key` tuple plus a per-field special case) are now
+    # declared once in the module-level route table, and this block only
+    # applies it. The assertion below therefore has to look at both places:
+    # the call here, and the declaration in the table.
+    assert "_apply_job_option_routes(options, extra, pipeline_kwargs)" in block, (
+        "the per-field option routes are no longer applied before PipelineConfig"
+    )
+
+    table = src[src.index("_JOB_OPTION_ROUTES:") : src.index("def _coerce_job_option(")]
     for key in (
         "caption_window",
         "od_caption_window",
+        "llm_morphology_max_species_per_paper",
+        "llm_morphology_max_context_chars",
+        "llm_morphology_min_caption_chars",
+    ):
+        assert f'("{key}", "top",' in table, (
+            f"JobOptions.{key} is validated but never copied into the "
+            "PipelineConfig kwargs, so an API caller's value is silently dropped"
+        )
+
+    for key in ("grobid_max_retries", "grobid_timeout", "disable_od_fallback"):
+        assert f'("{key}", "extra",' in table, (
+            f"JobOptions.{key} never reaches the pipeline extras"
+        )
+
+    # YOLO knobs are forwarded as one block and only when detection is enabled,
+    # so they must NOT also be routed by the table (one option, one writer).
+    for key in (
         "use_yolo_figures",
         "yolo_model_path",
         "yolo_conf_threshold",
         "yolo_iou_threshold",
         "yolo_device",
-        "llm_morphology_max_species_per_paper",
-        "llm_morphology_max_context_chars",
-        "llm_morphology_min_caption_chars",
     ):
-        forwarded = f'pipeline_kwargs["{key}"] = ' in block or f'"{key}",' in block
+        forwarded = f'pipeline_kwargs["{key}"] = ' in block
         assert forwarded, (
             f"JobOptions.{key} is validated but never copied into the "
             "PipelineConfig kwargs, so an API caller's value is silently dropped"
         )
-    # The generic loop is what performs the copy for most of those keys.
-    assert "pipeline_kwargs[_top_key] = options[_top_key]" in block
-
-    for key in ("grobid_max_retries", "grobid_timeout", "disable_od_fallback"):
-        assert f'extra["{key}"] = ' in block, f"JobOptions.{key} never reaches the pipeline extras"
+        assert f'("{key}",' not in table, (
+            f"{key} would be written twice (route table + YOLO block)"
+        )
 
 
 def test_run_job_tolerates_a_purged_cache_entry() -> None:
