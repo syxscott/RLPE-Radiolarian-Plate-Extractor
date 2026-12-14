@@ -19,15 +19,27 @@ from pathlib import Path
 _REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_REPO / "src"))
 
-from dotenv import find_dotenv, load_dotenv
+from rlpe.env_loader import load_env_file
 
-# Phase 6e NIT-2: walk up from CWD to find the closest .env first
-# (so the operator can override by creating ``.env`` in their working
-# directory), then fall back to the project-root one below.
-_env_path = find_dotenv(usecwd=True)
-if _env_path:
-    load_dotenv(_env_path, override=False)
-load_dotenv(_REPO / ".env", override=False)
+# Load .env through the shared loader so this entry point resolves keys the
+# same way the CLI and the web server do.
+#
+# 2026-12-14 (audit scripts P1-5): this used to call python-dotenv with
+# override=False, so a globally exported ANTHROPIC_BASE_URL (Claude Code
+# and friends) beat the project value - exactly the failure
+# rlpe.env_loader exists to prevent.
+#
+# Phase 6e NIT-2 is preserved: the closest .env walking up from CWD wins,
+# then the project-root one is loaded as a fallback.
+try:
+    from dotenv import find_dotenv
+
+    _cwd_env = find_dotenv(usecwd=True)
+except Exception:
+    _cwd_env = ""
+if _cwd_env:
+    load_env_file(_cwd_env)
+load_env_file(_REPO / ".env")
 
 from rlpe.config import PipelineConfig
 from rlpe.pipeline import RadiolarianPipeline

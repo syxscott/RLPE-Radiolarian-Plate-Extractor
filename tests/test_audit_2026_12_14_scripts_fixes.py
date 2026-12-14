@@ -24,6 +24,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[1]
 
 
@@ -235,3 +237,38 @@ def test_select_caption_ignores_a_gold_rich_comparison_paragraph():
     )
     picked = mod._select_caption(decoy + "\n\n" + real, "5", "PAGE TEXT")
     assert picked == real, "the anchored caption must win over a gold-heavy paragraph"
+
+
+# --- scripts: .env parsing (P1-5) -------------------------------------------
+#
+# Three entry points parsed .env three different ways: test_llm_api.py had a
+# private copy of the project-key set (missing MINIMAX_API_KEY),
+# round10_live_pdf.py called python-dotenv with override=False (so a globally
+# exported ANTHROPIC_BASE_URL won over the project value) and
+# run_research_eval.py hand-scanned the file line by line.
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["test_llm_api.py", "round10_live_pdf.py", "run_research_eval.py"],
+)
+def test_script_loads_env_through_the_shared_loader(name):
+    src = (REPO / "scripts" / name).read_text(encoding="utf-8")
+    assert "load_env_file(" in src, f"{name} must load .env through rlpe.env_loader"
+    assert "_project_keys" not in src, (
+        f"{name} carries its own copy of the project key set again; that copy is "
+        "what drifted (it was missing MINIMAX_API_KEY)"
+    )
+    assert "load_dotenv(" not in src, (
+        f"{name} calls python-dotenv directly, which skips project-key precedence"
+    )
+
+
+def test_no_script_hand_scans_env_for_the_api_key():
+    """A hand-rolled line scan is what the drift kept hiding in."""
+    offenders = []
+    for path in sorted((REPO / "scripts").glob("*.py")):
+        src = path.read_text(encoding="utf-8")
+        if 'startswith("ANTHROPIC_API_KEY=")' in src:
+            offenders.append(path.name)
+    assert not offenders, "hand-rolled .env scans reappeared in: " + ", ".join(offenders)
