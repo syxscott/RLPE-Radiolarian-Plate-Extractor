@@ -674,6 +674,55 @@ def _run_worker_process(cmd: list[str], *, timeout: float, **kwargs) -> Any:
     return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
 
 
+# ``metadata.extraction_source`` values produced by the non-plate vision paths.
+# Such a row describes a whole figure (a map, a stratigraphic column, a
+# schematic, a range chart) and never a specimen panel.
+_NON_SPECIES_SOURCES = frozenset({"geo_vision", "schematic_vision", "range_chart", "map"})
+_NON_SPECIES_PANEL_PREFIXES = (
+    "GEO_VISION_",
+    "SCHEMATIC_",
+    "RANGE_CHART",
+    "_RANGE_CHART_SKIPPED",
+    "MAP_CONTEXT",
+)
+
+
+def flag_review(md: dict[str, Any], reason: str, *, hard: bool = False) -> None:
+    """Mark a row for human review and record *reason* exactly once.
+
+    Audit 2026-12-14 (pipeline_b P2-9): the same five-line
+    ``setdefault + list() + in + append + write back`` dance was copy-pasted
+    into ``_finalize_rows`` seven times, so any change to the flag contract had
+    to be made in every copy. ``hard=True`` overrides an explicit
+    ``needs_review=False`` for defects that make a row unusable without review;
+    the default keeps an existing verdict so a later soft flag cannot downgrade
+    an earlier decision.
+    """
+    if hard:
+        md["needs_review"] = True
+    else:
+        md.setdefault("needs_review", True)
+    reasons = list(md.get("review_reasons") or [])
+    if reason not in reasons:
+        reasons.append(reason)
+    md["review_reasons"] = reasons
+
+
+def is_non_species_stub_row(row: dict[str, Any]) -> bool:
+    """True when *row* came from a non-plate vision path.
+
+    Audit 2026-12-14 (pipeline_a P2-8): the species-aware GROBID fallback used
+    to discard every row produced so far, including the geo-vision /
+    schematic / range-chart stubs this pass had just paid LLM calls for.
+    Those rows describe figures GROBID never re-examines, so they must survive
+    the fallback.
+    """
+    meta = row.get("metadata") or {}
+    if str(meta.get("extraction_source") or "") in _NON_SPECIES_SOURCES:
+        return True
+    return str(row.get("panel_id") or "").startswith(_NON_SPECIES_PANEL_PREFIXES)
+
+
 def _correction_basename(value: object) -> str:
     """Return the file name of a panel path, tolerating URL forms.
 
@@ -3435,7 +3484,6 @@ class RadiolarianPipeline:
                 {
                     "fig_idx": fig_idx,
                     "pair": pair,
-                    "region_img": region_img,
                     "region": region,
                     "caption": caption,
                     "fig_type": fig_type,
@@ -3448,6 +3496,26 @@ class RadiolarianPipeline:
         # LLM-first extraction, classical matching) is independent of the
         # other figures'. Concurrency is bounded by llm_max_concurrent —
         # the shared backend semaphore absorbs the fan-out.
+        def _plate_region_img(item: dict[str, Any]) -> Any:
+            """Decode a plate figure on demand.
+
+            2026-12-14 (pipeline_a P2-6): the work item used to carry the
+            decoded array (``region_img``) for EVERY figure until the parallel
+            dispatch ran, so peak memory grew with the plate count - a
+            4000x3000 plate is ~36 MB, so a 40-plate paper held ~1.4 GB per
+            worker before the first LLM call. ``region_img`` is exactly
+            ``imread_unicode(primary_path)`` (see the candidate loop above), so
+            the item now carries the path and the array is decoded inside the
+            worker and released when that figure is done.
+
+            Returns ``None`` when the file is gone or unreadable; the caller
+            skips that figure instead of crashing on ``None.shape``.
+            """
+            path = item.get("primary_path")
+            if not path:
+                return None
+            return imread_unicode(path)
+
         def _stamp_plate_match(
             m: dict[str, Any], item: dict[str, Any], fm: list[dict[str, Any]]
         ) -> None:
@@ -3477,12 +3545,19 @@ class RadiolarianPipeline:
             def _run_plate(item: dict[str, Any]) -> tuple[int, list[dict[str, Any]]]:
                 if self._cancel_event is not None and self._cancel_event.is_set():
                     return item["fig_idx"], []
+                _item_img = _plate_region_img(item)
+                if _item_img is None:
+                    logger.warning(
+                        "parallel figure %s: image no longer readable; skipping",
+                        item["pair"].figure_id,
+                    )
+                    return item["fig_idx"], []
                 try:
                     fm = self._process_region(
                         paper_id=paper_id,
                         figure_id=item["pair"].figure_id,
                         caption=item["caption"],
-                        region_img=item["region_img"],
+                        region_img=_item_img,
                         region=item["region"],
                         figure_index=item["fig_idx"],
                         section_links=section_links,
@@ -3527,11 +3602,18 @@ class RadiolarianPipeline:
                 _executor.shutdown(wait=True)
         else:
             for item in plate_work_items:
+                _item_img = _plate_region_img(item)
+                if _item_img is None:
+                    logger.warning(
+                        "figure %s: image no longer readable; skipping",
+                        item["pair"].figure_id,
+                    )
+                    continue
                 fm = self._process_region(
                     paper_id=paper_id,
                     figure_id=item["pair"].figure_id,
                     caption=item["caption"],
-                    region_img=item["region_img"],
+                    region_img=_item_img,
                     region=item["region"],
                     figure_index=item["fig_idx"],
                     section_links=section_links,
@@ -3633,7 +3715,36 @@ class RadiolarianPipeline:
             )
             if bool(self.config.extra.get("disable_grobid", False)):
                 return results
-            return self._process_one_pdf_grobid(paper_id, pdf_path)
+            # 2026-12-14 (pipeline_a P2-8): ``results`` is NOT empty here - it
+            # holds the geo-vision / schematic / range-chart stub rows this pass
+            # paid LLM calls for. Returning ``_process_one_pdf_grobid(...)``
+            # alone threw them away, so the same paper produced different geo
+            # and stratigraphy columns depending on whether OD happened to find
+            # a species row. Carry the non-plate rows across the fallback.
+            _kept_stubs = [r for r in results if is_non_species_stub_row(r)]
+            _grobid_rows = self._process_one_pdf_grobid(paper_id, pdf_path)
+            if not _kept_stubs:
+                return _grobid_rows
+            _merged: list[dict[str, Any]] = []
+            _seen_keys: set[tuple[str, str, str]] = set()
+            for _row in list(_grobid_rows) + _kept_stubs:
+                _key = (
+                    str(_row.get("figure_id") or ""),
+                    str(_row.get("panel_id") or ""),
+                    str(_row.get("species") or ""),
+                )
+                if _key in _seen_keys:
+                    continue
+                _seen_keys.add(_key)
+                _merged.append(_row)
+            logger.info(
+                "species-free OD pass for %s: kept %d non-plate stub row(s) "
+                "across the GROBID fallback (%d grobid row(s))",
+                paper_id,
+                len(_kept_stubs),
+                len(_grobid_rows),
+            )
+            return _merged
         # Cross-figure panel reassignment: orphan figures (no species, no real
         # caption) sitting between two real plate figures on adjacent pages
         # are likely a sub-image of one of those plates. Move their panels
@@ -4809,6 +4920,14 @@ class RadiolarianPipeline:
             On any backend error / parse failure / exception, returns
             silently so the regex-matched species survives.
             """
+            # 2026-12-14 (pipeline_a P2-7): the dispatch below fans this out
+            # over up to ``llm_per_panel_max_per_paper`` (default 200) panels,
+            # so the function-entry cancel check alone let a Cancel keep
+            # issuing vision calls for minutes - the docstring promises exit
+            # within ~100 ms. ``_run_plate`` already guards per item; this is
+            # the same short-circuit.
+            if self._cancel_event is not None and self._cancel_event.is_set():
+                return
             try:
                 with Image.open(crop) as img:
                     panel_img = img.convert("RGB")
@@ -5034,7 +5153,18 @@ class RadiolarianPipeline:
         """Content fingerprint used to reject stale plate-OCR cache hits."""
         import hashlib
 
-        payload = np.ascontiguousarray(image).tobytes()
+        # 2026-12-14 (pipeline_a P2-6): ``ascontiguousarray(image).tobytes()``
+        # copied the WHOLE plate (~36 MB for 4000x3000x3) on every call, on top
+        # of the array the caller already holds. The digest only has to reject a
+        # stale cache entry for the same (paper_id, figure_id), so a strided
+        # subsample plus the shape/dtype is both sufficient and ~50x cheaper.
+        # The stride is fixed, so the same array always hashes the same way.
+        sampled = np.ascontiguousarray(image[::7, ::7])
+        # ``int(image.sum())`` is a full-array reduction (no 36 MB copy) and makes
+        # the digest sensitive to EVERY pixel, including the ones the 7x7 stride
+        # skips - the subsample alone would miss a one-pixel edit.
+        header = f"{image.shape}:{image.dtype}:{int(image.sum())}".encode()
+        payload = header + sampled.tobytes()
         return hashlib.sha1(payload, usedforsecurity=False).hexdigest()
 
     def _plate_ocr_tokens_cache_get(
@@ -5439,9 +5569,12 @@ class RadiolarianPipeline:
         # still work.
         n_panels = len(sorted_results)
         n_segs = len(segmented)
-        if n_panels < len(sorted_results) or n_segs < len(segmented):
-            # Defensive — should be equal to inputs.
-            pass
+        # 2026-12-14 (pipeline_a P2-5): this used to open with
+        # ``if n_panels < len(sorted_results) or n_segs < len(segmented): pass``.
+        # Both operands were just assigned from those same ``len()`` calls, so
+        # the comparison was ALWAYS False and the branch could never run — while
+        # the real length handling lives in the warning below. Removed rather
+        # than kept as a "defensive" no-op that hides the missing pre-check.
         if n_panels > n_segs:
             logger.warning(
                 "Phase 67 bbox recovery: %s/%s LLM declared %d panels but "
@@ -7875,6 +8008,16 @@ class RadiolarianPipeline:
         # this finalize gate silently dropped those rows.
         SHAPE = _re_stub.compile(r"^(?:[A-H]|[1-9]\d{0,2}[a-z]?|0[a-z]?)$")
 
+        # audit 2026-07-31 / 2026-12-14 (pipeline_b P2-6): apply human review
+        # corrections to the RAW rows, i.e. before the dedup and Phase-1.5
+        # filters below. The overlay used to run on the surviving list only, so a
+        # correction whose target had been de-duplicated away (two rows for the
+        # same (figure_id, panel_id)) or dropped for low confidence could never
+        # take effect: automatic filtering outranked a human decision. Overlaying
+        # first also lets the corrected species / label participate in the keys
+        # those filters use.
+        rows = self._apply_review_corrections(rows)
+
         # Phase 1: dedup by (figure_id, panel_id) keeping best row.
         # Skip stub panel_ids — they should be unique (one per figure)
         # but they shouldn't shadow real panel rows. We dedup them
@@ -8039,18 +8182,10 @@ class RadiolarianPipeline:
             _cap_text = f"{r.get('caption_text') or ''}\n{r.get('caption_snippet') or ''}"
             if "(Reconstructed from systematic descriptions)" in _cap_text:
                 _syn_md = r.setdefault("metadata", {})
-                _syn_md.setdefault("needs_review", True)
-                _syn_reasons = list(_syn_md.get("review_reasons") or [])
-                if "synthesized_caption" not in _syn_reasons:
-                    _syn_reasons.append("synthesized_caption")
-                _syn_md["review_reasons"] = _syn_reasons
+                flag_review(_syn_md, "synthesized_caption")
             elif "(systematic backfill)" in _cap_text:
                 _syn_md = r.setdefault("metadata", {})
-                _syn_md.setdefault("needs_review", True)
-                _syn_reasons = list(_syn_md.get("review_reasons") or [])
-                if "backfilled_caption_items" not in _syn_reasons:
-                    _syn_reasons.append("backfilled_caption_items")
-                _syn_md["review_reasons"] = _syn_reasons
+                flag_review(_syn_md, "backfilled_caption_items")
             if sp_raw:
                 _san = sanitize_species_value(str(sp_raw), caption=r.get("caption_snippet") or "")
                 if _san.action == "drop":
@@ -8157,7 +8292,10 @@ class RadiolarianPipeline:
         # letters. Corrections key on (paper_id, figure_id) with an
         # optional panel_path prefix; they override species and/or
         # panel label on the matching rows.
-        kept = self._apply_review_corrections(kept)
+        # 2026-12-14 (pipeline_b P2-6): the overlay now runs BEFORE the dedup /
+        # Phase-1.5 filters (see the call above the dedup split). Applying it
+        # here meant a correction aimed at a row that dedup or the
+        # low-confidence filter had already removed was silently discarded.
 
         # Audit 2026-09-05 (tier3-A4/A5): stamp per-panel identifiers
         # that the schema declares but no stage produced.
@@ -8416,11 +8554,7 @@ class RadiolarianPipeline:
             )
             if not has_caption_text:
                 md = r.setdefault("metadata", {})
-                md.setdefault("needs_review", True)
-                reasons = list(md.get("review_reasons") or [])
-                if "missing_caption_text" not in reasons:
-                    reasons.append("missing_caption_text")
-                md["review_reasons"] = reasons
+                flag_review(md, "missing_caption_text")
             # F19 production review: heuristic-fallback rows with a
             # low-confidence species are frequently OCR misreads of
             # non-Latin text (Cyrillic-latinised garbage like
@@ -8434,18 +8568,10 @@ class RadiolarianPipeline:
                 and 0.0 < conf < 0.7
             ):
                 md = r.setdefault("metadata", {})
-                md.setdefault("needs_review", True)
-                reasons = list(md.get("review_reasons") or [])
-                if "heuristic_low_conf_species" not in reasons:
-                    reasons.append("heuristic_low_conf_species")
-                md["review_reasons"] = reasons
+                flag_review(md, "heuristic_low_conf_species")
             if 0.0 < conf < 0.5:
                 md = r.setdefault("metadata", {})
-                md.setdefault("needs_review", True)
-                reasons = list(md.get("review_reasons") or [])
-                if "low_confidence" not in reasons:
-                    reasons.append("low_confidence")
-                md["review_reasons"] = reasons
+                flag_review(md, "low_confidence")
 
         # F15 (audit 2026-09-08): rename panel images to include their
         # species name. The user requested this for database building —
@@ -9233,11 +9359,23 @@ class RadiolarianPipeline:
                 ):
                     continue
                 changed = False
-                if c.get("corrected_species"):
-                    row["species"] = c["corrected_species"]
-                    # 2026-09-28 (F3): 用户手工 corrected_species 走中央 sanitize
-                    # 二次校验,避免人工值带 watermark/verdict echo 渗入导出
-                    sanitize_species_for_writer(row)
+                # 2026-12-14 (pipeline_b P2-5): this was ``if c.get(
+                # "corrected_species")``, i.e. a truthiness test, so an empty
+                # string could never clear a wrong species - the row kept the
+                # OCR/LLM value no matter what the reviewer submitted.
+                # The API writes ``model_dump()``, which emits
+                # ``"corrected_species": null`` on every correction that has no
+                # species opinion (an image-verified-only row), so ``None`` must
+                # keep meaning "no opinion" or every verification would wipe the
+                # species. ``""`` is the API's explicit "this row has no
+                # species" signal and now clears the field.
+                if c.get("corrected_species") is not None:
+                    _new_species = str(c["corrected_species"]).strip()
+                    row["species"] = _new_species
+                    if _new_species:
+                        # 2026-09-28 (F3): 用户手工 corrected_species 走中央 sanitize
+                        # 二次校验,避免人工值带 watermark/verdict echo 渗入导出
+                        sanitize_species_for_writer(row)
                     changed = True
                 if c.get("corrected_label"):
                     row["panel_id"] = c["corrected_label"]
@@ -9781,6 +9919,12 @@ Rules:
                 # LLM count vs caption count without parsing twice.
                 missing_species = [r for r in llm_results if not r.get("species")]
                 pair_lookup: dict[str, str] = {}
+                # 2026-12-14 (pipeline_b P2-10): the caption pairs carry the
+                # parser's own confidence, but only the species string survived
+                # into ``pair_lookup``. Hybrid-filled rows therefore reported the
+                # plate detection confidence instead - a caption-derived species
+                # presented as if a vision model had read it.
+                pair_conf_lookup: dict[str, float] = {}
                 # The regex parser is faster + more reliable for
                 # caption species extraction on standard layouts
                 # (Pouille, Danelian, Beccaro). LLM stage 1 adds API
@@ -9789,6 +9933,14 @@ Rules:
                 # Use regex as the primary source; only fall back
                 # to LLM if regex returns nothing.
                 regex_pairs: list = []
+                # 2026-12-14 (pipeline_b P2-8): ``caption_pairs`` is assigned in
+                # both parser branches below but never when the regex parser
+                # produced pairs, so downstream code reached for
+                # ``locals().get("caption_pairs")`` - an implicit "which parser
+                # ran?" probe that silently degrades to ``None or regex_pairs``
+                # and turns a control-flow question into runtime state. Bind it
+                # explicitly.
+                caption_pairs: list = []
                 try:
                     from .association import _add_label_base_aliases as _alias_bases
                     from .semantic_engine import _regex_parse_caption as _regex
@@ -9797,6 +9949,10 @@ Rules:
                     for cp in regex_pairs:
                         for lbl in cp.labels or []:
                             pair_lookup.setdefault(lbl.strip(), cp.species)
+                            pair_conf_lookup.setdefault(
+                                lbl.strip(),
+                                float(getattr(cp, "confidence", 0.9) or 0.9),
+                            )
                         # Round-6 P1: keep the LLM-first path consistent
                         # with the association layer's base-alias rescue
                         # (panel label "14" vs caption key "14b").
@@ -9812,6 +9968,10 @@ Rules:
                         for cp in caption_pairs:
                             for lbl in cp.labels or []:
                                 pair_lookup.setdefault(lbl.strip(), cp.species)
+                                pair_conf_lookup.setdefault(
+                                    lbl.strip(),
+                                    float(getattr(cp, "confidence", 0.9) or 0.9),
+                                )
                             _alias_bases(cp, pair_lookup)
                     else:
                         try:
@@ -9825,6 +9985,10 @@ Rules:
                             for cp in caption_pairs:
                                 for lbl in cp.labels or []:
                                     pair_lookup.setdefault(lbl.strip(), cp.species)
+                                    pair_conf_lookup.setdefault(
+                                        lbl.strip(),
+                                        float(getattr(cp, "confidence", 0.9) or 0.9),
+                                    )
                                 _alias_bases(cp, pair_lookup)
                         except Exception as exc:
                             logger.debug("LLM caption parser failed: %s", exc)
@@ -9927,6 +10091,16 @@ Rules:
                                     )
                                     continue
                                 r["species"] = candidate_species
+                                _cap_conf = pair_conf_lookup.get(matched_key)
+                                if _cap_conf is not None:
+                                    # Caption-derived, not vision-derived: report the
+                                    # parser's certainty so the low-confidence review
+                                    # flag and the (figure_id, panel_id) dedup no longer
+                                    # treat this row as a confident LLM read.
+                                    r["confidence"] = float(_cap_conf)
+                                    r.setdefault("metadata", {})["confidence_source"] = (
+                                        "caption_parser_hybrid"
+                                    )
                                 r.setdefault("metadata", {})["species_source"] = (
                                     "caption_parser_hybrid"
                                     if self.semantic_engine is not None
@@ -10212,11 +10386,7 @@ Rules:
                             )
                             for r in _dropped_rows:
                                 md_r = r.setdefault("metadata", {})
-                                md_r.setdefault("needs_review", True)
-                                reasons = list(md_r.get("review_reasons") or [])
-                                if "caption_parse_incomplete" not in reasons:
-                                    reasons.append("caption_parse_incomplete")
-                                md_r["review_reasons"] = reasons
+                                flag_review(md_r, "caption_parse_incomplete")
                         else:
                             llm_results = _kept_rows
                             logger.info(
@@ -10247,11 +10417,10 @@ Rules:
                 # underlying list in ``regex_pairs`` / ``caption_pairs``.
                 # See the classical-path call above for the rationale.
                 if llm_results:
-                    # ``caption_pairs`` is only assigned when the regex
-                    # parser returned nothing AND LLM is configured; use
-                    # ``locals().get`` so the unbound-name case doesn't
-                    # blow up at import / no-LLM sites.
-                    llm_caption_pairs = locals().get("caption_pairs") or regex_pairs
+                    # ``caption_pairs`` is initialised to ``[]`` next to
+                    # ``regex_pairs`` above, so this is a plain read: the LLM
+                    # pairs when that branch ran, otherwise the regex pairs.
+                    llm_caption_pairs = caption_pairs or regex_pairs
                     self._attach_stage4_5_context(
                         llm_results,
                         caption_pairs=llm_caption_pairs,
