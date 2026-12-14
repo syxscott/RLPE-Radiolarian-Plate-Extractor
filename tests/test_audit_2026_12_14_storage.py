@@ -217,3 +217,80 @@ def test_job_options_carries_save_intermediate():
     assert JobOptions().model_dump(exclude_none=True).get("save_intermediate") is None
     dumped = JobOptions(save_intermediate=True).model_dump(exclude_none=True)
     assert dumped["save_intermediate"] is True
+
+
+# --- the API upload wiring, end to end -------------------------------------
+#
+# ``_store_uploaded_pdf`` is the exact function ``_run_job`` calls, so these
+# three cases pin the wiring itself rather than ``file_store`` in isolation:
+# deduplication really happens, a volume without hard links still yields a
+# usable PDF, and a copy that failed midway is rebuilt instead of kept.
+
+
+def test_api_store_upload_dedups_two_identical_uploads(tmp_path, monkeypatch):
+    import rlpe.api.app as api
+
+    monkeypatch.setattr(api, "PDF_BLOB_DIR", tmp_path / "blobs")
+    payload = b"%PDF-1.7 the same paper uploaded twice"
+    jobs = []
+    for i in range(2):
+        upload = tmp_path / f"upload_{i}.pdf"
+        upload.write_bytes(payload)
+        dest = tmp_path / "service_work" / f"job{i}" / "pdfs" / "paper.pdf"
+        dest.parent.mkdir(parents=True)
+        api._store_uploaded_pdf(upload, dest, f"job{i}")
+        assert not upload.exists(), "the upload copy must be consumed"
+        jobs.append(dest)
+
+    blobs = list((tmp_path / "blobs").rglob("*.pdf"))
+    assert len(blobs) == 1, "identical content must be stored exactly once"
+    assert jobs[0].read_bytes() == payload
+    assert jobs[1].read_bytes() == payload
+    if os.stat(jobs[0]).st_nlink < 2:
+        pytest.skip("volume does not support hard links; dedup degrades to copy")
+    assert os.stat(jobs[0]).st_ino == os.stat(jobs[1]).st_ino, (
+        "both jobs must reference one physical file"
+    )
+
+
+def test_api_store_upload_degrades_when_hardlink_unavailable(tmp_path, monkeypatch):
+    import rlpe.api.app as api
+
+    monkeypatch.setattr(api, "PDF_BLOB_DIR", tmp_path / "blobs")
+
+    def _no_link(*_a, **_kw):
+        raise OSError("hard links not supported on this volume")
+
+    monkeypatch.setattr(os, "link", _no_link)
+    payload = b"%PDF-1.7 copy fallback"
+    upload = tmp_path / "u.pdf"
+    upload.write_bytes(payload)
+    dest = tmp_path / "job" / "pdfs" / "paper.pdf"
+    dest.parent.mkdir(parents=True)
+
+    api._store_uploaded_pdf(upload, dest, "jobX")
+
+    assert not upload.exists()
+    assert dest.read_bytes() == payload, "the job must still get a usable PDF"
+    assert len(list((tmp_path / "blobs").rglob("*.pdf"))) == 1
+
+
+def test_api_store_upload_rebuilds_a_truncated_copy(tmp_path, monkeypatch):
+    """A copy that dies midway leaves a short file; it must be rewritten."""
+    import rlpe.api.app as api
+
+    monkeypatch.setattr(api, "PDF_BLOB_DIR", tmp_path / "blobs")
+    payload = b"%PDF-1.7 must not stay truncated"
+    upload = tmp_path / "u.pdf"
+    upload.write_bytes(payload)
+    dest = tmp_path / "job" / "pdfs" / "paper.pdf"
+    dest.parent.mkdir(parents=True)
+
+    def _half_copy(_blob, dest_path):
+        Path(dest_path).write_bytes(b"%PDF")
+        raise OSError("copy failed midway")
+
+    monkeypatch.setattr(api.file_store, "link_or_copy", _half_copy)
+    api._store_uploaded_pdf(upload, dest, "jobY")
+
+    assert dest.read_bytes() == payload, "the truncated leftover must be rebuilt"

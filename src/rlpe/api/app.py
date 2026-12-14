@@ -4341,6 +4341,52 @@ def _sanitize_row(row: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _store_uploaded_pdf(pdf_path: Path, moved_path: Path, job_id: str) -> None:
+    """Place the uploaded PDF in the job, storing its bytes once per content.
+
+    2026-12-14: this used to be a bare ``shutil.move``, so re-running the same
+    paper wrote another full copy -- the dev box held 228.2 MB of stored PDFs
+    whose unique content was 17.0 MB. The bytes now live in
+    ``PDF_BLOB_DIR`` once and the job gets a hard link. Extracted from
+    ``_run_job`` so deduplication can be tested without running the whole
+    pipeline.
+
+    Never leaves the job without a PDF: a hard link that the volume refuses
+    degrades to a copy, and an unusable blob store degrades to the original
+    move.
+    """
+    blob: Path | None = None
+    try:
+        blob, digest = file_store.adopt(pdf_path, PDF_BLOB_DIR)
+        mode = file_store.link_or_copy(blob, moved_path)
+        logger.info(
+            "pdf digest=%s mode=%s job=%s bytes=%d",
+            digest[:12],
+            mode,
+            job_id,
+            moved_path.stat().st_size,
+        )
+    except Exception as exc:
+        logger.warning(
+            "content-addressed store unavailable for %s (%s: %s); "
+            "falling back to a plain copy/move",
+            job_id,
+            type(exc).__name__,
+            exc,
+        )
+        if blob is not None and Path(blob).exists():
+            # adopt() already consumed the upload; rebuild the job copy from
+            # the blob rather than losing the PDF. Always rewrite: a copy
+            # that failed midway leaves a TRUNCATED moved_path behind, and
+            # skipping the rebuild on "it exists" would hand the job a
+            # corrupt PDF.
+            shutil.copyfile(str(blob), str(moved_path))
+        elif pdf_path.exists():
+            shutil.move(str(pdf_path), moved_path)
+        else:
+            raise
+
+
 def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None) -> None:
     options = options or {}
     import time as _time
@@ -4398,41 +4444,9 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
         ensure_dir(APP_ROOT / "static")
         pdf_dir = ensure_dir(WORK_DIR / job_id / "pdfs")
         moved_path = pdf_dir / pdf_path.name
-        # 2026-12-14: store the bytes once per distinct content and hand
-        # this job a hard link, instead of writing a private copy. Falls
-        # back to a real copy on volumes without hard links, and to the
-        # historical move if the blob store itself is unusable --
-        # deduplication must never block an upload.
-        _blob: Path | None = None
-        try:
-            _blob, _digest = file_store.adopt(pdf_path, PDF_BLOB_DIR)
-            _mode = file_store.link_or_copy(_blob, moved_path)
-            logger.info(
-                "pdf digest=%s mode=%s job=%s bytes=%d",
-                _digest[:12],
-                _mode,
-                job_id,
-                moved_path.stat().st_size,
-            )
-        except Exception as exc:
-            logger.warning(
-                "content-addressed store unavailable for %s (%s: %s); "
-                "falling back to a plain copy/move",
-                job_id,
-                type(exc).__name__,
-                exc,
-            )
-            if _blob is not None and Path(_blob).exists():
-                # adopt() already consumed the upload; rebuild the job copy
-                # from the blob rather than losing the PDF. Always rewrite:
-                # a copy that failed midway leaves a TRUNCATED moved_path
-                # behind, and skipping the rebuild on "it exists" would hand
-                # the job a corrupt PDF.
-                shutil.copyfile(str(_blob), str(moved_path))
-            elif pdf_path.exists():
-                shutil.move(str(pdf_path), moved_path)
-            else:
-                raise
+        # 2026-12-14: one blob per distinct content + a hard link for this
+        # job, instead of a private copy. See _store_uploaded_pdf.
+        _store_uploaded_pdf(pdf_path, moved_path, job_id)
         with RESULT_LOCK:
             if job_id in RESULT_CACHE:
                 RESULT_CACHE[job_id]["progress"] = 20
