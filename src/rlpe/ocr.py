@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -95,6 +96,19 @@ class OCRBackend:
         self.ocr_max_side_px = max(0, int(ocr_max_side_px))
         self._engine = None
         self._lock = threading.Lock()
+        # 2026-12-14 (P1 retryable init): the previous code pinned
+        # ``self.backend = None`` on the first EasyOCR failure, so ONE
+        # transient init error (model download stall, GPU OOM, a
+        # partially-installed wheel) disabled OCR for the whole process
+        # run: every panel label came back empty and the task still
+        # reported success. Instead we remember the configured backend,
+        # count failures and re-attempt after an escalating cooldown
+        # (60s -> 120s -> ... -> 3600s) so a recoverable failure heals
+        # without paying the init cost on every single call.
+        self._configured_backend = self.backend
+        self._init_failures: int = 0
+        self._init_retry_at: float = 0.0
+        self._init_error: str | None = None
 
     @staticmethod
     def _normalise_lang(lang: str | list[str]) -> list[str]:
@@ -148,7 +162,30 @@ class OCRBackend:
         with self._lock:
             if self._engine is not None:
                 return self._engine
+            if self.backend is None:
+                # Explicitly disabled (legacy ``self.backend = None``
+                # contract, still used by tests and by callers that want
+                # OCR off). Not a failure: never retry.
+                return None
+            now = time.monotonic()
+            if self._init_failures and now < self._init_retry_at:
+                # Cooling down after a failed init: skip the (expensive)
+                # import/construct attempt and report unavailable.
+                return None
+            if self._init_failures:
+                # A new retry window: restart from the CONFIGURED backend
+                # instead of the last-resort one the failure cascade left
+                # behind (so PaddleOCR gets another chance if that is what
+                # the operator asked for).
+                self.backend = self._configured_backend
+                logger.info(
+                    "OCRBackend: retrying engine init (previous failures: %d)",
+                    self._init_failures,
+                )
+            attempted = False
+            last_error: str | None = None
             if self.backend == "paddleocr":
+                attempted = True
                 try:
                     # PaddleOCR 2.7 accepts **kwargs and silently ignores the
                     # 3.x-only options, so a TypeError-only fallback never
@@ -193,8 +230,10 @@ class OCRBackend:
                         type(exc).__name__,
                         exc,
                     )
+                    last_error = f"PaddleOCR init failed: {type(exc).__name__}: {exc}"
                     self.backend = "easyocr"
             if self.backend == "easyocr":
+                attempted = True
                 try:
                     import easyocr
 
@@ -210,16 +249,63 @@ class OCRBackend:
                     # 2026-09-12 (Arrow Lake): quantize=False — the
                     # quantized LSTM segfaults on this hybrid CPU.
                     self._engine = easyocr.Reader(easyocr_langs, gpu=self.use_gpu, quantize=False)
+                    self._init_error = None
                     return self._engine
-                except Exception:
-                    logger.warning("EasyOCR init failed; OCR disabled")
-                    self.backend = None  # prevent repeated retries
+                except Exception as exc:
+                    last_error = f"EasyOCR init failed: {type(exc).__name__}: {exc}"
+                    # 2026-12-14 (P1): was ``self.backend = None`` - one
+                    # failure disabled OCR permanently for the process.
+                    # Keep the backend so the cooldown retry can re-attempt.
                     self._engine = None
+            if attempted:
+                self._init_failures += 1
+                cooldown = min(60.0 * (2 ** (self._init_failures - 1)), 3600.0)
+                self._init_retry_at = time.monotonic() + cooldown
+                self._init_error = last_error or "OCR engine unavailable"
+                # WARNING (not debug): an unavailable engine makes every
+                # panel label empty for the whole run. Downstream code can
+                # also query ``engine_available`` / ``unavailable_reason``
+                # to mark the run as OCR-degraded instead of a clean
+                # success.
+                logger.warning(
+                    "OCR engine unavailable (%s); labels will be empty. Retry #%d in %.0fs",
+                    self._init_error,
+                    self._init_failures,
+                    cooldown,
+                )
         return self._engine
 
+    @property
+    def engine_available(self) -> bool:
+        """Whether an OCR engine is currently loaded.
+
+        2026-12-14 (P1): ``recognize*`` returns ``[]`` both for
+        "engine unavailable" and for "engine ran, found no text" — the
+        historical graceful-degradation contract that the pipeline and
+        its tests rely on. This property is how a caller tells the two
+        apart, e.g. to stamp a run as OCR-degraded instead of reporting
+        a clean success with empty labels.
+        """
+        return self._engine is not None
+
+    @property
+    def unavailable_reason(self) -> str | None:
+        """Last engine-init error, or ``None`` when OCR is usable.
+
+        A ``None`` means "no current degradation" — a successfully
+        initialised engine clears it. After a failure, the reason stays
+        populated until a cooldown retry succeeds.
+        """
+        return None if self._engine is not None else self._init_error
+
     def recognize(self, image: np.ndarray | str | Path) -> list[OCRToken]:
+        # Returns [] (not None) when no engine is loaded: callers and
+        # tests depend on the graceful-degradation contract. Use
+        # ``engine_available`` / ``unavailable_reason`` to distinguish
+        # "no engine" from "engine found no text".
         engine = self._lazy_init()
         if engine is None:
+            logger.debug("recognize(): OCR engine unavailable; returning no tokens")
             return []
 
         if isinstance(image, (str, Path)):

@@ -4638,7 +4638,18 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
                     raise _JobCancelledError(f"Job {job_id} was deleted")
                 if entry.get("status") == "cancelled":
                     raise _JobCancelledError(f"Job {job_id} cancelled by user")
-                entry["progress"] = max(30, min(89, pct))
+                # 2026-12-14 (UI audit): the pipeline feeds FOUR different
+                # (current, total) domains through this one callback —
+                # per-PDF in run(), per-figure in the extraction loop,
+                # per-caption, and per-region. Mapping them all into the
+                # same 30-89 band made the bar jump BACKWARDS whenever a
+                # finer-grained domain restarted at 1/N (e.g. PDF 2 of 5
+                # sits at 42%, then its first figure emits 1/9 -> 36%).
+                # ``_emit_progress`` only serialises callbacks, it does
+                # not promise monotonicity, so clamp here.
+                new_pct = max(30, min(89, pct))
+                prev_pct = entry.get("progress") or 0
+                entry["progress"] = max(prev_pct, new_pct)
                 entry["stage"] = message
 
         # Phase 69 (2026-08-18, audit N5): bind the pipeline into a

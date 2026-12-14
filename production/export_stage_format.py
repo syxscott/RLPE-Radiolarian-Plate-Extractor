@@ -1266,8 +1266,16 @@ def write_workbook(rows, papers, stats, stage_src, mapping):
 
     ordered = sorted(sheets.keys(), key=order_key)
 
+    # 2026-12-14 audit (P0): publish atomically. xlsxwriter used to write
+    # straight to OUT, so an interrupt inside close() (Ctrl-C, disk full,
+    # OOM on a 600k-row workbook) left a truncated zip at the delivery path:
+    # Excel reports "file is corrupt" and the previous good workbook is gone.
+    # A sibling .part file plus os.replace is the pattern
+    # src/rlpe/exporters/xlsx.py already uses.
+    _part_path = OUT.with_name(OUT.name + ".part")
     wb = xlsxwriter.Workbook(
-        OUT, {"constant_memory": False, "strings_to_formulas": False, "strings_to_urls": False}
+        _part_path,
+        {"constant_memory": False, "strings_to_formulas": False, "strings_to_urls": False},
     )
     try:
         wb.set_doc_properties({"custom": [("数据源", SRC.name)]})
@@ -1452,10 +1460,12 @@ def write_workbook(rows, papers, stats, stage_src, mapping):
     ws.fit_to_pages(1, 0)
     ws.repeat_rows(0)
     wb.close()
+    os.replace(_part_path, OUT)
 
     # —— 逐格标记侧车:颜色只有打开 Excel 才看得见,标记本身应当可机读 ——
     marks_path = Path(str(OUT) + ".marks.jsonl")
-    with marks_path.open("w", encoding="utf-8") as fh:
+    marks_part = Path(str(marks_path) + ".part")
+    with marks_part.open("w", encoding="utf-8") as fh:
         for name in ordered:
             for ri, rv in enumerate(sheets[name], start=1):
                 fh.write(
@@ -1472,6 +1482,8 @@ def write_workbook(rows, papers, stats, stage_src, mapping):
                     )
                     + "\n"
                 )
+
+    os.replace(marks_part, marks_path)
 
     total = sum(len(v) for v in sheets.values())
     kept = stats["rows_total"] - stats.get("rows_dropped_not_auto_accept", 0)
