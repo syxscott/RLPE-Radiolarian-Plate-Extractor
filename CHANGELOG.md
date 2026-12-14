@@ -5,6 +5,32 @@ All notable changes to RLPE are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased 38] - 2026-12-14 — import/normalisation follow-up: panel and taxa taxon_id must agree
+
+The P0 fix for unstable `taxon_id`s landed on
+`converters.taxon_records_from_matches` only. `panel_record_from_match` kept
+hashing the raw normalised string, so the two producers disagreed for every
+species carrying an author citation, a subgenus or a caption letter case.
+Measured: five spellings of "Podocyrtis amphora" produced five panel
+taxon_ids against a single taxa taxon_id (5/5 mismatches).
+
+### Fixed
+- **`panel.taxon_id` pointed at a taxa row that did not exist.** Both
+  producers now hash the same canonical key (`_canonical_taxon_id`, built on
+  `gbdb.normalize_species_key`), so the two cannot drift apart again.
+  `exporters/analysis.py` joins exactly that pair to pick the authorship;
+  before the fix the join missed on every qualified/author-carrying species,
+  fell back to `_taxa[0]`, and could stamp a sibling taxon authorship onto
+  the row. After the fix: one distinct id per species across all five
+  spellings, 0/5 mismatches.
+- The GBDB index test now also pins the range check the audit asked for
+  (`-90..90` / `-180..180`), not just the (0, 0) sentinel.
+
+Verified: `tests/test_audit_2026_12_14_import_norm_fixes.py` 10 passed; the
+taxon/GBDB/export regression group 168 passed; the exporters wildcard group
+187 passed / 3 skipped; `ruff check` and `ruff format --check` clean
+(608 files).
+
 ## [Unreleased 37] - 2026-12-14 — storage-footprint pass: leaked scratch files, duplicated PDF storage
 
 Measuring `service_work/` on the dev box (489.8 MB / 1739 files across 51
