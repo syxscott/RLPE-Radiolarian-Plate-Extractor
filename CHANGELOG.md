@@ -12,7 +12,9 @@ jobs) separated data that must exist from bytes that were pure waste:
 228.2 MB of stored PDFs whose unique content was 17.0 MB (one paper was
 stored 12 times, another 34 times), plus scratch files that only a timeout
 could create and nothing ever deleted. Each fix below is pinned by
-`tests/test_audit_2026_12_14_storage.py` (11 cases).
+`tests/test_audit_2026_12_14_storage.py` (14 cases, including the API upload
+path itself: two identical uploads share one inode, a volume without hard
+links still yields a usable PDF, and a copy that dies midway is rebuilt).
 
 ### Fixed — process data that outlived its run
 - **A rescue-OCR timeout leaked its scratch files forever.**
