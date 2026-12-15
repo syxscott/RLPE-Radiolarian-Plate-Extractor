@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def _load_release():
     spec = importlib.util.spec_from_file_location(
-        "audit_run_release_data_integrity", ROOT / "production" / "run_release.py"
+        "audit_run_release_data_integrity", ROOT / "production" / "ops" / "run_release.py"
     )
     mod = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = mod

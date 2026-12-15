@@ -43,7 +43,7 @@ Channels (each returns a Verdict):
   geographic      coordinate sanity (|lat|<=90, lon range) + country
                   keyword agreement where both present
   consensus       cross-model agreement, from the sidecar written by
-                  production/run_consensus.py (model pair is user choice).
+                  production/llm/run_consensus.py (model pair is user choice).
                   Panel rows: the second model names the species of the
                   panel image. Range-chart rows have no panel image and
                   get a ``table_cell`` sidecar instead (the second model
@@ -628,7 +628,7 @@ def check_geographic(row: dict[str, Any]) -> Verdict:
 
 
 # ---------------------------------------------------------------------------
-# Channel 6: cross-model consensus (sidecar from production/run_consensus.py)
+# Channel 6: cross-model consensus (sidecar from production/llm/run_consensus.py)
 # ---------------------------------------------------------------------------
 
 # A second model that answers with the WHOLE caption's species list is not
@@ -1111,7 +1111,7 @@ def summarize(verifications: list[RowVerification]) -> dict[str, Any]:
         n_identity += has_identity
         n_hard += has_hard
         # a consensus call is worth making only when nothing else already
-        # disqualifies the row (production/run_consensus.py --select eligible)
+        # disqualifies the row (production/llm/run_consensus.py --select eligible)
         n_eligible += has_hard and not v.contradicted
     return {
         "n_rows": len(verifications),

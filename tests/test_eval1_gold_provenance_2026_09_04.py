@@ -2,7 +2,7 @@
 gold-provenance marker.
 
 The gold set is derived from caption-parser output
-(``scripts/build_gold_from_captions.py``), so every F1 number the
+(``scripts/gold/build_gold_from_captions.py``), so every F1 number the
 evaluator prints measures **parser self-consistency**, not accuracy
 against manually annotated panels — the 2026-09-02 re-measurement
 confirmed it (claimed F1 0.84 → image-verified 0.075). ``gold.py``'s

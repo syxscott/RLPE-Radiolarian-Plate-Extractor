@@ -1,7 +1,7 @@
 import sys
 
 sys.path.insert(0, "src")
-sys.path.insert(0, "scripts")
+sys.path.insert(0, "scripts/eval")
 import re
 from pathlib import Path
 

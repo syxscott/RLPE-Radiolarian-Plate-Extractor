@@ -53,6 +53,17 @@ if not os.environ.get("RLPE_API_TEST_TMP"):
     os.environ["RLPE_API_TEST_TMP"] = str(_sandbox)
 
 
+# 2026-12-15 (repo layout pass 2): the production/ scripts import prod_root
+# (scripts P2-7), which raises SystemExit when RLPE_PROD_ROOT is unset.
+# Tests that load those modules by path monkeypatch SRC/OUT to tmp_path,
+# but the import-time root still needs a value — and it must never point
+# at the operator's real work/manifests. Sandbox it like RLPE_API_TEST_TMP.
+if not os.environ.get("RLPE_PROD_ROOT"):
+    _prod_sandbox = Path(tempfile.gettempdir()) / "rlpe_pytest_prod_sandbox"
+    _prod_sandbox.mkdir(parents=True, exist_ok=True)
+    os.environ["RLPE_PROD_ROOT"] = str(_prod_sandbox)
+
+
 # Audit 2026-08-20 CI pytest 3.11 SIGSEGV guard.
 # --------------------------------------------------------------
 # PySide6 6.11.x + Python 3.11 has a known segfault inside Qt's

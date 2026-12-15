@@ -17,7 +17,7 @@ import importlib.util
 import sys
 from pathlib import Path
 
-PROD_DIR = Path(__file__).resolve().parents[1] / "production"
+PROD_DIR = Path(__file__).resolve().parents[1] / "production" / "export"
 
 from rlpe.paper_metadata_cleanup import (  # noqa: E402
     clean_abstract,

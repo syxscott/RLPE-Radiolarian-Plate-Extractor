@@ -4,7 +4,7 @@
 # 2026-11-24:上传包只能来自发布链的已放行行。此前这里直接从未验证的
 # matches_v1_final_gated.jsonl 导出 —— 验证层盖的 emit_band 在这条路上
 # 不起任何作用,等于绕开闸门。现在 gbdb_export.py 默认只收 auto_accept 行,
-# 本脚本把输入指向 production/run_release.py 的 accepted.jsonl。
+# 本脚本把输入指向 production/ops/run_release.py 的 accepted.jsonl。
 # 路径均可用环境变量覆盖:PREP / REPO / PY / ACCEPTED / EXPORT_ROOT
 set -u
 PREP=${PREP:-/home/user/shenyaxuan/Radiolaria_Production/work/gbdb_prep}
@@ -25,8 +25,8 @@ python3 map_final.py               >> "$LOG" 2>&1 || { echo "map_final FAILED" >
 
 if [ ! -f "$ACCEPTED" ]; then
     echo "gbdb_export SKIPPED: 没有已放行的行($ACCEPTED 不存在)。" >> "$LOG"
-    echo "  上传包只能由 production/run_release.py 产出;未验证数据不导出。" >> "$LOG"
-    echo "gbdb_export SKIPPED: run production/run_release.py first ($ACCEPTED missing)"
+    echo "  上传包只能由 production/ops/run_release.py 产出;未验证数据不导出。" >> "$LOG"
+    echo "gbdb_export SKIPPED: run production/ops/run_release.py first ($ACCEPTED missing)"
     exit 1
 fi
 echo "$(date '+%F %T') gbdb_export from RELEASE BAND: $ACCEPTED" >> "$LOG"

@@ -54,7 +54,7 @@ def _load(name: str, rel: str):
 
 @pytest.fixture(scope="module")
 def vf():
-    return _load("vf_under_test", "production/verify_stage_format.py")
+    return _load("vf_under_test", "production/export/verify_stage_format.py")
 
 
 def _write_jsonl(path: Path, rows) -> None:
@@ -332,7 +332,7 @@ class TestCoordinateDetection:
 
 @pytest.fixture(scope="module")
 def esf():
-    return _load("esf_under_test", "production/export_stage_format.py")
+    return _load("esf_under_test", "production/export/export_stage_format.py")
 
 
 def _prep(tmp_path: Path) -> Path:
@@ -604,7 +604,7 @@ class TestWorkbook:
 
 @pytest.fixture(scope="module")
 def pl():
-    return _load("pl_under_test", "production/personal_ledger.py")
+    return _load("pl_under_test", "production/personal/personal_ledger.py")
 
 
 def _workbook(esf, tmp_path, name="ledger"):
@@ -874,7 +874,7 @@ class TestApplyVerdicts:
 
 class TestBatch1Tables:
     def test_verdict_tables_build_documents_with_an_ai_reader(self):
-        mod = _load("batch1_under_test", "production/personal_verify_batch1.py")
+        mod = _load("batch1_under_test", "production/personal/personal_verify_batch1.py")
         docs = mod.build_docs()
         assert len(docs) == 3
         by_tag = {d["paper"]: d for d in docs}
@@ -889,5 +889,5 @@ class TestBatch1Tables:
         assert all(v["cells"]["15"][0] == "READ" for v in tamba if "15" in v["cells"])
 
     def test_batch1b_is_retired(self):
-        mod = _load("batch1b_under_test", "production/personal_verify_batch1b.py")
+        mod = _load("batch1b_under_test", "production/personal/personal_verify_batch1b.py")
         assert mod.main() == 1

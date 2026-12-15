@@ -6,7 +6,7 @@ engine with only a log line. The per-row label changes
 batch is mostly fallback", and the classical path's gold F1 is far below
 the LLM path's. ``engine_mix`` turns the per-row labels into one batch
 statistic that the pipeline writes into ``run_output.json`` /
-``manifest.json`` and ``production/run_release.py`` gates on.
+``manifest.json`` and ``production/ops/run_release.py`` gates on.
 
 The label vocabulary grew organically (``extraction_method`` names the
 engine — llm_first, heuristic, multi_plate_enrich, range_chart_vision… —

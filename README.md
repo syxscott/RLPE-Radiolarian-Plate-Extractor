@@ -224,8 +224,8 @@ worker 场景提供三道护栏（均可选，默认行为不变）：
 ## Web 界面与 API
 
 FastAPI 服务（`bin/run_web_server.py`）端点清单见
-`docs/openapi-1.1.0.json`（重新生成：
-`PYTHONPATH=src python scripts/gen_openapi.py`）。核心端点：
+`docs/api/openapi-1.1.0.json`（重新生成：
+`PYTHONPATH=src python scripts/ops/gen_openapi.py`）。核心端点：
 
 - `POST /jobs/upload` → `GET /jobs/{id}/status`（轮询）→ `GET /jobs/{id}/result`
 - `GET /jobs/{id}/stream`（SSE）/ `WS /ws/jobs/{id}`（服务端健全，前端暂用轮询）
@@ -250,7 +250,7 @@ FastAPI 服务（`bin/run_web_server.py`）端点清单见
    **0.075**（train 0.097 / test 0.0，见 `docs/baselines/v19_re-measured.md`）。
 2. **人工核验 gold 通道（2026-11-01 接线）**：`data/gold_manual/` 存有
    9 篇论文 721 个真人 image-verified panel（此前躺在库里未接入任何
-   评估代码）。`scripts/evaluate.py --gold-manual data/gold_manual/`
+   评估代码）。`scripts/eval/evaluate.py --gold-manual data/gold_manual/`
    现在输出双栏报告：caption-gold F1（自洽性）与 manual-gold F1
    （人工一致性，经印刷图版序号对齐）。对冻结快照的实测：
    caption-gold F1_micro=0.887 / manual-gold F1_micro=0.798、
@@ -261,16 +261,16 @@ FastAPI 服务（`bin/run_web_server.py`）端点清单见
    论文级产出率 36%、物种精确度 98%、panel 召回为最大短板。
    **这些数字同样未经人工 image-verified 基准标定**（该测试的报告
    `work/coverage25/` 未入库，重构脚本见 W1 计划）。
-4. 评估工具链：`scripts/evaluate.py`（string F1 + `--gold-manual`
-   人工 gold 双栏）、`scripts/evaluate_image_verified.py`（EasyOCR
-   图像验证）、`scripts/run_research_eval.py`（5 折 + bootstrap CI）。
+4. 评估工具链：`scripts/eval/evaluate.py`（string F1 + `--gold-manual`
+   人工 gold 双栏）、`scripts/eval/evaluate_image_verified.py`（EasyOCR
+   图像验证）、`scripts/eval/run_research_eval.py`（5 折 + bootstrap CI）。
 5. 每份评估报告强制嵌入 `gold_provenance` 免责声明。
 
 ---
 
 ## 发布链与验证闸门
 
-**只有 `production/run_release.py` 产出的 GBDB 上传包是"机器验证通过"的。**
+**只有 `production/ops/run_release.py` 产出的 GBDB 上传包是"机器验证通过"的。**
 其他一切导出——核查工作簿的默认全量表、`gbdb_export.py --allow-unverified`、
 CSV / DwC-A——都是供人工复核的材料，不是已验证数据。
 
@@ -294,7 +294,7 @@ matches.jsonl（+ matches_table_occ.jsonl）
 ```
 
 ```bash
-python production/run_release.py work/manifests/matches.jsonl \
+python production/ops/run_release.py work/manifests/matches.jsonl \
     --table-occ work/manifests/matches_table_occ.jsonl \
     --policy strict --profile-b "DeepSeek" \
     --prep-dir /path/to/gbdb_prep --out-dir work/release
@@ -318,14 +318,14 @@ python production/run_release.py work/manifests/matches.jsonl \
   图像确认该单元格，`strict` 要求 `consensus` + `authority`。
 
 仍然只能由人做的事：第一次在真实批次上启用之前先测触发率
-（`production/verify_matches.py --policy annotate`，这是纪律而不是可选项）；
+（`production/dataset/verify_matches.py --policy annotate`，这是纪律而不是可选项）；
 金丝雀对"两个模型读了同一个错种"是盲的，抽验仍然需要人看原图；人工标定集
 仍然不够大。
 
-核查工作簿（`production/export_stage_format.py`）里的颜色含义见其"说明"
+核查工作簿（`production/export/export_stage_format.py`）里的颜色含义见其"说明"
 sheet：绿色只给"本图板自己的文本里有这个取值"，浅绿底是"只在论文其他位置
 找到"。逐格判定请按 `KEY:<paper_id>|<figure_id>|<panel_id>` 落账
-（`production/apply_personal_verdicts.py`），并在判定文件里如实声明
+（`production/personal/apply_personal_verdicts.py`），并在判定文件里如实声明
 `reader.kind`——备注会照实写"AI阅读"或"人工"，不会替任何人写"本人"。
 
 ---
@@ -393,8 +393,8 @@ python -m ruff format --check src/ tests/ scripts/   # 另加 production/ 下的
 PYTHONPATH=src python -m mypy src/rlpe/ --ignore-missing-imports --no-strict-optional
 
 # eval 冒烟门（注意：当前对冻结快照为已知红，见 work/ 与 ci.yml 注释）
-PYTHONPATH=src python scripts/evaluate.py \
-  --pred work/combined_9_v17_FINAL.jsonl --gold data/gold/ --output work/ci_eval.json
+PYTHONPATH=src python scripts/eval/evaluate.py \
+  --pred data/baselines/combined_9_v17_FINAL.jsonl --gold data/gold/ --output work/ci_eval.json
 ```
 
 约定：修复必须带回归测试；涉及 prompt/守卫的修复加**源码守卫测试**；

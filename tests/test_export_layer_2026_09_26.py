@@ -21,11 +21,11 @@ from pathlib import Path
 
 import pytest
 
-PROD_DIR = Path(__file__).resolve().parents[1] / "production"
+PROD_DIR = Path(__file__).resolve().parents[1] / "production" / "export"
 
 
 def _load_export_common():
-    """Load production/export_common.py without touching sys.path.
+    """Load production/export/export_common.py without touching sys.path.
 
     (A global sys.path.insert here changed import resolution for every
     test file collected after this one and crashed pytest's capture in

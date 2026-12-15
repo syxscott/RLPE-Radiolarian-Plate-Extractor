@@ -16,8 +16,8 @@
 #
 # Run the eval:
 #   docker run --rm -v "$PWD/work:/app/work" -v "$PWD/data:/app/data" \
-#     rlpe:dev python scripts/evaluate.py \
-#     --pred /app/work/combined_9_v16_FINAL.jsonl \
+#     rlpe:dev python scripts/eval/evaluate.py \
+#     --pred /app/data/baselines/combined_9_v16_FINAL.jsonl \
 #     --gold /app/data/gold/ \
 #     --output /app/work/eval.json
 

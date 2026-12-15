@@ -169,7 +169,7 @@ class TestConsensusEligible:
 class TestRunConsensusLogic:
     @staticmethod
     def mod():
-        return _load("run_consensus_logic", "production/run_consensus.py")
+        return _load("run_consensus_logic", "production/llm/run_consensus.py")
 
     def test_zone_label_match_tolerates_abbreviation_not_a_different_species(self):
         m = self.mod()
@@ -369,7 +369,7 @@ class TestGbdbExportGate:
 
 
 def _release_mod():
-    return _load("run_release", "production/run_release.py")
+    return _load("run_release", "production/ops/run_release.py")
 
 
 def _completed(cmd, rc, out="", err=""):

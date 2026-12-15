@@ -1,7 +1,7 @@
 """Lightweight, dependency-free text filters.
 
 This module is intentionally torch-/gemma-/paddleocr-free so that the
-evaluation harness (``scripts/evaluate.py``) and the unit tests
+evaluation harness (``scripts/eval/evaluate.py``) and the unit tests
 covering placeholder detection can import it without paying the cost
 of the heavy pipeline imports. Keep the public surface small and
 side-effect-free.

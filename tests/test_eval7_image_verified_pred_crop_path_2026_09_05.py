@@ -1,5 +1,5 @@
 """Regression: audit 2026-09-04 eval-7 — the image-verified F1
-counter in :mod:`scripts.evaluate_image_verified` looked up panel
+counter in :mod:`scripts.eval.evaluate_image_verified` looked up panel
 crops using the **GOLD** panel_id:
 
     crop = find_panel_crop(panels_root, pid, g.figure_id, str(g.panel_id))
@@ -54,7 +54,7 @@ import pytest
 _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT / "src"))
 
-from scripts.evaluate_image_verified import evaluate_image_verified  # noqa: E402
+from scripts.eval.evaluate_image_verified import evaluate_image_verified  # noqa: E402
 
 
 def _write_crop(panels_root: Path, paper_id: str, figure_id: str, idx: int) -> Path:
@@ -79,7 +79,7 @@ def _make_easyocr_stub(monkeypatch: pytest.MonkeyPatch, label_map: dict[str, str
     The stub: ``label_map[path]`` returns the OCR'd string for that
     crop; missing keys return ``None`` (OCR failure).
     """
-    import scripts.evaluate_image_verified as evmod
+    import scripts.eval.evaluate_image_verified as evmod
 
     def stub(image_path, reader=None):  # noqa: ARG001 — signature parity
         return label_map.get(str(image_path))

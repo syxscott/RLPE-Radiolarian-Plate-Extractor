@@ -97,7 +97,7 @@ case "${MODE}" in
         PDF_DIR="${2:-data/pdfs}"
         WORK_DIR="${3:-work}"
         shift 3 2>/dev/null || shift $#
-        exec python scripts/run_pipeline.py \
+        exec python scripts/pipeline/run_pipeline.py \
             --pdf-dir "${PDF_DIR}" \
             --work-dir "${WORK_DIR}" \
             --use-gemma4 \

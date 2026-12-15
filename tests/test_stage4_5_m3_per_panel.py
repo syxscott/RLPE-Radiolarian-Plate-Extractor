@@ -1,7 +1,7 @@
 """Tests for Stage 4.5 LLM per-panel species ID.
 
-Audit 2026-08-17 spec: docs/superpowers/specs/2026-08-17-llm-per-panel-pipeline-design.md
-Plan: docs/superpowers/plans/2026-08-17-llm-per-panel-pipeline.md
+Audit 2026-08-17 spec: docs/specs/2026-08-17-llm-per-panel-pipeline-design.md
+Plan: docs/plans/2026-08-17-llm-per-panel-pipeline.md
 """
 
 from __future__ import annotations

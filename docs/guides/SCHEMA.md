@@ -94,7 +94,7 @@ A single detected specimen panel.
 | `extraction_source` | string | "opendataloader" \| "grobid" \| "m3" |
 | `paleodb` | object \| null | **(v1.4.0)** Full PBDB payload as attached by the pipeline: `taxonomy`, `occurrences`, `occurrence_count`, `looked_up`, and `retrieved` (`source` = `paleodb` / `cache` / `cache_stale`, `fetched_at`, `cache_age_days`) — an "authority confirmed" verdict can name the PBDB it was confirmed against. `null` when absent or not a dict. |
 | `gbdb` | object \| null | **(v1.4.0)** Offline GBDB reference payload (formation / section lookups, attribution). |
-| `consensus` | object \| null | **(v1.4.0)** Second-model sidecar written by `production/run_consensus.py`: `{models, species, confidence?}` for panel rows or `{kind: "table_cell", present, zones}` for range-chart rows. |
+| `consensus` | object \| null | **(v1.4.0)** Second-model sidecar written by `production/llm/run_consensus.py`: `{models, species, confidence?}` for panel rows or `{kind: "table_cell", present, zones}` for range-chart rows. |
 | `verification` | object \| null | **(v1.4.0)** Full verdict record from `rlpe.verify`: `emit_band`, `reasons`, `confirmed`, `contradicted`, per-channel `verdicts`. |
 | `emit_band` | string \| null | **(v1.4.0)** `"auto_accept"` / `"quarantine"` / `"annotate_only"`. `null` = the row was never verified (which is NOT auto_accept). |
 | `association_method` | string \| null | **(v1.4.0)** How the printed label was tied to the panel (`printed_number_ocr_readback`, `positional_fallback`, …). |
