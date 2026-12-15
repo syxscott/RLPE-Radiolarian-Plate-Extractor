@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 _REPO = Path(__file__).resolve().parents[1]
-_RUN_WEB_SERVER = _REPO / "run_web_server.py"
+_RUN_WEB_SERVER = _REPO / "bin" / "run_web_server.py"
 
 
 def _load_module():

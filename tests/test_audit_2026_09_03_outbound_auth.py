@@ -283,11 +283,12 @@ def test_run_web_server_fails_fast_on_non_loopback_without_key(
     This is the fail-secure posture (BLOCKER-#3) at the launcher
     layer — even if a future commit accidentally loosens the
     ``require_api_key`` guard, the launcher still refuses to start."""
-    # Force import to pick up the in-tree copy (script lives at
-    # project root, not under src/).
+    # Force import to pick up the in-tree copy (script lives in
+    # bin/, not under src/).
     project_root = Path(__file__).resolve().parents[1]
-    if str(project_root) not in sys.path:
-        sys.path.insert(0, str(project_root))
+    for _p in (project_root, project_root / "bin"):
+        if str(_p) not in sys.path:
+            sys.path.insert(0, str(_p))
     # Lazy import so the script can be re-imported safely.
     if "run_web_server" in sys.modules:
         del sys.modules["run_web_server"]
@@ -312,8 +313,9 @@ def test_run_web_server_loopback_prints_ephemeral_key(
     would be reached. (uvicorn.run is mocked to SystemExit so the
     test exits cleanly.)"""
     project_root = Path(__file__).resolve().parents[1]
-    if str(project_root) not in sys.path:
-        sys.path.insert(0, str(project_root))
+    for _p in (project_root, project_root / "bin"):
+        if str(_p) not in sys.path:
+            sys.path.insert(0, str(_p))
     if "run_web_server" in sys.modules:
         del sys.modules["run_web_server"]
     import run_web_server

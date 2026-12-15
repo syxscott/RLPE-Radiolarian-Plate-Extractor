@@ -5,6 +5,32 @@ All notable changes to RLPE are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased 40] - 2026-12-15 — repository root tidy-up: launchers live in `bin/`
+
+The repository root had 21 tracked files. Everything that is not a tool
+convention (README / LICENSE / pyproject / requirements / Dockerfile ...)
+moved into the new `bin/` directory, leaving 13:
+`.dockerignore`, `.env.example`, `.gitignore`, `CHANGELOG.md`, `CITATION.cff`,
+`Dockerfile`, `LICENSE`, `Makefile`, `README.md`, `environment.yml`, `main.py`,
+`pyproject.toml`, `requirements.txt`.
+
+- `run_web_server.py` / `.sh` / `.bat`, `start_dev.sh` / `.bat`,
+  `deploy_ubuntu.sh`, `reproduce_eval.sh`, `run_test.sh` -> `bin/`.
+- Every launcher now derives the project root from the parent of its own
+  directory (`dirname "$0"/..` in bash, `%~dp0..\` in batch), so it does not
+  depend on the caller's cwd any more: `bin/run_web_server.py` resolves
+  `project_root` as `Path(__file__).resolve().parent.parent`, and
+  `bin/run_web_server.sh` / `.bat` call the python file relative to themselves.
+  `bin/run_test.sh` also `cd`s to the repo root before touching `data/pdfs`.
+- Living docs updated to the new commands: README, `docs/INDEX.md`,
+  `docs/guides/*` (WEB_GUIDE, WEB_ARCHITECTURE, QUICK_REFERENCE,
+  DEPLOY_QUICK_START, UBUNTU_DEPLOY, COMPARISON_CLI_VS_WEB, REPRODUCIBILITY,
+  EVALUATION) and `introduction/index.html`. The dated snapshots under
+  `docs/reports/` are left as written.
+- Tests that import or load the launcher by name now add `<repo>/bin`:
+  `tests/test_audit_2026_09_03_outbound_auth.py`,
+  `tests/test_f3_e_run_web_server_nits.py`.
+
 ## [Unreleased 39] - 2026-12-14 — P2 sweep across all eight audit reports
 
 Closing the remaining P2 findings from the 2026-12-14 read-only audit

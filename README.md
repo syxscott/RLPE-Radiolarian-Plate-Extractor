@@ -66,7 +66,7 @@ pip install opendataloader-pdf                       # OD 前端（需 Java 11+�
 ### 方式一：Web 界面（推荐非技术用户）
 
 ```bash
-python run_web_server.py        # 访问 http://localhost:8000
+python bin/run_web_server.py    # 访问 http://localhost:8000
 ```
 
 拖拽上传 PDF → 配置参数 → 实时进度 → 结果审查 → Excel 导出。
@@ -223,7 +223,7 @@ worker 场景提供三道护栏（均可选，默认行为不变）：
 
 ## Web 界面与 API
 
-FastAPI 服务（`run_web_server.py`）端点清单见
+FastAPI 服务（`bin/run_web_server.py`）端点清单见
 `docs/openapi-1.1.0.json`（重新生成：
 `PYTHONPATH=src python scripts/gen_openapi.py`）。核心端点：
 

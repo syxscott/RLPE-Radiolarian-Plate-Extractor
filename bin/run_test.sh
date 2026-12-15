@@ -1,8 +1,9 @@
 #!/bin/bash
 # 一键跑测试 PDF：OpenDataLoader + MiniMax M3 + EasyOCR
-# 用法: bash run_test.sh [pdf_path]
+# 用法: bash bin/run_test.sh [pdf_path]
 set -e
-ROOT="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
 PDF="${1:-${ROOT}/tests/fixtures/Xiao Yifan et al 2017a micro-XCT.pdf}"
 TEST_PDF="/tmp/rlpe_test_input.pdf"
 WORK_DIR="${ROOT}/work"
