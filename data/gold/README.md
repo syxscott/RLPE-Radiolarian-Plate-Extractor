@@ -27,7 +27,7 @@ regex 回退解析器，`association.py` 直接调用）的输出直接写为本
 1. `build_gold_from_captions.py` 的解析器回声输出改道
    `data/gold_scaffolds/<name>.parser_scaffold.jsonl`，供人工复核；
    不再写入本目录。
-2. `scripts/eval_all_gold.py` 在汇总报告中打印每个论文的金标来源标注。
+2. `scripts/eval/eval_all_gold.py` 在汇总报告中打印每个论文的金标来源标注。
 3. 论文发表级的 panel 级指标请只用**手工金标**
    （pouille2014 / baumgartner2008 / bragin2025）或 2026-09-06 的
    51 物种人工核验测试重新标定。

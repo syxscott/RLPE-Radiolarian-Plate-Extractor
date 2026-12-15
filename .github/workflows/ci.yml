@@ -190,12 +190,12 @@ jobs:
         # their own style and are lint-only.
         run: |
           ruff format --check src/ tests/ scripts/ \
-            production/run_release.py production/personal_ledger.py \
-            production/apply_personal_verdicts.py production/personal_verify_batch1.py \
-            production/personal_verify_batch1b.py production/verify_stage_format.py \
-            production/export_stage_format.py production/run_consensus.py \
-            production/emit_table_occurrences.py production/verify_matches.py \
-            production/export_accepted_band.py production/gbdb_prep/gbdb_export.py
+            production/ops/run_release.py production/personal/personal_ledger.py \
+            production/personal/apply_personal_verdicts.py production/personal/personal_verify_batch1.py \
+            production/personal/personal_verify_batch1b.py production/export/verify_stage_format.py \
+            production/export/export_stage_format.py production/llm/run_consensus.py \
+            production/export/emit_table_occurrences.py production/dataset/verify_matches.py \
+            production/export/export_accepted_band.py production/gbdb_prep/gbdb_export.py
 
   typecheck:
     name: typecheck (mypy)
@@ -228,10 +228,10 @@ jobs:
     # so a fresh checkout can re-run the eval without re-running the full
     # pipeline. This guards against metric regressions in
     # parser/normalization changes.
-    # NOTE: The predictions file lives under work/ which is gitignored.
-    # It must be force-added (`git add -f work/combined_9_v17_FINAL.jsonl`)
-    # after a pipeline run. When the file is absent the eval steps are
-    # skipped gracefully via the has-predictions output.
+    # NOTE: The predictions file is tracked under data/baselines/.
+    # Refresh it after a pipeline run and commit the result. When the file
+    # is absent the eval steps are skipped gracefully via the
+    # has-predictions output.
     steps:
       - uses: actions/checkout@v4
         with:
@@ -239,11 +239,11 @@ jobs:
       - name: Check if predictions file exists
         id: check
         run: |
-          if [ -f "work/combined_9_v17_FINAL.jsonl" ]; then
+          if [ -f "data/baselines/combined_9_v17_FINAL.jsonl" ]; then
             echo "has_predictions=true" >> "$GITHUB_OUTPUT"
           else
             echo "has_predictions=false" >> "$GITHUB_OUTPUT"
-            echo "::error::work/combined_9_v17_FINAL.jsonl not found — eval-smoke cannot run. Generate predictions with 'python scripts/evaluate.py --input data/gold --output work/combined_9_v17_FINAL.jsonl' and force-add with 'git add -f work/combined_9_v17_FINAL.jsonl'"
+            echo "::error::data/baselines/combined_9_v17_FINAL.jsonl not found — eval-smoke cannot run. Generate predictions with 'python scripts/eval/evaluate.py --input data/gold --output data/baselines/combined_9_v17_FINAL.jsonl' and commit it"
             exit 1
           fi
       - uses: actions/setup-python@v5
@@ -261,7 +261,7 @@ jobs:
       - name: Verify v17 predictions are present
         if: steps.check.outputs.has_predictions == 'true'
         run: |
-          test -f work/combined_9_v17_FINAL.jsonl
+          test -f data/baselines/combined_9_v17_FINAL.jsonl
           test -f data/gold/bandini2011.jsonl
           test -f data/gold/baumgartner2008.jsonl
           test -f data/gold/beccaro2006.jsonl
@@ -281,8 +281,8 @@ jobs:
           # 721 human-verified panels, plate-ordinal aligned) measures
           # agreement with a human. Both travel in one report so the
           # ~9pp self-consistency inflation stays visible in CI.
-          python scripts/evaluate.py \
-            --pred work/combined_9_v17_FINAL.jsonl \
+          python scripts/eval/evaluate.py \
+            --pred data/baselines/combined_9_v17_FINAL.jsonl \
             --gold data/gold/ \
             --gold-manual data/gold_manual/ \
             --output work/ci_eval.json
@@ -292,7 +292,7 @@ jobs:
           PYTHONPATH: src
         run: |
           # The manual lane is REPORTED, not gated: the canary precision
-          # gate (scripts/run_canary.py, W3 A9) belongs to production
+          # gate (scripts/eval/run_canary.py, W3 A9) belongs to production
           # batches carrying PBDB/GBDB enrichment — the frozen v17
           # snapshot predates that plumbing (its verify-layer baseline
           # is 0% auto-accept by design; see W2 baseline discipline).
@@ -324,7 +324,7 @@ jobs:
           f1 = eval_data['aggregate']['species_f1_micro']
           pm = eval_data['aggregate']['panel_match_rate']
           # Threshold pinned to empirically-observed ceiling of the
-          # currently-committed predictions (work/combined_9_v17_FINAL.jsonl)
+          # currently-committed predictions (data/baselines/combined_9_v17_FINAL.jsonl)
           # against the current 9-paper gold set.
           #
           # ORIGINAL THRESHOLD WAS 0.95 (was a regression guard on commit

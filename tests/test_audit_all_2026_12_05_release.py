@@ -78,7 +78,7 @@ def _resume_runner(calls: list[list[str]]):
 
 
 def test_duplicate_move_to_is_deduped_without_moving_next_row(tmp_path):
-    mod = _load("audit_personal_ledger", "production/personal_ledger.py")
+    mod = _load("audit_personal_ledger", "production/personal/personal_ledger.py")
     book_path = tmp_path / "review.xlsx"
     wb = openpyxl.Workbook()
     source = wb.active
@@ -112,7 +112,7 @@ def test_duplicate_move_to_is_deduped_without_moving_next_row(tmp_path):
 
 
 def test_consensus_rejects_output_equal_to_source(tmp_path, monkeypatch):
-    mod = _load("audit_run_consensus_same_path", "production/run_consensus.py")
+    mod = _load("audit_run_consensus_same_path", "production/llm/run_consensus.py")
     src = tmp_path / "matches.jsonl"
     src.write_text(json.dumps({"paper_id": "p", "metadata": {}}) + "\n", encoding="utf-8")
     original = src.read_bytes()
@@ -137,7 +137,7 @@ def test_consensus_rejects_output_equal_to_source(tmp_path, monkeypatch):
 
 
 def test_consensus_atomic_output_survives_midstream_parse_failure(tmp_path, monkeypatch):
-    mod = _load("audit_run_consensus_atomic", "production/run_consensus.py")
+    mod = _load("audit_run_consensus_atomic", "production/llm/run_consensus.py")
     src = tmp_path / "matches.jsonl"
     src.write_text(
         json.dumps({"paper_id": "p", "metadata": {}}) + "\n{broken json\n",
@@ -167,7 +167,7 @@ def test_consensus_atomic_output_survives_midstream_parse_failure(tmp_path, monk
 
 
 def _prepare_release_resume(tmp_path: Path, source_text: str, merged_text: str):
-    mod = _load("audit_run_release_resume", "production/run_release.py")
+    mod = _load("audit_run_release_resume", "production/ops/run_release.py")
     src = tmp_path / "matches.jsonl"
     merged = tmp_path / "rel" / "00_merged.jsonl"
     src.write_text(source_text, encoding="utf-8")
@@ -261,7 +261,7 @@ def test_resume_rechecks_bad_source_lines(tmp_path):
 
 
 def test_quality_tiers_never_mark_hard_rejected_species_trusted(tmp_path, monkeypatch):
-    mod = _load("audit_apply_quality_tiers", "production/apply_quality_tiers.py")
+    mod = _load("audit_apply_quality_tiers", "production/dataset/apply_quality_tiers.py")
     vocab = tmp_path / "vocab.json"
     vocab.write_text("{}", encoding="utf-8")
     src = tmp_path / "matches.jsonl"
@@ -306,7 +306,7 @@ def test_gbdb_export_empty_input_fails_without_creating_package(tmp_path):
 
 
 def test_stage_export_counts_bad_line_in_conservation_and_fails(tmp_path, monkeypatch):
-    mod = _load("audit_export_stage_format", "production/export_stage_format.py")
+    mod = _load("audit_export_stage_format", "production/export/export_stage_format.py")
     src = tmp_path / "matches.jsonl"
     src.write_text("{broken json\n", encoding="utf-8")
     monkeypatch.setattr(mod, "SRC", src)
@@ -324,7 +324,7 @@ def test_stage_export_counts_bad_line_in_conservation_and_fails(tmp_path, monkey
 
 
 def test_verify_matches_bad_lines_return_nonzero(tmp_path, monkeypatch):
-    mod = _load("audit_verify_matches", "production/verify_matches.py")
+    mod = _load("audit_verify_matches", "production/dataset/verify_matches.py")
     src = tmp_path / "matches.jsonl"
     src.write_text(
         json.dumps({"paper_id": "p", "metadata": {}}) + "\n{broken json\n",

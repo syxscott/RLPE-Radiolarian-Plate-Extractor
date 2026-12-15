@@ -7,7 +7,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
-sys.path.insert(0, str(REPO / "scripts"))
+sys.path.insert(0, str(REPO / "scripts" / "eval"))
 
 # Stub AnthropicCompatBackend so import of run_research_eval doesn't try a real call
 os.environ.setdefault("ANTHROPIC_API_KEY", "dummy")

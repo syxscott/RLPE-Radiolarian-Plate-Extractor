@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "eval"))
 from text_extract import extract_species_from_text
 
 _PDF_DIR = Path(__file__).resolve().parents[1] / "data" / "pdfs"

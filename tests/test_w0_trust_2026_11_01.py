@@ -301,7 +301,7 @@ class TestManualGoldLane:
 
         root = Path(__file__).resolve().parents[1]
         manual_dir = root / "data" / "gold_manual"
-        snapshot = root / "work" / "combined_9_v17_FINAL.jsonl"
+        snapshot = root / "data" / "baselines" / "combined_9_v17_FINAL.jsonl"
         if not manual_dir.is_dir() or not snapshot.exists():
             pytest.skip("manual gold / snapshot not present")
         rows = []
@@ -333,7 +333,7 @@ def _mk_gold(entries):
 
 class TestCalibrationHelpers:
     def test_row_conf_sanitises(self):
-        from scripts.calibrate_confidence import _row_conf
+        from scripts.eval.calibrate_confidence import _row_conf
 
         assert _row_conf({"confidence": 0.7}) == 0.7
         assert _row_conf({"confidence": "0.55"}) == 0.55
@@ -343,7 +343,7 @@ class TestCalibrationHelpers:
         assert _row_conf({}) == 0.0
 
     def test_bin_index(self):
-        from scripts.calibrate_confidence import DEFAULT_BINS, _bin_index
+        from scripts.eval.calibrate_confidence import DEFAULT_BINS, _bin_index
 
         assert _bin_index(0.0, DEFAULT_BINS) == 0
         assert _bin_index(0.35, DEFAULT_BINS) == 1
@@ -351,7 +351,7 @@ class TestCalibrationHelpers:
         assert _bin_index(1.0, DEFAULT_BINS) == 8  # last bin inclusive
 
     def test_suggest_threshold_picks_highest_qualifying(self):
-        from scripts.calibrate_confidence import suggest_threshold
+        from scripts.eval.calibrate_confidence import suggest_threshold
 
         cal = {
             "n_pred_rows": 100,
@@ -367,7 +367,7 @@ class TestCalibrationHelpers:
         assert s["coverage_of_rows"] == 0.1
 
     def test_suggest_threshold_none_when_target_unreachable(self):
-        from scripts.calibrate_confidence import suggest_threshold
+        from scripts.eval.calibrate_confidence import suggest_threshold
 
         cal = {
             "n_pred_rows": 10,

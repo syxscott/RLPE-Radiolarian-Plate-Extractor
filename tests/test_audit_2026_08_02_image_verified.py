@@ -1,7 +1,7 @@
 """Regression tests for audit 2026-08-02 image-verified F1 eval.
 
 Covers:
-  - scripts/evaluate_image_verified.py runs without crashing
+  - scripts/eval/evaluate_image_verified.py runs without crashing
   - Output JSON has the expected schema (papers / aggregate / panel_id_verification)
   - Aggregate contains the required metrics (n_gold, n_checked, string_match_panel_id_rate,
     image_verified_panel_id_rate, gap_pp, blocked_papers)
@@ -32,7 +32,7 @@ import pytest
 
 _REPO = Path(__file__).resolve().parent.parent
 _SRC = _REPO / "src"
-_SCRIPTS = _REPO / "scripts"
+_SCRIPTS = _REPO / "scripts" / "eval"
 _WORK = _REPO / "work"
 _EVAL_JSON = _WORK / "eval_v3_image_verified.json"
 _PRED_JSONL = _WORK / "eval_v3_image_verified" / "predictions.jsonl"

@@ -1,4 +1,4 @@
-"""Regression tests for ``scripts/build_yolo_training_data.py``.
+"""Regression tests for ``scripts/train/build_yolo_training_data.py``.
 
 Covers the three shape contracts that the script's user-facing
 output must satisfy:
@@ -22,7 +22,7 @@ import pytest
 
 _REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_REPO / "src"))
-sys.path.insert(0, str(_REPO / "scripts"))
+sys.path.insert(0, str(_REPO / "scripts" / "train"))
 
 from build_yolo_training_data import (  # noqa: E402
     CLASS_NAMES,

@@ -1,6 +1,6 @@
 """Tests for the OA corpus smoke driver.
 
-The driver (scripts/smoke_oa_corpus.py) iterates a directory of PDF
+The driver (scripts/smoke/smoke_oa_corpus.py) iterates a directory of PDF
 files, runs the RadiolarianPipeline on each, and writes a JSONL
 summary with per-PDF (ok, elapsed_s, row_count, geo_vision_calls,
 geo_vision_calls, error). These tests lock down the driver
@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "smoke"))
 
 from smoke_oa_corpus import (  # noqa: E402
     select_representative,

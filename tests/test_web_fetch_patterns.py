@@ -25,7 +25,7 @@ WEB_JS = REPO_ROOT / "web" / "js" / "app.js"
 
 # Ensure scripts/ is importable so the L6 test can probe smoke_oa_corpus
 # without requiring PYTHONPATH to be set externally.
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
+sys.path.insert(0, str(REPO_ROOT / "scripts" / "smoke"))
 
 
 @pytest.fixture(scope="module")
@@ -131,7 +131,7 @@ class TestSubmitLlmFallbackChecksOkBeforeJson:
 
 
 class TestCorpusPathValidation:
-    """L6: scripts/smoke_oa_corpus.py must fail fast on a non-existent
+    """L6: scripts/smoke/smoke_oa_corpus.py must fail fast on a non-existent
     --corpus path instead of silently producing a zero-row summary.
     """
 

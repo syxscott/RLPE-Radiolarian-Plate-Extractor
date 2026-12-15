@@ -317,7 +317,7 @@ def test_api_app_usage_uses_isinstance():
 
 
 def test_simulate_v20_no_hard_species_f1():
-    src = Path(__file__).resolve().parents[1] / "scripts" / "simulate_v20_fix.py"
+    src = Path(__file__).resolve().parents[1] / "scripts" / "smoke" / "simulate_v20_fix.py"
     text = src.read_text(encoding="utf-8")
     assert "agg['hard_species_f1']" not in text, (
         "simulate_v20_fix.py still references agg['hard_species_f1'] which "
@@ -330,7 +330,7 @@ def test_simulate_v20_no_hard_species_f1():
 
 
 def test_simulate_v21_no_hard_species_f1():
-    src = Path(__file__).resolve().parents[1] / "scripts" / "simulate_v21.py"
+    src = Path(__file__).resolve().parents[1] / "scripts" / "smoke" / "simulate_v21.py"
     text = src.read_text(encoding="utf-8")
     assert "agg['hard_species_f1']" not in text, (
         "simulate_v21.py still references agg['hard_species_f1'] which "
@@ -345,7 +345,7 @@ def test_simulate_v21_no_hard_species_f1():
 def test_simulate_v20_has_main_guard():
     """The script must wrap its body in main() with __name__ guard so
     ``import simulate_v20_fix`` doesn't execute the entire pipeline."""
-    src = Path(__file__).resolve().parents[1] / "scripts" / "simulate_v20_fix.py"
+    src = Path(__file__).resolve().parents[1] / "scripts" / "smoke" / "simulate_v20_fix.py"
     text = src.read_text(encoding="utf-8")
     assert "def main() -> int" in text, "simulate_v20_fix.py missing main()"
     assert 'if __name__ == "__main__"' in text, "simulate_v20_fix.py missing __main__ guard"

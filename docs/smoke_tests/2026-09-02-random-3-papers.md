@@ -83,7 +83,7 @@ processed PDF, rendered PNG, and per-paper JSON are under
 - **`caption_fixer.select_caption`**: **returns None** for any
   `target_plate` argument because the splitter only recognizes
   `Plate | Pl | 表 | 図版` as a block boundary (see
-  `scripts/caption_fixer.py` line ~62, `_ANCHOR_LINE_RE`).
+  `scripts/eval/caption_fixer.py` line ~62, `_ANCHOR_LINE_RE`).
 - **Pipeline result**: error path — `no_caption`.
 - **Extraction: not run** (no usable caption block).
 

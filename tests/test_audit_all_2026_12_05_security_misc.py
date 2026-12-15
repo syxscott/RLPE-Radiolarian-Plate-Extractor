@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 
-from scripts import occurrence
+from scripts.eval import occurrence
 
 
 def test_occurrence_group_sha1_is_explicitly_non_security(monkeypatch):

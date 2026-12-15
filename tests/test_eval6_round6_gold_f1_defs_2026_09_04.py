@@ -1,4 +1,4 @@
-"""Regression: audit 2026-09-04 eval-6 — :mod:`scripts.eval_round6_gold`
+"""Regression: audit 2026-09-04 eval-6 — :mod:`scripts.eval.eval_round6_gold`
 emitted three F1 numbers with three different formulas under the same
 key ``"f1"``:
 
@@ -36,7 +36,7 @@ _ROOT = Path(__file__).resolve().parent.parent
 
 class TestF1KeyNaming:
     def test_per_figure_f1_renamed(self):
-        src = (_ROOT / "scripts" / "eval_round6_gold.py").read_text(encoding="utf-8")
+        src = (_ROOT / "scripts" / "eval" / "eval_round6_gold.py").read_text(encoding="utf-8")
         # After the fix, ``per_fig[fid]`` must use ``f1_fig_harmonic``
         # and ``f1_macro`` keys, NOT a bare ``"f1"``.
         assert '"f1":' not in src.split('"per_figure":')[1].split('"micro":')[0], (
@@ -48,7 +48,7 @@ class TestF1KeyNaming:
         # The micro block keeps ``"f1"`` but the key now must include
         # a comment OR the script's docstring must explain the
         # canonical meaning. Pin via a docstring grep.
-        src = (_ROOT / "scripts" / "eval_round6_gold.py").read_text(encoding="utf-8")
+        src = (_ROOT / "scripts" / "eval" / "eval_round6_gold.py").read_text(encoding="utf-8")
         # The fix doesn't rename micro["f1"] (that's the canonical
         # micro value), but the script docstring must document it.
         assert (
@@ -61,7 +61,7 @@ class TestF1KeyNaming:
         )
 
     def test_macro_f1_present(self):
-        src = (_ROOT / "scripts" / "eval_round6_gold.py").read_text(encoding="utf-8")
+        src = (_ROOT / "scripts" / "eval" / "eval_round6_gold.py").read_text(encoding="utf-8")
         assert "f1_macro" in src, (
             "audit 2026-09-04 eval-6: macro F1 (arithmetic mean of "
             "per-figure F1) must be computed and emitted as f1_macro."
@@ -76,11 +76,11 @@ class TestNormalizeSpeciesDocumented:
         # eval (that's what rlpe.evaluation.metrics.evaluate() is
         # for). Source guard: the function carries a DEPRECATED /
         # round6-only warning.
-        src = (_ROOT / "scripts" / "eval_round6_gold.py").read_text(encoding="utf-8")
+        src = (_ROOT / "scripts" / "eval" / "eval_round6_gold.py").read_text(encoding="utf-8")
         assert (
             "DEPRECATED" in src or "round6-only" in src or ("Use rlpe.evaluation.metrics" in src)
         ), (
-            "audit 2026-09-04 eval-6: scripts/eval_round6_gold.py must "
+            "audit 2026-09-04 eval-6: scripts/eval/eval_round6_gold.py must "
             "mark its local normalize_species as legacy / round6-only "
             "and point users at rlpe.evaluation.metrics.evaluate()."
         )

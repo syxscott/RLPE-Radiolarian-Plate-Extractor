@@ -10,7 +10,7 @@ Three data-correctness defects, each reproduced before the fix:
    (author citation / subgenus / letter case) - four rows for one species -
    and the ``if taxon_id in seen`` guard then kept whichever arrived first,
    discarding the later row's PBDB taxonomy.
-3. ``production/export_stage_format.py`` wrote the delivered workbook
+3. ``production/export/export_stage_format.py`` wrote the delivered workbook
    straight to its final path, so an interrupt inside ``wb.close()`` left a
    truncated zip at the delivery path with no rollback.
 """
@@ -84,7 +84,7 @@ def test_one_species_gets_one_taxon_id_across_naming_styles() -> None:
 
 def test_delivered_workbook_is_published_atomically() -> None:
     """The delivery xlsx must be written to a .part file and os.replace'd."""
-    source = (ROOT / "production" / "export_stage_format.py").read_text(encoding="utf-8")
+    source = (ROOT / "production" / "export" / "export_stage_format.py").read_text(encoding="utf-8")
 
     assert '_part_path = OUT.with_name(OUT.name + ".part")' in source
     assert "xlsxwriter.Workbook(" in source
