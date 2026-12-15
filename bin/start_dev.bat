@@ -1,12 +1,12 @@
 @echo off
 REM ============================================================================
 REM RLPE Backend Launcher (conda env: dev)
-REM 用法: start_dev.bat [web|cli|api|grobid|test-api|shell]
+REM 用法: bin\start_dev.bat [web|cli|api|grobid|test-api|shell]
 REM ============================================================================
 setlocal enabledelayedexpansion
 
 set "CONDA_ENV=dev"
-set "PROJECT_ROOT=%~dp0"
+set "PROJECT_ROOT=%~dp0..\"
 set "PYTHONPATH=%PROJECT_ROOT%src;%PYTHONPATH%"
 
 REM 激活 conda dev 环境
@@ -38,7 +38,7 @@ echo   ANTHROPIC_API_KEY: %ANTHROPIC_API_KEY:~0,8%...
 echo ============================================================
 
 if /i "%MODE%"=="web" (
-    python "%PROJECT_ROOT%run_web_server.py"
+    python "%PROJECT_ROOT%bin\run_web_server.py"
     goto :eof
 )
 

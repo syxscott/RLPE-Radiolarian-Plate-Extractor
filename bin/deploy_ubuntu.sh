@@ -1,7 +1,7 @@
 #!/bin/bash
 # ============================================================================
 # RLPE 一键部署脚本 (Ubuntu 22.04 / 24.04 LTS)
-# 用法: sudo bash deploy_ubuntu.sh
+# 用法: sudo bash bin/deploy_ubuntu.sh
 # 功能:
 #   1. 安装系统依赖 (curl, git, java, ca-certs)
 #   2. 安装 miniconda (如未装)
@@ -52,7 +52,7 @@ fi
 
 # 4. 创建 conda env
 echo -e "${YELLOW}[4/5] 创建 conda env 'rlpe'...${NC}"
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 # bash 友好 (not requiring login shell)
 source "$HOME/miniconda3/etc/profile.d/conda.sh"
 if conda env list | grep -q "^rlpe "; then
@@ -119,7 +119,7 @@ echo "     cp .env.example .env && nano .env"
 echo ""
 echo "  2. 启动后端 (开发):"
 echo "     conda activate rlpe"
-echo "     bash start_dev.sh web"
+echo "     bash bin/start_dev.sh web"
 echo ""
 echo "  3. 启动后端 (生产):"
 echo "     systemctl enable --now rlpe"

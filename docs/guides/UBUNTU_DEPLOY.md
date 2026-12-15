@@ -123,11 +123,11 @@ cd tools/grobid-0.8.0
 
 ```bash
 # 6.1 启动 (开发模式，前台运行)
-bash start_dev.sh web
+bash bin/start_dev.sh web
 # → 浏览器访问 http://localhost:8000
 
 # 6.2 启动 (生产模式，多 worker)
-bash start_dev.sh api
+bash bin/start_dev.sh api
 # → 监听 0.0.0.0:8000
 # → 日志输出到 stdout
 ```
