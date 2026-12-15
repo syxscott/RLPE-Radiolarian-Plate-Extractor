@@ -17,8 +17,8 @@
 #     per_paper/<name>/          # each paper's work-dir
 #       output/manifests/matches.jsonl
 #       output/manifests/llm_usage.json
-#     eval.json                  # scripts/evaluate.py JSON dump
-#     REPORT.md                  # scripts/evaluate.py markdown + our header
+#     eval.json                  # scripts/eval/evaluate.py JSON dump
+#     REPORT.md                  # scripts/eval/evaluate.py markdown + our header
 #     per_paper_metrics.tsv      # per-paper F1 table
 #
 # Exit code:
@@ -286,13 +286,13 @@ echo
 echo "---"
 echo "[eval] $PRED_FILE ($(wc -l < "$PRED_FILE") rows) vs data/gold/"
 cd "$REPO_ROOT"
-PYTHONPATH="$REPO_ROOT/src" "$PY" scripts/evaluate.py \
+PYTHONPATH="$REPO_ROOT/src" "$PY" scripts/eval/evaluate.py \
     --pred "$PRED_FILE" \
     --gold "$REPO_ROOT/data/gold/" \
     --output "$EVAL_JSON" \
     --report "$REPORT_MD"
 
-# scripts/evaluate.py writes <output>.md (so REPORT.md is overwritten
+# scripts/eval/evaluate.py writes <output>.md (so REPORT.md is overwritten
 # by the eval — we want to keep ours, so prepend our header to the
 # eval's per-paper table).
 # Read the aggregate F1 etc. out of eval.json
@@ -345,7 +345,7 @@ total_cost=$(awk '{s+=$2} END{printf "%.4f", s+0}' "$COST_LOG")
     echo "| MiniMax fallback | rules |"
     echo "| min-panel-score | 0.5 |"
     echo
-    echo "## Per-paper F1 (from scripts/evaluate.py)"
+    echo "## Per-paper F1 (from scripts/eval/evaluate.py)"
     echo
     cat "$PER_PAPER_TSV" | column -t -s $'\t' | sed 's/^/| /; s/$/ |/'
     echo
@@ -364,7 +364,7 @@ total_cost=$(awk '{s+=$2} END{printf "%.4f", s+0}' "$COST_LOG")
         echo "| (none) | 0.0 |"
     fi
     echo
-    echo "## Aggregate (from scripts/evaluate.py)"
+    echo "## Aggregate (from scripts/eval/evaluate.py)"
     echo
     echo "| Metric | Value |"
     echo "| --- | --- |"

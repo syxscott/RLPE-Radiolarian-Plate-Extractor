@@ -10,7 +10,7 @@ extraction path produced them:
   modern path).
 * ``od_fig_<pid>_p<page>_<idx>`` — the per-figure matcher (legacy).
 
-When :mod:`scripts.build_gold_bandini_pl070809` re-keyed Bandini 2011
+When :mod:`scripts.gold.build_gold_bandini_pl070809` re-keyed Bandini 2011
 plates 7/8/9 from the legacy ``od_fig_*`` schema to the verified
 ``od_plate_*`` schema, the gold file's pl08 (22 panels) and pl09 (18
 panels) could no longer be matched against predictions that still

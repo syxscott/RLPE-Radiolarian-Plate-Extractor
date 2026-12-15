@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = PROJECT_ROOT / "scripts" / "smoke_schematic.py"
+SCRIPTS = PROJECT_ROOT / "scripts" / "smoke" / "smoke_schematic.py"
 
 
 def _read_script() -> str:

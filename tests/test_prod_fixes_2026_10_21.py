@@ -52,7 +52,7 @@ def _production_import_env(*argv):
     had_ec = "export_common" in sys.modules
     old_ec = sys.modules.get("export_common")
     sys.argv = list(argv)
-    sys.path.insert(0, str(PROD_DIR))
+    sys.path.insert(0, str(PROD_DIR / "export"))
     try:
         yield
     finally:
@@ -67,7 +67,7 @@ def _production_import_env(*argv):
 def _load_export_csv(out_dir: Path):
     """加载 export_csv.py(导入期副作用全部指向沙箱目录)。"""
     with _production_import_env("export_csv.py", str(out_dir / "src.jsonl"), str(out_dir)):
-        return _load("prod_export_csv", "export_csv.py")
+        return _load("prod_export_csv", "export/export_csv.py")
 
 
 def _write_jsonl(path: Path, rows) -> None:
@@ -98,7 +98,7 @@ class TestB1DedupGroupKey:
 
     @staticmethod
     def _run(tmp_path, src: Path):
-        mod = _load("prod_dedup_panels_b1", "dedup_panels.py")
+        mod = _load("prod_dedup_panels_b1", "dataset/dedup_panels.py")
         out = tmp_path / "matches_deduped.jsonl"
         report = tmp_path / "dedup_report.json"
         mod.SRC, mod.OUT, mod.REPORT = src, out, report
@@ -402,7 +402,7 @@ class TestB4BboxCornerForm:
 
     @staticmethod
     def _mod():
-        return _load("prod_export_common_b4", "export_common.py")
+        return _load("prod_export_common_b4", "export/export_common.py")
 
     def test_corner_form_passes_through(self):
         ec = self._mod()
@@ -420,7 +420,7 @@ class TestB4BboxCornerForm:
             assert ec.bbox_xyxy({"bbox": list(once)}) == once
 
     def test_export_csv_end_to_end_bbox_columns(self, tmp_path):
-        """端到端跑真实的 production/export_csv.py。"""
+        """端到端跑真实的 production/export/export_csv.py。"""
         out_dir = tmp_path / "export"
         out_dir.mkdir()
         mod = _load_export_csv(out_dir)
@@ -471,7 +471,7 @@ class TestB4BboxCornerForm:
 class TestB5CleanGeologyOffline:
     @staticmethod
     def _mod():
-        return _load("prod_clean_geology_b5", "clean_geology_offline.py")
+        return _load("prod_clean_geology_b5", "dataset/clean_geology_offline.py")
 
     def test_non_string_locality_country_age_do_not_crash(self):
         mod = self._mod()
@@ -527,7 +527,7 @@ class TestB5CleanGeologyOffline:
 class TestB6JoinLlmVerdicts:
     @staticmethod
     def _mod():
-        return _load("prod_join_llm_b6", "join_llm_verdicts.py")
+        return _load("prod_join_llm_b6", "llm/join_llm_verdicts.py")
 
     def test_sidecar_row_without_key_is_skipped_not_fatal(self, tmp_path):
         mod = self._mod()
@@ -611,7 +611,7 @@ class TestB7NanInfSanitised:
         assert mod.s({"a": float("nan")}) == '{"a": null}'
 
     def test_build_final_dataset_writes_no_bare_nan(self, tmp_path):
-        mod = _load("prod_build_final_b7", "build_final_dataset.py")
+        mod = _load("prod_build_final_b7", "dataset/build_final_dataset.py")
         src = tmp_path / "matches.jsonl"
         src.write_text(
             json.dumps(

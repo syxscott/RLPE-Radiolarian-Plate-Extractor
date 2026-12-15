@@ -1,6 +1,6 @@
 """Table-type paper → occurrence rows (W1 A13.5, 2026-11-01).
 
-Why: the corpus survey (``scripts/corpus_composition.py``, seed
+Why: the corpus survey (``scripts/eval/corpus_composition.py``, seed
 20261101) measured ~15.5% of the production corpus as *table papers*
 — species lists / stratigraphic range charts with NO specimen
 micrographs (e.g. Bak & Bak 2019: 26 taxa × section × formation ×

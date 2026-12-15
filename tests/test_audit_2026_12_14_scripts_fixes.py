@@ -45,11 +45,11 @@ def _rows():
     ]
 
 
-# --- scripts/_gold_io.py -----------------------------------------------------
+# --- scripts/gold/_gold_io.py -----------------------------------------------------
 
 
 def test_identical_content_is_a_no_op(tmp_path):
-    gold_io = _load("gold_io_noop", "scripts/_gold_io.py")
+    gold_io = _load("gold_io_noop", "scripts/gold/_gold_io.py")
     target = tmp_path / "x.jsonl"
     assert gold_io.write_gold_jsonl(target, _rows()) == 0
     first = target.read_bytes()
@@ -61,7 +61,7 @@ def test_identical_content_is_a_no_op(tmp_path):
 
 
 def test_drifted_content_writes_new_file_and_refuses(tmp_path, capsys):
-    gold_io = _load("gold_io_drift", "scripts/_gold_io.py")
+    gold_io = _load("gold_io_drift", "scripts/gold/_gold_io.py")
     target = tmp_path / "x.jsonl"
     target.write_text('{"paper_id": "p1", "expert_edit": true}\n', encoding="utf-8")
     before = target.read_text(encoding="utf-8")
@@ -74,7 +74,7 @@ def test_drifted_content_writes_new_file_and_refuses(tmp_path, capsys):
 
 
 def test_force_overwrites_in_place_atomically(tmp_path, monkeypatch):
-    gold_io = _load("gold_io_force", "scripts/_gold_io.py")
+    gold_io = _load("gold_io_force", "scripts/gold/_gold_io.py")
     target = tmp_path / "x.jsonl"
     target.write_text("stale\n", encoding="utf-8")
     monkeypatch.setenv("RLPE_GOLD_FORCE", "1")
@@ -87,18 +87,18 @@ def test_builders_import_without_writing_gold():
     # A builder used to run its main() at import time, rewriting data/gold.
     marker = REPO / "data" / "gold" / "beccaro2006.jsonl"
     before = marker.stat().st_mtime_ns if marker.exists() else None
-    mod = _load("build_gold_beccaro2006_under_test", "scripts/build_gold_beccaro2006.py")
+    mod = _load("build_gold_beccaro2006_under_test", "scripts/gold/build_gold_beccaro2006.py")
     assert callable(mod.main)
     assert mod.sys is sys, "the module-level sys.path.insert needs sys imported"
     after = marker.stat().st_mtime_ns if marker.exists() else None
     assert after == before, "importing a builder must not touch data/gold"
 
 
-# --- production/personal_ledger.py ------------------------------------------
+# --- production/personal/personal_ledger.py ------------------------------------------
 
 
 def test_backup_workbook_copies_before_save(tmp_path):
-    pl = _load("pl_backup_under_test", "production/personal_ledger.py")
+    pl = _load("pl_backup_under_test", "production/personal/personal_ledger.py")
     xlsx = tmp_path / "db.xlsx"
     xlsx.write_bytes(b"PK\x03\x04fake-workbook")
     pl._backup_workbook(xlsx)
@@ -107,17 +107,17 @@ def test_backup_workbook_copies_before_save(tmp_path):
 
 
 def test_backup_workbook_tolerates_missing_file(tmp_path):
-    pl = _load("pl_backup_missing_under_test", "production/personal_ledger.py")
+    pl = _load("pl_backup_missing_under_test", "production/personal/personal_ledger.py")
     missing = tmp_path / "nope.xlsx"
     pl._backup_workbook(missing)  # must not raise, must not invent a backup
     assert not (tmp_path / "nope.xlsx.bak").exists()
 
 
-# --- production/apply_personal_verdicts.py ----------------------------------
+# --- production/personal/apply_personal_verdicts.py ----------------------------------
 
 
 def test_merge_gold_refuses_an_older_record(tmp_path, capsys):
-    mod = _load("apv_merge_under_test", "production/apply_personal_verdicts.py")
+    mod = _load("apv_merge_under_test", "production/personal/apply_personal_verdicts.py")
     out = tmp_path / "gold" / "personal_verdicts.gold.jsonl"
     newer = {"key": "k1", "updated_at": "2026-12-01T10:00:00", "value": "new"}
     assert mod.merge_gold(out, [newer]) == 1
@@ -130,7 +130,7 @@ def test_merge_gold_refuses_an_older_record(tmp_path, capsys):
 
 
 def test_merge_gold_accepts_a_newer_record(tmp_path):
-    mod = _load("apv_merge_newer_under_test", "production/apply_personal_verdicts.py")
+    mod = _load("apv_merge_newer_under_test", "production/personal/apply_personal_verdicts.py")
     out = tmp_path / "gold" / "personal_verdicts.gold.jsonl"
     mod.merge_gold(out, [{"key": "k1", "updated_at": "2026-11-01T10:00:00", "value": "old"}])
     mod.merge_gold(out, [{"key": "k1", "updated_at": "2026-12-01T10:00:00", "value": "new"}])
@@ -139,7 +139,7 @@ def test_merge_gold_accepts_a_newer_record(tmp_path):
 
 
 def test_merge_gold_keeps_records_without_timestamps(tmp_path):
-    mod = _load("apv_merge_nots_under_test", "production/apply_personal_verdicts.py")
+    mod = _load("apv_merge_nots_under_test", "production/personal/apply_personal_verdicts.py")
     out = tmp_path / "gold" / "personal_verdicts.gold.jsonl"
     mod.merge_gold(out, [{"key": "k1", "value": "old"}])
     mod.merge_gold(out, [{"key": "k1", "value": "new"}])
@@ -147,7 +147,7 @@ def test_merge_gold_keeps_records_without_timestamps(tmp_path):
     assert [r["value"] for r in kept] == ["new"], "no timestamps means no ordering guard"
 
 
-# --- scripts/gold_eval_anchored.py -------------------------------------------
+# --- scripts/eval/gold_eval_anchored.py -------------------------------------------
 #
 # The 2026-12-14 audit's scripts P1-3: importing this module used to run the
 # whole 9-paper LLM loop (sleeping 60 s between papers), build the backend
@@ -169,7 +169,7 @@ def _clean_env(**extra):
 
 
 def _run_py(code: str, **env_extra):
-    script = f"import sys; sys.path.insert(0, {str(REPO / 'scripts')!r})\n" + code
+    script = f"import sys; sys.path.insert(0, {str(REPO / 'scripts' / 'eval')!r})\n" + code
     return subprocess.run(
         [sys.executable, "-c", script],
         capture_output=True,
@@ -207,7 +207,7 @@ def test_importing_gold_eval_does_not_pop_the_process_key():
 
 
 def test_main_refuses_without_llm_env(monkeypatch, capsys):
-    mod = _load("gea_main_under_test", "scripts/gold_eval_anchored.py")
+    mod = _load("gea_main_under_test", "scripts/eval/gold_eval_anchored.py")
     for key in mod.LLM_ENV_KEYS:
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(mod, "load_dotenv_shared", lambda: 0)
@@ -221,7 +221,7 @@ def test_main_refuses_without_llm_env(monkeypatch, capsys):
 
 
 def test_preds_path_is_unique_per_run():
-    mod = _load("gea_preds_under_test", "scripts/gold_eval_anchored.py")
+    mod = _load("gea_preds_under_test", "scripts/eval/gold_eval_anchored.py")
     first = mod._preds_out_path(None)
     second = mod._preds_out_path(None)
     assert first != second, "a fixed <tempdir> name clobbers concurrent runs"
@@ -229,7 +229,7 @@ def test_preds_path_is_unique_per_run():
 
 
 def test_select_caption_ignores_a_gold_rich_comparison_paragraph():
-    mod = _load("gea_caption_under_test", "scripts/gold_eval_anchored.py")
+    mod = _load("gea_caption_under_test", "scripts/eval/gold_eval_anchored.py")
     real = "Plate 5. " + "Spumellarians from the Lower Cretaceous. " * 3
     decoy = (
         "Comparison with Bandini 2011 plate 5: Genus alpha, Genus beta, Genus gamma, "
@@ -250,7 +250,7 @@ def test_select_caption_ignores_a_gold_rich_comparison_paragraph():
 
 @pytest.mark.parametrize(
     "name",
-    ["test_llm_api.py", "round10_live_pdf.py", "run_research_eval.py"],
+    ["smoke/test_llm_api.py", "pipeline/round10_live_pdf.py", "eval/run_research_eval.py"],
 )
 def test_script_loads_env_through_the_shared_loader(name):
     src = (REPO / "scripts" / name).read_text(encoding="utf-8")
@@ -267,7 +267,7 @@ def test_script_loads_env_through_the_shared_loader(name):
 def test_no_script_hand_scans_env_for_the_api_key():
     """A hand-rolled line scan is what the drift kept hiding in."""
     offenders = []
-    for path in sorted((REPO / "scripts").glob("*.py")):
+    for path in sorted((REPO / "scripts").rglob("*.py")):
         src = path.read_text(encoding="utf-8")
         if 'startswith("ANTHROPIC_API_KEY=")' in src:
             offenders.append(path.name)
@@ -311,7 +311,7 @@ def _driver_with_temp_store(tmp_path, monkeypatch):
     store_path = tmp_path / "llm_api.json"
     store_path.write_text(json.dumps(_PRESET_STORE), encoding="utf-8")
     monkeypatch.setattr(llm_settings, "settings_path", lambda *a, **k: store_path)
-    mod = _load("production_driver_under_test", "production/production_driver.py")
+    mod = _load("production_driver_under_test", "production/ops/production_driver.py")
     monkeypatch.setattr(mod, "SWITCH_MARKER", tmp_path / ".provider_switch.json")
     return mod, store_path
 
@@ -384,7 +384,7 @@ def test_switch_back_runs_on_monday_after_the_refresh_point(tmp_path, monkeypatc
 
 
 def test_driver_no_longer_writes_the_provider_file_itself():
-    src = (REPO / "production" / "production_driver.py").read_text(encoding="utf-8")
+    src = (REPO / "production" / "ops" / "production_driver.py").read_text(encoding="utf-8")
     assert "_save_provider_store" not in src
     assert "PROVIDER_FILE" not in src, "the second writer of llm_api.json is back"
     assert "set_current_provider" in src

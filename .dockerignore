@@ -28,6 +28,9 @@ build
 # Local work artefacts — these are large and per-machine
 work/
 
+# Vendored upstream checkout (not tracked; the pip package is the dependency)
+opendataloader-pdf
+
 # Big data files
 data/raw
 data/private

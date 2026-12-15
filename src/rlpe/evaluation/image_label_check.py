@@ -3,7 +3,7 @@ compare to the predicted panel_id.
 
 Background
 ----------
-The standard string-match eval (``scripts/evaluate.py``) compares
+The standard string-match eval (``scripts/eval/evaluate.py``) compares
 predictions to gold on ``(paper_id, figure_id, panel_id, species)`` and
 *cannot* tell whether the predicted panel_id matches what is actually
 visible in the panel image. This was the source of the N10 bug:
@@ -21,7 +21,7 @@ reports:
   - image_label_match_rate : n_image_label_match / n_checked
 
 The function is opt-in via the ``--image-label-check`` flag on
-``scripts/evaluate.py``; it adds ~5-15 min on a 9-paper corpus because
+``scripts/eval/evaluate.py``; it adds ~5-15 min on a 9-paper corpus because
 EasyOCR runs on every panel image. Pass ``--image-label-cache`` to
 reuse OCR results across runs — the cache key is the panel image's
 ``(size, mtime)`` tuple, so it transparently invalidates when a panel
@@ -87,7 +87,7 @@ class ImageLabelStats:
 
 def _resolve_panel_path(panel_path: str, root: Path) -> Path | None:
     """Locate the panel image. Mirrors the resolver in
-    ``scripts/reassign_panel_id_v18.py``: if the relative path in the
+    ``scripts/pipeline/reassign_panel_id_v18.py``: if the relative path in the
     pred file no longer exists, search for the file by tail
     (``<paper_id>/<fig>/panel_NN.png``) under any ``work/*/panels/``
     or ``work/*/output/panels/`` directory.

@@ -5,6 +5,54 @@ All notable changes to RLPE are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased 41] - 2026-12-15 — repository layout pass 2: scripts/ and production/ grouped
+
+Follow-up to [Unreleased 40]. The two flat script bags (`scripts/` 57 files,
+`production/` 34 files) are grouped by role, and the stray docs/data artifacts
+under `work/`, `introduction/` and the `docs/` root are filed where they belong.
+
+- `opendataloader-pdf/` (313 files, 37.3 MB) left git tracking via
+  `git rm -r --cached` (the files stay on disk) and is ignored by `.gitignore`
+  and `.dockerignore`. The dependency is the pip extra
+  `opendataloader-pdf>=0.0.0`; nothing in the repo resolves through that
+  directory (it had been swept into the 0f8b946 mega-commit).
+- Removed `data/pdfs/test.pdf` (15.8 MiB, byte-identical to
+  `tests/fixtures/Xiao Yifan et al 2017a micro-XCT.pdf`, zero references) and
+  `work/v23_smoke_results.jsonl` (zero references).
+- Docs and frozen baselines out of `work/`:
+  - the 7 audit/E2E/progress reports from `work/` plus
+    `production/STAGE1_BEFORE_AFTER.md` -> `docs/reports/`;
+  - `work/combined_9_v16_FINAL.jsonl` and `work/combined_9_v17_FINAL.jsonl` ->
+    `data/baselines/` (CI, README and EVALUATION.md point there; the
+    `.gitignore` force-add exception for `work/combined_*` is retired).
+- Remaining docs tidy-up: `introduction/index.html` ->
+  `docs/introduction/index.html`; the six standalone HTML reports in the
+  `docs/` root -> `docs/reports/html/`; `docs/openapi-1.1.0.json` ->
+  `docs/api/openapi-1.1.0.json`; `docs/superpowers/plans|specs` ->
+  `docs/plans|specs`.
+- `scripts/` split into 6 role directories (all via `git mv`): `gold/` (10:
+  `_gold_io` + `build_gold_*`), `eval/` (21), `pipeline/` (9), `smoke/` (10),
+  `train/` (5), `ops/` (2). `scripts/archive/` stays.
+- `production/` split into 5 role directories: `export/` (9, incl.
+  `ics_timescale.json`), `llm/` (6), `dataset/` (9), `personal/` (4), `ops/` (6).
+  `prod_root.py` stays at the `production/` root (still the one importable
+  `prod_root`); `gbdb_prep/` and `vision_rescue/` stay.
+- Path fixes that came with the move:
+  - every moved script derives the repo root with `parents[2]` (was
+    `parents[1]`); the `prod_root` importers under `production/<group>/` now
+    put `production/` on `sys.path` themselves; `run_release.py` steps point
+    at the group paths; `run_research_eval.py` / `run_v19_baseline.py` add
+    `scripts/eval` to `sys.path`; `gen_openapi.py` writes
+    `docs/api/openapi-1.1.0.json`.
+  - tests, CI (`ci.yml` format list + eval-smoke baseline path), `Dockerfile`,
+    `pyproject.toml` (ruff exclude / per-file-ignores globs), `bin/` launchers,
+    README / `docs/guides` / `docs/plans` / `docs/specs` / `data/gold/README.md`
+    updated; dated snapshots (`CHANGELOG.md` past entries, `docs/reports/*`)
+    stay as written.
+  - `tests/conftest.py` sandboxes `RLPE_PROD_ROOT` (like `RLPE_API_TEST_TMP`):
+    the P2-7 `prod_root` importers exit at import time without it, and no test
+    should ever point at the operator's real `work/manifests`.
+
 ## [Unreleased 40] - 2026-12-15 — repository root tidy-up: launchers live in `bin/`
 
 The repository root had 21 tracked files. Everything that is not a tool

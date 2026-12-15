@@ -757,7 +757,7 @@ class RadiolarianPipeline:
             logger.warning(
                 "--use-neural-matcher set but no --matcher-checkpoint-path provided; "
                 "falling back to heuristic matcher. Train one via "
-                "scripts/train_matcher.py to enable the neural path."
+                "scripts/train/train_matcher.py to enable the neural path."
             )
         # Optional progress callback: ``cb(current, total, message)``.
         # ``current`` and ``total`` are 0-indexed ints; the API uses
@@ -4717,7 +4717,7 @@ class RadiolarianPipeline:
         species survives. Per-figure and per-paper caps prevent cost
         runaway on big papers.
 
-        See docs/superpowers/specs/2026-08-17-llm-per-panel-pipeline-design.md.
+        See docs/specs/2026-08-17-llm-per-panel-pipeline-design.md.
 
         Audit 2026-09-01 (architectural P1 #9 - full sweep): this
         function fires ONE LLM call per panel (typically 200 calls per

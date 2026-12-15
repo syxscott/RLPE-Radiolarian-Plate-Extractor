@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 # for ``RadiolarianPipeline``. The full pipeline pulls in torch /
 # gemma / paddleocr, none of which are needed by the lightweight
 # helpers (config, evaluation, opendataloader_extractor, segmentation)
-# that ``scripts/evaluate.py`` and the eval-only entry points use.
+# that ``scripts/eval/evaluate.py`` and the eval-only entry points use.
 def __getattr__(name: str) -> Any:
     if name == "RadiolarianPipeline":
         from .pipeline import RadiolarianPipeline

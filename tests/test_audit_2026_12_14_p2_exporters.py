@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-PROD_DIR = ROOT / "production"
+PROD_DIR = ROOT / "production" / "export"
 _SRC = ROOT / "src"
 for _p in (str(_SRC), str(PROD_DIR)):
     if _p not in sys.path:

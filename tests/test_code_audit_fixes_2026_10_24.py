@@ -244,7 +244,7 @@ def test_pdf_info_crash_is_logged(caplog, monkeypatch):
 
 
 def test_failure_class_buckets():
-    from production.export_common import failure_class
+    from production.export.export_common import failure_class
 
     def _row(label, err=""):
         return {
@@ -269,7 +269,7 @@ def test_failure_class_buckets():
 
 
 def test_failure_class_never_raises_on_malformed_row():
-    from production.export_common import failure_class
+    from production.export.export_common import failure_class
 
     assert failure_class({}) == "other"
     assert failure_class({"figure_id": 42, "metadata": "junk"}) == "other"

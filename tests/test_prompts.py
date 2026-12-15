@@ -1,8 +1,8 @@
-"""Tests for scripts/prompts.py — 4 LLM prompt templates selected by paper type."""
+"""Tests for scripts/eval/prompts.py — 4 LLM prompt templates selected by paper type."""
 
 import sys
 
-sys.path.insert(0, "scripts")
+sys.path.insert(0, "scripts/eval")
 from prompts import (
     GENERIC_PROMPT,
     MAP_PROMPT,

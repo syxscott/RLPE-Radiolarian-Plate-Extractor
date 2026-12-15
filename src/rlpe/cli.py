@@ -661,7 +661,7 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "Enable the trained NeuralGraphMatcher. REQUIRES "
             "`--matcher-checkpoint-path` pointing to a .pt file produced by "
-            "`scripts/train_matcher.py`. Without it, the matcher falls back "
+            "`scripts/train/train_matcher.py`. Without it, the matcher falls back "
             "to the heuristic path silently."
         ),
     )

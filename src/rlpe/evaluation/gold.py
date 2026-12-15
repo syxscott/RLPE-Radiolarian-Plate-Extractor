@@ -13,7 +13,7 @@ or are scale bars).
 IMPORTANT — gold derivation caveat
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 The current gold standard is derived from caption-parser output (see
-``scripts/build_gold_from_captions.py``), NOT from visual inspection of
+``scripts/gold/build_gold_from_captions.py``), NOT from visual inspection of
 panel images. This means F1 scores measure **parser self-consistency**,
 not ground-truth accuracy against manually verified panel labels. The
 ``image_label_check`` module exists precisely because of this limitation.

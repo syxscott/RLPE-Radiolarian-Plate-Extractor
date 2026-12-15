@@ -332,7 +332,7 @@ paddle 2.6.x 落后两个大版本，3 个 flaky 原生崩溃测试（`RLPE_SKIP
 与之相关。升级前/后各跑一次探针，退出码即健康状态：
 
 ```bash
-conda run -n RLPE python scripts/paddle_health.py
+conda run -n RLPE python scripts/ops/paddle_health.py
 # 0=健康（含一次真实 OCR 往返）；1=初始化/推理失败；2=导入缺失
 ```
 
@@ -356,11 +356,11 @@ cd /home/user/shenyaxuan/RLPE-Radiolarian-Plate-Extractor
 PY=/home/user/anaconda3/envs/RLPE/bin/python
 
 # 表格型论文的 occurrence 行（有 range chart 的批次才需要）
-$PY production/emit_table_occurrences.py \
+$PY production/export/emit_table_occurrences.py \
     /home/user/shenyaxuan/Radiolaria_Production/work/run_output.json \
     --out /home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches_table_occ.jsonl
 
-$PY production/run_release.py \
+$PY production/ops/run_release.py \
     /home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches.jsonl \
     --table-occ /home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches_table_occ.jsonl \
     --policy strict \
@@ -384,7 +384,7 @@ $PY production/run_release.py \
 ### 15.2 第一次启用：先测触发率
 
 ```bash
-$PY production/verify_matches.py \
+$PY production/dataset/verify_matches.py \
     /home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches.jsonl \
     --policy annotate --out work/annotate_baseline.jsonl
 ```
@@ -398,28 +398,28 @@ $PY production/verify_matches.py \
 
 ```bash
 # 默认全部行入表（人工复核用）；备注列有「门控:」注明每行是否已被自动放行
-$PY production/export_stage_format.py \
+$PY production/export/export_stage_format.py \
     /home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches.jsonl \
     "/home/user/shenyaxuan/Radiolaria_Export_20260928/放射虫提取数据库.xlsx" \
     --prep-dir /home/user/shenyaxuan/Radiolaria_Production/work/gbdb_prep
 # 只要自动放行的行（上传底稿）：加 --band auto_accept
 
 # 逐格判定落账（按备注里的 KEY 定位；定位不到一律拒写并记台账）
-$PY production/apply_personal_verdicts.py
+$PY production/personal/apply_personal_verdicts.py
 ```
 
 判定文件（`work/personal_verify/verdicts/*.json`）格式与动词见
-`production/personal_ledger.py` 的文件头。**请如实写 `reader.kind`**（`"ai"` 或
+`production/personal/personal_ledger.py` 的文件头。**请如实写 `reader.kind`**（`"ai"` 或
 `"human"`）：备注会照实写"AI阅读"或"人工"。11-17 及之前落账的行，备注一律写着
 "本人逐页读PDF"，而判定来自 AI 会话读页面；工作簿在工作机之外时可用
 `--relabel 旧串 新串` 更正（两种旧格式各一条）：
 
 ```bash
 # 批1:  "亲验批1(2026-11-17,本人逐页读PDF核对)"
-$PY production/apply_personal_verdicts.py \
+$PY production/personal/apply_personal_verdicts.py \
     --relabel "亲验批1(2026-11-17,本人逐页读PDF核对)" "核验:批1(AI阅读,2026-11-17)"
 # 二三叠纪窗口战役:  "亲验:<批次>(本人逐页读PDF:<pdf> <页>)"
-$PY production/apply_personal_verdicts.py \
+$PY production/personal/apply_personal_verdicts.py \
     --relabel "(本人逐页读PDF:" "(AI阅读,阅读者原文件未声明模型;PDF:"
 ```
 

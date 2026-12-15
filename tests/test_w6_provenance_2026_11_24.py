@@ -366,14 +366,14 @@ class TestPbdbCacheExpiry:
 
 class TestTimescaleCopiesAgree:
     def test_production_json_matches_the_pipeline_table(self):
-        """``production/ics_timescale.json`` (workbook export) and
+        """``production/export/ics_timescale.json`` (workbook export) and
         ``rlpe.stratigraphy._ICS_ROWS`` (pipeline) must not drift apart.
         The JSON uses PBDB's inverted naming: ``old`` is the SMALLER Ma
         number (the younger bound), ``young`` the larger one."""
         published = {
             u["name"]: u
             for u in json.loads(
-                (ROOT / "production" / "ics_timescale.json").read_text(encoding="utf-8")
+                (ROOT / "production" / "export" / "ics_timescale.json").read_text(encoding="utf-8")
             )
         }
         shared = sorted(set(published) & {r["name"] for r in stratigraphy._ICS_ROWS})
@@ -396,7 +396,7 @@ class TestTimescaleCopiesAgree:
         published = {
             u["name"]: u
             for u in json.loads(
-                (ROOT / "production" / "ics_timescale.json").read_text(encoding="utf-8")
+                (ROOT / "production" / "export" / "ics_timescale.json").read_text(encoding="utf-8")
             )
         }
         for stage in ("Changhsingian", "Induan", "Olenekian", "Wuchiapingian"):

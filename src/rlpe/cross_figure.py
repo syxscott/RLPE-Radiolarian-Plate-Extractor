@@ -1,7 +1,7 @@
 """Lightweight cross-figure panel reassignment.
 
 This module is intentionally torch-/gemma-/paddleocr-free so that
-``scripts/evaluate.py`` and the unit tests can call the orphan-to-plate
+``scripts/eval/evaluate.py`` and the unit tests can call the orphan-to-plate
 reassignment without dragging in the heavy pipeline imports. The
 public surface is ``_cross_figure_reassign_results`` (and the
 re-exported ``text_filters.looks_like_placeholder_caption`` shim that
