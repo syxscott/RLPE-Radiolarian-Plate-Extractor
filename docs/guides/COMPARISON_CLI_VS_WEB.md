@@ -26,7 +26,7 @@ python -m rlpe \
 ### 新方式: Web 界面 (推荐)
 
 ```
-1. 运行 run_web_server.py
+1. 运行 bin/run_web_server.py
 2. 打开 http://localhost:8000
 3. 拖拽上传 PDF
 4. 点击几个按钮配置参数

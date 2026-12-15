@@ -11,19 +11,19 @@
 #### Windows 用户
 ```bash
 # 双击运行此文件
-run_web_server.bat
+bin\run_web_server.bat
 
 # 或使用 PowerShell / CMD
-python run_web_server.py
+python bin/run_web_server.py
 ```
 
 #### Linux/macOS 用户
 ```bash
-chmod +x run_web_server.sh
-./run_web_server.sh
+chmod +x bin/run_web_server.sh
+./bin/run_web_server.sh
 
 # 或直接使用 Python
-python3 run_web_server.py
+python3 bin/run_web_server.py
 ```
 
 ### 2. 打开网页

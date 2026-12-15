@@ -9,7 +9,7 @@
 ### 🚀 我想立即开始
 1. [DELIVERY_SUMMARY.md](reports/DELIVERY_SUMMARY.md) - 交付总结 (5 分钟读完)
 2. [QUICK_REFERENCE.md](guides/QUICK_REFERENCE.md) - 快速参考卡片 (打开浏览器)
-3. 运行命令: `python run_web_server.py`
+3. 运行命令: `python bin/run_web_server.py`
 4. 访问: `http://localhost:8000`
 
 ### 📖 我想详细了解如何使用
@@ -92,6 +92,7 @@ src/rlpe/api/
 ### 启动脚本
 
 ```
+bin/
 ├── run_web_server.py      Python 通用脚本
 ├── run_web_server.bat     Windows 批处理脚本
 └── run_web_server.sh      Linux/macOS Shell 脚本
@@ -150,7 +151,7 @@ src/rlpe/api/
 
 **关键步骤**:
 ```
-1. python run_web_server.py
+1. python bin/run_web_server.py
 2. 打开 http://localhost:8000
 3. 拖拽上传 PDF
 4. 点击处理
@@ -175,7 +176,7 @@ src/rlpe/api/
 3. ✅ [DEPLOY_QUICK_START.md](guides/DEPLOY_QUICK_START.md) - 部署指南
 
 **关键信息**:
-- 启动脚本: `run_web_server.py`
+- 启动脚本: `bin/run_web_server.py`
 - 所需依赖: `fastapi`, `uvicorn`
 - 部署时间: < 5 分钟
 
@@ -215,7 +216,7 @@ src/rlpe/api/
 ### 第一天: 基础使用 (1-2 小时)
 ```
 1. 阅读 QUICK_REFERENCE.md (5 分钟)
-2. 运行 run_web_server.py (1 分钟)
+2. 运行 bin/run_web_server.py (1 分钟)
 3. 打开网页 (1 分钟)
 4. 上传和处理 5 个 PDF (15 分钟)
 5. 查看结果和导出 (10 分钟)
@@ -297,7 +298,7 @@ src/rlpe/api/
 
 ### 启动服务
 ```bash
-python run_web_server.py
+python bin/run_web_server.py
 ```
 → 然后打开 `http://localhost:8000`
 
@@ -321,7 +322,7 @@ RLPE Web 界面已准备就绪！
 **现在就开始吧** 🚀
 
 ```bash
-python run_web_server.py
+python bin/run_web_server.py
 ```
 
 访问: `http://localhost:8000`

@@ -1,12 +1,12 @@
 #!/bin/bash
 # ============================================================================
 # RLPE Backend Launcher (conda env: rlpe)
-# 用法：bash start_dev.sh [web|cli|api|grobid|test-api|shell]
+# 用法：bash bin/start_dev.sh [web|cli|api|grobid|test-api|shell]
 # ============================================================================
 set -e
 
 CONDA_ENV="${RLPE_CONDA_ENV:-rlpe}"
-PROJECT_ROOT="$(cd "$(dirname "$0")" && pwd)"
+PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export PYTHONPATH="${PROJECT_ROOT}/src${PYTHONPATH:+:$PYTHONPATH}"
 
 # ------------------------------------------------------------
@@ -84,7 +84,7 @@ echo "============================================================"
 
 case "${MODE}" in
     web)
-        exec python "${PROJECT_ROOT}/run_web_server.py"
+        exec python "${PROJECT_ROOT}/bin/run_web_server.py"
         ;;
     api)
         HOST="${RLPE_HOST:-0.0.0.0}"

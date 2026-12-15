@@ -5,7 +5,7 @@ and how to verify that an existing result is genuine.
 
 ## TL;DR — Reproducing the 9-paper F1 (recommended entry point)
 
-The `reproduce_eval.sh` script is the canonical "show me the number"
+The `bin/reproduce_eval.sh` script is the canonical "show me the number"
 entry point. As of the 2026-08-02 audit fix wave, it actually RE-RUNS
 the full PDF→predictions pipeline (instead of just re-running the eval
 harness on a frozen jsonl). Defaults to a 3-paper subset
@@ -22,12 +22,12 @@ pip install -r requirements.txt
 export ANTHROPIC_API_KEY=sk-...
 
 # 3. Run the 3-paper subset (default)
-bash reproduce_eval.sh
+bash bin/reproduce_eval.sh
 
 # Or pick a smaller / larger subset
-bash reproduce_eval.sh --limit 3            # 3-paper (default)
-bash reproduce_eval.sh --limit 9            # full 9-paper gold set
-bash reproduce_eval.sh --paper hollis2006   # one specific paper
+bash bin/reproduce_eval.sh --limit 3            # 3-paper (default)
+bash bin/reproduce_eval.sh --limit 9            # full 9-paper gold set
+bash bin/reproduce_eval.sh --paper hollis2006   # one specific paper
 
 # Outputs land under work/reproduce_eval/:
 #   predictions.jsonl          # concat of per-paper jsonl
@@ -39,7 +39,7 @@ bash reproduce_eval.sh --paper hollis2006   # one specific paper
 
 Aggregate F1 on the 9-paper set (as of 2026-08-02): **82.96%**.
 
-> Note: the previous version of `reproduce_eval.sh` only re-ran the
+> Note: the previous version of `bin/reproduce_eval.sh` only re-ran the
 > eval harness on a frozen prediction file. That version is kept
 > documented in git history (commits before 2026-08-02).
 

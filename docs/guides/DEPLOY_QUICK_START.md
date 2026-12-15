@@ -22,12 +22,12 @@ pip install -r requirements.txt
 
 **Windows**:
 ```bash
-python run_web_server.py
+python bin/run_web_server.py
 ```
 
 **Linux/macOS**:
 ```bash
-python3 run_web_server.py
+python3 bin/run_web_server.py
 ```
 
 ### 3️⃣ 打开浏览器
@@ -58,7 +58,7 @@ python3 run_web_server.py
 
 ### 自定义端口
 
-编辑 `run_web_server.py`:
+编辑 `bin/run_web_server.py`:
 ```python
 # 改这行
 uvicorn.run(app, host="0.0.0.0", port=8000)  # ← 改成其他端口

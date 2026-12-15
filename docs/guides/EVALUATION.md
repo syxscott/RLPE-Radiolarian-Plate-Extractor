@@ -91,7 +91,7 @@ Three findings from this re-run, each verified against the source PDF:
 
 Following the 2026-08-02 audit fix wave (8 commits, 57/58 audit bugs
 fixed; full commit list in `CHANGELOG.md` § Unreleased 11), the
-9-paper gold set aggregate metrics on a fresh `reproduce_eval.sh`
+9-paper gold set aggregate metrics on a fresh `bin/reproduce_eval.sh`
 run are:
 
 | Metric | Value |

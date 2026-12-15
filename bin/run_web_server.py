@@ -26,7 +26,9 @@ except ImportError:
     sys.exit(1)
 
 # Add project root to path
-project_root = Path(__file__).resolve().parent
+# 2026-12-15: the launcher moved to ``bin/``; the project root is the
+# parent of this directory.
+project_root = Path(__file__).resolve().parent.parent
 src_path = project_root / "src"
 if str(src_path) not in sys.path:
     sys.path.insert(0, str(src_path))
