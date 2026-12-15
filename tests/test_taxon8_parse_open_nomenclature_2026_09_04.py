@@ -17,7 +17,7 @@ promoted an uncertain determination to the definite species, and
 the caller then re-emitted ``f"{sp}{qual_str}" = 'Zhamoidellum
 testatum cf.'`` — open nomenclature puts cf. BEFORE the epithet, not
 after, so the position was wrong too. Every F1 produced by
-``scripts/run_research_eval.py`` and ``scripts/run_v19_baseline.py``
+``scripts/eval/run_research_eval.py`` and ``scripts/eval/run_v19_baseline.py``
 flowed through this corruption.
 
 Fix contract: ``parse_open_nomenclature`` returns the original species
@@ -38,8 +38,8 @@ if str(_ROOT / "src") not in sys.path:
     sys.path.insert(0, str(_ROOT / "src"))
 # scripts/ is not normally on PYTHONPATH; add it for direct import of
 # the callers so we can pin they no longer re-stitch qualifiers.
-if str(_ROOT / "scripts") not in sys.path:
-    sys.path.insert(0, str(_ROOT / "scripts"))
+if str(_ROOT / "scripts" / "eval") not in sys.path:
+    sys.path.insert(0, str(_ROOT / "scripts" / "eval"))
 
 from post_process import parse_open_nomenclature  # noqa: E402
 
@@ -91,8 +91,8 @@ class TestParseOpenNomenclaturePreservesContent:
 
 
 class TestCallerNoLongerRestitchesQualifier:
-    """The two research-eval callers (``scripts/run_research_eval.py``
-    and ``scripts/run_v19_baseline.py``) used to assemble the output
+    """The two research-eval callers (``scripts/eval/run_research_eval.py``
+    and ``scripts/eval/run_v19_baseline.py``) used to assemble the output
     row's species field as ``f"{sp}{qual_str}"``, which re-attached
     the qualifier to the END of the species even when it was already
     inside (or should be there at all). Pin that the surviving row
@@ -106,7 +106,7 @@ class TestCallerNoLongerRestitchesQualifier:
         import ast
         import importlib
 
-        path = _ROOT / "scripts" / "run_research_eval.py"
+        path = _ROOT / "scripts" / "eval" / "run_research_eval.py"
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.JoinedStr):
@@ -120,7 +120,7 @@ class TestCallerNoLongerRestitchesQualifier:
     def test_v19_baseline_caller_does_not_restitch(self):
         import ast
 
-        path = _ROOT / "scripts" / "run_v19_baseline.py"
+        path = _ROOT / "scripts" / "eval" / "run_v19_baseline.py"
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.JoinedStr):

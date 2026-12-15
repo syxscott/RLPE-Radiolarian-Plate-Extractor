@@ -13,7 +13,7 @@ import importlib.util
 import inspect
 from pathlib import Path
 
-PROD_DIR = Path(__file__).resolve().parents[1] / "production"
+PROD_DIR = Path(__file__).resolve().parents[1] / "production" / "export"
 
 
 def _load(mod_name: str, rel_path: str):

@@ -171,7 +171,7 @@ class TestBuilderRound7:
 
 class TestXlsxWritePathDefence:
     def test_src_guards_present(self):
-        src = (Path(__file__).resolve().parents[1] / "production/export_xlsx.py").read_text(
+        src = (Path(__file__).resolve().parents[1] / "production/export/export_xlsx.py").read_text(
             encoding="utf-8"
         )
         assert "_DANGER_PREFIXES" in src

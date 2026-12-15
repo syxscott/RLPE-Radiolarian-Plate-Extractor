@@ -1,7 +1,7 @@
 # v19 SOTA baseline re-measurement
 
 **Date**: 2026-09-02
-**Harness**: `scripts/run_research_eval.py` + `scripts/run_v19_baseline.py`
+**Harness**: `scripts/eval/run_research_eval.py` + `scripts/eval/run_v19_baseline.py`
 **Backend**: MiniMax-M3 (`ANTHROPIC_BASE_URL=https://api.minimaxi.com/anthropic`)
 **Papers**: 9 (bandini2011, baumgartner2008, beccaro2006, boughdiri2007,
 bragin2025, danelian2006, feng2007, hollis2006, pouille2014)
@@ -79,7 +79,7 @@ Raw artifacts:
 2. Use the non-gold-assisted eval (this run's 0.075) as a *secondary*
    "honest baseline" to show the cost of removing gold hints.
 3. Before claiming any F1 above 0.5, port the v19 prompt template into
-   `scripts/prompts.py` and re-run both evals — the gap suggests the
+   `scripts/eval/prompts.py` and re-run both evals — the gap suggests the
    current prompt is materially weaker.
 
 ## Reproducing
@@ -89,14 +89,14 @@ Raw artifacts:
 export ANTHROPIC_API_KEY="<your key>"
 
 # 2. Research eval (train/test split, 5-fold CV, bootstrap CI)
-python scripts/run_research_eval.py \
+python scripts/eval/run_research_eval.py \
     --split data/splits/research_v1.json \
     --bootstrap-samples 1000 \
     --folds 5 \
     --output data/snapshot/2026-09-02/f1.json
 
 # 3. v19 baseline re-measurement (9-paper, no split)
-python scripts/run_v19_baseline.py \
+python scripts/eval/run_v19_baseline.py \
     --output data/snapshot/2026-09-02/v19_baseline_f1.json
 ```
 

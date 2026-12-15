@@ -1,6 +1,6 @@
 import sys
 
-sys.path.insert(0, "scripts")
+sys.path.insert(0, "scripts/eval")
 from post_process import (
     dedup_panels,
     filter_low_confidence,

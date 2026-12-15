@@ -770,7 +770,7 @@ PROMPT_REGISTRY: dict[str, str] = {
     # four types so the JSON contract is identical downstream; the
     # caller tags each result with the figure_type that triggered
     # the call. The JSON contract matches the design spec in
-    # docs/superpowers/specs/2026-07-20-figure-extraction-design.md
+    # docs/specs/2026-07-20-figure-extraction-design.md
     # (Phase B section).
     #
     # Note on the key name: we deliberately do NOT use the

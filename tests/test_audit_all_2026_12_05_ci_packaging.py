@@ -212,7 +212,7 @@ def test_docker_examples_use_real_entrypoints() -> None:
     assert "rlpe:dev run " not in dockerfile
     assert "rlpe:dev eval " not in dockerfile
     assert "rlpe:dev rlpe --pdf-dir" in dockerfile
-    assert "rlpe:dev python scripts/evaluate.py" in dockerfile
+    assert "rlpe:dev python scripts/eval/evaluate.py" in dockerfile
 
 
 def test_ci_concurrency_group_survives_a_push_event() -> None:

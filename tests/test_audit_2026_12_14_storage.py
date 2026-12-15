@@ -100,7 +100,7 @@ def test_rescue_ocr_success_removes_scratch_files(tmp_path, monkeypatch):
 
 def test_preds_out_path_creates_no_directory(monkeypatch, tmp_path):
     """Asking for the path must not touch the filesystem."""
-    mod = _load("gea_preds_side_effect_free", "scripts/gold_eval_anchored.py")
+    mod = _load("gea_preds_side_effect_free", "scripts/eval/gold_eval_anchored.py")
     monkeypatch.setattr(mod.tempfile, "gettempdir", lambda: str(tmp_path))
     first = mod._preds_out_path(None)
     second = mod._preds_out_path(None)
@@ -111,7 +111,7 @@ def test_preds_out_path_creates_no_directory(monkeypatch, tmp_path):
 
 def test_purge_stale_preds_dirs_keeps_fresh_ones(monkeypatch, tmp_path):
     """Only old leftovers of our own prefix are swept."""
-    mod = _load("gea_preds_sweep", "scripts/gold_eval_anchored.py")
+    mod = _load("gea_preds_sweep", "scripts/eval/gold_eval_anchored.py")
     monkeypatch.setattr(mod.tempfile, "gettempdir", lambda: str(tmp_path))
     stale = tmp_path / "gold_eval_v4_stale"
     fresh = tmp_path / "gold_eval_v4_fresh"

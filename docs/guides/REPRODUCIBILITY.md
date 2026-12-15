@@ -32,7 +32,7 @@ bash bin/reproduce_eval.sh --paper hollis2006   # one specific paper
 # Outputs land under work/reproduce_eval/:
 #   predictions.jsonl          # concat of per-paper jsonl
 #   per_paper/<name>/          # each paper's work-dir
-#   eval.json                  # scripts/evaluate.py JSON dump
+#   eval.json                  # scripts/eval/evaluate.py JSON dump
 #   REPORT.md                  # human-readable report
 #   per_paper_metrics.tsv      # per-paper F1 table
 ```
@@ -61,21 +61,21 @@ PYTHONPATH=src python -m rlpe.cli \
   --use-opendataloader
 
 # 4. Apply the caption-parser fix to pouille
-PYTHONPATH=src python scripts/reprocess_pouille.py \
+PYTHONPATH=src python scripts/pipeline/reprocess_pouille.py \
   --input work/batch4_v2/results.jsonl \
   --output work/batch4_v2/results_pouille_fixed.jsonl
 
 # 5. Re-build the gold set (idempotent; only needed if captions changed)
-PYTHONPATH=src python scripts/build_gold_from_captions.py
+PYTHONPATH=src python scripts/gold/build_gold_from_captions.py
 
 # 6. Run baseline and post-fix evaluations
-PYTHONPATH=src python scripts/run_evaluation.py \
+PYTHONPATH=src python scripts/eval/run_evaluation.py \
   --predictions work/batch4_v2/results.jsonl \
   --gold-dir data/gold \
   --output-dir work/batch4_v2/eval_reports \
   --label baseline
 
-PYTHONPATH=src python scripts/run_evaluation.py \
+PYTHONPATH=src python scripts/eval/run_evaluation.py \
   --predictions work/batch4_v2/results_pouille_fixed.jsonl \
   --gold-dir data/gold \
   --output-dir work/batch4_v2/eval_reports \

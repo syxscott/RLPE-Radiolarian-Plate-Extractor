@@ -34,7 +34,7 @@ def _load(name: str, rel: str):
 
 class TestCanaryMath:
     def test_wilson_lower_basic(self):
-        mod = _load("run_canary", "scripts/run_canary.py")
+        mod = _load("run_canary", "scripts/eval/run_canary.py")
         # 99/100 -> lower bound ~0.9455
         assert abs(mod.wilson_lower(99, 100) - 0.9455) < 0.01
         # perfect small sample is capped well below 1
@@ -43,7 +43,7 @@ class TestCanaryMath:
         assert mod.wilson_lower(0, 0) == 0.0
 
     def test_gate_fail_closed_on_empty(self, tmp_path):
-        mod = _load("run_canary", "scripts/run_canary.py")
+        mod = _load("run_canary", "scripts/eval/run_canary.py")
         gold = tmp_path / "gold"
         gold.mkdir()
         (gold / "p.jsonl").write_text(
@@ -64,7 +64,7 @@ class TestCanaryMath:
         rc = subprocess.run(
             [
                 sys.executable,
-                str(ROOT / "scripts" / "run_canary.py"),
+                str(ROOT / "scripts" / "eval" / "run_canary.py"),
                 str(batch),
                 "--gold-manual",
                 str(gold),
@@ -88,7 +88,7 @@ class TestCanaryMath:
 
 class TestBandExporter:
     def test_physical_separation(self, tmp_path):
-        mod = _load("export_accepted_band", "production/export_accepted_band.py")
+        mod = _load("export_accepted_band", "production/export/export_accepted_band.py")
         rows = [
             {
                 "paper_id": "p",
@@ -138,7 +138,7 @@ class TestBandExporter:
         rc = subprocess.run(
             [
                 sys.executable,
-                str(ROOT / "production" / "export_accepted_band.py"),
+                str(ROOT / "production" / "export" / "export_accepted_band.py"),
                 str(src),
                 "--out-dir",
                 str(tmp_path / "band"),
@@ -270,7 +270,7 @@ class TestVerifyMatchesEntrypoint:
         rc = subprocess.run(
             [
                 sys.executable,
-                str(ROOT / "production" / "verify_matches.py"),
+                str(ROOT / "production" / "dataset" / "verify_matches.py"),
                 str(src),
                 "--policy",
                 "standard",
@@ -307,7 +307,7 @@ class TestJournalSidecarMerge:
     def test_sidecar_concat_preserves_panel_rows(self, tmp_path):
         import sys as _sys
 
-        _sys.path.insert(0, str(ROOT / "production"))
+        _sys.path.insert(0, str(ROOT / "production" / "export"))
         try:
             from export_common import load_journal_rows
         finally:
@@ -358,7 +358,7 @@ class TestJournalSidecarMerge:
     def test_replay_still_keeps_last_values(self, tmp_path):
         import sys as _sys
 
-        _sys.path.insert(0, str(ROOT / "production"))
+        _sys.path.insert(0, str(ROOT / "production" / "export"))
         try:
             from export_common import load_journal_rows
         finally:

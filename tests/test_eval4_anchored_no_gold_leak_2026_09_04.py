@@ -1,5 +1,5 @@
 """Regression: audit 2026-09-04 eval-4 — the anchored-caption
-selector in :mod:`scripts.gold_eval_anchored` ranked candidate
+selector in :mod:`scripts.eval.gold_eval_anchored` ranked candidate
 paragraphs by counting how many gold species appeared in each
 candidate paragraph. The one with the most gold-species matches
 won. This is circular evaluation: the eval is steered toward
@@ -20,7 +20,7 @@ ranking. Ranking uses structural cues only:
     * Length filter (50-4000 chars) — sanity
 
 This test pins the fix via a source-guard AST check (the
-``scripts/gold_eval_anchored.py`` module eagerly initialises an
+``scripts/eval/gold_eval_anchored.py`` module eagerly initialises an
 Anthropic client at import time, so a behavioural test would need
 PDF fixtures we don't want to ship).
 """
@@ -32,7 +32,7 @@ import sys
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parent.parent
-_SCRIPTS = _ROOT / "scripts"
+_SCRIPTS = _ROOT / "scripts" / "eval"
 
 
 class TestSourceGuardAgainstGoldOverlapRanking:

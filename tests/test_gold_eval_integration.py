@@ -1,9 +1,9 @@
 """Task 5: 5-fold CV + bootstrap CI integration tests.
 
 Tests for load_split, compute_aggregate_with_ci, run_5fold_cv functions
-in scripts/gold_eval_anchored.py.
+in scripts/eval/gold_eval_anchored.py.
 
-NOTE: ``scripts/gold_eval_anchored.py`` is a runnable *script* (not a
+NOTE: ``scripts/eval/gold_eval_anchored.py`` is a runnable *script* (not a
 library). At import time it kicks off a 9-paper eval loop that calls
 the real LLM API and ``time.sleep(60)`` between papers. We do NOT want
 any of that for the unit test, so before importing the module we
@@ -26,7 +26,7 @@ import os
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "eval"))
 
 # Safe env-var sentinels — required because the existing module body
 # unconditionally reads ANTHROPIC_API_KEY at top-level.

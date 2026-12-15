@@ -1,9 +1,9 @@
-"""Tests for TEXT_MODE_PROMPT + select_text_mode_prompt in scripts/prompts.py."""
+"""Tests for TEXT_MODE_PROMPT + select_text_mode_prompt in scripts/eval/prompts.py."""
 
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "eval"))
 from prompts import (
     GENERIC_PROMPT,
     MAP_PROMPT,

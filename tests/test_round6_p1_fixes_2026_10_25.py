@@ -301,7 +301,7 @@ class TestProductionXlsxColumnSync:
     def test_xlsx_columns_identical_to_csv(self):
         import sys
 
-        prod = Path(__file__).resolve().parents[1] / "production"
+        prod = Path(__file__).resolve().parents[1] / "production" / "export"
         sys.path.insert(0, str(prod))
         try:
             import export_csv  # noqa: F401
@@ -557,7 +557,7 @@ class TestExportHygieneRound6:
     def _mods():
         import sys
 
-        prod = str(Path(__file__).resolve().parents[1] / "production")
+        prod = str(Path(__file__).resolve().parents[1] / "production" / "export")
         sys.path.insert(0, prod)
         try:
             import export_common
@@ -602,12 +602,12 @@ class TestExportHygieneRound6:
     def test_failed_image_link_blanks_later_rows(self):
         # Source-level guarantee: the CSV loop tracks failed names and
         # blanks them (regression guard for the pre-registered linked set).
-        src = (Path(__file__).resolve().parents[1] / "production/export_csv.py").read_text(
+        src = (Path(__file__).resolve().parents[1] / "production/export/export_csv.py").read_text(
             encoding="utf-8"
         )
         assert "failed_names: set = set()" in src
         assert "if iname in failed_names:" in src
-        xsrc = (Path(__file__).resolve().parents[1] / "production/export_xlsx.py").read_text(
+        xsrc = (Path(__file__).resolve().parents[1] / "production/export/export_xlsx.py").read_text(
             encoding="utf-8"
         )
         assert "failed_names: set = set()" in xsrc

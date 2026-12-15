@@ -42,7 +42,7 @@ papers after the initial 3 — to fill out the table:
 | 6 | supplementary | Ogane_2014 — *Pseudopodial silica absorption hypothesis (PSA hypothesis): a new function of pseudopodia in living radiolarian polycystine* (JMicro) | 6 |
 
 **Script**: `/tmp/random_test2/runner.py` (single-paper driver, same
-env-loading + post_process calls as `scripts/run_research_eval.py`).
+env-loading + post_process calls as `scripts/eval/run_research_eval.py`).
 Per-paper JSON dumps and rendered PNGs are under `/tmp/random_test2/`.
 
 ---

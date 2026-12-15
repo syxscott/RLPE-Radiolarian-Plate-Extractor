@@ -674,7 +674,7 @@ Occurrences 与原文图版;(2)确认引用字段(标题/作者来自 OCR,可能
         # 静默失败 —— 用非零退出码把链条拦在这里。
         print(
             f"!! 门控拦截:{n_band_skipped} / {stats['rows_total']} 行没有 auto_accept 戳记,"
-            " 0 条 occurrence 入表。请先运行 production/run_release.py。",
+            " 0 条 occurrence 入表。请先运行 production/ops/run_release.py。",
             file=sys.stderr,
         )
         return 2

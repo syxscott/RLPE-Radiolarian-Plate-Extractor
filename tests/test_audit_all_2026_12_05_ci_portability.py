@@ -3,7 +3,7 @@
 The audit round added a Windows / macOS pytest matrix to CI. Two things
 broke on the new runners:
 
-1. ``scripts/gold_eval_anchored.py`` wrote its predictions to the
+1. ``scripts/eval/gold_eval_anchored.py`` wrote its predictions to the
    hardcoded POSIX path ``/tmp/gold_eval_v4_preds.jsonl`` **at import
    time**. On a Windows runner ``/tmp/x`` resolves to ``<drive>:\\tmp\\x``,
    which does not exist, so the module raised ``FileNotFoundError``
@@ -27,8 +27,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_gold_eval_script_uses_portable_temp_path() -> None:
-    """``scripts/gold_eval_anchored.py`` must not hardcode ``/tmp``."""
-    source = (REPO_ROOT / "scripts" / "gold_eval_anchored.py").read_text(encoding="utf-8")
+    """``scripts/eval/gold_eval_anchored.py`` must not hardcode ``/tmp``."""
+    source = (REPO_ROOT / "scripts" / "eval" / "gold_eval_anchored.py").read_text(encoding="utf-8")
     assert "/tmp/gold_eval_v4_preds.jsonl" not in source
     assert "tempfile.gettempdir()" in source
 

@@ -212,7 +212,10 @@ class TestEmitter:
             [
                 sys_exec(),
                 str(
-                    Path(__file__).resolve().parents[1] / "production" / "emit_table_occurrences.py"
+                    Path(__file__).resolve().parents[1]
+                    / "production"
+                    / "export"
+                    / "emit_table_occurrences.py"
                 ),
                 str(run_out),
                 "--out",
