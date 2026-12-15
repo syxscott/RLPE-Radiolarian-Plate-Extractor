@@ -19,4 +19,5 @@ fi
 # 启动服务器
 echo "⏳ 正在启动服务器... (Starting server...)"
 echo ""
-python3 run_web_server.py
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+python3 "${SCRIPT_DIR}/run_web_server.py"

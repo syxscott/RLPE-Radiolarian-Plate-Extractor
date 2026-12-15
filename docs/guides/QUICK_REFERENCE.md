@@ -6,12 +6,12 @@
 
 **Windows**:
 ```
-python run_web_server.py
+python bin/run_web_server.py
 ```
 
 **Linux/macOS**:
 ```
-python3 run_web_server.py
+python3 bin/run_web_server.py
 ```
 
 ### Step 2️⃣ : 打开浏览器

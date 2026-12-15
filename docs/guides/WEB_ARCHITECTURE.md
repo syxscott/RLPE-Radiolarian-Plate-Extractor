@@ -71,9 +71,9 @@ src/rlpe/api/
 └── app.py                 # FastAPI 应用 + 新增 API 端点
 
 项目根目录/
-├── run_web_server.py      # 服务器启动脚本
-├── run_web_server.bat     # Windows 启动脚本
-├── run_web_server.sh      # Linux/macOS 启动脚本
+├── bin/run_web_server.py      # 服务器启动脚本
+├── bin/run_web_server.bat     # Windows 启动脚本
+├── bin/run_web_server.sh      # Linux/macOS 启动脚本
 ├── WEB_GUIDE.md          # Web 界面使用指南
 └── DEPLOY_QUICK_START.md # 快速部署指南
 ```

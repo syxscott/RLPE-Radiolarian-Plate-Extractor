@@ -21,6 +21,6 @@ if errorlevel 1 (
 REM 启动服务器
 echo ⏳ 正在启动服务器... (Starting server...)
 echo.
-python run_web_server.py
+python "%~dp0run_web_server.py"
 
 pause

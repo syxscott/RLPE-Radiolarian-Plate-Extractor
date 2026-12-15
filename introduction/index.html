@@ -933,7 +933,7 @@ details .faq-body { padding:0 24px 20px; font-size:.88rem; color:var(--c4); }
         <p data-lang="zh">直观的拖拽式操作界面，无需命令行知识。支持上传 PDF、配置参数、实时监控进度、交互式结果审查和人工标注纠正。</p>
         <p data-lang="en" style="display:none">Intuitive drag-and-drop interface — no command line knowledge needed. Supports upload, monitoring, and interactive review.</p>
         <p data-lang="ja" style="display:none">直感的なドラッグ＆ドロップ操作。コマンドライン知識不要。</p>
-        <p style="margin-top:12px"><code>python run_web_server.py</code> → http://localhost:8000</p>
+        <p style="margin-top:12px"><code>python bin/run_web_server.py</code> → http://localhost:8000</p>
       </div>
     </div>
   </div>
@@ -968,7 +968,7 @@ pip install "opendataloader-pdf>=0.0.0"  # 可选</pre>
       <div class="install-card fade">
         <h4>3. 启动服务</h4>
         <pre># Web 模式
-python run_web_server.py
+python bin/run_web_server.py
 
 # 命令行模式
 python -m rlpe --pdf-dir data/pdfs --work-dir work</pre>
