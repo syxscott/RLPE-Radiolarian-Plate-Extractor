@@ -320,7 +320,11 @@ def write_json(path: Path, data: Any) -> None:
     )
     try:
         with _os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(json.dumps(data, ensure_ascii=False, indent=2, default=_json_default))
+            # 2026-12-19 (P2): json.dump streams the encoder output
+            # straight to the file. json.dumps built the WHOLE document as
+            # one str first, so a 100 MB run_output.json cost another
+            # 100 MB of peak RSS on top of the dict it came from.
+            json.dump(data, f, ensure_ascii=False, indent=2, default=_json_default)
             f.flush()
             # fsync so the file content is durable before the rename.
             try:

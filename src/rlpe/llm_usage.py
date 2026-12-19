@@ -55,6 +55,16 @@ def collect_llm_usage(runtime: Any) -> dict[str, Any] | None:
         "total_errors": ("errors", "total_errors"),
         "total_input_tokens": ("input_tokens", "total_input_tokens"),
         "total_output_tokens": ("output_tokens", "total_output_tokens"),
+        # 2026-12-19 (P1): prompt-cache accounting. Without these the
+        # sidecar cannot show whether caching is actually hitting.
+        "total_cache_read_input_tokens": (
+            "cache_read_input_tokens",
+            "total_cache_read_input_tokens",
+        ),
+        "total_cache_creation_input_tokens": (
+            "cache_creation_input_tokens",
+            "total_cache_creation_input_tokens",
+        ),
     }
     for attr, (preferred, alt) in counter_map.items():
         if preferred in summary or alt in summary:
@@ -85,6 +95,10 @@ def collect_llm_usage(runtime: Any) -> dict[str, Any] | None:
             "total_input_tokens",
             "output_tokens",
             "total_output_tokens",
+            "cache_read_input_tokens",
+            "total_cache_read_input_tokens",
+            "cache_creation_input_tokens",
+            "total_cache_creation_input_tokens",
         )
     )
     if not has_signal:
@@ -92,7 +106,16 @@ def collect_llm_usage(runtime: Any) -> dict[str, Any] | None:
     return summary
 
 
-_COUNTER_KEYS = ("calls", "errors", "input_tokens", "output_tokens")
+_COUNTER_KEYS = (
+    "calls",
+    "errors",
+    "input_tokens",
+    "output_tokens",
+    # 2026-12-19 (P1): worker sidecars must carry cache accounting too,
+    # otherwise a subprocess-isolated run reports zero cache hits.
+    "cache_read_input_tokens",
+    "cache_creation_input_tokens",
+)
 
 
 def merge_llm_usage(summaries: list[dict[str, Any] | None]) -> dict[str, Any] | None:
