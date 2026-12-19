@@ -4575,6 +4575,11 @@ class SemanticEngine:
             ]
         by_index: dict[int, Any] = {}
         for item in parsed["panels"]:
+            # A malformed entry (e.g. ``null`` / a bare string) must not
+            # abort the whole batch: skip it so the panel falls back to
+            # per-panel ``match_panel`` below instead of losing every panel.
+            if not isinstance(item, dict):
+                continue
             try:
                 by_index[int(item.get("index"))] = item
             except (TypeError, ValueError):
