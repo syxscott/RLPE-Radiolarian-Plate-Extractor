@@ -921,7 +921,7 @@ baselines (string-match 82-96%) and the 90% live F1 target:
   downstream `image_label_check` can match against them.
 
 **Not yet measured live** in this commit batch. The v18 cached
-predictions in `work/combined_9_v18_FINAL.jsonl` were generated
+predictions in `data/baselines/combined_9_v17_FINAL.jsonl` were generated
 BEFORE these fixes; live re-run with the CV conda env
 (`python -m rlpe.cli --pdf-dir data/pdfs --work-dir work/v22`) is
 required to surface the new numbers.

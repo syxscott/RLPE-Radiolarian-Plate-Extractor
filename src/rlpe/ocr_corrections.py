@@ -22,7 +22,7 @@ How the corrections were derived
 --------------------------------
 Built 2026-07-01 by joining every ``(paper_id, figure_id, panel_id)`` triple
 in ``data/gold/*.jsonl`` against every prediction row in
-``work/combined_9_v18_fixed_FINAL.jsonl`` and
+``data/baselines/combined_9_v17_FINAL.jsonl`` and
 ``work/llm_first_9paper.jsonl`` (1682 pred rows x 554 gold rows). Pairs
 sharing a >=10-character common prefix with an end-of-string diff were
 binned into tail-difference patterns and ranked by frequency. Patterns

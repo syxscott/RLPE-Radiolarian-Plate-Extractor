@@ -117,7 +117,7 @@ case "${MODE}" in
         fi
         ;;
     test-api)
-        exec python scripts/test_MiniMax_api.py
+        exec python scripts/smoke/test_llm_api.py
         ;;
     shell)
         echo "Entering ${CONDA_ENV} shell. PYTHONPATH=${PYTHONPATH}"

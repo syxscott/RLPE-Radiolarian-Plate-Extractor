@@ -71,7 +71,7 @@ if /i "%MODE%"=="grobid" (
 )
 
 if /i "%MODE%"=="test-api" (
-    python scripts\test_MiniMax_api.py
+    python scripts\smoke\test_llm_api.py
     goto :eof
 )
 
