@@ -2051,14 +2051,12 @@ def sample_records_from_matches(matches: list[MatchResult]) -> list[dict[str, An
         # still fires for genuinely-bare parenthesized numbers like
         # Bragin's ``(1) (2) (3)`` caption panel lists).
         (re.compile(r"Sample\s+\(\d+\)"), "S_"),
-        # Round 21: parenthesized numbered list "(1) (2) (3) ..." —
-        # common in Bragin 2025 captions ("(1) Praeparvicingula
-        # blackhorsensis, (2) Praeparvicingula donnae ..."). Tagged
-        # with prefix ``L_`` because the operator must verify each
-        # match isn't a figure number reference. The regex is narrow
-        # (``\d{1,3}`` max 3 digits, in parentheses) so false positives
-        # are rare.
-        (re.compile(r"\(\d{1,3}\)"), "L_"),
+        # 2026-12-20 live-test fix (Ito 2021): the bare "(N)" pattern was
+        # REMOVED. Panel labels like "(1) (2) (3)" in captions are panel
+        # numbers, not samples; keeping the pattern minted L_(1)/L_(7)/L_(3)
+        # sample rows on every Ito-style plate. Sample IDs now require an
+        # explicit keyword (Sample / Loc. / ID- / Site / Hole) or a real
+        # locality code.
         # Round 21: "pl. N" abbreviated plate reference — Bragin 2025
         # and other Russian / older papers. ``pl.`` is unambiguous in
         # plate captions. Tagged with prefix ``P_``.

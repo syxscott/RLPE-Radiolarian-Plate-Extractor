@@ -199,8 +199,9 @@ def test_bare_parenthesized_still_works():
     ]
     samples = sample_records_from_matches(matches)
     sids = {s["sample_id"] for s in samples}
+    # 2026-12-20 live-test fix: bare "(N)" is a panel label, not a sample.
     l_ids = {s for s in sids if s.startswith("L_")}
-    assert len(l_ids) >= 1, f"bare (N) parenthesized lost: {sids}"
+    assert not l_ids, f"bare (N) parenthesized must not be a sample: {sids}"
 
 
 # --- 7) Regression: hyphen-suffix IDs (Audit 2026-08-18) ---------------
@@ -289,10 +290,9 @@ def test_sample_records_dedup_uses_span_overlap_not_value_compare():
         "converters.py must register each legacy match's span in "
         "helper_spans so the legacy-to-legacy dedup fires."
     )
-    # Reorder: Sample\s+\(\d+\) must come BEFORE \(\d{1,3}\) so the
-    # more-specific pattern wins. Search for the patterns inside
-    # ``re.compile(r"...")`` to avoid matching the comment text that
-    # mentions both patterns.
+    # 2026-12-20 live-test fix: the bare "(N)" pattern was removed from
+    # _SAMPLE_PATTERNS because panel labels like "(1) (2) (3)" are not
+    # samples. "Sample (12)" must still be present and retain its keyword.
     import re as _re
 
     pattern_positions: list[tuple[int, str]] = []
@@ -300,8 +300,7 @@ def test_sample_records_dedup_uses_span_overlap_not_value_compare():
         pattern_positions.append((_m.start(), _m.group(1)))
     s_par = next((p for p, pat in pattern_positions if r"Sample\s+\(\d+\)" in pat), -1)
     bare_par = next((p for p, pat in pattern_positions if r"\(\d{1,3}\)" in pat), -1)
-    assert 0 < s_par < bare_par, (
-        f"Sample\\s+\\(\\d+\\) must come BEFORE \\(\\d{{1,3}}\\) in "
-        f"_SAMPLE_PATTERNS so 'Sample (12)' keeps the 'Sample' prefix. "
-        f"Got positions: Sample_par={s_par}, bare_par={bare_par}"
+    assert s_par > 0, "Sample\\s+\\(\\d+\\) pattern missing from converters"
+    assert bare_par == -1, (
+        "bare \\(\\d{1,3}\\) pattern must stay removed: panel labels are not samples"
     )
