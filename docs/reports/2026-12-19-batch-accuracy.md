@@ -144,3 +144,30 @@ per-panel JSON derived from the panel image bytes, so the batch-vs-sequential
 plumbing is exercised without any network or OCR. It passes
 (`panels=7 label_agreement=1.00 species_agreement=1.00 species_delta=+0.00`),
 which confirms the batch path maps results back to the correct images.
+
+## Fix round 1 -- outbound policy enforced in the batch path
+
+**Finding (task review):** AnthropicCompatBackend.infer_panels bypassed
+_apply_outbound_policy. Under the default api_redacted policy, sequential
+infer_panel sends a 200-char-truncated prompt (caption dropped) and a
+thumbnailed image, while the batch path sent the full prompt (including the
+caption-derived candidate list) and full-resolution images -- a privacy
+regression against the documented api_redacted posture.
+
+**Fix (commit fix(llm): enforce outbound policy in infer_panels):**
+
+- infer_panels now returns one _make_error_result(RuntimeError("batch mode
+  requires data_outbound_policy=api_full")) per image when
+  data_outbound_policy == "api_redacted". match_panels_batch sees the
+  fallback and calls per-panel match_panel, which applies the policy
+  correctly. The local_only short-circuit is unchanged.
+- Test added: test_infer_panels_redacted_returns_fallback_and_batch_falls_back
+  asserts the redacted backend returns fallback results, makes **no** API call,
+  and that match_panels_batch then calls match_panel once per image.
+
+**Consequence for this report:** batch mode is only available under
+data_outbound_policy=api_full. The measured FAIL above was taken with the CLI
+default api_redacted (the batch path ran with the full prompt/images); it is
+therefore **not** a reason to enable batch mode under api_redacted -- under
+that policy the batch path is now disabled and every panel falls back to the
+sequential path. The accuracy question is only meaningful under api_full.

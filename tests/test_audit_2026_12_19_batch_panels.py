@@ -385,3 +385,43 @@ def test_per_panel_batch_error_falls_back_to_per_panel():
     # Both panels recovered through the per-panel backend path.
     assert pipe.semantic_engine.backend.infer_panel.call_count == 2
     assert len(rows) == 2
+
+
+def test_infer_panels_redacted_returns_fallback_and_batch_falls_back():
+    """api_redacted must never send the batch prompt / images.
+
+    The batch path bypasses _apply_outbound_policy; under the default
+    api_redacted posture that would leak the full caption-derived candidate
+    list and full-resolution images. infer_panels must refuse (one fallback
+    result per image) and match_panels_batch must then fall back to the
+    per-panel match_panel path, which applies the policy correctly.
+    """
+    from rlpe.semantic_engine import PanelMatch, SemanticEngine
+
+    backend = _make_backend(data_outbound_policy="api_redacted")
+    imgs = [Image.new("RGB", (8, 8)) for _ in range(3)]
+    out = backend.infer_panels(imgs, system_prompt="sys", user_prompt="go")
+    assert len(out) == 3
+    assert all(result.get("fallback_used") for result in out)
+    # No API call may be made under api_redacted.
+    assert backend._client.messages.create.call_count == 0
+
+    engine = SemanticEngine(backend, config={})
+    per_panel_calls: list[Any] = []
+
+    def _fake_match_panel(panel_image, caption_pairs, caption_text, suggested_label=None):
+        per_panel_calls.append(panel_image)
+        return PanelMatch(
+            panel_id="?",
+            label=None,
+            species=None,
+            confidence=0.0,
+            reasoning="",
+            is_radiolarian=False,
+        )
+
+    engine.match_panel = _fake_match_panel
+    matches = engine.match_panels_batch(imgs, [])
+    assert len(matches) == 3
+    assert len(per_panel_calls) == 3
+    assert backend._client.messages.create.call_count == 0
