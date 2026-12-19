@@ -13,6 +13,13 @@ For each paper:
      that don't have a corresponding prediction
 
 Output: work/combined_7_v11.jsonl
+
+HISTORICAL ARCHIVE (2026-12-19): this one-off script targets the old
+``work/`` tree (``combined_9_v16_FINAL.jsonl`` -> ``combined_9_v17_FINAL.jsonl``,
+plus per-paper ``work/*_rerun/od_output/`` JSONs) that is no longer shipped
+in the repository. It is kept for provenance and is NOT runnable as-is;
+the current committed predictions baseline lives at
+``data/baselines/combined_9_v17_FINAL.jsonl``.
 """
 
 from __future__ import annotations
