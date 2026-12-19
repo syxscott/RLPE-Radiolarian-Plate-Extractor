@@ -5,6 +5,64 @@ All notable changes to RLPE are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased 42] - 2026-12-19 — backend extraction: prompt caching + batch caption parse
+
+P0/P1 pass over the LLM extraction path. Measured baseline on a real run:
+146 LLM calls per paper, 27,795 input / 68,620 output tokens, and zero
+prompt-cache hits (no `cache_control` anywhere in the repo).
+
+- **Prompt caching (P1).** `AnthropicCompatBackend` now emits an ephemeral
+  `cache_control` breakpoint on the system prompt and on an explicit
+  user-prompt prefix (`_CACHE_PREFIX_MARKER`). `match_panel` puts the
+  candidate-pair list + caption block in that prefix, so a 20-panel plate
+  sends the candidate list once instead of 20 times. Providers that reject
+  the field with a 400 are downgraded automatically and the attempt is
+  retried without it. New `llm_prompt_caching` config key (default on;
+  `--llm-prompt-caching/--no-llm-prompt-caching`, API `JobOptions`).
+- **Cache metering (P1).** `cache_read_input_tokens` /
+  `cache_creation_input_tokens` are now accumulated per backend, forwarded
+  in `_make_result` usage, exposed by `cost_summary()`, and written to
+  `llm_usage.json`. Previously they were dropped at the source, so a cache
+  hit was indistinguishable from a cache miss.
+- **Batch caption parsing (P0).** `llm_batch_caption_parse` now defaults to
+  on and is a real CLI/API option (it was read by the pipeline but never
+  settable, so the implemented 6-captions-per-call path was dead code). An
+  empty batch slot now tries the deterministic regex parser before spending
+  a second LLM round-trip on the same caption.
+- **Memoised candidate rendering (P0).** `_caption_pairs_json_cached`
+  renders the same caption-pair list once per figure instead of once per
+  panel (bounded cache, cleared wholesale at 256 entries).
+
+### Review fixes
+
+- The 400 downgrade retry now strips `cache_control` from the user-content
+  blocks too; without that the retry carried the marker and 400'd again.
+- Only cache-shaped 400s downgrade. An unrelated 400 keeps the historical
+  fail-fast contract (one attempt, no retry).
+- `_caption_pairs_json_cached` tolerates a malformed `confidence` instead of
+  raising inside `match_panel`.
+
+### P2 — memory and storage
+
+- **Streaming JSON writes.** `rlpe.utils.write_json` uses `json.dump` instead
+  of `json.dumps` + `write`, so a 100 MB `run_output.json` no longer costs
+  another 100 MB of peak RSS.
+- **Streaming RunOutput.** `converters.write_run_output_streaming` writes the
+  `panels` array one record at a time (it dominated the document: 311 KB of a
+  499 KB file for 35 rows). `pipeline.run()` uses it and the manifest takes
+  its data-inventory counts from the writer's return value. The output is
+  identical after JSON parsing (regression test).
+- **Earlier frees.** The per-paper morphology / knowledge-graph / range-chart
+  dicts are cleared as soon as they are drained, and the `MatchResult` list is
+  dropped before serialisation.
+- **`scripts/ops/dedup_job_pdfs.py`** content-addresses
+  `service_work/<job>/pdfs/*.pdf` into `service_work/_pdf_blobs` and re-links
+  each job path. Dry run on the dev box: 49 PDFs, 3 unique, 228.2 MiB stored,
+  17.0 MiB unique — **211.3 MiB reclaimable**.
+- **`scripts/ops/dedup_od_images.py`** hard-links identical extracted images
+  under `<job>/output/{od_output,panels}`. Dry run: 1268 images, 102 unique,
+  241.2 MiB stored, 19.4 MiB unique — **221.8 MiB reclaimable**.
+
 ## [Unreleased 41] - 2026-12-15 — repository layout pass 2: scripts/ and production/ grouped
 
 Follow-up to [Unreleased 40]. The two flat script bags (`scripts/` 57 files,

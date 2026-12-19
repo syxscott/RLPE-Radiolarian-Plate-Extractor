@@ -56,7 +56,7 @@ from .association import (
     match_panels,
 )
 from .config import PipelineConfig, data_outbound_policy_of
-from .converters import match_result_from_dict, run_output_from_provenance
+from .converters import match_result_from_dict
 from .engine_mix import engine_mix
 from .gemma_postprocess import apply_gemma_to_matches, build_gemma_backend_from_config
 from .geology_extraction import (
@@ -1599,6 +1599,9 @@ class RadiolarianPipeline:
                 paper_morphologies: list[dict[str, Any]] = []
                 for recs in self._paper_morphologies.values():
                     paper_morphologies.extend(recs)
+                # 2026-12-19 (P2): the per-paper dicts are drained into the
+                # lists above; drop them so a large batch does not hold both.
+                self._paper_morphologies.clear()
                 # Audit 2026-09-05 (tier3-C4): drain the knowledge-graph
                 # and range-chart captures into the canonical RunOutput.
                 paper_knowledge_graphs: list[dict[str, Any]] = [
@@ -1607,7 +1610,16 @@ class RadiolarianPipeline:
                 paper_range_charts: list[dict[str, Any]] = []
                 for charts in self._paper_range_charts.values():
                     paper_range_charts.extend(charts)
-                run_output_dict = run_output_from_provenance(
+                self._paper_knowledge_graphs.clear()
+                self._paper_range_charts.clear()
+                # 2026-12-19 (P2): stream the panels array instead of
+                # materialising the whole RunOutput dict + its serialised
+                # string. The writer returns the data-inventory counts the
+                # manifest needs, so nothing is lost.
+                from .converters import write_run_output_streaming
+
+                _run_output_inventory = write_run_output_streaming(
+                    run_output_path,
                     provenance_record,
                     match_results,
                     paper_morphologies=paper_morphologies,
@@ -1618,7 +1630,7 @@ class RadiolarianPipeline:
                     # a per-row label; this makes "mostly fallback" visible.
                     engine_mix=engine_mix(rows),
                 )
-                sys.modules[__name__].__dict__["_safe_write_json"](run_output_path, run_output_dict)
+                del match_results
             except Exception:
                 # Never leave a previous run's bundle behind after the
                 # current bundle failed: downstream readers would otherwise
@@ -1745,27 +1757,11 @@ class RadiolarianPipeline:
             # only be answered by opening run_output.json and counting
             # by hand.
             try:
-                _ro = locals().get("run_output_dict")
-                if not isinstance(_ro, dict):
-                    _ro = {}
-                _inv = {
-                    "matches_rows": len(rows),
-                    "panels": len(_ro.get("panels") or []),
-                    "figures": len(_ro.get("figures") or []),
-                    "taxa": len(_ro.get("taxa") or []),
-                    "samples": len(_ro.get("samples") or []),
-                    "geology_contexts": len(_ro.get("geology_contexts") or []),
-                    "localities": len(_ro.get("localities") or []),
-                    "paleo_coordinates": len(_ro.get("paleo_coordinates") or []),
-                    "morphologies": len(_ro.get("morphologies") or []),
-                    "range_charts": len(_ro.get("range_charts") or []),
-                    "knowledge_graph_nodes": sum(
-                        len(kg.get("nodes") or []) for kg in (_ro.get("knowledge_graphs") or [])
-                    ),
-                    "knowledge_graph_edges": sum(
-                        len(kg.get("edges") or []) for kg in (_ro.get("knowledge_graphs") or [])
-                    ),
-                }
+                # 2026-12-19 (P2): the streaming writer returns the same
+                # counts, so the manifest no longer needs the document.
+                _inv = locals().get("_run_output_inventory")
+                if not isinstance(_inv, dict):
+                    _inv = {"matches_rows": len(rows)}
                 _manifest["data_inventory"] = _inv
                 # 2026-09-14 (ruff F821): this used to call cli.py's
                 # ``_flush_print`` without importing it — a latent
@@ -2971,7 +2967,7 @@ class RadiolarianPipeline:
             self.semantic_engine is not None
             and self.semantic_engine._stage_enabled(1)
             and not self.config.extra.get("llm_caption_regex_only", False)
-            and self.config.extra.get("llm_batch_caption_parse", False)
+            and self.config.extra.get("llm_batch_caption_parse", True)
             and len(figures) >= 2
         ):
             try:

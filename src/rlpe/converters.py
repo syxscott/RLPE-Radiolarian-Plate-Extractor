@@ -12,9 +12,13 @@ the rest of the codebase keeps its lightweight dataclass types.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
+import os
 import re
+import tempfile
 from collections import Counter
+from pathlib import Path
 from typing import Any
 
 from .evaluation.metrics import wilson_score_interval
@@ -38,6 +42,7 @@ from .schema_models import (
 )
 from .types import MatchResult
 from .types import PaperMetadata as InternalPaperMetadata
+from .utils import _json_default, ensure_dir
 
 logger = logging.getLogger(__name__)
 
@@ -1253,6 +1258,7 @@ def run_output_from_provenance(
     paper_knowledge_graphs: list[dict[str, Any]] | None = None,
     paper_range_charts: list[dict[str, Any]] | None = None,
     engine_mix: dict[str, Any] | None = None,
+    include_panels: bool = True,
 ) -> dict[str, Any]:
     """Build a JSON-serializable RunOutput dict from a provenance and a
     list of ``MatchResult`` instances. Use this before writing the
@@ -1286,10 +1292,13 @@ def run_output_from_provenance(
     so existing tests keep working.
     """
     provenance = _coerce_provenance(provenance)
-    if matches is None:
-        matches = []
-    panels = [panel_record_from_match(m) for m in matches]
-    panel_dump = [p.model_dump() for p in panels]
+    matches = [] if matches is None else matches
+    # 2026-12-19 (P2): ``include_panels=False`` lets the streaming writer
+    # build every other view without materialising the (dominant) panels
+    # array; it streams that one itself.
+    panel_dump = (
+        [panel_record_from_match(m).model_dump() for m in matches] if include_panels else []
+    )
     # Initialise warnings_dump BEFORE the helpers that may append
     # their own warnings (paper_metadata_cleanup failure,
     # paleo_reconstruction backend failure). The earlier order —
@@ -1377,6 +1386,94 @@ def run_output_from_provenance(
         "warnings": warnings_dump,
         # 2026-11-24 (schema 1.4.0): batch-level engine composition
         "engine_mix": dict(engine_mix) if isinstance(engine_mix, dict) else {},
+    }
+
+
+def write_run_output_streaming(
+    path: Path,
+    provenance: ProvenanceRecord | dict[str, Any],
+    matches: list[MatchResult] | None,
+    *,
+    paper_morphologies: list[dict[str, Any]] | None = None,
+    paper_knowledge_graphs: list[dict[str, Any]] | None = None,
+    paper_range_charts: list[dict[str, Any]] | None = None,
+    engine_mix: dict[str, Any] | None = None,
+) -> dict[str, int]:
+    """Write ``run_output.json``, streaming the ``panels`` array.
+
+    ``panels`` is one record per row and dominates the document (measured:
+    311 KB of a 499 KB run_output.json for 35 rows). Building the whole dict
+    first cost a second full copy of that array plus the serialised string.
+    Returns the data-inventory counts so the caller can stamp the manifest
+    without holding the document.
+    """
+    views = run_output_from_provenance(
+        provenance,
+        matches,
+        paper_morphologies=paper_morphologies,
+        paper_knowledge_graphs=paper_knowledge_graphs,
+        paper_range_charts=paper_range_charts,
+        engine_mix=engine_mix,
+        include_panels=False,
+    )
+    rows = [] if matches is None else matches
+    # The views dict carries an empty ``panels`` placeholder; drop it so
+    # the streamed array below is the only one in the document.
+    views.pop("panels", None)
+    ensure_dir(path.parent)
+    fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write("{\n")
+            first = True
+            for key, value in views.items():
+                if not first:
+                    fh.write(",\n")
+                first = False
+                fh.write(f"  {json.dumps(key)}: ")
+                json.dump(value, fh, ensure_ascii=False, default=_json_default)
+                if key == "figures":
+                    # Stream the dominant array instead of materialising it.
+                    fh.write(',\n  "panels": [')
+                    for i, m in enumerate(rows):
+                        if i:
+                            fh.write(",")
+                        json.dump(
+                            panel_record_from_match(m).model_dump(),
+                            fh,
+                            ensure_ascii=False,
+                            default=_json_default,
+                        )
+                    fh.write("]")
+            fh.write("\n}\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+    kg_nodes = sum(
+        len(kg.get("nodes") or []) for kg in (paper_knowledge_graphs or []) if isinstance(kg, dict)
+    )
+    kg_edges = sum(
+        len(kg.get("edges") or []) for kg in (paper_knowledge_graphs or []) if isinstance(kg, dict)
+    )
+    return {
+        "matches_rows": len(rows),
+        "panels": len(rows),
+        "figures": len(views["figures"]),
+        "taxa": len(views["taxa"]),
+        "samples": len(views["samples"]),
+        "geology_contexts": len(views["geology_contexts"]),
+        "localities": len(views["localities"]),
+        "paleo_coordinates": len(views["paleo_coordinates"]),
+        "morphologies": len(views["morphologies"]),
+        "range_charts": len(views["range_charts"]),
+        "knowledge_graph_nodes": kg_nodes,
+        "knowledge_graph_edges": kg_edges,
     }
 
 

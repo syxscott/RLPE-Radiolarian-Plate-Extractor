@@ -1683,6 +1683,68 @@ class LlamaCppGemmaBackend(BaseLLMBackend):
         return str(content or "")
 
 
+# 2026-12-19 (P1): explicit cache-prefix marker. A caller that wants the
+# stable head of a user prompt cached (e.g. the caption-pair candidate
+# list, which is identical for every panel of one figure) inserts this
+# marker between the stable prefix and the per-call suffix.
+_CACHE_PREFIX_MARKER = "\n<<<RLPE_CACHE_PREFIX>>>\n"
+
+
+def _split_cache_prefix(user_prompt: str) -> tuple[str | None, str]:
+    """Split *user_prompt* at the explicit cache-prefix marker.
+
+    Returns ``(prefix, rest)`` when the marker is present, else
+    ``(None, user_prompt)``. Only the prefix is marked cacheable, so a
+    per-call suffix (panel hint, instruction) never invalidates the
+    cached candidate list.
+    """
+    if _CACHE_PREFIX_MARKER not in user_prompt:
+        return None, user_prompt
+    prefix, _, rest = user_prompt.partition(_CACHE_PREFIX_MARKER)
+    return prefix, rest
+
+
+def _looks_like_cache_control_error(text: str) -> bool:
+    """Whether a 400 body looks like the provider rejected the cached form.
+
+    Deliberately narrow: an unrelated 400 (bad image, malformed JSON) must
+    keep the historical fail-fast behaviour and must NOT cost a retry.
+    """
+    low = (text or "").lower()
+    if any(
+        marker in low
+        for marker in ("cache_control", "cache control", "unknown field", "extra inputs")
+    ):
+        return True
+    # "system must be a string" / "invalid type for system" /
+    # "system: expected str, got list" — the block form rejected as a type.
+    return bool(re.search(r"\bsystem\b", low)) and any(
+        word in low for word in ("must", "invalid", "expected", "type", "string", "array", "list")
+    )
+
+
+def _strip_cache_control(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Deep-copy *messages* with every ``cache_control`` marker removed.
+
+    Used when a provider rejects the cached request with a 400: the retry
+    must not carry the marker in the user content either, or it 400s
+    again and the downgrade never takes effect.
+    """
+    cleaned: list[dict[str, Any]] = []
+    for msg in messages:
+        new_msg = dict(msg)
+        content = new_msg.get("content")
+        if isinstance(content, list):
+            blocks: list[Any] = []
+            for block in content:
+                if isinstance(block, dict) and "cache_control" in block:
+                    block = {k: v for k, v in block.items() if k != "cache_control"}
+                blocks.append(block)
+            new_msg["content"] = blocks
+        cleaned.append(new_msg)
+    return cleaned
+
+
 def _encode_image_base64(image) -> str:
     from PIL import Image
 
@@ -1805,6 +1867,14 @@ class AnthropicCompatBackend(BaseLLMBackend):
     # papers with api_redacted alone — the historical api_full default
     # was a privacy posture, not an accuracy lever).
     data_outbound_policy: str = "api_redacted"
+    # 2026-12-19 (P1): emit Anthropic cache_control breakpoints on the
+    # system prompt and on the stable user-prompt prefix. Every stage
+    # re-sends the same 1.4k-2.1k-token system prompt on every call, so an
+    # ephemeral breakpoint turns all but the first call into a cheap cache
+    # read. Providers that do not implement prompt caching reject the field
+    # with a 400; _call_api downgrades the whole backend once and retries
+    # the same attempt without it.
+    prompt_caching: bool = True
 
     def __post_init__(self) -> None:
         # Audit M11: ``max_concurrent=0`` would create a
@@ -1920,6 +1990,12 @@ class AnthropicCompatBackend(BaseLLMBackend):
         self._lock = threading.Lock()
         self.total_input_tokens: int = 0
         self.total_output_tokens: int = 0
+        # 2026-12-19 (P1): prompt-cache accounting. input_tokens from the
+        # provider already EXCLUDES cache reads on Anthropic-compatible
+        # APIs, so without these two counters a run that hits the cache
+        # looks like it sent almost nothing and the hit rate is invisible.
+        self.total_cache_read_input_tokens: int = 0
+        self.total_cache_creation_input_tokens: int = 0
         # 2026-12-14 (P2 metering): ``total_calls`` counts ATTEMPTS, not
         # billable calls — it is bumped once per HTTP attempt (retries
         # included, see ``_call_api``), while tokens are only added on a
@@ -2007,7 +2083,21 @@ class AnthropicCompatBackend(BaseLLMBackend):
             extra_parts.append(f"[Figure caption: {caption_text}]")
         if extra_parts:
             user_prompt = "\n".join(extra_parts) + "\n" + user_prompt
-        content.append({"type": "text", "text": user_prompt})
+        # 2026-12-19 (P1): split an explicit cache prefix out of the user
+        # prompt so the stable head (candidate list / caption block) is
+        # cached once per figure instead of once per panel.
+        prefix, rest = _split_cache_prefix(user_prompt)
+        if prefix and getattr(self, "prompt_caching", False):
+            content.append(
+                {
+                    "type": "text",
+                    "text": prefix,
+                    "cache_control": {"type": "ephemeral"},
+                }
+            )
+            content.append({"type": "text", "text": rest})
+        else:
+            content.append({"type": "text", "text": user_prompt})
         return content
 
     def _build_messages(
@@ -2052,10 +2142,23 @@ class AnthropicCompatBackend(BaseLLMBackend):
         max_out = self.max_output_tokens + (
             self.thinking_budget_tokens if self.enable_thinking else 0
         )
+        # 2026-12-19 (P1): mark the system prompt as a cacheable prefix.
+        # Every stage re-sends the same 1.4k-2.1k-token system prompt on
+        # every call; with an ephemeral breakpoint the provider caches it
+        # after the first call and bills the rest as cache reads.
+        system_value: Any = system_prompt
+        if getattr(self, "prompt_caching", False) and system_prompt:
+            system_value = [
+                {
+                    "type": "text",
+                    "text": system_prompt,
+                    "cache_control": {"type": "ephemeral"},
+                }
+            ]
         kwargs: dict[str, Any] = {
             "model": self.model,
             "max_tokens": max_out,
-            "system": system_prompt,
+            "system": system_value,
             "messages": messages,
         }
         if self.enable_thinking:
@@ -2284,6 +2387,16 @@ class AnthropicCompatBackend(BaseLLMBackend):
                     if usage:
                         self.total_input_tokens += int(getattr(usage, "input_tokens", 0) or 0)
                         self.total_output_tokens += int(getattr(usage, "output_tokens", 0) or 0)
+                        # 2026-12-19 (P1): cache reads/creations are billed
+                        # separately and are NOT part of input_tokens.
+                        # getattr defaults keep test doubles that bypass
+                        # __post_init__ working.
+                        self.total_cache_read_input_tokens = getattr(
+                            self, "total_cache_read_input_tokens", 0
+                        ) + int(getattr(usage, "cache_read_input_tokens", 0) or 0)
+                        self.total_cache_creation_input_tokens = getattr(
+                            self, "total_cache_creation_input_tokens", 0
+                        ) + int(getattr(usage, "cache_creation_input_tokens", 0) or 0)
                 return resp
             except anthropic_mod.RateLimitError as exc:
                 last_exc = exc
@@ -2348,6 +2461,26 @@ class AnthropicCompatBackend(BaseLLMBackend):
                 last_exc = exc
                 status = getattr(exc, "status_code", 500)
                 last_exc_5xx = status >= 500
+                # 2026-12-19 (P1): a provider without prompt caching rejects
+                # the cached request with a 400 (unknown field, wrong system
+                # type, ...). Downgrade the whole backend ONCE and retry this
+                # attempt without any marker instead of failing every
+                # subsequent call. Only cache-shaped 400s downgrade: an
+                # unrelated 400 keeps the historical fail-fast behaviour.
+                if (
+                    status == 400
+                    and getattr(self, "prompt_caching", False)
+                    and _looks_like_cache_control_error(str(exc))
+                ):
+                    self.prompt_caching = False
+                    logger.warning(
+                        "LLM rejected the cached request (400); prompt caching "
+                        "disabled for this backend: %s",
+                        _redact_api_keys(str(exc))[:200],
+                    )
+                    messages = _strip_cache_control(messages)
+                    kwargs = self._build_request_kwargs(system_prompt, messages)
+                    continue
                 # Retry policy (M10 revision):
                 #   - 5xx and 429: always retry (transient).
                 #   - 401 / 403: NOT retried — M10 determined these are
@@ -2618,7 +2751,18 @@ class AnthropicCompatBackend(BaseLLMBackend):
         if usage:
             in_t = int(getattr(usage, "input_tokens", 0) or 0)
             out_t = int(getattr(usage, "output_tokens", 0) or 0)
-            parsed["usage"] = {"input_tokens": in_t, "output_tokens": out_t}
+            usage_dict: dict[str, Any] = {
+                "input_tokens": in_t,
+                "output_tokens": out_t,
+            }
+            # 2026-12-19 (P1): forward cache accounting so the hit rate is
+            # measurable. Only emit the keys when non-zero so existing
+            # exact-dict assertions on the two-token shape keep passing.
+            for _ck in ("cache_read_input_tokens", "cache_creation_input_tokens"):
+                _cv = getattr(usage, _ck, None)
+                if _cv:
+                    usage_dict[_ck] = int(_cv)
+            parsed["usage"] = usage_dict
         return parsed
 
     def _make_error_result(self, exc: Exception) -> dict[str, Any]:
@@ -2927,6 +3071,10 @@ class AnthropicCompatBackend(BaseLLMBackend):
             "errors": errs,
             "input_tokens": in_t,
             "output_tokens": out_t,
+            # 2026-12-19 (P1): prompt-cache accounting (0 when the provider
+            # does not report it or caching is disabled).
+            "cache_read_input_tokens": getattr(self, "total_cache_read_input_tokens", 0),
+            "cache_creation_input_tokens": getattr(self, "total_cache_creation_input_tokens", 0),
             # Phase 61 Plan 4 (Bug 4.8): surface failed-with-thinking
             # rate separately so dashboards can distinguish "API error"
             # from "API returned reasoning but malformed JSON body".
@@ -3245,6 +3393,8 @@ def build_anthropic_compat_backend(extra: dict[str, Any]) -> AnthropicCompatBack
         max_concurrent=_coerce_int(
             extra.get("llm_max_concurrent"), default=8, name="llm_max_concurrent"
         ),
+        # 2026-12-19 (P1): provider prompt caching (cache_control).
+        prompt_caching=_coerce_bool(extra.get("llm_prompt_caching"), default=True),
     )
 
 
