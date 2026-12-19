@@ -62,3 +62,12 @@ def test_call_api_escalates_max_tokens_once_on_thinking_truncation():
     assert len(calls) == 2
     assert calls[0]["max_tokens"] == be.max_output_tokens
     assert calls[1]["max_tokens"] == be.adaptive_max_tokens
+
+
+def test_new_extra_config_keys_are_known():
+    """Task 9/10 knobs must not trigger the unknown-extra-key warning."""
+    from rlpe.config import _KNOWN_EXTRA_KEYS
+
+    assert "llm_adaptive_thinking_max_tokens" in _KNOWN_EXTRA_KEYS
+    assert "ocr_isolated" in _KNOWN_EXTRA_KEYS
+    assert "ocr_call_timeout_sec" in _KNOWN_EXTRA_KEYS

@@ -96,6 +96,9 @@ _KNOWN_EXTRA_KEYS = {
     "llm_enable_thinking",
     "llm_thinking_budget_tokens",
     "llm_max_output_tokens",
+    # 2026-12-20 (live-test fix Task 9): adaptive-thinking budget
+    # escalation cap for Anthropic-compatible backends (MiniMax M3.1).
+    "llm_adaptive_thinking_max_tokens",
     "llm_fallback_default",
     "llm_interactive",
     "data_outbound_policy",
