@@ -1232,6 +1232,38 @@ class RadiolarianPipeline:
 
         return collect_llm_usage(getattr(self, "gemma_runtime", None))
 
+    def _bump_batch_telemetry(self, *, groups: int = 0, saved: int = 0) -> None:
+        """Record batch-call telemetry on the shared LLM backend (Task 1.6).
+
+        The counters deliberately live on the *backend* object rather than
+        on the pipeline: collect_llm_usage reads the backend, and the
+        worker-subprocess sidecar (python -m rlpe.worker) is written from
+        collect_llm_usage calls that never see the pipeline instance.
+        Storing them here is what lets llm_usage.json carry
+        batch_calls_saved / batch_groups in BOTH the in-process and the
+        subprocess isolation modes without touching worker.py.
+
+        batch_groups counts batch requests issued; batch_calls_saved
+        counts the sequential per-panel calls those requests replaced
+        (N - 1 for a chunk of N panels).
+        """
+        backend = getattr(getattr(self, "semantic_engine", None), "backend", None)
+        if backend is None:
+            return
+        for attr, delta in (
+            ("batch_groups", int(groups)),
+            ("batch_calls_saved", int(saved)),
+        ):
+            if delta <= 0:
+                continue
+            try:
+                current = getattr(backend, attr, 0)
+                if isinstance(current, bool) or not isinstance(current, int):
+                    current = 0
+                setattr(backend, attr, current + delta)
+            except Exception:
+                logger.debug("batch telemetry: could not bump %s", attr, exc_info=True)
+
     def run(self) -> list[dict[str, Any]]:
         self.prepare_dirs()
         pdf_files = sorted(self.config.pdf_dir.glob("*.pdf"))
@@ -5076,7 +5108,11 @@ class RadiolarianPipeline:
             # before the batch loop so no idle worker pool lingers.
             executor.shutdown(wait=True)
             for _start in range(0, len(capped_items), _per_panel_batch_size):
-                _batch_chunk(capped_items[_start : _start + _per_panel_batch_size])
+                _pp_chunk = capped_items[_start : _start + _per_panel_batch_size]
+                # Task 1.6: one batch request issued for this chunk; a
+                # chunk of N panels replaces N-1 sequential calls.
+                self._bump_batch_telemetry(groups=1, saved=len(_pp_chunk) - 1)
+                _batch_chunk(_pp_chunk)
         else:
             try:
                 list(executor.map(lambda t: _one(*t), capped_items))
@@ -11435,6 +11471,9 @@ Rules:
                 )
             for _start in range(0, len(_stage4_ready), _stage4_batch_size):
                 _chunk = _stage4_ready[_start : _start + _stage4_batch_size]
+                # Task 1.6: one batch request issued for this chunk; a
+                # chunk of N panels replaces N-1 sequential per-panel calls.
+                self._bump_batch_telemetry(groups=1, saved=len(_chunk) - 1)
                 try:
                     _chunk_out = self.semantic_engine.match_panels_batch(
                         [_img for (_, _img, _) in _chunk],

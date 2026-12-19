@@ -65,6 +65,13 @@ def collect_llm_usage(runtime: Any) -> dict[str, Any] | None:
             "cache_creation_input_tokens",
             "total_cache_creation_input_tokens",
         ),
+        # 2026-12-19 (Task 1.6): batch-call telemetry. These live on the
+        # backend object (bumped by RadiolarianPipeline._bump_batch_telemetry)
+        # so the sidecar carries them in BOTH the in-process and the
+        # worker-subprocess isolation modes - worker.py writes its sidecar
+        # from collect_llm_usage and never sees the pipeline instance.
+        "batch_calls_saved": ("batch_calls_saved", "batch_calls_saved"),
+        "batch_groups": ("batch_groups", "batch_groups"),
     }
     for attr, (preferred, alt) in counter_map.items():
         if preferred in summary or alt in summary:
@@ -99,6 +106,8 @@ def collect_llm_usage(runtime: Any) -> dict[str, Any] | None:
             "total_cache_read_input_tokens",
             "cache_creation_input_tokens",
             "total_cache_creation_input_tokens",
+            "batch_calls_saved",
+            "batch_groups",
         )
     )
     if not has_signal:
@@ -115,6 +124,12 @@ _COUNTER_KEYS = (
     # otherwise a subprocess-isolated run reports zero cache hits.
     "cache_read_input_tokens",
     "cache_creation_input_tokens",
+    # 2026-12-19 (Task 1.6): batch-call telemetry. batch_calls_saved
+    # counts the sequential per-panel calls a batch request replaced
+    # (N-1 per chunk of N panels); batch_groups counts the batch
+    # requests actually issued. Both are summed across workers.
+    "batch_calls_saved",
+    "batch_groups",
 )
 
 
