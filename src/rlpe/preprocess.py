@@ -1,9 +1,86 @@
 from __future__ import annotations
 
+import threading
+from collections import OrderedDict
 from pathlib import Path
+from typing import Any
 
 import cv2
 import numpy as np
+
+# Task 4.1 (2026-12-19): bounded image-decode cache.
+#
+# ``imread_unicode`` is called repeatedly for the same plate / panel
+# paths (page discovery, panel read-back, caption OCR). Each call used
+# to re-read the whole file with ``np.fromfile`` and re-run
+# ``cv2.imdecode``; on a 200-page paper that decodes the same plate
+# dozens of times. The cache below keeps the decoded arrays keyed by
+# ``(str(path), st_mtime_ns, st_size, flags)`` — so a rewritten file
+# (new mtime or size) is a natural miss — and evicts the oldest entries
+# once the retained bytes exceed ``limit_bytes``. The cap matches
+# ``PipelineConfig.image_decode_cache_mb`` (default 256 MB); ``0``
+# disables caching. Retune at runtime with ``set_decode_cache_limit_mb``.
+_DEFAULT_DECODE_CACHE_MB = 256
+_MISS = object()
+
+
+class _BoundedDecodeCache:
+    """Thread-safe LRU cache of decoded image arrays.
+
+    Entries are keyed by ``(str(path), st_mtime_ns, st_size, flags)`` so
+    a modified file is a cache miss, and the least-recently-used entries
+    are evicted once the retained bytes exceed ``limit_bytes``. ``None``
+    (an unreadable / undecodable path) is cached too, so a bad path is
+    not re-probed on every call. All dict access is guarded by a lock so
+    the pipeline's thread pool can share one cache safely.
+    """
+
+    def __init__(self, limit_mb: int = _DEFAULT_DECODE_CACHE_MB) -> None:
+        self._lock = threading.Lock()
+        self._store: OrderedDict[tuple[Any, ...], np.ndarray | None] = OrderedDict()
+        self._bytes = 0
+        self.limit_bytes = max(0, int(limit_mb)) * 1024 * 1024
+
+    def clear(self) -> None:
+        """Drop every cached entry (tests, and on a limit retune)."""
+        with self._lock:
+            self._store.clear()
+            self._bytes = 0
+
+    def get(self, key: tuple[Any, ...]) -> Any:
+        """Return the cached value for ``key``, or ``_MISS`` when absent."""
+        with self._lock:
+            if key not in self._store:
+                return _MISS
+            self._store.move_to_end(key)
+            return self._store[key]
+
+    def put(self, key: tuple[Any, ...], value: np.ndarray | None) -> None:
+        """Insert ``value`` under ``key``, evicting the oldest entries."""
+        if self.limit_bytes <= 0:
+            return
+        nbytes = 0 if value is None else int(value.nbytes)
+        if nbytes > self.limit_bytes:
+            return
+        with self._lock:
+            previous = self._store.pop(key, _MISS)
+            if previous is not _MISS:
+                self._bytes -= 0 if previous is None else int(previous.nbytes)
+            self._store[key] = value
+            self._bytes += nbytes
+            while self._bytes > self.limit_bytes and self._store:
+                _, evicted = self._store.popitem(last=False)
+                self._bytes -= 0 if evicted is None else int(evicted.nbytes)
+
+
+_DECODE_CACHE = _BoundedDecodeCache()
+
+
+def set_decode_cache_limit_mb(limit_mb: int) -> None:
+    """Retune the decode-cache cap (``0`` disables caching and clears it)."""
+    _DECODE_CACHE.limit_bytes = max(0, int(limit_mb)) * 1024 * 1024
+    if _DECODE_CACHE.limit_bytes <= 0:
+        _DECODE_CACHE.clear()
 
 
 def imread_unicode(path: str | Path, flags: int = cv2.IMREAD_COLOR) -> np.ndarray | None:
@@ -16,15 +93,30 @@ def imread_unicode(path: str | Path, flags: int = cv2.IMREAD_COLOR) -> np.ndarra
     and whole papers collapsed to 0 rows. ``np.fromfile`` goes through
     Python's own file API, so round-tripping the bytes through
     ``cv2.imdecode`` reads any path OpenCV itself cannot.
+
+    Results are memoised in :data:`_DECODE_CACHE`, keyed by
+    ``(str(path), st_mtime_ns, st_size, flags)``, so repeated reads of
+    the same unchanged file return the identical array instead of
+    re-decoding; a rewritten file (new mtime or size) is a miss.
     """
     path = Path(path)
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    key = (str(path), st.st_mtime_ns, st.st_size, int(flags))
+    cached = _DECODE_CACHE.get(key)
+    if cached is not _MISS:
+        return cached
     try:
         data = np.fromfile(str(path), dtype=np.uint8)
     except (OSError, ValueError):
         return None
     if data.size == 0:
         return None
-    return cv2.imdecode(data, flags)
+    image = cv2.imdecode(data, flags)
+    _DECODE_CACHE.put(key, image)
+    return image
 
 
 def imwrite_unicode(path: str | Path, image: np.ndarray, params: list[int] | None = None) -> bool:
