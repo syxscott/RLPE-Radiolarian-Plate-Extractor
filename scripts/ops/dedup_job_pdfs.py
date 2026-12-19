@@ -112,7 +112,14 @@ def main(argv: list[str] | None = None) -> int:
     plan = plan_dedup(work_dir)
     duplicates = [e for e in plan if e["duplicate_of"] is not None]
     unique = len({e["digest"] for e in plan})
-    total_bytes = sum(e["path"].stat().st_size for e in plan)
+    # 2026-12-19 (P0.4): count each inode once. Summing per path double-counts
+    # hard links, so a re-run after --apply still reported the pre-migration
+    # "reclaimable" number instead of 0.
+    seen_inodes: dict[int, int] = {}
+    for e in plan:
+        st = e["path"].stat()
+        seen_inodes.setdefault(st.st_ino, st.st_size)
+    total_bytes = sum(seen_inodes.values())
     unique_bytes = sum(
         next(e["path"].stat().st_size for e in plan if e["digest"] == d)
         for d in {e["digest"] for e in plan}
