@@ -3066,6 +3066,22 @@ class AnthropicCompatBackend(BaseLLMBackend):
         """
         if self.data_outbound_policy == "local_only":
             return [self._local_only_noop("LLM disabled") for _ in panel_images]
+        if self.data_outbound_policy == "api_redacted":
+            # 2026-12-19 (Task 1.5 review): the batch path bypasses
+            # _apply_outbound_policy -- it would send the full prompt
+            # (including the caption-derived candidate list) and
+            # full-resolution images, while sequential infer_panel
+            # truncates the prompt to 200 chars and thumbnails the image.
+            # That is a privacy regression against the documented
+            # api_redacted posture, so refuse the batch and let
+            # match_panels_batch fall back to per-panel match_panel
+            # (which applies the policy correctly).
+            return [
+                self._make_error_result(
+                    RuntimeError("batch mode requires data_outbound_policy=api_full")
+                )
+                for _ in panel_images
+            ]
         blocks = [_encode_image_anthropic_block(img) for img in panel_images]
         blocks.append({"type": "text", "text": user_prompt})
         messages = [{"role": "user", "content": blocks}]
