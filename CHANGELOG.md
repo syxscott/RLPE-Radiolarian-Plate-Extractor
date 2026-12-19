@@ -19,6 +19,17 @@ prompt-cache hits (no `cache_control` anywhere in the repo).
   the field with a 400 are downgraded automatically and the attempt is
   retried without it. New `llm_prompt_caching` config key (default on;
   `--llm-prompt-caching/--no-llm-prompt-caching`, API `JobOptions`).
+- **Cache-prefix limitation (api_redacted).** The user-prompt prefix cache
+  only works under `data_outbound_policy=api_full`. Under the default
+  `api_redacted`, `_apply_outbound_policy` runs
+  `_redact_text(user_prompt, limit=200)` before `_build_user_content`, so
+  `_CACHE_PREFIX_MARKER` (which sits after the candidate list + caption
+  block, well past 200 characters) is truncated away; `_split_cache_prefix`
+  then finds no marker and only the system-prompt cache is active.
+  `api_full` gets both. Relatedly, batch mode (`infer_panels` /
+  `SemanticEngine.match_panels_batch`) is available only under `api_full`:
+  under `api_redacted` it refuses, and `match_panels_batch` falls back to
+  the per-panel `match_panel` path.
 - **Cache metering (P1).** `cache_read_input_tokens` /
   `cache_creation_input_tokens` are now accumulated per backend, forwarded
   in `_make_result` usage, exposed by `cost_summary()`, and written to
