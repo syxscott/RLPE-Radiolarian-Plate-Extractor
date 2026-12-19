@@ -11332,6 +11332,62 @@ Rules:
                             strict_pair_lookup[_normalize_panel_label(lbl) or lbl] = cp_species
             except Exception:
                 strict_pair_lookup = {}
+        # 2026-12-19 (Task 1.3): Stage-4 batch loop. When
+        # ``llm_match_batch_size > 1`` the per-panel ``match_panel`` calls
+        # are grouped into chunks and served by ONE multi-image
+        # ``match_panels_batch`` request per chunk (Tasks 1.1 / 1.2).
+        # Rows whose panel file is missing or whose label is already
+        # resolved by a strict caption pair are excluded from the batch —
+        # the per-row loop below appends them untouched, exactly as before,
+        # and any row the batch did not cover falls back to the original
+        # per-panel call.
+        try:
+            _stage4_batch_size = max(1, int(getattr(self.config, "llm_match_batch_size", 1)))
+        except (TypeError, ValueError):
+            _stage4_batch_size = 1
+        _stage4_verdicts: dict[int, Any] = {}
+        if _stage4_batch_size > 1 and deduped_matches:
+            # Verdicts are keyed by ``id(row)`` so the per-row loop below can
+            # stay a plain ``for m in deduped_matches`` (a source-guard test
+            # asserts that literal shape).
+            _stage4_ready: list[tuple[int, Any, str | None]] = []
+            for m in deduped_matches:
+                if strict_pair_lookup:
+                    _skip_key = _normalize_panel_label(m.panel_id or "") or (m.panel_id or "")
+                    if _skip_key and _skip_key in strict_pair_lookup:
+                        continue
+                if not m.panel_path or not Path(m.panel_path).is_file():
+                    continue
+                try:
+                    with _PILImage.open(m.panel_path) as _im:
+                        _stage4_img = _im.convert("RGB")
+                except Exception:
+                    continue
+                _md_i = m.metadata or {}
+                _stage4_ready.append(
+                    (
+                        id(m),
+                        _stage4_img,
+                        _md_i.get("llm_visible_label") or _md_i.get("visible_label"),
+                    )
+                )
+            for _start in range(0, len(_stage4_ready), _stage4_batch_size):
+                _chunk = _stage4_ready[_start : _start + _stage4_batch_size]
+                try:
+                    _chunk_out = self.semantic_engine.match_panels_batch(
+                        [_img for (_, _img, _) in _chunk],
+                        caption_pairs,
+                        caption_text,
+                        [_sugg for (_, _, _sugg) in _chunk],
+                    )
+                except Exception:
+                    logger.exception(
+                        "Stage 4 batch failed; falling back to per-panel for this chunk"
+                    )
+                    _chunk_out = None
+                if _chunk_out is not None and len(_chunk_out) == len(_chunk):
+                    for (_mkey, _, _), _pm in zip(_chunk, _chunk_out):
+                        _stage4_verdicts[_mkey] = _pm
         new_matches = []
         for m in deduped_matches:
             # 2026-09-12: strict caption-pair skip — the label is already
@@ -11345,21 +11401,23 @@ Rules:
                     new_matches.append(m)
                     continue
             try:
-                if not m.panel_path or not Path(m.panel_path).is_file():
-                    new_matches.append(m)
-                    continue
-                with _PILImage.open(m.panel_path) as im:
-                    panel_image = im.convert("RGB")
-                suggested = None
-                # If panel metadata has a visible_label from LLM stage 3, use it
                 md = m.metadata or {}
-                suggested = md.get("llm_visible_label") or md.get("visible_label")
-                panel_match: PanelMatch = self.semantic_engine.match_panel(
-                    panel_image=panel_image,
-                    caption_pairs=caption_pairs,
-                    caption_text=caption_text,
-                    suggested_label=suggested,
-                )
+                if _stage4_batch_size > 1 and id(m) in _stage4_verdicts:
+                    panel_match: PanelMatch = _stage4_verdicts[id(m)]
+                else:
+                    if not m.panel_path or not Path(m.panel_path).is_file():
+                        new_matches.append(m)
+                        continue
+                    with _PILImage.open(m.panel_path) as im:
+                        panel_image = im.convert("RGB")
+                    # If panel metadata has a visible_label from LLM stage 3, use it
+                    suggested = md.get("llm_visible_label") or md.get("visible_label")
+                    panel_match = self.semantic_engine.match_panel(
+                        panel_image=panel_image,
+                        caption_pairs=caption_pairs,
+                        caption_text=caption_text,
+                        suggested_label=suggested,
+                    )
                 # Audit 2026-09-01 BL-3: ``match_panel`` returns ``None``
                 # on quota exhaustion / network outage / engine early-bail
                 # (no exception). The previous code then read

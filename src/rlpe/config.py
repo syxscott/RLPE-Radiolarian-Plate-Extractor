@@ -207,6 +207,10 @@ _KNOWN_EXTRA_KEYS = {
     "llm_stage_4",
     "llm_stage_5",
     "llm_match_samples",
+    # Task 1.3 (2026-12-19): Stage-4 batch size. Read by pipeline.py as a
+    # typed field; listed here so the CLI / web layer can forward it through
+    # ``extra`` without tripping the unknown-key warning.
+    "llm_match_batch_size",
     "llm_diagnostic_dir",
     "llm_skip_match_on_empty_caption",
     # 2026-09-12: skip Stage-4 match_panel for panels whose label is
@@ -395,6 +399,12 @@ class PipelineConfig:
     # vision call on figures where the caption-image pairing missed a
     # plate (e.g. Bandini 2011 Plates 7-9).
     llm_multi_plate_enrich_enabled: bool = False
+    # Task 1.3 (2026-12-19): Stage 4 batch size. When > 1 the Stage-4 loop
+    # groups ``deduped_matches`` into chunks of this size and serves each
+    # chunk with ONE multi-image ``match_panels_batch`` call instead of one
+    # ``match_panel`` call per panel. 1 (default) keeps the original
+    # per-panel behaviour.
+    llm_match_batch_size: int = 1
     # Round 14: default OFF. When True, _process_region dumps a
     # per-region ``auto_fig_pNNN_rNN.json`` to disk (34 MB each on
     # 200-page PDFs) and _process_one_pdf dumps the full
@@ -588,6 +598,20 @@ class PipelineConfig:
         # ``args.use_llm_stage3`` / ``args.llm_multi_plate_enrich``.
         self.llm_stage3_enabled = bool(self.llm_stage3_enabled)
         self.llm_multi_plate_enrich_enabled = bool(self.llm_multi_plate_enrich_enabled)
+
+        # Task 1.3 (2026-12-19): promote the Stage-4 batch size from
+        # ``extra`` (where the CLI / web layer forward it) onto the typed
+        # field, mirroring the ``llm_stage_6`` precedent above. Clamp to
+        # >= 1 so a bad value degrades to the per-panel default instead of
+        # disabling batching silently.
+        if self.extra.get("llm_match_batch_size") is not None:
+            try:
+                self.llm_match_batch_size = max(1, int(self.extra["llm_match_batch_size"]))
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    "llm_match_batch_size must be an integer, got "
+                    f"{self.extra['llm_match_batch_size']!r} ({exc})"
+                ) from exc
 
         # Phase 38: warn (don't raise) for unknown extra-config keys.
         # A typo like ``minimax_api_key`` (lowercase) silently produces
