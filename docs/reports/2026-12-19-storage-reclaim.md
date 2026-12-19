@@ -29,10 +29,27 @@ Plan: `docs/plans/2026-12-19-backend-extraction-optimization.md` (Phase 0)
 | empty files | 0 |
 | freed | 211.3 MiB |
 
-### Image migration
+### Image migration (applied)
 
-(pending)
+| metric | value |
+|--------|-------|
+| image paths | 1,268 |
+| distinct inodes | 102 |
+| max links per inode | 34 |
+| empty files | 0 |
+| freed | 221.8 MiB |
+
+### Total (unique-inode accounting)
+
+| metric | before | after |
+|--------|--------|-------|
+| `service_work` | 489.8 MiB | **56.7 MiB** |
+| unique inodes | 1,739 | 527 |
+| files (paths) | 1,739 | 1,742 |
+| reclaimed | — | **433.1 MiB** |
 
 ## Verification
 
 - PDF: 49 paths, 0 empty, 3 distinct inodes, max 34 links.
+- Images: 1,268 paths, 0 empty, 102 distinct inodes, max 34 links.
+- Unique-inode total: 59,413,763 bytes (56.7 MiB).
