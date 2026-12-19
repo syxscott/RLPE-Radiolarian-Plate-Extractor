@@ -4509,6 +4509,95 @@ class SemanticEngine:
             },
         )
 
+    def match_panels_batch(
+        self,
+        panel_images: list[Image.Image],
+        caption_pairs: list[CaptionPair],
+        caption_text: str = "",
+        suggested_labels: list[str | None] | None = None,
+    ) -> list[PanelMatch]:
+        """Stage 4 batch: N panel images -> one ``PanelMatch`` per image.
+
+        Sends ONE multi-image request (``backend.infer_panels``) carrying
+        every panel image and splits the ``{"panels": [...]}`` response
+        back per panel. A batch failure NEVER loses a panel: any exception
+        from ``_infer_vision_multi``, an unparseable response, or a missing
+        per-panel entry falls back to the per-panel :meth:`match_panel`
+        path. (Addresses the deferred Minor finding from Task 1.1.)
+
+        Cancellation (``PipelineCancelledError``) and
+        ``FallbackRecommendedError`` are re-raised so the pipeline can
+        abort / switch backends instead of burning per-panel calls.
+        """
+        if not panel_images:
+            return []
+        if len(panel_images) == 1:
+            return [
+                self.match_panel(
+                    panel_images[0],
+                    caption_pairs,
+                    caption_text,
+                    (suggested_labels or [None])[0],
+                )
+            ]
+        system_prompt = _MATCH_PANEL_SYSTEM
+        pairs_json = _caption_pairs_json_cached(caption_pairs)
+        caption_block = f"\n[完整图说]\n{caption_text.strip()}\n" if caption_text else ""
+        labels = suggested_labels or [None] * len(panel_images)
+        hint_lines = "\n".join(
+            f"[PANEL {i + 1}]" + (f" 提示标签：{lab}" if lab else "")
+            for i, lab in enumerate(labels)
+        )
+        prompt = (
+            f"[候选配对（caption 解析）]\n{pairs_json}\n{caption_block}"
+            f"{_CACHE_PREFIX_MARKER}"
+            f"{hint_lines}\n"
+            "请为每个 panel 选出最可能的 label + 物种。严格输出 JSON："
+            '{"panels": [{"index": 1, "label": ..., "species": ..., "confidence": ..., "is_radiolarian": ..., "reasoning": ...}]}'
+        )
+        try:
+            raw = self._infer_vision_multi(system_prompt, prompt, panel_images)
+            parsed = _safe_json_loads(raw.get("raw_text", "") or "")
+        except (PipelineCancelledError, FallbackRecommendedError):
+            raise
+        except Exception:
+            logger.exception(
+                "match_panels_batch: batch inference failed; falling back to per-panel"
+            )
+            return [
+                self.match_panel(img, caption_pairs, caption_text, lab)
+                for img, lab in zip(panel_images, labels)
+            ]
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("panels"), list):
+            return [
+                self.match_panel(img, caption_pairs, caption_text, lab)
+                for img, lab in zip(panel_images, labels)
+            ]
+        by_index: dict[int, Any] = {}
+        for item in parsed["panels"]:
+            try:
+                by_index[int(item.get("index"))] = item
+            except (TypeError, ValueError):
+                continue
+        out: list[PanelMatch] = []
+        for i, (img, lab) in enumerate(zip(panel_images, labels), start=1):
+            item = by_index.get(i)
+            if not isinstance(item, dict):
+                out.append(self.match_panel(img, caption_pairs, caption_text, lab))
+                continue
+            out.append(
+                PanelMatch(
+                    panel_id="?",
+                    label=str(item.get("label") or "").strip() or None,
+                    species=_clean_llm_species(item.get("species")),
+                    confidence=_safe_conf(item.get("confidence")),
+                    reasoning=str(item.get("reasoning") or "").strip(),
+                    is_radiolarian=_safe_bool(item.get("is_radiolarian"), default=True),
+                    raw={"batch_index": i},
+                )
+            )
+        return out
+
     # ------------------------------------------------------------------ stage 5
     def critique_matches(
         self,
@@ -4958,6 +5047,121 @@ class SemanticEngine:
                 res = dict(res2)
                 # Phase 4E: re-stamp telemetry to reflect the total
                 # wall-clock (first attempt + retry sleep + retry).
+                res["_telemetry"] = self._make_telemetry(start=start)
+        return res
+
+    def _infer_vision_multi(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        panel_images: list[Image.Image],
+    ) -> dict[str, Any]:
+        """Multi-image vision inference helper (batch panels).
+
+        Sibling of :meth:`_infer_vision` for the batch path: sends ONE
+        request carrying every panel image via ``backend.infer_panels``
+        and returns the FIRST result dict (the batch response). The
+        exception mapping mirrors ``_infer_vision`` so callers see the
+        same ``fallback_used`` / ``_telemetry.llm_error`` contract.
+        """
+        self._raise_if_cancelled("vision inference")
+        if self.backend is None:
+            return {
+                "fallback_used": True,
+                "error": "no backend",
+                "_telemetry": self._make_telemetry(
+                    start=time.time(),
+                    llm_error="other",
+                ),
+            }
+        with self._thinking_gate.read():
+            enable_thinking_snapshot = getattr(self.backend, "enable_thinking", False)
+            start = time.time()
+            try:
+                results = self.backend.infer_panels(
+                    panel_images,
+                    system_prompt=system_prompt,
+                    user_prompt=user_prompt,
+                )
+            except PipelineCancelledError:
+                raise
+            except FallbackRecommendedError:
+                raise
+            except LLMAuthenticationError as exc:
+                logger.error("LLM auth failed: %s", exc)
+                return {
+                    "fallback_used": True,
+                    "error": str(exc),
+                    "_telemetry": self._make_telemetry(start=start, llm_error="auth"),
+                }
+            except LLMRateLimitError as exc:
+                logger.warning("LLM rate limited: %s", exc)
+                return {
+                    "fallback_used": True,
+                    "error": str(exc),
+                    "_telemetry": self._make_telemetry(start=start, llm_error="rate_limit"),
+                }
+            except TimeoutError as exc:
+                logger.warning("LLM timeout: %s", exc)
+                return {
+                    "fallback_used": True,
+                    "error": str(exc),
+                    "_telemetry": self._make_telemetry(start=start, llm_error="timeout"),
+                }
+            except (LLMSchemaError, json.JSONDecodeError, ValueError) as exc:
+                logger.warning("LLM parse error: %s", exc)
+                return {
+                    "fallback_used": True,
+                    "error": str(exc),
+                    "_telemetry": self._make_telemetry(start=start, llm_error="parse"),
+                }
+            except Exception as exc:
+                logger.exception("LLM batch vision inference failed")
+                return {
+                    "fallback_used": True,
+                    "error": str(exc),
+                    "_telemetry": self._make_telemetry(start=start, llm_error="other"),
+                }
+            finally:
+                self._raise_if_cancelled("vision inference")
+        self._raise_if_cancelled("vision inference")
+        if not results:
+            return {
+                "fallback_used": True,
+                "error": "empty batch response",
+                "_telemetry": self._make_telemetry(start=start, llm_error="other"),
+            }
+        res = dict(results[0])
+        res["_telemetry"] = self._make_telemetry(start=start)
+        # Retry without thinking if the first attempt produced no text
+        # (same known failure mode as the single-image path).
+        if (
+            self.config.get("llm_retry_without_thinking", True)
+            and (res.get("fallback_used") or not (res.get("raw_text") or "").strip())
+            and enable_thinking_snapshot
+            and not (res.get("thinking") or "").strip()
+        ):
+            logger.info("LLM batch returned empty text; retrying with thinking disabled")
+            with self._thinking_retry_lock, self._thinking_gate.write():
+                saved = self.backend.enable_thinking
+                try:
+                    self._raise_if_cancelled("vision retry")
+                    self.backend.enable_thinking = False
+                    results2 = self.backend.infer_panels(
+                        panel_images,
+                        system_prompt=system_prompt,
+                        user_prompt=user_prompt,
+                    )
+                except PipelineCancelledError:
+                    raise
+                except Exception as exc:
+                    logger.warning("LLM batch retry without thinking failed: %s", exc)
+                    results2 = results
+                finally:
+                    self.backend.enable_thinking = saved
+                    self._raise_if_cancelled("vision retry")
+            if results2 and (results2[0].get("raw_text") or "").strip():
+                res = dict(results2[0])
                 res["_telemetry"] = self._make_telemetry(start=start)
         return res
 

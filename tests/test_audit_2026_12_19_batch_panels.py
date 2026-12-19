@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import threading
 import unittest.mock as mock
@@ -71,3 +72,101 @@ def test_infer_panels_sends_one_request_with_all_images():
     assert backend._client.messages.create.call_count == 1
     blocks = backend._client.messages.create.call_args.kwargs["messages"][0]["content"]
     assert sum(1 for b in blocks if b["type"] == "image") == 3
+
+
+def _make_engine_with_fake_backend(response: dict[str, Any]):
+    """Build a SemanticEngine whose fake backend returns ``response``.
+
+    The fake answers ``infer_panels`` with the whole payload (one batch
+    response) and ``infer_panel`` with the payload first panel entry, so
+    both the batch path and the per-panel fallback can be exercised. Panel
+    entries without an ``index`` are stamped with their 1-based position so
+    the batch parser can map them back to images.
+    """
+    from rlpe.semantic_engine import SemanticEngine
+
+    panels = [dict(p) for p in response.get("panels", [])]
+    for i, p in enumerate(panels, start=1):
+        p.setdefault("index", i)
+    payload = {**response, "panels": panels}
+
+    class _FakeBackend:
+        model = "fake-batch-model"
+        enable_thinking = False
+
+        def __init__(self):
+            self.infer_panels_calls = 0
+            self.infer_panel_calls = 0
+
+        def infer_panels(
+            self,
+            panel_images,
+            system_prompt,
+            user_prompt,
+            caption_text="",
+            ocr_labels=None,
+        ):
+            self.infer_panels_calls += 1
+            return [{"raw_text": json.dumps(payload, ensure_ascii=False), "usage": None}]
+
+        def infer_panel(
+            self,
+            panel_image,
+            caption_text,
+            ocr_labels,
+            system_prompt,
+            user_prompt,
+            extra_image=None,
+        ):
+            self.infer_panel_calls += 1
+            first = panels[0] if panels else {}
+            return {"raw_text": json.dumps(first, ensure_ascii=False), "usage": None}
+
+    return SemanticEngine(_FakeBackend(), config={})
+
+
+def test_match_panels_batch_returns_one_match_per_image():
+    engine = _make_engine_with_fake_backend(
+        {"panels": [{"label": "A", "species": "Genus one", "confidence": 0.9}]}
+    )
+    imgs = [Image.new("RGB", (8, 8)) for _ in range(2)]
+    out = engine.match_panels_batch(imgs, [])
+    assert len(out) == 2
+    assert out[0].species == "Genus one"
+
+
+def test_match_panels_batch_sends_one_batch_request():
+    engine = _make_engine_with_fake_backend(
+        {
+            "panels": [
+                {"label": "A", "species": "Genus one", "confidence": 0.9},
+                {"label": "B", "species": "Genus two", "confidence": 0.8},
+            ]
+        }
+    )
+    imgs = [Image.new("RGB", (8, 8)) for _ in range(3)]
+    out = engine.match_panels_batch(imgs, [])
+    # One multi-image request for the whole batch; the third panel has no
+    # entry in the response, so it falls back to a single per-panel call.
+    assert engine.backend.infer_panels_calls == 1
+    assert len(out) == 3
+    assert out[0].species == "Genus one"
+    assert out[1].species == "Genus two"
+
+
+def test_match_panels_batch_falls_back_to_per_panel_on_batch_error(monkeypatch):
+    """A raised batch error must never lose a panel: fall back per panel."""
+    engine = _make_engine_with_fake_backend(
+        {"panels": [{"label": "A", "species": "Genus one", "confidence": 0.9}]}
+    )
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("batch exploded")
+
+    monkeypatch.setattr(engine, "_infer_vision_multi", _boom)
+    imgs = [Image.new("RGB", (8, 8)) for _ in range(2)]
+    out = engine.match_panels_batch(imgs, [])
+    assert len(out) == 2
+    assert out[0].species == "Genus one"
+    # Every panel was recovered through the per-panel path.
+    assert engine.backend.infer_panel_calls == 2
