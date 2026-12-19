@@ -132,10 +132,12 @@ def test_failed_run_output_write_removes_stale_bundle(tmp_path, monkeypatch):
     stale = manifest_dir / "run_output.json"
     stale.write_text(json.dumps({"stale": True}), encoding="utf-8")
 
-    def fail_write(_path, _payload):
+    def fail_write(*_args, **_kwargs):
         raise OSError("synthetic write failure")
 
-    monkeypatch.setattr("rlpe.pipeline._safe_write_json", fail_write)
+    # 2026-12-19 (P2): run_output.json is written by the streaming writer,
+    # not through ``_safe_write_json`` any more.
+    monkeypatch.setattr("rlpe.converters.write_run_output_streaming", fail_write)
     rows = pipe.run()
 
     assert len(rows) == 1

@@ -214,6 +214,10 @@ _KNOWN_EXTRA_KEYS = {
     # (strict caption-pair match). Default True. Read by pipeline.py.
     "llm_skip_strict_caption_match",
     "llm_retry_without_thinking",
+    # 2026-12-19 (P0/P1): batch caption parsing (one LLM call per <=6
+    # captions) and provider prompt caching (cache_control ephemeral).
+    "llm_batch_caption_parse",
+    "llm_prompt_caching",
     "llm_temperature",
     "llm_thinking_budget",
     # Round 6 + Round 7 multi-modal vision toggles
