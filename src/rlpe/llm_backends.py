@@ -1089,6 +1089,20 @@ class BaseLLMBackend:
     def infer_text(self, system_prompt: str, user_prompt: str) -> dict[str, Any]:
         raise NotImplementedError
 
+    def infer_panels(
+        self,
+        panel_images,
+        system_prompt: str,
+        user_prompt: str,
+        caption_text: str = "",
+        ocr_labels: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Default: sequential fallback (one request per image)."""
+        return [
+            self.infer_panel(img, caption_text, ocr_labels or [], system_prompt, user_prompt)
+            for img in panel_images
+        ]
+
 
 @dataclass(slots=True)
 class TransformersGemmaBackend(BaseLLMBackend):
@@ -3031,6 +3045,31 @@ class AnthropicCompatBackend(BaseLLMBackend):
             raise
         except Exception as exc:
             return self._make_error_result(exc)
+
+    def infer_panels(
+        self,
+        panel_images,
+        system_prompt: str,
+        user_prompt: str,
+        caption_text: str = "",
+        ocr_labels: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Send ONE request carrying N image blocks (batch panels).
+
+        Unlike the sequential ``BaseLLMBackend.infer_panels`` fallback,
+        the Anthropic-compatible wire protocol accepts multiple image
+        blocks in a single user message, so all panels are encoded as
+        separate ``image`` blocks followed by the shared ``user_prompt``
+        text block. The model returns one response for the whole batch
+        (later tasks split it back per panel in
+        ``SemanticEngine.match_panels_batch``).
+        """
+        if self.data_outbound_policy == "local_only":
+            return [self._local_only_noop("LLM disabled") for _ in panel_images]
+        blocks = [_encode_image_anthropic_block(img) for img in panel_images]
+        blocks.append({"type": "text", "text": user_prompt})
+        messages = [{"role": "user", "content": blocks}]
+        return [self._make_result(self._call_api(system_prompt, messages))]
 
     def infer_text(self, system_prompt: str, user_prompt: str) -> dict[str, Any]:
         if self.data_outbound_policy == "local_only":
