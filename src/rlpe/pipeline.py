@@ -8,6 +8,7 @@ import re
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import nullcontext
 from dataclasses import asdict
@@ -1264,11 +1265,26 @@ class RadiolarianPipeline:
             except Exception:
                 logger.debug("batch telemetry: could not bump %s", attr, exc_info=True)
 
-    def run(self) -> list[dict[str, Any]]:
+    def run_streaming(self) -> Iterator[dict[str, Any]]:
+        """Yield the pipeline result rows one at a time.
+
+        Task 2.1 of the 2026-12-19 backend-extraction plan: the former
+        ``run()`` body lives here and yields each row as soon as its paper
+        finishes, so a caller that only persists rows (the web API, task
+        2.2) never has to hold the whole batch in memory. ``run()`` stays
+        the list-returning wrapper.
+
+        The resume merge, the ``matches.jsonl`` write and the
+        ``run_output.json`` / ``llm_usage.json`` / ``manifest.json``
+        sidecars all still run exactly once, after every row has been
+        yielded. ``seen`` tracks the rows already handed to the caller so
+        the resume merge only re-yields the prior-run rows it carries in
+        (never a row the caller has already seen).
+        """
         self.prepare_dirs()
         pdf_files = sorted(self.config.pdf_dir.glob("*.pdf"))
-        if not pdf_files:
-            return []
+        if not pdf_files:  # empty batch: nothing to stream
+            return
 
         # Phase 42: cooperative cancellation. If the caller passes
         # a ``cancel_event`` (threading.Event), we check it between
@@ -1278,6 +1294,9 @@ class RadiolarianPipeline:
         cancel_event = self._cancel_event
 
         rows: list[dict[str, Any]] = []
+        # Task 2.1: ids of the rows already yielded to the caller, so the
+        # resume merge at the end never re-yields a row it has seen.
+        seen: set[int] = set()
         total = len(pdf_files)
         completed = 0
         # F19: wall-clock timing for job_meta.json (the GUI / web job
@@ -1495,7 +1514,10 @@ class RadiolarianPipeline:
                             if not done_fut.done() or done_fut.cancelled():
                                 continue
                             try:
-                                rows.extend(done_fut.result())
+                                for _r in done_fut.result():
+                                    rows.append(_r)
+                                    seen.add(id(_r))
+                                    yield _r
                             except Exception:
                                 logger.debug("cancelled worker result discarded", exc_info=True)
                         # 2026-12-14 (audit pipeline_a P1-1): the old code
@@ -1519,7 +1541,10 @@ class RadiolarianPipeline:
                             _pending_futures(futures),
                             _CANCEL_DRAIN_TIMEOUT,
                         )
-                        return rows
+                        # Generator: the rows above were already yielded; ending
+                        # the generator here skips the aggregate tail exactly as
+                        # the old early ``return rows`` did.
+                        return
                     pdf = futures[fut]
                     if fut.cancelled():
                         # Future was cancelled (e.g. the API sent a cancel
@@ -1559,9 +1584,15 @@ class RadiolarianPipeline:
                                     pdf.name,
                                 )
                             else:
-                                rows.extend(retry_rows)
+                                for _r in retry_rows:
+                                    rows.append(_r)
+                                    seen.add(id(_r))
+                                    yield _r
                     else:
-                        rows.extend(result_rows)
+                        for _r in result_rows:
+                            rows.append(_r)
+                            seen.add(id(_r))
+                            yield _r
                     completed += 1
                     self._emit_progress(
                         completed,
@@ -1601,6 +1632,12 @@ class RadiolarianPipeline:
         # run_output.json, built from ``rows`` below) carries prior
         # attempts' papers too.
         rows = self._merge_resume_rows(manifest_path, rows)
+        # Task 2.1: the merge may carry prior-run rows for papers this run
+        # did not reprocess. Those were never yielded, so hand them to the
+        # caller now; the rows this run produced were already streamed.
+        for _row in rows:
+            if id(_row) not in seen:
+                yield _row
         # 2026-11-24: a row published or merged on its own must say which
         # code produced it — run_output.json records that only once per run,
         # and matches.jsonl is what the production exports consume.
@@ -1809,7 +1846,15 @@ class RadiolarianPipeline:
         except Exception:
             logger.exception("Failed to write manifest.json; run_output.json is unaffected")
         self._emit_progress(total, total, f"Done — {len(rows)} matches")
-        return rows
+
+    def run(self) -> list[dict[str, Any]]:
+        """Return every row of the run as a list (unchanged contract).
+
+        Task 2.1: the body moved to :meth:`run_streaming`; this wrapper
+        keeps the historical ``list[dict]`` return so the API, CLI, GUI
+        and the existing tests see exactly the same result.
+        """
+        return list(self.run_streaming())
 
     def close(self) -> None:
         """Release GPU/CPU resources held by this pipeline instance.
