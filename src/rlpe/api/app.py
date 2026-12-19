@@ -804,6 +804,12 @@ class JobOptions(BaseModel):
     # Task 1.3 (2026-12-19): Stage-4 batch size. None = pipeline default
     # (1 = one match_panel call per panel; >1 batches panels per call).
     llm_match_batch_size: int | None = None
+    # 2026-12-19 (review fix): Stage-4.5 batch size, decode-cache cap, and
+    # OpenDataLoader full-page OCR zoom. Without these JobOptions fields
+    # (pydantic extra="ignore"), API callers' values were silently dropped.
+    llm_per_panel_batch_size: int | None = None
+    image_decode_cache_mb: int | None = None
+    od_ocr_zoom: float | None = None
     # 2026-12-19 (P0/P1): batch caption parsing and provider prompt caching.
     # None = pipeline default (both ON).
     llm_batch_caption_parse: bool | None = None
@@ -4766,6 +4772,9 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
             # Task 1.3 (2026-12-19): Stage-4 batch size — promoted onto
             # the typed PipelineConfig field by __post_init__.
             "llm_match_batch_size",
+            "llm_per_panel_batch_size",
+            "image_decode_cache_mb",
+            "od_ocr_zoom",
             "llm_batch_caption_parse",
             "llm_prompt_caching",
             "llm_diagnostic_dir",
@@ -5051,7 +5060,9 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
                 with RESULT_LOCK:
                     _stream_entry = RESULT_CACHE.get(job_id)
                     if _stream_entry is not None:
-                        _stream_entry.setdefault("result", []).append(row)
+                        if not isinstance(_stream_entry.get("result"), list):
+                            _stream_entry["result"] = []
+                        _stream_entry["result"].append(row)
             # Persist the merged aggregate, not the raw yields (see above).
             rows = _pipeline._last_run_rows
         else:

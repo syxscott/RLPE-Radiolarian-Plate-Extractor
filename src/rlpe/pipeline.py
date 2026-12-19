@@ -750,7 +750,9 @@ class RadiolarianPipeline:
         # Task 4.1 (2026-12-19): make ``image_decode_cache_mb`` effective at
         # runtime. ``preprocess._DECODE_CACHE`` defaults to 256 MB; push the
         # configured cap so a job that sets 0 (disable) or a larger cap
-        # actually changes the cache. 0 clears and disables the cache.
+        # actually changes the cache. 0 clears and disables the cache. The
+        # store is process-global: concurrent pipelines share one cache and
+        # the most recent ``set_decode_cache_limit_mb`` wins.
         set_decode_cache_limit_mb(self.config.image_decode_cache_mb)
         # Plan D: explicit --use-neural-matcher gate. Setting the flag
         # without --matcher-checkpoint-path silently falls back to the
@@ -5155,7 +5157,12 @@ class RadiolarianPipeline:
                         "{label, species, confidence, reasoning, alternative}."
                     )
                 _t0 = time.monotonic()
-                _out = self.semantic_engine.identify_panels_batch(_images, _prompts)
+                _out = self.semantic_engine.identify_panels_batch(
+                    _images,
+                    _prompts,
+                    caption_texts=[_cap for _, _, _cap, _ in chunk],
+                    ocr_labels=[[str(_r.get("panel_id", ""))] for _r, _, _, _ in chunk],
+                )
                 _dt = time.monotonic() - _t0
                 if not isinstance(_out, list) or len(_out) != len(chunk):
                     raise ValueError(
@@ -5168,10 +5175,17 @@ class RadiolarianPipeline:
                 for _item in chunk:
                     _one(*_item)
                 return
+            _served = 0
             for (_r, _crop, _cap, _ctx), _parsed in zip(chunk, _out):
                 if not isinstance(_parsed, dict) or not _parsed:
                     continue
+                if _parsed.pop("_batch_request", False):
+                    _served += 1
                 _stamp_and_gate(_r, _crop, _parsed, _dt)
+            # Review fix 2026-12-19: count only batch-served panels; per-panel
+            # fallbacks must not report calls saved.
+            if _served:
+                self._bump_batch_telemetry(groups=1, saved=max(0, _served - 1))
 
         if _per_panel_batch_size > 1:
             # The per-panel executor is unused in batch mode; release it
@@ -5179,9 +5193,6 @@ class RadiolarianPipeline:
             executor.shutdown(wait=True)
             for _start in range(0, len(capped_items), _per_panel_batch_size):
                 _pp_chunk = capped_items[_start : _start + _per_panel_batch_size]
-                # Task 1.6: one batch request issued for this chunk; a
-                # chunk of N panels replaces N-1 sequential calls.
-                self._bump_batch_telemetry(groups=1, saved=len(_pp_chunk) - 1)
                 _batch_chunk(_pp_chunk)
         else:
             try:
@@ -11556,7 +11567,7 @@ Rules:
             # Verdicts are keyed by ``id(row)`` so the per-row loop below can
             # stay a plain ``for m in deduped_matches`` (a source-guard test
             # asserts that literal shape).
-            _stage4_ready: list[tuple[int, Any, str | None]] = []
+            _stage4_ready: list[tuple[int, Path, str | None]] = []
             for m in deduped_matches:
                 if strict_pair_lookup:
                     _skip_key = _normalize_panel_label(m.panel_id or "") or (m.panel_id or "")
@@ -11564,24 +11575,27 @@ Rules:
                         continue
                 if not m.panel_path or not Path(m.panel_path).is_file():
                     continue
-                try:
-                    with _PILImage.open(m.panel_path) as _im:
-                        _stage4_img = _im.convert("RGB")
-                except Exception:
-                    continue
                 _md_i = m.metadata or {}
                 _stage4_ready.append(
                     (
                         id(m),
-                        _stage4_img,
+                        Path(m.panel_path),
                         _md_i.get("llm_visible_label") or _md_i.get("visible_label"),
                     )
                 )
             for _start in range(0, len(_stage4_ready), _stage4_batch_size):
-                _chunk = _stage4_ready[_start : _start + _stage4_batch_size]
-                # Task 1.6: one batch request issued for this chunk; a
-                # chunk of N panels replaces N-1 sequential per-panel calls.
-                self._bump_batch_telemetry(groups=1, saved=len(_chunk) - 1)
+                _chunk_meta = _stage4_ready[_start : _start + _stage4_batch_size]
+                # Review fix 2026-12-19: load each chunk lazily instead of
+                # materialising every panel image for the whole figure up front.
+                _chunk: list[tuple[int, Any, str | None]] = []
+                for _mkey, _ppath, _sugg in _chunk_meta:
+                    try:
+                        with _PILImage.open(_ppath) as _im:
+                            _chunk.append((_mkey, _im.convert("RGB"), _sugg))
+                    except Exception:
+                        continue
+                if not _chunk:
+                    continue
                 try:
                     _chunk_out = self.semantic_engine.match_panels_batch(
                         [_img for (_, _img, _) in _chunk],
@@ -11595,8 +11609,20 @@ Rules:
                     )
                     _chunk_out = None
                 if _chunk_out is not None and len(_chunk_out) == len(_chunk):
+                    _served = 0
                     for (_mkey, _, _), _pm in zip(_chunk, _chunk_out):
                         _stage4_verdicts[_mkey] = _pm
+                        if (
+                            isinstance(getattr(_pm, "raw", None), dict)
+                            and _pm.raw.get("batch_index") is not None
+                        ):
+                            _served += 1
+                    # Review fix 2026-12-19: count a batch group / saved calls
+                    # only after the batch actually served panels. A failed
+                    # chunk (full per-panel fallback) and a 1-panel batch
+                    # delegated to match_panel must not inflate telemetry.
+                    if _served:
+                        self._bump_batch_telemetry(groups=1, saved=max(0, _served - 1))
         new_matches = []
         for m in deduped_matches:
             # 2026-09-12: strict caption-pair skip — the label is already

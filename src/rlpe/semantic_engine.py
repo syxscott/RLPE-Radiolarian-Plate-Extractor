@@ -4541,23 +4541,50 @@ class SemanticEngine:
                     (suggested_labels or [None])[0],
                 )
             ]
-        system_prompt = _MATCH_PANEL_SYSTEM
-        pairs_json = _caption_pairs_json_cached(caption_pairs)
-        caption_block = f"\n[完整图说]\n{caption_text.strip()}\n" if caption_text else ""
+        visual_only = not caption_pairs
         labels = suggested_labels or [None] * len(panel_images)
         hint_lines = "\n".join(
             f"[PANEL {i + 1}]" + (f" 提示标签：{lab}" if lab else "")
             for i, lab in enumerate(labels)
         )
-        prompt = (
-            f"[候选配对（caption 解析）]\n{pairs_json}\n{caption_block}"
-            f"{_CACHE_PREFIX_MARKER}"
-            f"{hint_lines}\n"
-            "请为每个 panel 选出最可能的 label + 物种。严格输出 JSON："
-            '{"panels": [{"index": 1, "label": ..., "species": ..., "confidence": ..., "is_radiolarian": ..., "reasoning": ...}]}'
-        )
+        if visual_only:
+            system_prompt = _MATCH_PANEL_SYSTEM_VISUAL_ONLY
+            caption_block = (
+                f"\n[完整图说（仅供参考，可能为空）]\n{caption_text.strip()}\n"
+                if caption_text
+                else ""
+            )
+            prompt = (
+                (f"{caption_block}{_CACHE_PREFIX_MARKER}" if caption_block else "")
+                + f"{hint_lines}\n"
+                + "模式：visual-only。无候选物种清单，请完全依靠形态特征鉴定。\n"
+                + "请为每个 panel 选出最可能的属/种，严格输出 JSON："
+                + '{"panels": [{"index": 1, "label": ..., "species": ..., '
+                + '"confidence": ..., "is_radiolarian": ..., '
+                + '"open_nomenclature_strength": ..., "alternative": ..., '
+                + '"reasoning": ...}]}'
+            )
+        else:
+            system_prompt = _MATCH_PANEL_SYSTEM
+            pairs_json = _caption_pairs_json_cached(caption_pairs)
+            caption_block = f"\n[完整图说]\n{caption_text.strip()}\n" if caption_text else ""
+            prompt = (
+                f"[候选配对（caption 解析）]\n{pairs_json}\n{caption_block}"
+                f"{_CACHE_PREFIX_MARKER}"
+                f"{hint_lines}\n"
+                "请为每个 panel 选出最可能的 label + 物种。严格输出 JSON："
+                '{"panels": [{"index": 1, "label": ..., "species": ..., '
+                '"confidence": ..., "is_radiolarian": ..., '
+                '"open_nomenclature_strength": ..., "alternative": ..., '
+                '"reasoning": ...}]}'
+            )
         try:
             raw = self._infer_vision_multi(system_prompt, prompt, panel_images)
+            if not isinstance(raw, dict) or raw.get("fallback_used"):
+                return [
+                    self.match_panel(img, caption_pairs, caption_text, lab)
+                    for img, lab in zip(panel_images, labels)
+                ]
             parsed = _safe_json_loads(raw.get("raw_text", "") or "")
         except (PipelineCancelledError, FallbackRecommendedError):
             raise
@@ -4591,6 +4618,19 @@ class SemanticEngine:
             if not isinstance(item, dict):
                 out.append(self.match_panel(img, caption_pairs, caption_text, lab))
                 continue
+            _verdict_missing = "is_radiolarian" not in item
+            _raw: dict[str, Any] = {
+                "batch_index": i,
+                "votes": 1,
+                "agreement": 1.0,
+            }
+            if _verdict_missing:
+                _raw["is_radiolarian_verdict_missing"] = True
+            try:
+                _raw["llm_response_text"] = json.dumps(item, ensure_ascii=False)[:2000]
+            except Exception:
+                pass
+            _raw.update(_telemetry_subset(raw))
             out.append(
                 PanelMatch(
                     panel_id="?",
@@ -4598,8 +4638,12 @@ class SemanticEngine:
                     species=_clean_llm_species(item.get("species")),
                     confidence=_safe_conf(item.get("confidence")),
                     reasoning=str(item.get("reasoning") or "").strip(),
+                    alternative=str(item.get("alternative") or "").strip() or None,
                     is_radiolarian=_safe_bool(item.get("is_radiolarian"), default=True),
-                    raw={"batch_index": i},
+                    open_nomenclature_strength=str(
+                        item.get("open_nomenclature_strength") or "none"
+                    ),
+                    raw=_raw,
                 )
             )
         return out
@@ -4608,6 +4652,8 @@ class SemanticEngine:
         self,
         panel_images: list[Image.Image],
         prompts: list[str],
+        caption_texts: list[str] | None = None,
+        ocr_labels: list[list[str]] | None = None,
     ) -> list[dict[str, Any]]:
         """Stage 4.5 batch: N panel images + per-panel prompts -> N dicts.
 
@@ -4628,8 +4674,21 @@ class SemanticEngine:
         prompts = list(prompts or [])
         if len(prompts) < n:
             prompts = prompts + [""] * (n - len(prompts))
+        captions = list(caption_texts or [])
+        if len(captions) < n:
+            captions = captions + [""] * (n - len(captions))
+        ocr_lists: list[list[str]] = [list(x or []) for x in (ocr_labels or [])]
+        if len(ocr_lists) < n:
+            ocr_lists = ocr_lists + [[] for _ in range(n - len(ocr_lists))]
         if n == 1:
-            return [self._identify_panel_dict(panel_images[0], prompts[0])]
+            return [
+                self._identify_panel_dict(
+                    panel_images[0],
+                    prompts[0],
+                    caption_text=captions[0],
+                    ocr_labels=ocr_lists[0],
+                )
+            ]
         hint_lines = "\n".join(f"[PANEL {i + 1}]\n{(prompts[i] or '').strip()}" for i in range(n))
         prompt = (
             f"{hint_lines}\n"
@@ -4647,11 +4706,23 @@ class SemanticEngine:
                 "identify_panels_batch: batch inference failed; falling back to per-panel"
             )
             return [
-                self._identify_panel_dict(img, prompts[i]) for i, img in enumerate(panel_images)
+                self._identify_panel_dict(
+                    img,
+                    prompts[i],
+                    caption_text=captions[i],
+                    ocr_labels=ocr_lists[i],
+                )
+                for i, img in enumerate(panel_images)
             ]
         if not isinstance(parsed, dict) or not isinstance(parsed.get("panels"), list):
             return [
-                self._identify_panel_dict(img, prompts[i]) for i, img in enumerate(panel_images)
+                self._identify_panel_dict(
+                    img,
+                    prompts[i],
+                    caption_text=captions[i],
+                    ocr_labels=ocr_lists[i],
+                )
+                for i, img in enumerate(panel_images)
             ]
         by_index: dict[int, Any] = {}
         for item in parsed["panels"]:
@@ -4668,7 +4739,14 @@ class SemanticEngine:
         for i, img in enumerate(panel_images, start=1):
             item = by_index.get(i)
             if not isinstance(item, dict):
-                out.append(self._identify_panel_dict(img, prompts[i - 1]))
+                out.append(
+                    self._identify_panel_dict(
+                        img,
+                        prompts[i - 1],
+                        caption_text=captions[i - 1],
+                        ocr_labels=ocr_lists[i - 1],
+                    )
+                )
                 continue
             out.append(
                 {
@@ -4677,6 +4755,7 @@ class SemanticEngine:
                     "confidence": _safe_conf(item.get("confidence")),
                     "reasoning": str(item.get("reasoning") or "").strip(),
                     "alternative": str(item.get("alternative") or "").strip() or None,
+                    "_batch_request": True,
                 }
             )
         return out
@@ -4685,6 +4764,8 @@ class SemanticEngine:
         self,
         panel_image: Image.Image,
         prompt: str,
+        caption_text: str = "",
+        ocr_labels: list[str] | None = None,
     ) -> dict[str, Any]:
         """Per-panel fallback for identify_panels_batch.
 
@@ -4697,8 +4778,8 @@ class SemanticEngine:
         try:
             raw = self.backend.infer_panel(
                 panel_image=panel_image,
-                caption_text="",
-                ocr_labels=[],
+                caption_text=caption_text,
+                ocr_labels=list(ocr_labels or []),
                 system_prompt=_MATCH_PANEL_SYSTEM,
                 user_prompt=prompt,
             )

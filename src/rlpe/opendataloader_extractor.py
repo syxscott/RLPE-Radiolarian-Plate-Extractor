@@ -3,6 +3,7 @@ from __future__ import annotations
 import difflib
 import json
 import logging
+import math
 import os
 import re
 import sys
@@ -1667,7 +1668,7 @@ def _ocr_full_page_zoom(zoom: Any) -> float:
         value = float(zoom)
     except (TypeError, ValueError):
         return _DEFAULT_OCR_FULL_PAGE_ZOOM
-    if value != value or value <= 0.0:  # NaN or non-positive
+    if not math.isfinite(value) or value <= 0.0:  # NaN/inf or non-positive
         return _DEFAULT_OCR_FULL_PAGE_ZOOM
     return value
 
