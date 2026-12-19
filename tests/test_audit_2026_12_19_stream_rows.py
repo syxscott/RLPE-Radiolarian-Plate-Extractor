@@ -87,7 +87,7 @@ def test_run_streaming_yields_rows_and_writes_aggregate(tmp_path, monkeypatch):
 
 
 def test_run_is_list_wrapper_of_run_streaming(tmp_path, monkeypatch):
-    """``run()`` returns exactly what the generator yields (same order)."""
+    """``run()`` returns the same rows the generator yields (no-resume case)."""
     pipe, _ = _build_pipe_with_fake_match(
         monkeypatch, tmp_path, matches_per_pdf=[[_row("1"), _row("2")]]
     )
@@ -123,3 +123,42 @@ def test_run_streaming_carries_resume_rows(tmp_path, monkeypatch):
         if line
     ]
     assert [r["panel_id"] for r in written] == ["prior"]
+
+
+def test_run_excludes_stub_only_current_rows_on_resume(tmp_path, monkeypatch):
+    """A resume run whose current paper produced only stubs keeps its prior
+    real rows and returns NO stub rows (the pre-change ``run()`` contract).
+
+    ``run_streaming()`` still yields the stub as it is produced; ``run()``
+    returns the final merged aggregate, which drops it.
+    """
+    pdf_dir = tmp_path / "pdfs"
+    pdf_dir.mkdir()
+    pdf = pdf_dir / "paper.pdf"
+    pdf.write_bytes(b"%PDF-1.4 stub")
+    cfg = PipelineConfig(
+        pdf_dir=pdf_dir,
+        work_dir=tmp_path / "work",
+        num_workers=1,
+        extra={"resume": True},
+    )
+    pipe = RadiolarianPipeline(cfg)
+    pid = stable_id(pdf)
+    write_jsonl(cfg.manifests_dir() / "matches.jsonl", [_row("real", paper_id=pid)])
+    stub = {
+        "paper_id": pid,
+        "figure_id": "_ingestion_grobid_failed",
+        "panel_id": None,
+        "species": None,
+        "metadata": {"ingestion_warning": True, "ingestion_error": "boom"},
+    }
+    monkeypatch.setattr(pipe, "_process_one_pdf", lambda p: [stub])
+
+    streamed = list(pipe.run_streaming())
+    # The stub is streamed as it is produced ...
+    assert any(RadiolarianPipeline._is_stub_row(r) for r in streamed)
+
+    # ... but run() returns the merged aggregate: the carried real row only.
+    rows = pipe.run()
+    assert [r["panel_id"] for r in rows] == ["real"]
+    assert not any(RadiolarianPipeline._is_stub_row(r) for r in rows)
