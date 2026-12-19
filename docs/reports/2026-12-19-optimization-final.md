@@ -1,7 +1,7 @@
 # Backend extraction optimization — final report (2026-12-19)
 
 **Plan:** `docs/plans/2026-12-19-backend-extraction-optimization.md`
-**Branch:** `perf/backend-extraction-p3-2026-12-19` (24 commits on top of `main`)
+**Branch:** `perf/backend-extraction-p3-2026-12-19` (commit list in the appendix below)
 **Base:** `main` `cfe20bb`
 **Head at report time:** `0498ad7` (this report is committed on top)
 
@@ -78,7 +78,7 @@ Notes: single paper (`beccaro2006`), saved Minimax provider (Volcengine Ark 400,
 ### Static checks (V5 — PARTIAL)
 
 - `ruff check src/ tests/ scripts/ production/` → `All checks passed!`.
-- `ruff format --check src/ tests/ scripts/ production/` → clean for `src/`, `tests/`, `scripts/`; **24 pre-existing files under `production/`** would be reformatted (untouched by this branch; out of scope of the optimization changes).
+- `ruff format --check src/ tests/ scripts/ production/` → clean for `src/`, `tests/`, `scripts/`; **24 pre-existing files under `production/`** would be reformatted (untouched by this branch; confirmed via empty `git diff --stat main -- production/`; out of scope of the optimization changes).
 - All files changed in this branch pass both `ruff check` and `ruff format --check`.
 
 ### Targeted regression (V6 — PARTIAL)
@@ -92,9 +92,9 @@ pytest tests/test_audit_2026_12_19_batch_panels.py \
 80 passed in 8.16s
 ```
 
-Additional regression runs: OD/OCR suite `81 passed, 2 skipped`; P4.2 read-back/v4 suite `36 passed`.
+Additional regression runs: OD/OCR suite `81 passed, 2 skipped`; P4.2 read-back/v4 suite `36 passed`; `test_audit_all_2026_12_05_export_image.py` `33 passed`; `test_config_io.py` `4 passed`.
 
-Full suite: not green because of known environment failures (see below). The chunked runner is provided to isolate them; `--list` reports 474 test files in 12 chunks.
+Full suite: not green because of known environment failures (see below). The chunked runner is provided to isolate them; `--list` reports 474 test files in 12 chunks. A real run with `scripts/ops/run_full_pytest.py --chunk-size 20` stopped at **chunk 1/24** with exit `3221225477` (native access violation inside EasyOCR/torch, starting from `tests/test_api_app.py`); the runner printed the failing chunk file list and returned the failure, confirming its failure-reporting contract.
 
 ### Smoke (V7 — PARTIAL)
 
@@ -112,7 +112,9 @@ Outputs exist and parse:
 - `D:/rlpe_out/smoke_20261219/output/manifests/llm_usage.json`: `calls=18, errors=18, input_tokens=0, output_tokens=0`, backend `anthropic`, model `glm-5.3-flash`
 - `manifest.json` reports `n_rows=1`, engine `zero_rows`, ingestion_error "0 rows after extraction + all fallbacks"
 
-So the run produced valid files but **not** a valid species extraction: the saved LLM provider failed every call (the GPU/paddleocr path also has known PaddleOCR `NotImplementedError` on this host). This smoke validates file generation/parsing, not end-to-end extraction quality.
+A second attempt with the saved Minimax preset (`--llm-profile Minimax`, fresh work dir `D:/rlpe_out/smoke_20261219_minimax`) reached the model — `llm_usage.json` reported `calls=18, errors=2, input_tokens=21100, output_tokens=1670, cache_read_input_tokens=4608` (model `MiniMax-M3`) — but still ended with exit `1`, `rows=1`, and the same `_ingestion_zero_rows` stub ("0 rows after extraction + all fallbacks"). The output files exist and parse in both runs.
+
+So the smoke produced valid files but **not** a valid species extraction: with the default saved provider all LLM calls errored; with Minimax most LLM calls answered, yet figure-caption pairing / panel matching rejected every detected figure (consistent with known PaddleOCR `NotImplementedError` / OCR limitations on this host). This smoke validates file generation, JSON parsing, and provider connectivity, not end-to-end extraction quality.
 
 ## Skipped / known-broken tests and environment issues
 
