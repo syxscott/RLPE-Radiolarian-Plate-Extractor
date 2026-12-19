@@ -639,6 +639,28 @@ def _taxon_parts(species: str | None) -> dict[str, str | None]:
             "generic_name": None,
         }
 
+    # 2026-12-20 live-test fix (Ito 2021): "Closed nassellarian" is an
+    # informal morphology descriptor, not a Latin binomial. Treating its
+    # second word as a specific epithet minted a fake species rank.
+    # Keep the whole string in ``qualifier`` and leave genus/epithet None.
+    _informal_second_tokens = {
+        "nassellarian",
+        "nassellaria",
+        "spumellarian",
+        "spumellaria",
+        "radiolarian",
+        "radiolaria",
+        "indeterminate",
+    }
+    if len(tokens) >= 2 and tokens[1].rstrip(".,;?").lower() in _informal_second_tokens:
+        return {
+            "genus": None,
+            "specific_epithet": None,
+            "qualifier": " ".join(tokens),
+            "authority": authority,
+            "generic_name": generic_name,
+        }
+
     # Audit 2026-08-19 M-2: merge the ICZN "ex grege" open-naming
     # group marker ("ex gr." / "ex group" / "ex gr") into a single
     # qualifier token.  ICZN uses the construction "Genus ex gr.
@@ -1721,7 +1743,15 @@ def taxon_records_from_matches(matches: list[MatchResult]) -> list[dict[str, Any
             authority=pbdb_tax.get("authority") or authorship,
             rank=(
                 pbdb_tax.get("rank")
-                or ("species" if parts["specific_epithet"] else "genus_or_other")
+                or (
+                    "species"
+                    if parts["specific_epithet"]
+                    else (
+                        "informal"
+                        if parts["genus"] is None and parts["qualifier"]
+                        else "genus_or_other"
+                    )
+                )
             ),
             # P3-4 fix: when PBDB provides taxonomy, tag source as "paleodb"
             # so consumers can distinguish PBDB-sourced family/order from
