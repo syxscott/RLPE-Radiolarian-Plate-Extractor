@@ -220,6 +220,11 @@ class OpenDataLoaderExtractor:
                     "OpenDataLoader did not produce a new JSON report; refusing to reuse stale output"
                 )
             data = _load_json(json_path)
+            # 2026-12-20 live-test fix: stitch split captions once on the loaded
+            # JSON so every downstream walker (pairing, unpaired-caption rescue,
+            # orphan-page rescue, fulltext) sees the complete caption text.
+            if isinstance(data.get("kids"), list):
+                data["kids"] = _stitch_caption_blocks(data["kids"])
             figures = self._extract_figures(data, out, paper_id) or []
             # Supplement: rescue Fig. N captions that ``_extract_figures``
             # dropped (e.g. because they weren't paired with an image
@@ -845,7 +850,7 @@ class OpenDataLoaderExtractor:
         for el in _iter_all_elements(kids):
             if el.get("type") != "caption":
                 continue
-            content = (el.get("content") or "").strip()
+            content = _normalize_od_caption_text((el.get("content") or "").strip())
             low = content.lower()
             # Phase 27: use the shared predicate so JA 図 markers
             # also pass this filter (line 1192 area of
@@ -1092,6 +1097,10 @@ class OpenDataLoaderExtractor:
         kids: list[dict[str, Any]] = data.get("kids") or []
         if not kids:
             return []
+        # 2026-12-20 live-test fix: OD splits one caption across several elements
+        # and mangles the Fig.N prefix; stitch + normalize BEFORE collecting.
+        kids = _stitch_caption_blocks(kids)
+        data = {**data, "kids": kids}
 
         images: list[dict[str, Any]] = []
         captions: list[dict[str, Any]] = []
@@ -1250,9 +1259,33 @@ class OpenDataLoaderExtractor:
         # Phase 28: forward the caption-window so the rescue hard cap
         # scales with the operator's choice (default 5 → cap 20,
         # matching the legacy behaviour).
-        return _rescue_missing_images(
+        pairs = _rescue_missing_images(
             pairs, kids, output_dir, paper_id, caption_window=self.caption_window
         )
+        # 2026-12-20 live-test invariant: one plate image may describe only
+        # one figure; a shared basename means a caption was paired to a
+        # foreign image. Keep the first claim and flag the duplicate.
+        seen_basenames: set[str] = set()
+        for _p in pairs:
+            _kept: list[str] = []
+            for _ip in _p.image_paths or []:
+                _bn = Path(_ip).name
+                if _bn in seen_basenames:
+                    _p.metadata = dict(_p.metadata or {})
+                    _p.metadata["image_pairing_conflict"] = True
+                    logger.warning(
+                        "_extract_figures: %s shares image %s with an earlier figure — dropping the duplicate",
+                        _p.figure_id,
+                        _bn,
+                    )
+                    continue
+                seen_basenames.add(_bn)
+                _kept.append(_ip)
+            _p.image_paths = _kept
+            if not _kept:
+                _p.metadata = dict(_p.metadata or {})
+                _p.metadata["image_unpaired"] = True
+        return pairs
 
 
 def _rescue_unmatched_captions(
@@ -1300,7 +1333,7 @@ def _rescue_unmatched_captions(
     rescued: list[FigureCaptionPair] = []
     all_caps = [el for el in _iter_all_elements(kids) if el.get("type") == "caption"]
     for cap in all_caps:
-        text = (cap.get("content") or "").strip()
+        text = _normalize_od_caption_text((cap.get("content") or "").strip())
         low = text.lower()
         # Phase 27: shared predicate — JA 図 markers now pass this
         # filter alongside English Fig./Figure prefixes. See
@@ -1370,15 +1403,12 @@ def _rescue_missing_images(
     are not disturbed.
     """
     # Cross-page rescue: each caption-only pair needs the closest
-    # orphan image. We track which images have already been attached
-    # to a stub (rescued) pair in this same call so two captions
-    # don't fight over the same image — but we do NOT block plate
-    # pairs' images, because one physical plate image can be the
-    # target of multiple "Fig. N" captions (think a single plate
-    # with several labeled species). This means a plate pair's
-    # image will be reused by the rescue if a caption-only pair
-    # later wants it; that's the correct behaviour for the
-    # appendix-style layout this function was added to support.
+    # orphan image. 2026-12-20 live-test fix (Ito 2021): an image is
+    # claimed AT MOST ONCE across the whole paper. The old comment
+    # allowed reuse of plate-pair images, which attached imageFile5 to
+    # both Fig.4 and Fig.5 — Fig.4's caption then described Fig.5's
+    # pixels. A caption with no available image stays image-less and is
+    # stamped ``image_unpaired`` instead of borrowing a foreign plate.
     rescued_used_keys: set[tuple[int, int]] = set()
 
     # Round 9 (Bug-H3): collect the basenames of every image_path
@@ -1459,9 +1489,13 @@ def _rescue_missing_images(
             except (TypeError, ValueError):
                 img_id = -1
             # Skip images already attached to another stub pair in
-            # THIS rescue call. We intentionally allow reuse of plate
-            # images (see comment at top of function).
+            # THIS rescue call, and images claimed by any earlier pair
+            # (including ones picked earlier in this same loop).
             if (img_page, img_id) in rescued_used_keys:
+                continue
+            src = img.get("source") or ""
+            basename = Path(src).name if src else (f"imageFile{img_id}.png" if img_id >= 0 else "")
+            if basename and basename in claimed_basenames:
                 continue
             page_diff = abs(img_page - cap_page)
             # Phase 28: rescue hard cap is now ``caption_window * 4``.
@@ -1499,6 +1533,14 @@ def _rescue_missing_images(
                 except (TypeError, ValueError):
                     _rescued_id = -1
                 rescued_used_keys.add((int(best_img.get("page number", 0) or 0), _rescued_id))
+                _src = best_img.get("source") or ""
+                _picked_bn = Path(_src).name if _src else f"imageFile{_rescued_id}.png"
+                claimed_basenames.add(_picked_bn)
+                claimed_basenames.add(Path(resolved[0]).name)
+        if not p.image_paths:
+            p.metadata = dict(p.metadata or {})
+            p.metadata["image_unpaired"] = True
+            logger.warning("_rescue_missing_images: %s has no available image", p.figure_id)
         out_pairs.append(p)
     return out_pairs
 
@@ -2427,6 +2469,109 @@ def _bind_journal_cross_page_captions(
     _ = caption_window  # reserved: future backward-window variants
 
 
+# ---- caption stitching / normalization (2026-12-20 live-test fixes) --------
+
+# A caption that OD split across two elements ends mid-enumeration: trailing
+# comma / range dash, an unclosed '(' (e.g. "(2–20, 22, 23,"), or a dangling
+# open-nomenclature marker. Only these shapes trigger continuation stitching.
+_CAPTION_TRAILING_INCOMPLETE_RE = re.compile(
+    r"(?:[,\-–:]|\([^)]*|\(\s*\d[\d\s,–\-]*\)|\bcf\.|\baff\.|\bsp\.)\s*$"
+)
+_NEW_CAPTION_START_RE = re.compile(
+    r"^\s*(?:Fig(?:ure)?|Plate|Pl\.|图版|圖版|図版|図)\s*[.\dIVX]", re.IGNORECASE
+)
+_FIG_PREFIX_RE = re.compile(r"^\s*(?P<prefix>(?:Fig(?:ure)?\s*\.?\s*)+)\s*", re.IGNORECASE)
+_FIG_NUM_TOKEN_RE = re.compile(r"^(?:\s*(?:Fig(?:ure)?\s*\.?\s*)*)(?P<num>\d{1,3})(?!\d)", re.IGNORECASE)
+_FIG_TOKEN_RE = re.compile(r"Fig(?:ure)?", re.IGNORECASE)
+
+
+def _caption_expects_continuation(text: str) -> bool:
+    t = (text or "").rstrip()
+    if not t:
+        return False
+    if t.count("(") > t.count(")"):
+        return True
+    return bool(_CAPTION_TRAILING_INCOMPLETE_RE.search(t))
+
+
+def _normalize_od_caption_text(text: str) -> str:
+    """Collapse OD's duplicated Fig prefix ("Fig.Fig.44" / "Fig. Fig.5" /")
+    "Fig. 8Fig. 8") into a single canonical "Fig. N " prefix."""
+    if not text:
+        return text
+    m = _FIG_PREFIX_RE.match(text)
+    if not m:
+        return text
+    n_fig = len(_FIG_TOKEN_RE.findall(m.group("prefix")))
+    rest = text[m.end():]
+    m2 = _FIG_NUM_TOKEN_RE.match(rest)
+    if not m2:
+        return text
+    num = m2.group("num")
+    rest = rest[m2.end():]
+    # duplicated number: "Fig. 6 6 ...", "Fig. 8Fig. 8 ...", "Fig. 10 Fig. 10 ..."
+    m3 = _FIG_NUM_TOKEN_RE.match(rest)
+    if m3 and m3.group("num") == num:
+        rest = rest[m3.end():]
+    elif n_fig >= 2 and len(num) == 2 and num[0] == num[1]:
+        # "Fig.Fig.44" — OD repeated both the Fig token and the number digit
+        num = num[0]
+    rest = rest.strip()
+    if rest.startswith("."):
+        rest = rest[1:].strip()
+    return f"Fig. {int(num)} {rest}" if rest else f"Fig. {int(num)}"
+
+
+def _stitch_caption_blocks(kids: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Merge OD caption blocks split into caption/heading + following paragraph.
+
+    OpenDataLoader emits the first line of a caption as a ``caption`` or
+    ``heading`` element and the continuation as a plain ``paragraph`` on the
+    same page (Ito 2021 Fig.4/Fig.6). The old extractor read only the first
+    element, so the species list was truncated. This pass appends the
+    continuation paragraphs to the caption and drops them from the kid list,
+    and normalizes duplicated "Fig.N" prefixes on the caption elements.
+    """
+    out: list[dict[str, Any]] = []
+    i = 0
+    while i < len(kids):
+        node = kids[i]
+        if not isinstance(node, dict):
+            out.append(node)
+            i += 1
+            continue
+        ntype = node.get("type")
+        content = node.get("content") or ""
+        if ntype in ("caption", "heading", "paragraph"):
+            content = _normalize_od_caption_text(content)
+        if ntype in ("caption", "heading") and _caption_expects_continuation(content):
+            merged = {**node, "content": content}
+            page = node.get("page number")
+            j = i + 1
+            while j < len(kids) and _caption_expects_continuation(merged.get("content") or ""):
+                nxt = kids[j]
+                if (
+                    not isinstance(nxt, dict)
+                    or nxt.get("type") != "paragraph"
+                    or nxt.get("page number") != page
+                ):
+                    break
+                nxt_text = (nxt.get("content") or "").strip()
+                if not nxt_text or _NEW_CAPTION_START_RE.match(nxt_text):
+                    break
+                merged["content"] = (merged.get("content") or "").rstrip() + " " + nxt_text
+                j += 1
+            out.append(merged)
+            i = j
+            continue
+        out.append(
+            {**node, "content": content}
+            if ntype in ("caption", "heading", "paragraph")
+            else node
+        )
+        i += 1
+    return out
+
 def _find_plate_captions(
     kids: list[dict[str, Any]],
     caption_window: int = 5,
@@ -3008,6 +3153,43 @@ def _images_within_page_range(
     return out
 
 
+def _bbox_of_element(el: dict[str, Any] | None) -> tuple[float, float, float, float] | None:
+    if not isinstance(el, dict):
+        return None
+    bb = el.get("bounding box")
+    if not bb or len(bb) < 4:
+        return None
+    return float(bb[0]), float(bb[1]), float(bb[2]), float(bb[3])
+
+
+def _select_caption_adjacent_image(
+    candidates: list[dict[str, Any]], cap: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Pick the single image visually adjacent to a fig-kind caption.
+
+    2026-12-20 live-test fix (Ito 2021): Fig.3 and Fig.4 captions share page 4.
+    The old fig-kind pass claimed EVERY unclaimed same-page image, so Fig.3
+    swallowed imageFile4 (Fig.4's plate). We now claim only the image above
+    the caption (closest vertical gap), else the nearest image by vertical
+    distance. Without bbox evidence we still claim just the first candidate.
+    """
+    if not candidates:
+        return []
+    cap_bb = _bbox_of_element(cap.get("element"))
+    if cap_bb is None or len(candidates) == 1:
+        return [candidates[0]]
+    cap_top = cap_bb[3]
+
+    def _score(img: dict[str, Any]) -> tuple[int, float]:
+        bb = _bbox_of_element(img)
+        if bb is None:
+            return (2, float("inf"))
+        if bb[1] >= cap_top - 2:
+            return (0, abs(bb[1] - cap_top))
+        return (1, abs(cap_top - bb[3]))
+
+    return [min(candidates, key=_score)]
+
 def _build_figures_from_plate_captions(
     plate_captions: list[dict[str, Any]],
     images: list[dict[str, Any]],
@@ -3119,7 +3301,9 @@ def _build_figures_from_plate_captions(
             # captioned on the image's own page, so claim same-page
             # images first and only widen to the window when the
             # caption page has no unclaimed image at all.
-            candidates = _unclaimed_in_range(page_lo, page_lo)
+            candidates = _select_caption_adjacent_image(
+                _unclaimed_in_range(page_lo, page_lo), cap
+            )
             if not candidates:
                 # 2026-09-12: when widening, skip pages claimed by a
                 # cross-page journal caption — those full-bleed pages
@@ -3140,11 +3324,14 @@ def _build_figures_from_plate_captions(
                 # genuinely point 2+ pages ahead are rare and are better
                 # served by _rescue_missing_images than by theft.
                 _widen_hi = min(page_lo + 1, page_hi)
-                candidates = [
-                    im
-                    for im in _unclaimed_in_range(page_lo, _widen_hi)
-                    if int(im.get("page number", 0) or 0) not in _xp_pages
-                ]
+                candidates = _select_caption_adjacent_image(
+                    [
+                        im
+                        for im in _unclaimed_in_range(page_lo, _widen_hi)
+                        if int(im.get("page number", 0) or 0) not in _xp_pages
+                    ],
+                    cap,
+                )
         else:
             # Candidate images: in [page_lo, page_hi], not already claimed.
             candidates = _unclaimed_in_range(page_lo, page_hi)
