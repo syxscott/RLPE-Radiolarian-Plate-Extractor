@@ -582,6 +582,38 @@ _OPEN_NOM_INITIALS: frozenset[str] = frozenset(
 # "Cannartus sp. Y" — a single-letter form label after an open-nom
 # marker is NOT a trailing Spanish conjunction.
 _FORM_LABEL_PRECEDERS: frozenset[str] = frozenset({"sp", "spp", "cf", "aff", "subsp"})
+# 2026-12-20 live-test fix (Ito 2021): plain-English morphology descriptors
+# ("Closed nassellarian", "Conodont fragment") are not Latin binomials. When
+# one of these appears as the second token the value is a descriptive phrase,
+# never a species name — neither the species gate nor the taxon splitter may
+# treat the word as a specific epithet.
+INFORMAL_DESCRIPTOR_TOKENS: frozenset[str] = frozenset(
+    {
+        "nassellarian",
+        "nassellaria",
+        "spumellarian",
+        "spumellaria",
+        "radiolarian",
+        "radiolaria",
+        "indeterminate",
+        "fragment",
+        "fragments",
+        "test",
+        "tests",
+        "shell",
+        "shells",
+        "skeleton",
+        "spine",
+        "spines",
+        "valve",
+        "valves",
+        "piece",
+        "pieces",
+        "debris",
+        "cone",
+        "cones",
+    }
+)
 
 
 class SpeciesSanitizeResult(NamedTuple):
@@ -616,6 +648,11 @@ def sanitize_species_value(value: str | None, caption: str | None = None) -> Spe
     tokens = s.split()
     if any(t.lower().strip(".,;:()") in _WATERMARK_TOKENS for t in tokens) or _URLISH_RE.search(s):
         return SpeciesSanitizeResult(None, "drop", "watermark_token")
+    # 2026-12-20 live-test fix (Ito 2021): "Conodont fragment" / "Closed
+    # nassellarian" are descriptive phrases, not species names. Drop them so
+    # the row keeps its panel but carries species=None.
+    if len(tokens) >= 2 and tokens[1].lower().strip(".,;:()") in INFORMAL_DESCRIPTOR_TOKENS:
+        return SpeciesSanitizeResult(None, "drop", "informal_descriptor")
     if not any(ch.isalpha() for ch in s) or _PURE_NUMBER_RE.match(s):
         return SpeciesSanitizeResult(None, "drop", "not_a_name")
 
