@@ -735,6 +735,128 @@ def _correction_basename(value: object) -> str:
     return correction_basename(value)
 
 
+# ---------------------------------------------------------------------------
+# 2026-12-20 (live-test fix Task 11): per-figure checkpoint
+# ---------------------------------------------------------------------------
+# Ito 2021 took ~31 min / 175 panels in one run; when the worker crashed
+# mid-paper, the retry re-ran every figure's LLM chain from scratch. Each
+# completed plate figure now appends one JSON line to
+# ``<work_dir>/_checkpoints/<paper_id>.figures.jsonl``
+# (``{"figure_id": ..., "rows": [...]}``); a retried run replays cached
+# figures and only recomputes the missing ones. The file is removed when
+# the paper finishes (the .done marker is written), so a later
+# deliberate re-run starts clean.
+_FIGURE_CHECKPOINT_WRITE_LOCK = threading.Lock()
+
+
+def _figure_checkpoint_path(work_dir: Path | str, paper_id: str) -> Path:
+    """Path of the per-paper per-figure checkpoint JSONL."""
+    return Path(work_dir) / "_checkpoints" / f"{paper_id}.figures.jsonl"
+
+
+def _json_safe_payload(value: Any) -> Any:
+    """Best-effort conversion of row payloads into JSON-serialisable data.
+
+    Figure rows are plain dicts by the time they leave ``_process_region``,
+    but they can carry numpy scalars/arrays from the classical matcher or
+    bbox tuples. Tuples become lists and numpy scalars their Python
+    equivalents; anything else unknown is stringified rather than losing
+    the whole checkpoint line.
+    """
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, dict):
+        return {str(k): _json_safe_payload(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_json_safe_payload(v) for v in value]
+    if isinstance(value, np.generic):
+        try:
+            return value.item()
+        except Exception:
+            return str(value)
+    if isinstance(value, np.ndarray):
+        return _json_safe_payload(value.tolist())
+    if isinstance(value, Path):
+        return str(value)
+    if hasattr(value, "item"):
+        try:
+            return value.item()
+        except Exception:
+            pass
+    return str(value)
+
+
+def _load_figure_checkpoint(path: Path) -> dict[str, list[dict[str, Any]]]:
+    """Read a figures checkpoint JSONL into ``{figure_id: rows}``.
+
+    Later lines win (a figure that completed twice after a torn retry
+    keeps its latest rows). Malformed / truncated lines are skipped with
+    a warning — a crash mid-append must not poison the whole replay.
+    """
+    cached: dict[str, list[dict[str, Any]]] = {}
+    if not path.exists():
+        return cached
+    try:
+        raw_lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        logger.debug("figure checkpoint unreadable: %s", path, exc_info=True)
+        return cached
+    for lineno, line in enumerate(raw_lines, start=1):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            logger.warning(
+                "figure checkpoint %s line %d is corrupt (likely a crash mid-write); skipping",
+                path.name,
+                lineno,
+            )
+            continue
+        if not isinstance(rec, dict):
+            continue
+        fid = rec.get("figure_id")
+        rows = rec.get("rows")
+        if not fid or not isinstance(rows, list):
+            continue
+        cached[str(fid)] = [r for r in rows if isinstance(r, dict)]
+    return cached
+
+
+def _append_figure_checkpoint(
+    path: Path, figure_id: str, rows: list[dict[str, Any]]
+) -> None:
+    """Append one completed figure's rows to the checkpoint JSONL.
+
+    Serialized under a module lock (figure workers run in threads) and
+    fsync'ed so the record survives the crash it exists for. Best effort:
+    a write failure is logged at debug level and never fails the figure.
+    """
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        line = json.dumps(
+            {"figure_id": str(figure_id), "rows": _json_safe_payload(list(rows))},
+            ensure_ascii=False,
+            default=str,
+        )
+        with _FIGURE_CHECKPOINT_WRITE_LOCK:
+            with path.open("a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+                fh.flush()
+                try:
+                    os.fsync(fh.fileno())
+                except OSError:
+                    pass
+    except Exception:
+        logger.debug(
+            "figure checkpoint append failed for %s (%s); continuing without checkpoint",
+            figure_id,
+            path,
+            exc_info=True,
+        )
+
+
 class RadiolarianPipeline:
     # 2026-09-17 (speed fix D): guards the lazy-created plate-OCR token
     # cache; class-level so bare instances (tests) still serialize.
@@ -2195,6 +2317,13 @@ class RadiolarianPipeline:
                 f"completed_at={_cp_time.time()}\nn_rows={len(rows)}\n",
                 encoding="utf-8",
             )
+            # 2026-12-20 (live-test fix Task 11): the paper is complete, so
+            # its per-figure checkpoint is obsolete. Removing it here means
+            # deleting the .done marker to force a re-run starts clean.
+            try:
+                _figure_checkpoint_path(self.config.work_dir, paper_id).unlink(missing_ok=True)
+            except OSError:
+                logger.debug("figure checkpoint cleanup failed", exc_info=True)
         except Exception:
             logger.debug(
                 "Failed to write checkpoint marker for %s; resume will re-run it",
@@ -3636,6 +3765,25 @@ class RadiolarianPipeline:
                 meta["extraction_method"] = "heuristic"
             m["metadata"] = meta
 
+        # 2026-12-20 (live-test fix Task 11): per-figure checkpoint replay.
+        # A crashed/retried paper (same work_dir, no .done marker yet) replays
+        # figures whose rows were already checkpointed instead of re-paying
+        # their LLM calls. If the .done marker already exists, this is a
+        # deliberate re-run of a completed paper -> drop the stale checkpoint.
+        _fig_ckpt_path = _figure_checkpoint_path(self.config.work_dir, paper_id)
+        _fig_done_marker = self.config.work_dir / "_checkpoints" / f"{paper_id}.done"
+        if _fig_done_marker.exists() and _fig_ckpt_path.exists():
+            try:
+                _fig_ckpt_path.unlink()
+            except OSError:
+                logger.debug("stale figure checkpoint unlink failed", exc_info=True)
+        _figure_ckpt = _load_figure_checkpoint(_fig_ckpt_path)
+        if _figure_ckpt:
+            logger.info(
+                "figure checkpoint %s: replaying %d cached figure(s)",
+                paper_id,
+                len(_figure_ckpt),
+            )
         if (
             plate_work_items
             and not (self._cancel_event is not None and self._cancel_event.is_set())
@@ -3651,6 +3799,10 @@ class RadiolarianPipeline:
             def _run_plate(item: dict[str, Any]) -> tuple[int, list[dict[str, Any]]]:
                 if self._cancel_event is not None and self._cancel_event.is_set():
                     return item["fig_idx"], []
+                _fid = str(item["pair"].figure_id)
+                if _fid in _figure_ckpt:
+                    # Task 11: replay a figure finished before the crash.
+                    return item["fig_idx"], _figure_ckpt[_fid]
                 _item_img = _plate_region_img(item)
                 if _item_img is None:
                     logger.warning(
@@ -3682,17 +3834,29 @@ class RadiolarianPipeline:
                     return item["fig_idx"], []
                 for m in fm:
                     _stamp_plate_match(m, item, fm)
+                # Task 11: persist the finished figure before releasing it
+                # so a mid-paper crash cannot lose its LLM work.
+                _append_figure_checkpoint(_fig_ckpt_path, _fid, fm)
                 return item["fig_idx"], fm
 
             try:
+                # Task 11: cached figures are filled in before submitting,
+                # so only uncached figures are dispatched to the pool.
+                _by_idx: dict[int, list[dict[str, Any]]] = {}
+                _to_submit: list[dict[str, Any]] = []
+                for item in plate_work_items:
+                    _fid = str(item["pair"].figure_id)
+                    if _fid in _figure_ckpt:
+                        _by_idx[item["fig_idx"]] = _figure_ckpt[_fid]
+                    else:
+                        _to_submit.append(item)
                 _futures = {
-                    _executor.submit(_run_plate, item): item["fig_idx"] for item in plate_work_items
+                    _executor.submit(_run_plate, item): item["fig_idx"] for item in _to_submit
                 }
                 # 2026-09-17 (self-review): collect then extend in FIGURE
                 # order — as_completed order is nondeterministic, and
                 # downstream passes (_cross_figure_reassign) are
                 # order-sensitive.
-                _by_idx: dict[int, list[dict[str, Any]]] = {}
                 for _fut in as_completed(_futures):
                     _idx, _matches = _fut.result()
                     _by_idx[_idx] = _matches
@@ -3708,6 +3872,10 @@ class RadiolarianPipeline:
                 _executor.shutdown(wait=True)
         else:
             for item in plate_work_items:
+                _fid = str(item["pair"].figure_id)
+                if _fid in _figure_ckpt:
+                    results.extend(_figure_ckpt[_fid])
+                    continue
                 _item_img = _plate_region_img(item)
                 if _item_img is None:
                     logger.warning(
@@ -3731,6 +3899,7 @@ class RadiolarianPipeline:
                 )
                 for m in fm:
                     _stamp_plate_match(m, item, fm)
+                _append_figure_checkpoint(_fig_ckpt_path, _fid, fm)
                 results.extend(fm)
 
         # Fallback: if OD returned no results even with figures, try GROBID.
