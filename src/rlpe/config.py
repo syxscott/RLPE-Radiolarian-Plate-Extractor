@@ -188,6 +188,14 @@ _KNOWN_EXTRA_KEYS = {
     # are downscaled before inference (0 disables). Read by
     # pipeline.py at the OCRBackend construction site.
     "ocr_max_side_px",
+    # 2026-12-20 (live-test fix Task 10): run every pipeline OCR call in a
+    # disposable child process (``python -m rlpe.ocr_worker``) so an
+    # EasyOCR/PaddleOCR native crash only drops that one image. Default
+    # True at the pipeline constructor; ``False`` restores in-process OCR.
+    "ocr_isolated",
+    # Per-call timeout (seconds) for the isolated OCR worker; a hung
+    # child is killed and treated like a crash (empty tokens).
+    "ocr_call_timeout_sec",
     # Phase 29: GROBID retry + OD-fallback knobs. ``grobid_max_retries``
     # is the total HTTP attempts; ``grobid_timeout`` is the per-attempt
     # request timeout. ``disable_od_fallback`` is an escape hatch for

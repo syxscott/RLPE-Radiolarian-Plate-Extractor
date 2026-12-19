@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+import json
 import logging
+import os
+import subprocess
+import sys
+import tempfile
 import threading
 import time
 from dataclasses import dataclass
@@ -12,6 +17,13 @@ import numpy as np
 from .preprocess import imread_unicode
 
 logger = logging.getLogger(__name__)
+
+# 2026-12-20 (live-test fix Task 10): marker prefix the one-shot worker
+# prints before its JSON token list. The worker's native OCR engines
+# (EasyOCR/PaddleOCR) sometimes write banners to stdout before we get
+# control, so the parent scans for this sentinel instead of assuming
+# stdout is pure JSON.
+OCR_WORKER_RESULT_MARKER = "RLPE_OCR_JSON:"
 
 
 # Phase 61 Plan 4 (Bug 4.4): discriminated token type so downstream
@@ -35,6 +47,17 @@ class OCRToken:
     #               ``extract_species_tokens()``.
     #   "other"   - generic OCR text; default for backward compatibility.
     token_type: _OCRTokenType = "other"
+
+    def to_dict(self) -> dict[str, Any]:
+        """JSON-safe view used to ship tokens out of the worker process."""
+        bbox = tuple(self.bbox or (0, 0, 0, 0))
+        return {
+            "text": self.text,
+            "confidence": float(self.confidence),
+            "bbox": [int(bbox[0]), int(bbox[1]), int(bbox[2]), int(bbox[3])],
+            "metadata": dict(self.metadata) if self.metadata else None,
+            "token_type": self.token_type,
+        }
 
 
 # Phase 27: map our internal short names to the engine-native spellings
@@ -83,9 +106,26 @@ class OCRBackend:
         use_gpu: bool = True,
         lang: str | list[str] = "en",
         ocr_max_side_px: int = 2000,
+        isolated: bool = False,
+        ocr_call_timeout_sec: int = 120,
     ) -> None:
         self.backend = backend.lower()
         self.use_gpu = use_gpu
+        # 2026-12-20 (live-test fix Task 10): EasyOCR CRAFT
+        # (``easyocr/craft.py`` -> ``torch._conv_forward``) randomly dies
+        # with a native access violation (exit 3221225477 on Windows),
+        # taking the whole pipeline worker down with it — one crashed
+        # image used to cost the entire paper (Ito needed a 2nd worker
+        # attempt; Liang/Lawler/Zhang never survived). With
+        # ``isolated=True`` every recognize* call runs in a disposable
+        # ``python -m rlpe.ocr_worker`` child: a crash or timeout only
+        # drops that one image (``crash_count`` records it) and the
+        # pipeline keeps going. The pipeline turns it on by default
+        # (``extra["ocr_isolated"]``, default True); direct constructors
+        # in tests keep the in-process engine.
+        self.isolated = bool(isolated)
+        self.ocr_call_timeout_sec = max(1, int(ocr_call_timeout_sec))
+        self.crash_count = 0
         self.lang: list[str] = self._normalise_lang(lang)
         # 2026-09-12: oversized scans (2700×2010+ plate renders) made
         # EasyOCR's CRAFT detector attempt a 1.3 GB conv tensor —
@@ -298,7 +338,188 @@ class OCRBackend:
         """
         return None if self._engine is not None else self._init_error
 
+    # 2026-12-20 (live-test fix Task 10): subprocess-isolated OCR helpers.
+    @staticmethod
+    def _ocr_worker_env() -> dict[str, str]:
+        """Environment for the disposable OCR worker child process.
+
+        The child is launched as ``python -m rlpe.ocr_worker``; when the
+        parent runs from a source checkout (``src`` layout addressed via
+        ``PYTHONPATH`` or ``sys.path``) make sure the package root is
+        still importable in the child.
+        """
+        env = dict(os.environ)
+        pkg_root = str(Path(__file__).resolve().parent.parent)
+        existing = env.get("PYTHONPATH", "")
+        parts = [p for p in existing.split(os.pathsep) if p]
+        if pkg_root not in parts:
+            env["PYTHONPATH"] = os.pathsep.join([pkg_root, *parts]) if parts else pkg_root
+        env.setdefault("PYTHONUTF8", "1")
+        env.setdefault("PYTHONIOENCODING", "utf-8")
+        return env
+
+    def _isolated_worker_cmd(
+        self,
+        tmp_path: str,
+        method: str,
+        bbox: tuple[int, int, int, int] | None = None,
+        label_corner: str | None = None,
+    ) -> list[str]:
+        """Build the worker argv for one OCR request."""
+        cmd = [
+            sys.executable,
+            "-m",
+            "rlpe.ocr_worker",
+            tmp_path,
+            "--backend",
+            str(self.backend or "easyocr"),
+            "--lang",
+            ",".join(self.lang),
+            "--max-side",
+            str(self.ocr_max_side_px),
+            "--gpu",
+            "1" if self.use_gpu else "0",
+            "--method",
+            method,
+        ]
+        if bbox is not None:
+            cmd += ["--bbox", ",".join(str(int(v)) for v in bbox)]
+        if label_corner is not None:
+            cmd += ["--corner", str(label_corner)]
+        return cmd
+
+    @staticmethod
+    def _parse_worker_stdout(stdout: bytes | bytearray | str | None) -> list[OCRToken]:
+        """Rebuild OCRToken objects from the worker's stdout payload.
+
+        Native engines may print banners before our sentinel line, so the
+        parser scans lines in reverse for ``OCR_WORKER_RESULT_MARKER`` and
+        only falls back to "whole stdout is a JSON array" when no sentinel
+        is present (older/mocked workers).
+        """
+        if stdout is None:
+            return []
+        if isinstance(stdout, (bytes, bytearray)):
+            text = stdout.decode("utf-8", "replace")
+        else:
+            text = str(stdout)
+        payload: str | None = None
+        for line in reversed(text.splitlines()):
+            stripped = line.strip()
+            if stripped.startswith(OCR_WORKER_RESULT_MARKER):
+                payload = stripped[len(OCR_WORKER_RESULT_MARKER):]
+                break
+        if payload is None:
+            stripped = text.strip()
+            if stripped.startswith("["):
+                payload = stripped
+        if not payload:
+            logger.warning("OCR worker produced no token payload (stdout tail: %r)", text[-200:])
+            return []
+        try:
+            raw = json.loads(payload)
+        except (ValueError, TypeError) as exc:
+            logger.warning("OCR worker returned invalid JSON (%s); dropping output", exc)
+            return []
+        if not isinstance(raw, list):
+            return []
+        tokens: list[OCRToken] = []
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            try:
+                bbox = item.get("bbox") or (0, 0, 0, 0)
+                tokens.append(
+                    OCRToken(
+                        text=str(item.get("text") or ""),
+                        confidence=float(item.get("confidence") or 0.0),
+                        bbox=(int(bbox[0]), int(bbox[1]), int(bbox[2]), int(bbox[3])),
+                        metadata=item.get("metadata") if isinstance(item.get("metadata"), dict) else None,
+                        token_type=item.get("token_type") or "other",
+                    )
+                )
+            except (TypeError, ValueError, IndexError):
+                continue
+        return tokens
+
+    def _run_isolated_worker(
+        self,
+        method: str,
+        image: np.ndarray,
+        bbox: tuple[int, int, int, int] | None = None,
+        label_corner: str | None = None,
+    ) -> list[OCRToken]:
+        """Run one OCR request in a disposable child process.
+
+        A native crash (non-zero exit, e.g. 3221225477 from EasyOCR CRAFT)
+        or a timeout only drops THIS image: warning + ``crash_count`` and
+        an empty token list, never an exception that unwinds the worker.
+        """
+        tmp_path: str | None = None
+        try:
+            fd, tmp_path = tempfile.mkstemp(prefix="rlpe_ocr_", suffix=".npy")
+            os.close(fd)
+            np.save(tmp_path, image)
+            cmd = self._isolated_worker_cmd(tmp_path, method, bbox, label_corner)
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                timeout=self.ocr_call_timeout_sec,
+                env=self._ocr_worker_env(),
+            )
+        except subprocess.TimeoutExpired:
+            self.crash_count += 1
+            logger.warning(
+                "OCR worker timed out after %ss (method=%s) — dropping this image",
+                self.ocr_call_timeout_sec,
+                method,
+            )
+            return []
+        except Exception as exc:
+            self.crash_count += 1
+            logger.warning(
+                "OCR worker failed to start (%s: %s; method=%s) — dropping this image",
+                type(exc).__name__,
+                exc,
+                method,
+            )
+            return []
+        finally:
+            if tmp_path is not None:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+        if proc.returncode != 0:
+            self.crash_count += 1
+            stderr_tail = ""
+            if proc.stderr:
+                stderr_tail = (
+                    proc.stderr.decode("utf-8", "replace")
+                    if isinstance(proc.stderr, (bytes, bytearray))
+                    else str(proc.stderr)
+                )[-400:]
+            logger.warning(
+                "OCR worker crashed rc=%s (method=%s) — dropping this image; stderr tail: %s",
+                proc.returncode,
+                method,
+                stderr_tail,
+            )
+            return []
+        return self._parse_worker_stdout(proc.stdout)
+
     def recognize(self, image: np.ndarray | str | Path) -> list[OCRToken]:
+        # 2026-12-20 (live-test fix Task 10): isolated mode hands the image
+        # array to a disposable child process. Engine init/inference never
+        # runs in the pipeline worker, so an EasyOCR native crash cannot
+        # take the paper down.
+        if self.isolated:
+            if isinstance(image, (str, Path)):
+                image = imread_unicode(str(image))
+            if image is None or getattr(image, "size", 0) == 0:
+                return []
+            return self._run_isolated_worker("recognize", image)
+
         # Returns [] (not None) when no engine is loaded: callers and
         # tests depend on the graceful-degradation contract. Use
         # ``engine_available`` / ``unavailable_reason`` to distinguish
@@ -324,6 +545,11 @@ class OCRBackend:
     _OCR_INFERENCE_LOCK = threading.Lock()
 
     def _ocr_array(self, image: np.ndarray) -> list[OCRToken]:
+        if self.isolated:
+            # Safety net: any caller that reaches _ocr_array directly
+            # (recognize_panel / recognize_panel_label already branch
+            # earlier) still gets process isolation.
+            return self._run_isolated_worker("recognize", image)
         engine = self._engine  # guaranteed non-None by caller
         # C2 ratchet (2026-11-01): make the caller contract explicit —
         # _lazy_init() either populates the engine or raises.
@@ -602,6 +828,15 @@ class OCRBackend:
         engine has a small margin to work with, and tokens are returned with
         their bbox translated back to ``image`` coordinates.
         """
+        if self.isolated:
+            # 2026-12-20 (live-test fix Task 10): crop + pad + bbox
+            # translation all run inside the disposable worker; the parent
+            # only ships the source array and the bbox.
+            if isinstance(image, (str, Path)):
+                image = imread_unicode(str(image))
+            if image is None or getattr(image, "size", 0) == 0:
+                return []
+            return self._run_isolated_worker("recognize_panel", image, bbox=bbox)
         engine = self._lazy_init()
         if engine is None:
             return []
@@ -666,6 +901,18 @@ class OCRBackend:
         band still concentrates on the corner while being large enough
         for OCR to lock on.
         """
+        if self.isolated:
+            # 2026-12-20 (live-test fix Task 10): the whole corner sweep
+            # (up to 4 corners + 2x upscale fallback + best-token scoring)
+            # runs in ONE child process so a crash costs one panel label,
+            # not 8 separate spawns.
+            if isinstance(image, (str, Path)):
+                image = imread_unicode(str(image))
+            if image is None or getattr(image, "size", 0) == 0:
+                return []
+            return self._run_isolated_worker(
+                "recognize_panel_label", image, bbox=bbox, label_corner=label_corner
+            )
         engine = self._lazy_init()
         if engine is None:
             return []

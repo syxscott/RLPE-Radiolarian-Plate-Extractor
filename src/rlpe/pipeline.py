@@ -850,11 +850,17 @@ class RadiolarianPipeline:
         # papers pass ``--ocr-lang en,ja`` and EasyOCR / PaddleOCR both
         # see the JA model. See ``src/rlpe/ocr.py`` for the
         # normalisation logic and the PaddleOCR ``ja → japan`` mapping.
+        # 2026-12-20 (live-test fix Task 10): run OCR in a disposable
+        # subprocess by default so an EasyOCR native crash (exit
+        # 3221225477) only drops one image instead of the whole paper.
+        # Opt out with extra["ocr_isolated"] = False (tests/in-process).
         self.ocr = OCRBackend(
             backend=config.ocr_backend,
             use_gpu=config.use_gpu,
             lang=config.extra.get("ocr_lang", "en"),
             ocr_max_side_px=int(config.extra.get("ocr_max_side_px", 2000)),
+            isolated=bool(config.extra.get("ocr_isolated", True)),
+            ocr_call_timeout_sec=int(config.extra.get("ocr_call_timeout_sec", 120)),
         )
         self.taxon = TaxonRecognizer(
             model=config.taxon_model,
@@ -5519,7 +5525,15 @@ class RadiolarianPipeline:
                         try:
                             from .ocr import OCRBackend
 
-                            fb = OCRBackend(backend=fb_backend_name)
+                            fb = OCRBackend(
+                                backend=fb_backend_name,
+                                isolated=bool(
+                                    self.config.extra.get("ocr_isolated", True)
+                                ),
+                                ocr_call_timeout_sec=int(
+                                    self.config.extra.get("ocr_call_timeout_sec", 120)
+                                ),
+                            )
                         except Exception:
                             fb = False  # sentinel: unavailable, don't retry
                         self._ocr_digit_fallback_backend = fb
@@ -8986,6 +9000,12 @@ class RadiolarianPipeline:
                             backend="easyocr",
                             use_gpu=self.config.use_gpu,
                             lang=self.config.extra.get("ocr_lang", "en"),
+                            isolated=bool(
+                                self.config.extra.get("ocr_isolated", True)
+                            ),
+                            ocr_call_timeout_sec=int(
+                                self.config.extra.get("ocr_call_timeout_sec", 120)
+                            ),
                         )
                     except Exception:
                         _fb = False  # sentinel: unavailable
