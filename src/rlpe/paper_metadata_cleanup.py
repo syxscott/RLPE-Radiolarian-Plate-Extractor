@@ -149,7 +149,34 @@ def cleanup_title(
             title,
         )
         return (None, "title_extraction_failed")
+    if looks_like_running_header(title):
+        logger.info(
+            "paper %s: title %r looks like a journal running header; flagging for review",
+            paper_id,
+            title,
+        )
+        return (None, "title_looks_like_running_header")
     return (title, None)
+
+
+# 2026-12-20 live-test fix (Ito 2021): the PDF page header
+# ("地質調査研究報告　第72巻　第4号　2021年") was extracted as the paper title.
+# Running headers carry a volume/issue marker AND a year; a real title doesn't.
+_RUNNING_HEADER_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"第\s*\d+\s*[巻卷]\s*第\s*\d+\s*[号號]"),
+    re.compile(r"第\s*\d+\s*[巻卷].*(?:19|20)\d{2}\s*年"),
+    re.compile(r"\bVol\.?\s*\d+\b.*\b(?:19|20)\d{2}\b", re.IGNORECASE),
+    re.compile(r"\bNo\.?\s*\d+\b.*\b(?:19|20)\d{2}\b", re.IGNORECASE),
+)
+
+
+def looks_like_running_header(title: str | None) -> bool:
+    if not title:
+        return False
+    t = title.strip()
+    if len(t) > 120:
+        return False
+    return any(p.search(t) for p in _RUNNING_HEADER_PATTERNS)
 
 
 # --- 1b) Cover-page boilerplate detection ----------------------------------
@@ -454,7 +481,12 @@ def cleanup_paper_metadata(paper_dict: dict[str, Any]) -> tuple[dict[str, Any], 
     # Plate" — the caption header leaked into the journal field and
     # went straight into CSV/DwC/EML exports. Drop caption-fragment
     # values here.
-    if _is_garbage_journal(cleaned.get("journal")):
+    journal, journal_reason = cleanup_journal(cleaned.get("journal"))
+    cleaned["journal"] = journal
+    if journal_reason:
+        if journal_reason not in review_reasons:
+            review_reasons.append(journal_reason)
+    elif _is_garbage_journal(cleaned.get("journal")):
         cleaned["journal"] = None
         if "journal_extraction_failed" not in review_reasons:
             review_reasons.append("journal_extraction_failed")
@@ -471,6 +503,30 @@ _JOURNAL_GARBAGE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"^figs?\.?\s*\d+", re.IGNORECASE),
     re.compile(r"^\d{1,3}[_-]\d{1,3}$"),
 )
+
+
+# 2026-12-20 live-test fix (Ito 2021): journal was extracted as
+# "Archaeodictyomitra sp. Fig" — a caption/taxon fragment, not a journal.
+_TAXON_FRAGMENT_JOURNAL_RE = re.compile(
+    r"(?:\bsp\.|\bcf\.|\baff\.|\bgen\.|\bn\.\s*sp\.|\bFig\.?\b)"
+)
+
+
+def cleanup_journal(journal: Any) -> tuple[str | None, str | None]:
+    """Return (cleaned_journal, review_reason_or_None).
+
+    A journal name containing taxon/caption abbreviations ("sp.", "cf.",
+    "Fig.") is a caption fragment that leaked into the metadata; drop it
+    rather than exporting a bogus journal to CSV/DwC/EML.
+    """
+    if journal is None:
+        return None, None
+    s = str(journal).strip()
+    if not s:
+        return None, None
+    if _TAXON_FRAGMENT_JOURNAL_RE.search(s):
+        return None, "journal_looks_like_taxon_fragment"
+    return s, None
 
 
 def _is_garbage_journal(journal: Any) -> bool:
