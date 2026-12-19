@@ -884,6 +884,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=2048,
     )
     p.add_argument(
+        "--llm-adaptive-thinking-max-tokens",
+        dest="llm_adaptive_thinking_max_tokens",
+        type=int,
+        default=16384,
+        help="Ceiling for the one-shot max_tokens escalation when a thinking-only response is truncated (default: 16384)",
+    )
+    p.add_argument(
         "--llm-fallback-default",
         "--MiniMax-fallback-default",
         dest="llm_fallback_default",
@@ -1616,6 +1623,9 @@ def _run_pipeline(args: argparse.Namespace) -> int:
             ),
             "llm_thinking_budget_tokens": args.llm_thinking_budget,
             "llm_max_output_tokens": args.llm_max_output_tokens,
+            "llm_adaptive_thinking_max_tokens": getattr(
+                args, "llm_adaptive_thinking_max_tokens", 16384
+            ),
             "llm_fallback_default": args.llm_fallback_default,
             "llm_interactive": args.llm_interactive,
             "data_outbound_policy": args.data_outbound_policy,
@@ -1793,6 +1803,19 @@ def _run_pipeline(args: argparse.Namespace) -> int:
             cfg.num_workers,
             cfg.extra.get("batch_worker_timeout_sec") or "adaptive",
         )
+        if (
+            _resolved_model
+            and "m3.1" in _resolved_model.lower()
+            and int(cfg.extra.get("llm_max_output_tokens") or 0)
+            < int(cfg.extra.get("llm_adaptive_thinking_max_tokens") or 16384)
+        ):
+            _logger.warning(
+                "model %s requires adaptive thinking; a thinking-only truncation "
+                "will escalate max_tokens once to %s (slow: ~2 min/vision call on "
+                "M3.1-Flash) — raise --llm-max-output-tokens or switch models if too slow",
+                _resolved_model,
+                cfg.extra.get("llm_adaptive_thinking_max_tokens") or 16384,
+            )
         for _env_var in ("ANTHROPIC_MODEL", "ANTHROPIC_BASE_URL"):
             _env_val = os.environ.get(_env_var, "").strip()
             if _env_val:

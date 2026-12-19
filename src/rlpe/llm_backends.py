@@ -1836,6 +1836,13 @@ class AnthropicCompatBackend(BaseLLMBackend):
     max_output_tokens: int = 2048
     thinking_budget_tokens: int = 1024
     enable_thinking: bool = False  # default OFF to avoid surprise API cost; opt-in via CLI/UI
+    # 2026-12-20 live-test fix (MiniMax-M3.1-Flash forces adaptive thinking):
+    # a vision call with max_output_tokens=2048 burned the entire budget on
+    # thinking and returned no text. One escalation to this ceiling is tried
+    # when stop_reason == "max_tokens" and no text block came back.
+    adaptive_max_tokens: int = 16384
+    adaptive_thinking_required: bool = False
+    thinking_truncated_calls: int = 0
     timeout_sec: int = 120
     temperature: float = (
         0.0  # 2026-10-24: deterministic-by-default (see SemanticEngine llm_temperature)
@@ -2372,6 +2379,7 @@ class AnthropicCompatBackend(BaseLLMBackend):
         # ``max_retries + 1`` attempts it always got.
         max_attempts = self.max_retries + 1
         last_exc_5xx = False
+        _escalated = False
         for attempt in range(max_attempts):
             # Audit M7: bump total_calls BEFORE the API call so a
             # failed attempt (the final one in a retry-exhausted
@@ -2411,6 +2419,33 @@ class AnthropicCompatBackend(BaseLLMBackend):
                         self.total_cache_creation_input_tokens = getattr(
                             self, "total_cache_creation_input_tokens", 0
                         ) + int(getattr(usage, "cache_creation_input_tokens", 0) or 0)
+                # 2026-12-20 live-test fix: adaptive-thinking models can burn
+                # the entire max_tokens budget inside thinking and return no
+                # text block (stop_reason=max_tokens). Retry once with the
+                # adaptive ceiling instead of surfacing a bogus JSONParseError.
+                _sr = getattr(resp, "stop_reason", None)
+                if (
+                    _sr == "max_tokens"
+                    and not self._response_has_text(resp)
+                    and not _escalated
+                    and int(kwargs.get("max_tokens", 0) or 0)
+                    < int(getattr(self, "adaptive_max_tokens", 16384) or 16384)
+                ):
+                    _new_max = max(
+                        int(kwargs.get("max_tokens", 0) or 0),
+                        int(getattr(self, "adaptive_max_tokens", 16384) or 16384),
+                    )
+                    logger.warning(
+                        "LLM call hit stop_reason=max_tokens with thinking only "
+                        "(output_tokens=%s); retrying once with max_tokens=%d",
+                        (getattr(getattr(resp, "usage", None), "output_tokens", None)),
+                        _new_max,
+                    )
+                    with self._lock:
+                        self.adaptive_thinking_required = True
+                    kwargs = {**kwargs, "max_tokens": _new_max}
+                    _escalated = True
+                    continue
                 return resp
             except anthropic_mod.RateLimitError as exc:
                 last_exc = exc
@@ -2707,6 +2742,12 @@ class AnthropicCompatBackend(BaseLLMBackend):
                 return str(getattr(block, "text", ""))
         return ""
 
+    def _response_has_text(self, response) -> bool:
+        for block in getattr(response, "content", None) or []:
+            if getattr(block, "type", None) == "text" and str(getattr(block, "text", "") or "").strip():
+                return True
+        return False
+
     def _extract_thinking(self, response) -> str:
         parts: list[str] = []
         for block in response.content:
@@ -2717,6 +2758,27 @@ class AnthropicCompatBackend(BaseLLMBackend):
     def _make_result(self, response) -> dict[str, Any]:
         text = self._extract_text(response)
         thinking = self._extract_thinking(response)
+        stop_reason = getattr(response, "stop_reason", None)
+        if not text.strip() and stop_reason == "max_tokens":
+            # 2026-12-20 live-test fix: this is NOT a JSON parse failure. The
+            # model spent the whole budget thinking (adaptive-thinking models
+            # such as MiniMax-M3.1-Flash). Track it separately so the error
+            # rate reflects real parse errors.
+            with self._lock:
+                self.thinking_truncated_calls = getattr(self, "thinking_truncated_calls", 0) + 1
+            return {
+                "label": None,
+                "species": None,
+                "confidence": 0.0,
+                "reasoning": "LLM output exhausted max_tokens inside thinking",
+                "error": "ThinkingTruncated",
+                "error_type": "ThinkingTruncated",
+                "truncated_thinking": True,
+                "stop_reason": stop_reason,
+                "fallback_used": True,
+                "raw_text": "",
+                "thinking": thinking,
+            }
         try:
             parsed = parse_json_from_text(text)
         except Exception as exc:
@@ -2759,6 +2821,8 @@ class AnthropicCompatBackend(BaseLLMBackend):
         parsed["raw_text"] = text
         parsed["thinking"] = thinking
         parsed["fallback_used"] = False
+        if stop_reason is not None:
+            parsed["stop_reason"] = stop_reason
         parsed["request_id"] = getattr(response, "id", None)
         parsed["model_version"] = getattr(response, "model", self.model)
         usage = getattr(response, "usage", None)
@@ -3423,6 +3487,11 @@ def build_anthropic_compat_backend(extra: dict[str, Any]) -> AnthropicCompatBack
         data_outbound_policy=policy,
         max_output_tokens=_coerce_int(
             extra.get("llm_max_output_tokens"), default=2048, name="llm_max_output_tokens"
+        ),
+        adaptive_max_tokens=_coerce_int(
+            extra.get("llm_adaptive_thinking_max_tokens"),
+            default=16384,
+            name="llm_adaptive_thinking_max_tokens",
         ),
         thinking_budget_tokens=_coerce_int(
             extra.get("llm_thinking_budget_tokens"),
