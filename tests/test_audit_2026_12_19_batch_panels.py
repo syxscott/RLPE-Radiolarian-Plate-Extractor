@@ -425,3 +425,103 @@ def test_infer_panels_redacted_returns_fallback_and_batch_falls_back():
     assert len(matches) == 3
     assert len(per_panel_calls) == 3
     assert backend._client.messages.create.call_count == 0
+
+
+# ---------------------------------------------------------------------------
+# Task 1.6: batch-call telemetry (llm_usage.json sidecar)
+# ---------------------------------------------------------------------------
+
+
+def test_usage_reports_batches_saved():
+    from rlpe.llm_usage import merge_llm_usage
+
+    summary = merge_llm_usage([{"calls": 10, "batch_calls_saved": 6}])
+    assert summary["batch_calls_saved"] == 6
+
+
+def test_usage_reports_batch_groups_merged_across_workers():
+    """Both batch counters must survive the cross-worker merge."""
+    from rlpe.llm_usage import merge_llm_usage
+
+    merged = merge_llm_usage(
+        [
+            {"calls": 1, "batch_calls_saved": 2, "batch_groups": 1},
+            {"calls": 2, "batch_calls_saved": 3, "batch_groups": 2},
+        ]
+    )
+    assert merged["batch_calls_saved"] == 5
+    assert merged["batch_groups"] == 3
+
+
+def test_collect_llm_usage_surfaces_batch_counters_from_backend():
+    """The sidecar collector must read the counters off the backend."""
+    from rlpe.llm_usage import collect_llm_usage
+
+    class _Backend:
+        backend_name = "MiniMax"
+        model = "MiniMax-M3"
+        total_calls = 3
+        batch_calls_saved = 6
+        batch_groups = 2
+
+        def cost_summary(self):
+            return {"calls": 3}
+
+    class _Runtime:
+        backend = _Backend()
+
+    out = collect_llm_usage(_Runtime())
+    assert out["batch_calls_saved"] == 6
+    assert out["batch_groups"] == 2
+
+
+def test_stage4_batch_telemetry_counts_groups_and_saved_calls():
+    """9 rows at batch_size 4 -> 3 batch calls, 3+3+0 sequential calls saved."""
+    pipe = _make_pipe_with_fake_engine(batch_size=4)
+    rows = _make_rows(9)
+    pipe._apply_llm_stage4(rows, caption_pairs=[], caption_text="p1", region_img=None)
+    backend = pipe.semantic_engine.backend
+    assert backend.batch_groups == 3
+    assert backend.batch_calls_saved == 6
+
+
+def test_per_panel_batch_telemetry_counts_groups_and_saved_calls():
+    """9 rows at per-panel batch_size 4 -> 3 batch calls, 3+3+0 calls saved."""
+    pipe = _make_pipe_with_fake_engine(per_panel_batch_size=4)
+    rows = _make_rows_with_crops(9)
+    pipe._apply_llm_per_panel_species_id(rows, "p1")
+    backend = pipe.semantic_engine.backend
+    assert backend.batch_groups == 3
+    assert backend.batch_calls_saved == 6
+
+
+def test_batch_telemetry_untouched_when_batching_disabled():
+    """batch_size == 1 must not record any batch telemetry."""
+    pipe = _make_pipe_with_fake_engine(batch_size=1, per_panel_batch_size=1)
+    rows = _make_rows(3)
+    pipe._apply_llm_stage4(rows, caption_pairs=[], caption_text="p1", region_img=None)
+    backend = pipe.semantic_engine.backend
+    for attr in ("batch_groups", "batch_calls_saved"):
+        val = getattr(backend, attr, 0)
+        # A MagicMock backend auto-creates the attribute; the point is
+        # that no positive integer counter was recorded.
+        assert not (isinstance(val, int) and val > 0)
+
+
+def test_collect_llm_usage_reads_batch_counters_from_shared_backend():
+    """The run-level sidecar path must surface the batch counters.
+
+    ``_collect_llm_usage`` reads ``gemma_runtime.backend`` while the batch
+    loops bump ``semantic_engine.backend``. The real pipeline wires both to
+    the same object, so the counters must be visible through the collector
+    that writes ``output/manifests/llm_usage.json``.
+    """
+    pipe = _make_pipe_with_fake_engine(batch_size=4)
+    pipe.gemma_runtime = mock.MagicMock()
+    pipe.gemma_runtime.backend = pipe.semantic_engine.backend
+    rows = _make_rows(9)
+    pipe._apply_llm_stage4(rows, caption_pairs=[], caption_text="p1", region_img=None)
+    usage = pipe._collect_llm_usage()
+    assert usage is not None
+    assert usage["batch_groups"] == 3
+    assert usage["batch_calls_saved"] == 6
