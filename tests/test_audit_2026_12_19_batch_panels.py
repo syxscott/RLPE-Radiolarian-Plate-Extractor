@@ -200,7 +200,10 @@ def test_match_panels_batch_skips_non_dict_panel_entries():
 # ---------------------------------------------------------------------------
 
 
-def _make_pipe_with_fake_engine(batch_size: int = 1):
+def _make_pipe_with_fake_engine(
+    batch_size: int = 1,
+    per_panel_batch_size: int = 1,
+):
     """Build a bare RadiolarianPipeline with a mocked semantic engine.
 
     ``match_panels_batch`` returns one ``PanelMatch`` per image and records
@@ -235,14 +238,31 @@ def _make_pipe_with_fake_engine(batch_size: int = 1):
     engine.match_panels_batch.side_effect = _batch
     engine.match_panel.side_effect = _single
 
+    def _identify_batch(panel_images, prompts):
+        return [
+            {
+                "label": str(i + 1),
+                "species": "Genus one",
+                "confidence": 0.9,
+                "reasoning": "",
+                "alternative": None,
+            }
+            for i in range(len(panel_images))
+        ]
+
+    engine.identify_panels_batch.side_effect = _identify_batch
+
     opts = PipelineConfig(
         pdf_dir=Path("."),
         work_dir=Path("."),
         llm_match_batch_size=batch_size,
+        llm_per_panel_enabled=True,
+        llm_per_panel_batch_size=per_panel_batch_size,
     )
     pipe = RadiolarianPipeline.__new__(RadiolarianPipeline)
     pipe.config = opts
     pipe.semantic_engine = engine
+    pipe._cancel_event = threading.Event()
     return pipe
 
 
@@ -297,3 +317,71 @@ def test_stage4_batch_size_4_missing_panel_file_skips_batch_slot():
     # 4 ready rows -> one batch call; the missing-file row is appended as-is.
     assert pipe.semantic_engine.match_panels_batch.call_count == 1
     assert len(rows) == 5
+
+
+# ---------------------------------------------------------------------------
+# Task 1.4: Stage 4.5 batch loop (pipeline.py)
+# ---------------------------------------------------------------------------
+
+
+def _make_rows_with_crops(n: int) -> list[dict]:
+    """Build ``n`` Stage 4.5 row dicts whose panel crops exist on disk."""
+    import tempfile
+
+    tmp = Path(tempfile.mkdtemp(prefix="rlpe-stage45-"))
+    rows = []
+    for i in range(n):
+        p = tmp / f"panel_{i:03d}.png"
+        Image.new("RGB", (8, 8)).save(p)
+        rows.append(
+            {
+                "panel_id": str(i + 1),
+                "figure_id": "fig1",
+                "species": None,
+                "label": str(i + 1),
+                "panel_path": str(p),
+                "caption_pairs": [],
+                "page_context_snippet": "",
+                "metadata": {},
+            }
+        )
+    return rows
+
+
+def test_per_panel_batch_size_4_calls_batch_once_per_group():
+    pipe = _make_pipe_with_fake_engine(per_panel_batch_size=4)
+    rows = _make_rows_with_crops(9)
+    pipe._apply_llm_per_panel_species_id(rows, "p1")
+    assert pipe.semantic_engine.identify_panels_batch.call_count == 3
+
+
+def test_per_panel_batch_size_1_keeps_per_panel_backend_calls():
+    """batch_size == 1 keeps the original per-panel backend path."""
+    pipe = _make_pipe_with_fake_engine(per_panel_batch_size=1)
+    pipe.semantic_engine.backend.infer_panel.return_value = {
+        "species": "Emiluvia orea",
+        "label": "1",
+        "confidence": 0.9,
+        "reasoning": "",
+    }
+    rows = _make_rows_with_crops(3)
+    pipe._apply_llm_per_panel_species_id(rows, "p1")
+    assert pipe.semantic_engine.identify_panels_batch.call_count == 0
+    assert pipe.semantic_engine.backend.infer_panel.call_count == 3
+
+
+def test_per_panel_batch_error_falls_back_to_per_panel():
+    """A batch failure must never lose a panel: fall back per panel."""
+    pipe = _make_pipe_with_fake_engine(per_panel_batch_size=4)
+    pipe.semantic_engine.identify_panels_batch.side_effect = RuntimeError("batch exploded")
+    pipe.semantic_engine.backend.infer_panel.return_value = {
+        "species": "Emiluvia orea",
+        "label": "1",
+        "confidence": 0.9,
+        "reasoning": "",
+    }
+    rows = _make_rows_with_crops(2)
+    pipe._apply_llm_per_panel_species_id(rows, "p1")
+    # Both panels recovered through the per-panel backend path.
+    assert pipe.semantic_engine.backend.infer_panel.call_count == 2
+    assert len(rows) == 2

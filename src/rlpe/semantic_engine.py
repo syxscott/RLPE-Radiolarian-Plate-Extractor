@@ -52,6 +52,7 @@ from .llm_backends import (  # noqa: E402
     LLMRateLimitError,
     _apply_geo_whitelist,
     _json_loads_lenient,
+    _normalize_panel_dict,
 )
 from .ocr_corrections import _normalize_ocr_chars  # noqa: E402
 from .taxon import HIGHER_RANK_NAMES  # noqa: E402
@@ -4602,6 +4603,116 @@ class SemanticEngine:
                 )
             )
         return out
+
+    def identify_panels_batch(
+        self,
+        panel_images: list[Image.Image],
+        prompts: list[str],
+    ) -> list[dict[str, Any]]:
+        """Stage 4.5 batch: N panel images + per-panel prompts -> N dicts.
+
+        Sends ONE multi-image request (backend.infer_panels) carrying
+        every panel image and a combined prompt with [PANEL i] blocks,
+        then splits the {"panels": [...]} response back per panel. A
+        batch failure NEVER loses a panel: any exception from
+        _infer_vision_multi, an unparseable response, or a missing
+        per-panel entry falls back to the per-panel infer_panel path.
+
+        Cancellation (PipelineCancelledError) and
+        FallbackRecommendedError are re-raised so the pipeline can
+        abort / switch backends instead of burning per-panel calls.
+        """
+        if not panel_images:
+            return []
+        n = len(panel_images)
+        prompts = list(prompts or [])
+        if len(prompts) < n:
+            prompts = prompts + [""] * (n - len(prompts))
+        if n == 1:
+            return [self._identify_panel_dict(panel_images[0], prompts[0])]
+        hint_lines = "\n".join(f"[PANEL {i + 1}]\n{(prompts[i] or '').strip()}" for i in range(n))
+        prompt = (
+            f"{hint_lines}\n"
+            "请为每个 panel 鉴定放射虫物种。严格输出 JSON："
+            '{"panels": [{"index": 1, "species": ..., "label": ..., "confidence": ..., '
+            '"reasoning": ..., "alternative": ...}]}'
+        )
+        try:
+            raw = self._infer_vision_multi(_MATCH_PANEL_SYSTEM, prompt, panel_images)
+            parsed = _safe_json_loads(raw.get("raw_text", "") or "")
+        except (PipelineCancelledError, FallbackRecommendedError):
+            raise
+        except Exception:
+            logger.exception(
+                "identify_panels_batch: batch inference failed; falling back to per-panel"
+            )
+            return [
+                self._identify_panel_dict(img, prompts[i]) for i, img in enumerate(panel_images)
+            ]
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("panels"), list):
+            return [
+                self._identify_panel_dict(img, prompts[i]) for i, img in enumerate(panel_images)
+            ]
+        by_index: dict[int, Any] = {}
+        for item in parsed["panels"]:
+            # A malformed entry (e.g. null / a bare string) must not
+            # abort the whole batch: skip it so the panel falls back to
+            # per-panel infer_panel below instead of losing every panel.
+            if not isinstance(item, dict):
+                continue
+            try:
+                by_index[int(item.get("index"))] = item
+            except (TypeError, ValueError):
+                continue
+        out: list[dict[str, Any]] = []
+        for i, img in enumerate(panel_images, start=1):
+            item = by_index.get(i)
+            if not isinstance(item, dict):
+                out.append(self._identify_panel_dict(img, prompts[i - 1]))
+                continue
+            out.append(
+                {
+                    "label": str(item.get("label") or "").strip() or None,
+                    "species": _clean_llm_species(item.get("species")),
+                    "confidence": _safe_conf(item.get("confidence")),
+                    "reasoning": str(item.get("reasoning") or "").strip(),
+                    "alternative": str(item.get("alternative") or "").strip() or None,
+                }
+            )
+        return out
+
+    def _identify_panel_dict(
+        self,
+        panel_image: Image.Image,
+        prompt: str,
+    ) -> dict[str, Any]:
+        """Per-panel fallback for identify_panels_batch.
+
+        Calls backend.infer_panel directly (the same call the pipeline's
+        Stage 4.5 worker uses) and normalises the response. Returns an empty
+        dict on any failure so the caller leaves the regex species intact.
+        """
+        if self.backend is None:
+            return {}
+        try:
+            raw = self.backend.infer_panel(
+                panel_image=panel_image,
+                caption_text="",
+                ocr_labels=[],
+                system_prompt=_MATCH_PANEL_SYSTEM,
+                user_prompt=prompt,
+            )
+        except (PipelineCancelledError, FallbackRecommendedError):
+            raise
+        except Exception as exc:
+            logger.warning("identify_panels_batch per-panel fallback failed: %s", exc)
+            return {}
+        if not isinstance(raw, dict) or raw.get("fallback_used"):
+            return {}
+        try:
+            return _normalize_panel_dict(dict(raw))
+        except Exception:
+            return {}
 
     # ------------------------------------------------------------------ stage 5
     def critique_matches(
