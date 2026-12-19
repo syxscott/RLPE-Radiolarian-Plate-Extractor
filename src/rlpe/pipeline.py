@@ -1033,6 +1033,9 @@ class RadiolarianPipeline:
                         use_ocr=bool(self.config.extra.get("od_use_ocr", False)),
                         ocr_lang=str(self.config.extra.get("od_ocr_lang", "en")),
                         merge_gap_pt=float(self.config.extra.get("od_merge_gap_pt", 72.0)),
+                        # Task 4.3 (2026-12-19): forward the full-page OCR
+                        # render zoom (PipelineConfig.od_ocr_zoom, default 2.0).
+                        ocr_zoom=float(self.config.od_ocr_zoom),
                         # Phase 28: forward the OD path page-distance
                         # limit. Default 5 on PipelineConfig; CLI
                         # overrides via ``--od-caption-window``.

@@ -133,6 +133,10 @@ _KNOWN_EXTRA_KEYS = {
     "od_use_ocr",
     "od_ocr_lang",
     "od_merge_gap_pt",
+    # Task 4.3 (2026-12-19): full-page rescue OCR render zoom. Read by
+    # pipeline.py as a typed field; listed so config files / callers can
+    # forward it through ``extra`` without the unknown-key warning.
+    "od_ocr_zoom",
     # 2026-09-12: disable the orphan-page rescue's full-page OCR — the
     # native-crash hotspot in multi-DLL Windows processes (EasyOCR/torch
     # access violation). Default True preserves upstream behaviour.
@@ -350,6 +354,11 @@ class PipelineConfig:
     # page from the figure) without enlarging enough to cause
     # cross-plate theft. Operators can widen via ``--od-caption-window N``.
     od_caption_window: int = 5
+    # Task 4.3 (2026-12-19): render zoom for the OpenDataLoader full-page
+    # rescue OCR pass (``_ocr_full_page``). Default 2.0 matches the
+    # historical hard-coded value; ``OpenDataLoaderExtractor`` falls back to
+    # 2.0 for non-positive / non-numeric values.
+    od_ocr_zoom: float = 2.0
     # YOLO-based figure detection (alternative to OpenCV detect_figure_regions).
     # When ``use_yolo_figures=True``, ``yolo_model_path`` must point to a
     # trained YOLO ``.pt`` file. ``yolo_conf_threshold`` (default 0.25) discards
@@ -661,6 +670,17 @@ class PipelineConfig:
                 raise ValueError(
                     "image_decode_cache_mb must be an integer, got "
                     f"{self.extra['image_decode_cache_mb']!r} ({exc})"
+                ) from exc
+
+        # Task 4.3 (2026-12-19): promote ``od_ocr_zoom`` from ``extra`` onto
+        # the typed field. Non-numeric values raise; non-positive values are
+        # resolved to the 2.0 default by ``_ocr_full_page_zoom``.
+        if self.extra.get("od_ocr_zoom") is not None:
+            try:
+                self.od_ocr_zoom = float(self.extra["od_ocr_zoom"])
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    f"od_ocr_zoom must be a number, got {self.extra['od_ocr_zoom']!r} ({exc})"
                 ) from exc
 
         # Phase 38: warn (don't raise) for unknown extra-config keys.
