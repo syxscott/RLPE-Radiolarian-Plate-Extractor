@@ -71,3 +71,24 @@ def test_new_extra_config_keys_are_known():
     assert "llm_adaptive_thinking_max_tokens" in _KNOWN_EXTRA_KEYS
     assert "ocr_isolated" in _KNOWN_EXTRA_KEYS
     assert "ocr_call_timeout_sec" in _KNOWN_EXTRA_KEYS
+
+
+def test_thinking_truncated_calls_reaches_llm_usage_sidecar_and_merge():
+    """Task 12 assertion 7: llm_usage.json must carry thinking_truncated_calls."""
+    from types import SimpleNamespace
+
+    from rlpe.llm_usage import collect_llm_usage, merge_llm_usage
+
+    be = _backend()
+    be._make_result(_resp("max_tokens", [("thinking", "", "...")], 2047))
+    assert be.thinking_truncated_calls == 1
+    assert be.cost_summary()["thinking_truncated_calls"] == 1
+    # minimal usage signal so collect_llm_usage does not drop the summary
+    be.total_attempts = 3
+    be.total_output_tokens = 2047
+    summary = collect_llm_usage(SimpleNamespace(backend=be))
+    assert summary is not None
+    assert summary["thinking_truncated_calls"] == 1
+    merged = merge_llm_usage([summary, summary])
+    assert merged is not None
+    assert merged["thinking_truncated_calls"] == 2

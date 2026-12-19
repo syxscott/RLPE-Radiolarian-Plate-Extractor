@@ -3198,6 +3198,9 @@ class AnthropicCompatBackend(BaseLLMBackend):
             # rate separately so dashboards can distinguish "API error"
             # from "API returned reasoning but malformed JSON body".
             "failed_with_thinking": failed_thinking,
+            # 2026-12-20 (live-test fix Task 9): thinking-only
+            # max_tokens truncations (adaptive-thinking models).
+            "thinking_truncated_calls": getattr(self, "thinking_truncated_calls", 0),
         }
 
     def record_failed_with_thinking(self, thinking_text: str | None = None) -> None:

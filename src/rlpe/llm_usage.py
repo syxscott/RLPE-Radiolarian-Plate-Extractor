@@ -130,6 +130,9 @@ _COUNTER_KEYS = (
     # requests actually issued. Both are summed across workers.
     "batch_calls_saved",
     "batch_groups",
+    # 2026-12-20 (live-test fix Task 9): thinking-only max_tokens
+    # truncations (adaptive-thinking models). Summed across workers.
+    "thinking_truncated_calls",
 )
 
 
