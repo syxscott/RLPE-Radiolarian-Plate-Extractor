@@ -4904,6 +4904,72 @@ class RadiolarianPipeline:
             logger.debug("llm_max_concurrent read failed: %s", exc)
         executor = ThreadPoolExecutor(max_workers=max_conc)
 
+        # Task 1.4 (2026-12-19): Stage 4.5 batch size. When > 1 the
+        # per-panel ``infer_panel`` calls are grouped into chunks and served
+        # by ONE multi-image ``identify_panels_batch`` request per chunk.
+        try:
+            _per_panel_batch_size = max(1, int(getattr(self.config, "llm_per_panel_batch_size", 1)))
+        except (TypeError, ValueError):
+            _per_panel_batch_size = 1
+
+        def _stamp_and_gate(
+            r: dict[str, Any],
+            crop: Path,
+            parsed: dict[str, Any],
+            dt: float,
+        ) -> None:
+            """Stamp metadata + gate-overwrite species from a parsed dict.
+
+            Shared by the per-panel worker and the batch path so both
+            produce identical row state.
+            """
+            conf_raw = parsed.get("confidence")
+            try:
+                conf_val = float(conf_raw) if conf_raw is not None else 0.0
+            except (TypeError, ValueError):
+                conf_val = 0.0
+            # NaN check (NaN != NaN): a garbage confidence must not pass
+            # the threshold gate below.
+            if conf_val != conf_val:
+                conf_val = 0.0
+            parsed["confidence"] = max(0.0, min(1.0, conf_val))
+            md = r.setdefault("metadata", {})
+            md["llm_per_panel"] = {
+                "species": parsed.get("species"),
+                "label": parsed.get("label"),
+                "confidence": parsed["confidence"],
+                "reasoning": parsed.get("reasoning"),
+                "alternative": parsed.get("alternative"),
+                "latency_sec": round(dt, 2),
+                "fallback_used": False,
+                "image_sha": _sha256_file(crop),
+            }
+            if parsed["confidence"] >= self.config.llm_per_panel_min_conf:
+                # 2026-09-12: validate the LLM's species like every other
+                # writer — Stage 4.5 page-context prompts carry geological
+                # prose that used to land in the species field verbatim.
+                _pp_species = parsed.get("species")
+                if _pp_species:
+                    try:
+                        from .taxon import _is_valid_species as _ivs45
+
+                        if not _ivs45(_pp_species):
+                            logger.debug(
+                                "Stage 4.5: LLM species rejected: %r",
+                                _pp_species,
+                            )
+                            _pp_species = None
+                    except Exception:
+                        pass
+                # NOTE: no genus-support gate here. Stage 4.5 is a VISION
+                # path — the model reads the panel crop, so a genus printed
+                # on the image need not appear in the caption/page text.
+                if _pp_species:
+                    r["species"] = _pp_species
+                r["label"] = parsed.get("label") or r.get("label")
+                # 2026-09-28 (F3): central sanitize fallback + source tag.
+                sanitize_species_for_writer(r, source="vision")
+
         def _one(
             r: dict[str, Any],
             crop: Path,
@@ -4949,65 +5015,10 @@ class RadiolarianPipeline:
                 if not isinstance(raw_resp, dict) or raw_resp.get("fallback_used"):
                     return
                 parsed = _normalize_panel_dict(raw_resp)
-                # Defense-in-depth: _normalize_panel_dict already clamps
-                # to [0,1], but re-clamp here in case a future backend
-                # bypasses normalization or returns a NaN/inf sentinel.
-                # Explicit NaN guard: Python's min/max short-circuit on
-                # NaN comparisons, so a bare clamp lets NaN through;
-                # downstream >= comparisons correctly return False so
-                # the row is not overwritten, but metadata.confidence
-                # should not contain NaN.
-                conf_raw = parsed.get("confidence")
-                try:
-                    conf_val = float(conf_raw) if conf_raw is not None else 0.0
-                except (TypeError, ValueError):
-                    conf_val = 0.0
-                if conf_val != conf_val:  # NaN check (NaN != NaN)
-                    conf_val = 0.0
-                parsed["confidence"] = max(0.0, min(1.0, conf_val))
-                md = r.setdefault("metadata", {})
-                md["llm_per_panel"] = {
-                    "species": parsed.get("species"),
-                    "label": parsed.get("label"),
-                    "confidence": parsed["confidence"],
-                    "reasoning": parsed.get("reasoning"),
-                    "alternative": parsed.get("alternative"),
-                    "latency_sec": round(dt, 2),
-                    "fallback_used": False,
-                    "image_sha": _sha256_file(crop),
-                }
-                if parsed["confidence"] >= self.config.llm_per_panel_min_conf:
-                    # 2026-09-12: validate the LLM's species like every
-                    # other writer — Stage 4.5 page-context prompts carry
-                    # geological prose ("Clay", "Bodrak") that used to land
-                    # in the species field verbatim.
-                    _pp_species = parsed.get("species")
-                    if _pp_species:
-                        try:
-                            from .taxon import _is_valid_species as _ivs45
-
-                            if not _ivs45(_pp_species):
-                                logger.debug(
-                                    "Stage 4.5: LLM species rejected: %r",
-                                    _pp_species,
-                                )
-                                _pp_species = None
-                        except Exception:
-                            pass
-                    # NOTE: no genus-support gate here. Stage 4.5 is a
-                    # VISION path — the model reads the panel crop, so a
-                    # genus printed on the image need not appear in the
-                    # caption/page text. Chart/diagram figures (the
-                    # Hernandez class) are excluded by the figure-type
-                    # gate at method entry; text-path expansion checks
-                    # live at parse_caption and the llm-first builder.
-                    if _pp_species:
-                        r["species"] = _pp_species
-                    r["label"] = parsed.get("label") or r.get("label")
-                    # 2026-09-28 (F3): Stage 4.5 是 vision 路径,模型直接从图版
-                    # 读取物种;接入中央 sanitize 兜底 + 追加来源标签
-                    # vision_read_from_image (类==来源,非黑名单)
-                    sanitize_species_for_writer(r, source="vision")
+                # Task 1.4: shared with the batch path so both the
+                # per-panel worker and the batch path produce identical
+                # row state.
+                _stamp_and_gate(r, crop, parsed, dt)
             except Exception as exc:
                 logger.warning(
                     "Stage 4.5 LLM per-panel failed for %s/%s: %s",
@@ -5016,10 +5027,61 @@ class RadiolarianPipeline:
                     exc,
                 )
 
-        try:
-            list(executor.map(lambda t: _one(*t), capped_items))
-        finally:
+        def _batch_chunk(
+            chunk: list[tuple[dict[str, Any], Path, str, str]],
+        ) -> None:
+            """Serve one chunk of items with a single batch request.
+
+            On any failure (exception, wrong-length response) the whole
+            chunk falls back to the per-panel worker so no panel is lost.
+            """
+            if self._cancel_event is not None and self._cancel_event.is_set():
+                for _item in chunk:
+                    _one(*_item)
+                return
+            try:
+                _images: list[Image.Image] = []
+                _prompts: list[str] = []
+                for _r, _crop, _cap, _ctx in chunk:
+                    with Image.open(_crop) as _im:
+                        _images.append(_im.convert("RGB"))
+                    _prompts.append(
+                        f"[This panel]\n{_cap.strip()}\n\n"
+                        f"[Same-page context]\n{_ctx.strip()[:1500]}\n\n"
+                        "Identify the radiolarian species in this panel. "
+                        "Output strict JSON: "
+                        "{label, species, confidence, reasoning, alternative}."
+                    )
+                _t0 = time.monotonic()
+                _out = self.semantic_engine.identify_panels_batch(_images, _prompts)
+                _dt = time.monotonic() - _t0
+                if not isinstance(_out, list) or len(_out) != len(chunk):
+                    raise ValueError(
+                        "identify_panels_batch returned "
+                        f"{len(_out) if isinstance(_out, list) else 'non-list'} "
+                        f"entries for {len(chunk)} panels"
+                    )
+            except Exception:
+                logger.exception("Stage 4.5 batch failed; falling back to per-panel for this chunk")
+                for _item in chunk:
+                    _one(*_item)
+                return
+            for (_r, _crop, _cap, _ctx), _parsed in zip(chunk, _out):
+                if not isinstance(_parsed, dict) or not _parsed:
+                    continue
+                _stamp_and_gate(_r, _crop, _parsed, _dt)
+
+        if _per_panel_batch_size > 1:
+            # The per-panel executor is unused in batch mode; release it
+            # before the batch loop so no idle worker pool lingers.
             executor.shutdown(wait=True)
+            for _start in range(0, len(capped_items), _per_panel_batch_size):
+                _batch_chunk(capped_items[_start : _start + _per_panel_batch_size])
+        else:
+            try:
+                list(executor.map(lambda t: _one(*t), capped_items))
+            finally:
+                executor.shutdown(wait=True)
         return results
 
     def _attach_stage4_5_context(

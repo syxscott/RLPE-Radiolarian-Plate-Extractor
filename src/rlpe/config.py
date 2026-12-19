@@ -211,6 +211,7 @@ _KNOWN_EXTRA_KEYS = {
     # typed field; listed here so the CLI / web layer can forward it through
     # ``extra`` without tripping the unknown-key warning.
     "llm_match_batch_size",
+    "llm_per_panel_batch_size",
     "llm_diagnostic_dir",
     "llm_skip_match_on_empty_caption",
     # 2026-09-12: skip Stage-4 match_panel for panels whose label is
@@ -405,6 +406,13 @@ class PipelineConfig:
     # ``match_panel`` call per panel. 1 (default) keeps the original
     # per-panel behaviour.
     llm_match_batch_size: int = 1
+
+    # Task 1.4 (2026-12-19): Stage 4.5 batch size. When > 1 the Stage-4.5
+    # loop groups ``capped_items`` into chunks of this size and serves each
+    # chunk with ONE multi-image ``identify_panels_batch`` call instead of
+    # one ``infer_panel`` call per panel. 1 (default) keeps the original
+    # per-panel behaviour.
+    llm_per_panel_batch_size: int = 1
     # Round 14: default OFF. When True, _process_region dumps a
     # per-region ``auto_fig_pNNN_rNN.json`` to disk (34 MB each on
     # 200-page PDFs) and _process_one_pdf dumps the full
@@ -611,6 +619,18 @@ class PipelineConfig:
                 raise ValueError(
                     "llm_match_batch_size must be an integer, got "
                     f"{self.extra['llm_match_batch_size']!r} ({exc})"
+                ) from exc
+
+        # Task 1.4 (2026-12-19): same promotion for the Stage-4.5 batch
+        # size. Clamp to >= 1 so a bad value degrades to the per-panel
+        # default instead of disabling batching silently.
+        if self.extra.get("llm_per_panel_batch_size") is not None:
+            try:
+                self.llm_per_panel_batch_size = max(1, int(self.extra["llm_per_panel_batch_size"]))
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    "llm_per_panel_batch_size must be an integer, got "
+                    f"{self.extra['llm_per_panel_batch_size']!r} ({exc})"
                 ) from exc
 
         # Phase 38: warn (don't raise) for unknown extra-config keys.
