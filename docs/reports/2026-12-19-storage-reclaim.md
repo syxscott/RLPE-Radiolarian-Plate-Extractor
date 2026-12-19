@@ -19,8 +19,20 @@ Plan: `docs/plans/2026-12-19-backend-extraction-optimization.md` (Phase 0)
 
 ## After
 
+### PDF migration (applied)
+
+| metric | value |
+|--------|-------|
+| PDF paths | 49 |
+| distinct inodes | 3 |
+| max links per inode | 34 |
+| empty files | 0 |
+| freed | 211.3 MiB |
+
+### Image migration
+
 (pending)
 
 ## Verification
 
-(pending)
+- PDF: 49 paths, 0 empty, 3 distinct inodes, max 34 links.
