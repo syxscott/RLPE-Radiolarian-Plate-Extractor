@@ -86,6 +86,18 @@ class TestPdfDedup:
         second = mod.apply_dedup(mod.plan_dedup(work), work / "_pdf_blobs")
         assert second["freed_bytes"] == 0
 
+    def test_dry_run_reports_zero_after_apply(self, tmp_path: Path, capsys):
+        mod = _load_script("dedup_job_pdfs", "scripts/ops/dedup_job_pdfs.py")
+        work = tmp_path / "service_work"
+        _make_job(work, "job1", "pdfs", "a.pdf", b"%PDF-1.4 same")
+        _make_job(work, "job2", "pdfs", "b.pdf", b"%PDF-1.4 same")
+        mod.apply_dedup(mod.plan_dedup(work), work / "_pdf_blobs")
+
+        rc = mod.main(["--work-dir", str(work)])
+        out = capsys.readouterr().out
+        assert rc == 0
+        assert "reclaimable=0.0 MiB" in out
+
 
 class TestRunOutputStreaming:
     @staticmethod
