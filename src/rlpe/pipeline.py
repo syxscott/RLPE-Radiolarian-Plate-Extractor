@@ -25,7 +25,7 @@ from .llm_backends import (
     resolve_llm_base_url,
     resolve_llm_model,
 )
-from .preprocess import imread_unicode, imwrite_unicode
+from .preprocess import imread_unicode, imwrite_unicode, set_decode_cache_limit_mb
 from .semantic_engine import _MATCH_PANEL_SYSTEM
 
 logger = logging.getLogger(__name__)
@@ -747,6 +747,11 @@ class RadiolarianPipeline:
         cancel_event: threading.Event | None = None,
     ) -> None:
         self.config = config
+        # Task 4.1 (2026-12-19): make ``image_decode_cache_mb`` effective at
+        # runtime. ``preprocess._DECODE_CACHE`` defaults to 256 MB; push the
+        # configured cap so a job that sets 0 (disable) or a larger cap
+        # actually changes the cache. 0 clears and disables the cache.
+        set_decode_cache_limit_mb(self.config.image_decode_cache_mb)
         # Plan D: explicit --use-neural-matcher gate. Setting the flag
         # without --matcher-checkpoint-path silently falls back to the
         # heuristic matcher (the NeuralGraphMatcher class is real but

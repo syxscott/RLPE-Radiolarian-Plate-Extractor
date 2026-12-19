@@ -29,10 +29,11 @@ class _BoundedDecodeCache:
 
     Entries are keyed by ``(str(path), st_mtime_ns, st_size, flags)`` so
     a modified file is a cache miss, and the least-recently-used entries
-    are evicted once the retained bytes exceed ``limit_bytes``. ``None``
-    (an unreadable / undecodable path) is cached too, so a bad path is
-    not re-probed on every call. All dict access is guarded by a lock so
-    the pipeline's thread pool can share one cache safely.
+    are evicted once the retained bytes exceed ``limit_bytes``. A decode
+    that yields ``None`` (``cv2.imdecode`` could not decode the bytes) is
+    cached too, so a corrupt file is not re-decoded on every call. All
+    dict access is guarded by a lock so the pipeline's thread pool can
+    share one cache safely.
     """
 
     def __init__(self, limit_mb: int = _DEFAULT_DECODE_CACHE_MB) -> None:

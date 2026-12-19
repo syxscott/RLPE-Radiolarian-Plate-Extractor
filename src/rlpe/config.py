@@ -651,9 +651,9 @@ class PipelineConfig:
 
         # Task 4.1 (2026-12-19): promote the decode-cache cap from
         # ``extra`` (where the CLI / web layer forward it) onto the typed
-        # field, mirroring the batch-size precedent above. Clamp to >= 0
-        # so a bad value degrades to the default instead of disabling the
-        # cache silently.
+        # field, mirroring the batch-size precedent. Clamp to >= 0: a
+        # negative value collapses to 0, i.e. the cache is disabled (0 is
+        # the documented "off" value).
         if self.extra.get("image_decode_cache_mb") is not None:
             try:
                 self.image_decode_cache_mb = max(0, int(self.extra["image_decode_cache_mb"]))
