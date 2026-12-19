@@ -1,0 +1,125 @@
+"""Task 2.1 of the 2026-12-19 backend-extraction plan: ``run_streaming()``.
+
+``RadiolarianPipeline.run()`` used to be the only entry point and it
+returned the whole batch as a ``list``. The plan moves that body into a
+generator so a caller that only persists rows can consume them one at a
+time, while ``run()`` keeps its historical ``list[dict]`` contract.
+
+These tests pin the two guarantees that matter:
+
+* ``run_streaming()`` yields every row of the run (in order) and still
+  writes the aggregate ``matches.jsonl`` once the generator is exhausted.
+* the resume merge still carries prior-run rows through the generator.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+# The pipeline import pulls the optional ``cv2`` chain; skip the module
+# rather than fail the suite on a host without it.
+pytest.importorskip("cv2")
+
+from rlpe.config import PipelineConfig  # noqa: E402
+from rlpe.pipeline import RadiolarianPipeline  # noqa: E402
+from rlpe.utils import stable_id, write_jsonl  # noqa: E402
+
+
+def _make_pdf(tmp_path: Path, name: str = "paper.pdf") -> Path:
+    """Drop a placeholder PDF — the test pipeline never opens it."""
+    p = tmp_path / name
+    p.write_bytes(b"%PDF-1.4\n% minimal placeholder\n")
+    return p
+
+
+def _row(panel_id: str, **extra: object) -> dict:
+    """A minimal ``matches.jsonl`` row carrying the given ``panel_id``."""
+    row = {
+        "paper_id": "p1",
+        "figure_id": "f1",
+        "panel_id": panel_id,
+        "species": "Genus species",
+        "panel_path": None,
+        "bbox": None,
+        "confidence": 0.9,
+        "label_text": panel_id,
+        "caption_snippet": f"Fig. 1. {panel_id}. Genus species",
+        "ocr_text": panel_id,
+        "metadata": {},
+        "paper_metadata": None,
+    }
+    row.update(extra)
+    return row
+
+
+def _build_pipe_with_fake_match(monkeypatch, tmp_path: Path, matches_per_pdf):
+    """A pipeline whose ``_process_one_pdf`` returns canned rows.
+
+    ``matches_per_pdf`` holds one list of rows per PDF. Returns
+    ``(pipe, pdf_paths)``. ``num_workers=1`` keeps the completion order
+    deterministic so the streamed order equals the submission order.
+    """
+    cfg = PipelineConfig(pdf_dir=tmp_path, work_dir=tmp_path / "work", num_workers=1)
+    pipe = RadiolarianPipeline(cfg)
+
+    pdf_paths = [_make_pdf(tmp_path, f"paper_{i + 1}.pdf") for i in range(len(matches_per_pdf))]
+    monkeypatch.setattr(
+        pipe,
+        "_process_one_pdf",
+        lambda pdf: matches_per_pdf[int(pdf.stem.split("_")[-1]) - 1],
+    )
+    return pipe, pdf_paths
+
+
+def test_run_streaming_yields_rows_and_writes_aggregate(tmp_path, monkeypatch):
+    pipe, _ = _build_pipe_with_fake_match(
+        monkeypatch, tmp_path, matches_per_pdf=[[_row("1")], [_row("2")]]
+    )
+    rows = list(pipe.run_streaming())
+    assert [r["panel_id"] for r in rows] == ["1", "2"]
+    assert (pipe.config.manifests_dir() / "matches.jsonl").exists()
+
+
+def test_run_is_list_wrapper_of_run_streaming(tmp_path, monkeypatch):
+    """``run()`` returns exactly what the generator yields (same order)."""
+    pipe, _ = _build_pipe_with_fake_match(
+        monkeypatch, tmp_path, matches_per_pdf=[[_row("1"), _row("2")]]
+    )
+    streamed = list(pipe.run_streaming())
+    assert [r["panel_id"] for r in streamed] == ["1", "2"]
+    assert pipe.run() == streamed
+
+
+def test_run_streaming_carries_resume_rows(tmp_path, monkeypatch):
+    """A prior-run row for a paper this run skips is still yielded."""
+    pdf_dir = tmp_path / "pdfs"
+    pdf_dir.mkdir()
+    pdf = pdf_dir / "paper.pdf"
+    pdf.write_bytes(b"%PDF-1.4 stub")
+    cfg = PipelineConfig(
+        pdf_dir=pdf_dir,
+        work_dir=tmp_path / "work",
+        num_workers=1,
+        extra={"resume": True},
+    )
+    pipe = RadiolarianPipeline(cfg)
+    write_jsonl(cfg.manifests_dir() / "matches.jsonl", [_row("prior", paper_id=stable_id(pdf))])
+    marker = cfg.work_dir / "_checkpoints" / f"{stable_id(pdf)}.done"
+    marker.parent.mkdir(parents=True)
+    marker.write_text("done", encoding="utf-8")
+
+    rows = list(pipe.run_streaming())
+
+    assert [r["panel_id"] for r in rows] == ["prior"]
+    written = [
+        json.loads(line)
+        for line in (cfg.manifests_dir() / "matches.jsonl").read_text(encoding="utf-8").splitlines()
+        if line
+    ]
+    assert [r["panel_id"] for r in written] == ["prior"]
