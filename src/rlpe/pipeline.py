@@ -1279,8 +1279,14 @@ class RadiolarianPipeline:
         sidecars all still run exactly once, after every row has been
         yielded. ``seen`` tracks the rows already handed to the caller so
         the resume merge only re-yields the prior-run rows it carries in
-        (never a row the caller has already seen).
+        (never a row the caller has already seen). The generator's raw
+        yields are the streamed rows; the final merged aggregate that
+        ``run()`` returns is recorded on ``self._last_run_rows``.
         """
+        # Task 2.1 (fix): the final merged row list. ``run()`` returns this
+        # aggregate (stub-only exclusion + carried-first ordering) while this
+        # generator still streams rows incrementally to streaming callers.
+        self._last_run_rows: list[dict[str, Any]] = []
         self.prepare_dirs()
         pdf_files = sorted(self.config.pdf_dir.glob("*.pdf"))
         if not pdf_files:  # empty batch: nothing to stream
@@ -1543,7 +1549,9 @@ class RadiolarianPipeline:
                         )
                         # Generator: the rows above were already yielded; ending
                         # the generator here skips the aggregate tail exactly as
-                        # the old early ``return rows`` did.
+                        # the old early ``return rows`` did. ``run()`` returns
+                        # these rows, so record them.
+                        self._last_run_rows = rows
                         return
                     pdf = futures[fut]
                     if fut.cancelled():
@@ -1632,6 +1640,10 @@ class RadiolarianPipeline:
         # run_output.json, built from ``rows`` below) carries prior
         # attempts' papers too.
         rows = self._merge_resume_rows(manifest_path, rows)
+        # Task 2.1 (fix): ``run()`` returns the merged aggregate, not the raw
+        # stream — the merge drops stub-only current rows and prepends carried
+        # prior rows, which the pre-change ``run()`` also did.
+        self._last_run_rows = rows
         # Task 2.1: the merge may carry prior-run rows for papers this run
         # did not reprocess. Those were never yielded, so hand them to the
         # caller now; the rows this run produced were already streamed.
@@ -1848,13 +1860,18 @@ class RadiolarianPipeline:
         self._emit_progress(total, total, f"Done — {len(rows)} matches")
 
     def run(self) -> list[dict[str, Any]]:
-        """Return every row of the run as a list (unchanged contract).
+        """Return the run's merged aggregate as a list (unchanged contract).
 
-        Task 2.1: the body moved to :meth:`run_streaming`; this wrapper
-        keeps the historical ``list[dict]`` return so the API, CLI, GUI
-        and the existing tests see exactly the same result.
+        Task 2.1: the body lives in :meth:`run_streaming`. The generator
+        streams rows as they are produced, but its raw yields are NOT the
+        aggregate: the resume merge can drop stub-only current rows and
+        prepend prior-run rows. ``run()`` therefore drains the generator
+        and returns the final merged list it recorded, exactly matching
+        the pre-change return value (order and stub exclusion included).
         """
-        return list(self.run_streaming())
+        for _ in self.run_streaming():
+            pass
+        return self._last_run_rows
 
     def close(self) -> None:
         """Release GPU/CPU resources held by this pipeline instance.
