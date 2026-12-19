@@ -73,6 +73,13 @@ python3 bin/run_web_server.py
   - **Ollama**: 使用 Ollama 管理本地模型
   - **llama.cpp**: 轻量级 C++ 推理服务器
 
+#### 💡 Prompt 缓存 (Prompt caching)
+
+为降低重复调用的成本，系统会为 LLM 请求启用 prompt 缓存。需要注意以下限制：
+
+- **用户提示前缀缓存仅在 `api_full` 下生效。** 在默认的 `api_redacted` 策略下，提示在发送前会被截断到 200 字符（`_redact_text(user_prompt, limit=200)`），缓存标记 `_CACHE_PREFIX_MARKER` 也会被一并截掉，因此只有系统提示的缓存生效。切换到 `api_full`（需在设置中显式授权、允许发送完整文档）后，系统提示与用户提示前缀两者都会被缓存。
+- **批量模式仅在 `api_full` 下可用。** 在 `api_redacted` 下批量识别会被拒绝，系统自动回退到逐 Panel 的 `match_panel` 处理。
+
 **地质信息提取** (可选):
 - 勾选 "启用地质信息 LLM 提取" 来从论文全文中提取地质数据
 
