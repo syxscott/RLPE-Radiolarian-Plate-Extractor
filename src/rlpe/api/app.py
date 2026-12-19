@@ -801,6 +801,9 @@ class JobOptions(BaseModel):
     llm_stage_4: bool | None = None
     llm_stage_5: bool | None = None
     llm_match_samples: int | None = None
+    # Task 1.3 (2026-12-19): Stage-4 batch size. None = pipeline default
+    # (1 = one match_panel call per panel; >1 batches panels per call).
+    llm_match_batch_size: int | None = None
     # 2026-12-19 (P0/P1): batch caption parsing and provider prompt caching.
     # None = pipeline default (both ON).
     llm_batch_caption_parse: bool | None = None
@@ -4753,6 +4756,9 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
             "llm_stage_4",
             "llm_stage_5",
             "llm_match_samples",
+            # Task 1.3 (2026-12-19): Stage-4 batch size — promoted onto
+            # the typed PipelineConfig field by __post_init__.
+            "llm_match_batch_size",
             "llm_batch_caption_parse",
             "llm_prompt_caching",
             "llm_diagnostic_dir",

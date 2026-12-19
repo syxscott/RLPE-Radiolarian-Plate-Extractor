@@ -1006,6 +1006,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Number of self-consistency samples for stage 4 (default 1)",
     )
     p.add_argument(
+        "--llm-match-batch-size",
+        type=int,
+        default=None,
+        help="Stage 4 batch size: group this many panels per LLM call "
+        "(default 1 = one match_panel call per panel; >1 uses one "
+        "multi-image match_panels_batch call per group)",
+    )
+    p.add_argument(
         "--llm-batch-caption-parse",
         action=argparse.BooleanOptionalAction,
         default=None,
@@ -1692,6 +1700,12 @@ def _run_pipeline(args: argparse.Namespace) -> int:
         cfg.extra[f"llm_stage_{n}"] = False
     if args.llm_match_samples:
         cfg.extra["llm_match_samples"] = int(args.llm_match_samples)
+    # Task 1.3 (2026-12-19): Stage-4 batch size. Written to the typed
+    # field (PipelineConfig.llm_match_batch_size); the pipeline clamps to
+    # >= 1. ``None`` (flag not given) leaves the config-file / default
+    # value in place.
+    if args.llm_match_batch_size is not None:
+        cfg.llm_match_batch_size = max(1, int(args.llm_match_batch_size))
     # 2026-12-19 (P0/P1): explicit tri-state so the pipeline default
     # (batch parse ON, prompt caching ON) is not overwritten by None.
     if args.llm_batch_caption_parse is not None:

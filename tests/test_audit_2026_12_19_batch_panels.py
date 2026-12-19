@@ -193,3 +193,107 @@ def test_match_panels_batch_skips_non_dict_panel_entries():
     assert len(out) == 2
     assert out[1].species == "Genus two"
     assert engine.backend.infer_panel_calls == 1
+
+
+# ---------------------------------------------------------------------------
+# Task 1.3: Stage-4 batch loop (pipeline.py)
+# ---------------------------------------------------------------------------
+
+
+def _make_pipe_with_fake_engine(batch_size: int = 1):
+    """Build a bare RadiolarianPipeline with a mocked semantic engine.
+
+    ``match_panels_batch`` returns one ``PanelMatch`` per image and records
+    its call count; ``match_panel`` does the same for the per-panel path.
+    """
+    from rlpe.config import PipelineConfig
+    from rlpe.pipeline import RadiolarianPipeline
+    from rlpe.semantic_engine import PanelMatch
+
+    engine = mock.MagicMock()
+    # The Stage-4 loop early-returns on an empty caption list unless this
+    # skip is disabled; the tests below pass ``caption_pairs=[]`` on purpose
+    # so the loop body (and the batch grouping) is exercised.
+    engine.config = {"llm_skip_match_on_empty_caption": False}
+
+    def _panel_match() -> Any:
+        return PanelMatch(
+            panel_id="?",
+            label=None,
+            species=None,
+            confidence=0.5,
+            reasoning="",
+            is_radiolarian=False,
+        )
+
+    def _batch(panel_images, caption_pairs, caption_text="", suggested_labels=None):
+        return [_panel_match() for _ in panel_images]
+
+    def _single(panel_image, caption_pairs, caption_text, suggested_label=None):
+        return _panel_match()
+
+    engine.match_panels_batch.side_effect = _batch
+    engine.match_panel.side_effect = _single
+
+    opts = PipelineConfig(
+        pdf_dir=Path("."),
+        work_dir=Path("."),
+        llm_match_batch_size=batch_size,
+    )
+    pipe = RadiolarianPipeline.__new__(RadiolarianPipeline)
+    pipe.config = opts
+    pipe.semantic_engine = engine
+    return pipe
+
+
+def _make_rows(n: int) -> list:
+    """Build ``n`` MatchResult rows whose panel files exist on disk."""
+    import tempfile
+
+    from rlpe.types import MatchResult
+
+    tmp = Path(tempfile.mkdtemp(prefix="rlpe-stage4-"))
+    rows = []
+    for i in range(n):
+        p = tmp / f"panel_{i:03d}.png"
+        Image.new("RGB", (8, 8)).save(p)
+        rows.append(
+            MatchResult(
+                paper_id="p1",
+                figure_id="fig1",
+                panel_id=str(i + 1),
+                species=None,
+                panel_path=str(p),
+                bbox=[0, 0, 8, 8],
+                confidence=0.5,
+                metadata={},
+            )
+        )
+    return rows
+
+
+def test_stage4_batch_size_4_calls_batch_once_per_group():
+    pipe = _make_pipe_with_fake_engine(batch_size=4)
+    rows = _make_rows(9)
+    pipe._apply_llm_stage4(rows, caption_pairs=[], caption_text="p1", region_img=None)
+    assert pipe.semantic_engine.match_panels_batch.call_count == 3
+
+
+def test_stage4_batch_size_1_keeps_per_panel_calls():
+    """batch_size == 1 must not touch the batch path at all."""
+    pipe = _make_pipe_with_fake_engine(batch_size=1)
+    rows = _make_rows(3)
+    pipe._apply_llm_stage4(rows, caption_pairs=[], caption_text="p1", region_img=None)
+    assert pipe.semantic_engine.match_panels_batch.call_count == 0
+    assert pipe.semantic_engine.match_panel.call_count == 3
+
+
+def test_stage4_batch_size_4_missing_panel_file_skips_batch_slot():
+    """A row whose panel file is gone must not lose its batch slot."""
+    pipe = _make_pipe_with_fake_engine(batch_size=4)
+    rows = _make_rows(5)
+    rows[0].panel_path = str(Path(rows[0].panel_path).with_name("gone.png"))
+    pipe._apply_llm_stage4(rows, caption_pairs=[], caption_text="p1", region_img=None)
+    # 4 ready rows -> one batch call; the missing-file row is appended as-is.
+    assert pipe.semantic_engine.match_panels_batch.call_count == 1
+    assert len(rows) == 5
