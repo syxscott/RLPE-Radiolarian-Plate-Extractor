@@ -85,9 +85,14 @@ def _make_engine_with_fake_backend(response: dict[str, Any]):
     """
     from rlpe.semantic_engine import SemanticEngine
 
-    panels = [dict(p) for p in response.get("panels", [])]
-    for i, p in enumerate(panels, start=1):
-        p.setdefault("index", i)
+    panels: list[Any] = []
+    for i, p in enumerate(response.get("panels", []), start=1):
+        if isinstance(p, dict):
+            entry = {**p}
+            entry.setdefault("index", i)
+            panels.append(entry)
+        else:
+            panels.append(None)
     payload = {**response, "panels": panels}
 
     class _FakeBackend:
@@ -119,7 +124,7 @@ def _make_engine_with_fake_backend(response: dict[str, Any]):
             extra_image=None,
         ):
             self.infer_panel_calls += 1
-            first = panels[0] if panels else {}
+            first = next((p for p in panels if p is not None), {})
             return {"raw_text": json.dumps(first, ensure_ascii=False), "usage": None}
 
     return SemanticEngine(_FakeBackend(), config={})
@@ -170,3 +175,21 @@ def test_match_panels_batch_falls_back_to_per_panel_on_batch_error(monkeypatch):
     assert out[0].species == "Genus one"
     # Every panel was recovered through the per-panel path.
     assert engine.backend.infer_panel_calls == 2
+
+
+def test_match_panels_batch_skips_non_dict_panel_entries():
+    """A ``null`` entry in the batch response must not lose every panel."""
+    engine = _make_engine_with_fake_backend(
+        {
+            "panels": [
+                None,
+                {"index": 2, "label": "B", "species": "Genus two", "confidence": 0.9},
+            ]
+        }
+    )
+    imgs = [Image.new("RGB", (8, 8)) for _ in range(2)]
+    out = engine.match_panels_batch(imgs, [])
+    # One PanelMatch per image: panel 2 from the batch, panel 1 via fallback.
+    assert len(out) == 2
+    assert out[1].species == "Genus two"
+    assert engine.backend.infer_panel_calls == 1
