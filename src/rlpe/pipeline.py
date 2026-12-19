@@ -5328,9 +5328,15 @@ class RadiolarianPipeline:
         payload = header + sampled.tobytes()
         return hashlib.sha1(payload, usedforsecurity=False).hexdigest()
 
-    def _plate_ocr_tokens_cache_get(
-        self, key: tuple[str, str] | None, image_hash: str | None = None
-    ):
+    def _plate_ocr_tokens_cache_get_entry(self, key: tuple[str, str] | None):
+        """Return the cache entry (normalised to a dict) for ``key``.
+
+        Task 4.2 (2026-12-19): entries also carry the plate ``image``
+        ndarray so the read-back verifier does not re-``imread`` the file.
+        Entries written before this change stored a bare token list; they
+        are normalised to ``{"tokens": ..., "image_hash": None, "image": None}``
+        so callers can always read ``entry["image"]``.
+        """
         if not key:
             return None
         # class-level lock: bare instances (object.__new__ in tests) skip
@@ -5343,18 +5349,26 @@ class RadiolarianPipeline:
             if entry is None:
                 return None
             if isinstance(entry, dict):
-                if image_hash is not None and entry.get("image_hash") != image_hash:
-                    return None
-                return entry.get("tokens")
-            # Legacy list entries remain readable by callers that do not
-            # have an image fingerprint (e.g. the read-back verifier).
-            return entry if image_hash is None else None
+                return entry
+            # Legacy list entries remain readable; no fingerprint/image.
+            return {"tokens": entry, "image_hash": None, "image": None}
+
+    def _plate_ocr_tokens_cache_get(
+        self, key: tuple[str, str] | None, image_hash: str | None = None
+    ):
+        entry = self._plate_ocr_tokens_cache_get_entry(key)
+        if entry is None:
+            return None
+        if image_hash is not None and entry.get("image_hash") != image_hash:
+            return None
+        return entry.get("tokens")
 
     def _plate_ocr_tokens_cache_put(
         self,
         key: tuple[str, str] | None,
         tokens: list[Any],
         image_hash: str | None = None,
+        image: np.ndarray | None = None,
     ) -> None:
         if not key or tokens is None:
             return
@@ -5363,7 +5377,19 @@ class RadiolarianPipeline:
             if not isinstance(cache, dict):
                 cache = {}
                 self._plate_ocr_tokens_cache = cache
-            cache[key] = {"tokens": tokens, "image_hash": image_hash}
+            if image is not None:
+                # Keep at most ONE plate ndarray in the process-wide cache:
+                # full plates are tens of MB and entries are never evicted.
+                # The read-back verifier only consumes it right after pass-0;
+                # any older entry falls back to the bounded decode cache.
+                for other_key, other in cache.items():
+                    if (
+                        other_key != key
+                        and isinstance(other, dict)
+                        and other.get("image") is not None
+                    ):
+                        other["image"] = None
+            cache[key] = {"tokens": tokens, "image_hash": image_hash, "image": image}
 
     def _ocr_printed_panel_assignments(
         self,
@@ -5493,7 +5519,9 @@ class RadiolarianPipeline:
                     return assignments
         # 2026-09-17 (speed fix D): store the FINAL token set (primary or
         # fallback) so the read-back verifier reuses it without re-OCR.
-        self._plate_ocr_tokens_cache_put(cache_key, tokens, image_hash=_image_hash)
+        self._plate_ocr_tokens_cache_put(
+            cache_key, tokens, image_hash=_image_hash, image=region_img
+        )
 
         def _seg_contains(j: int, cx: float, cy: float) -> bool:
             sx, sy, sw, sh = segmented[j].bbox
@@ -9006,9 +9034,14 @@ class RadiolarianPipeline:
             # image once and attribute digit positions to row bboxes.
             # 2026-09-17 (speed fix D): if pass-0 already OCR'd this plate,
             # reuse its tokens and skip the imread + full-plate OCR.
-            plate_img = None
-            cached_tokens = self._plate_ocr_tokens_cache_get((paper_id, fig_id))
-            if cached_tokens is None:
+            cache_key = (paper_id, fig_id)
+            entry = self._plate_ocr_tokens_cache_get_entry(cache_key)
+            cached_tokens = entry.get("tokens") if entry else None
+            # Task 4.2 (2026-12-19): pass-0 caches the plate ndarray next to
+            # its tokens, so read-back reuses it instead of re-reading the
+            # file when its token slot is empty.
+            plate_img = entry.get("image") if entry else None
+            if cached_tokens is None and plate_img is None:
                 for r in rows:
                     md0 = r.get("metadata") or {}
                     pp = md0.get("figure_image_path") or md0.get("image_path")
@@ -9018,12 +9051,17 @@ class RadiolarianPipeline:
                             break
             if plate_img is None and cached_tokens is None:
                 continue
-            if plate_img is not None:
+            if cached_tokens is not None:
+                tokens = cached_tokens
+            else:
                 h_img, w_img = plate_img.shape[:2]
                 tokens = _plate_tokens(plate_img, w_img, h_img)
-                self._plate_ocr_tokens_cache_put((paper_id, fig_id), tokens)
-            else:
-                tokens = cached_tokens
+                self._plate_ocr_tokens_cache_put(
+                    cache_key,
+                    tokens,
+                    image_hash=self._plate_ocr_image_hash(plate_img),
+                    image=plate_img,
+                )
             digit_pts: list[tuple[str, float, float]] = []
             word_pts: list[tuple[str, float, float]] = []
             for t in tokens:
