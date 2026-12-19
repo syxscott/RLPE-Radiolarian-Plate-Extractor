@@ -9651,6 +9651,7 @@ Return ONLY valid JSON (no markdown fences). The JSON must be an object with a s
 - "label": the panel label as printed (string, e.g. "1", "A", "14b")
 - "species": the Latin binomial name (string, e.g. "Actinomma leptodermum"), or null if unknown
 - "confidence": your confidence 0.0-1.0 in this panel-species mapping
+- "open_nomenclature_strength": one of "none", "cf.", "aff.", "ex gr.", "?" — copy the caption's qualifier for this panel (e.g. caption "Genus sp. cf. G. species" → "cf." and the species string must keep the "sp. cf." marker as printed)
 
 Rules:
 - Include ALL visible specimen panels, even partially visible ones
@@ -9664,7 +9665,8 @@ Rules:
 - If a panel has no identifiable label, use your best spatial inference
 - If the caption is a placeholder (auto-generated), return {"panels": []}
 - Do NOT include non-specimen elements (scale bars, maps, diagrams)
-- NEVER invent species names that don't exist in radiolarian taxonomy"""
+- NEVER invent species names that don't exist in radiolarian taxonomy
+- If the caption prints an open-nomenclature marker ("sp. cf. X", "cf. X", "aff. X", "ex gr. X", "X?"), keep that marker in "species" verbatim and set "open_nomenclature_strength"; confidence must not exceed 0.55 (0.50 for ex gr.)"""
 
     def _llm_first_extract(
         self,
@@ -9859,6 +9861,8 @@ Rules:
         # correct) ground that no PanelCandidate existed; with schema
         # v1.1.0+ declaring the field as a recoverable integer, the
         # natural position-in-panels_data is the right value to stamp.
+        from .semantic_engine import caption_nomenclature_strength_for_label
+
         for _panel_idx, p in enumerate(panels_data, start=1):
             # P1 2026-12-14: a malformed entry used to raise right here -
             # a bare string instead of an object (AttributeError),
@@ -9927,6 +9931,21 @@ Rules:
                     species = None
             else:
                 _ctx = ""
+            # 2026-12-20 live-test fix: honour the caption's open-nomenclature
+            # qualifier even when the LLM dropped it. The caption wording is
+            # authoritative; a bare binomial from a "sp. cf. X" caption is
+            # demoted to the caption string and its confidence capped.
+            _strength = str(p.get("open_nomenclature_strength") or "none").strip().lower()
+            if _strength not in {"none", "cf.", "aff.", "ex gr.", "?"}:
+                _strength = "none"
+            _cap_species, _cap_strength = caption_nomenclature_strength_for_label(
+                caption_text, label
+            )
+            if _cap_strength != "none":
+                _strength = _cap_strength
+                if _cap_species and (not species or _cap_species.lower() != str(species).lower()):
+                    species = _cap_species
+                conf = min(conf, 0.50 if _strength == "ex gr." else 0.55)
             m = MatchResult(
                 paper_id=paper_id,
                 figure_id=str(figure_id),
@@ -9962,6 +9981,7 @@ Rules:
                 panel_index=_panel_idx,
                 metadata={
                     "extraction_method": "llm_first",
+                    "open_nomenclature_strength": _strength,
                     "llm_backend": getattr(backend, "backend_name", "unknown"),
                     "panel_count": len(panels_data),
                     "figure_number": caption.figure_number,
