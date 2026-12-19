@@ -46,6 +46,7 @@ from .grobid import PipelineCancelledError  # noqa: E402
 
 # Import FallbackRecommendedError to detect when backend recommends switching
 from .llm_backends import (  # noqa: E402
+    _CACHE_PREFIX_MARKER,
     FallbackRecommendedError,
     LLMAuthenticationError,
     LLMRateLimitError,
@@ -2846,6 +2847,49 @@ def _regex_parse_caption_cached(caption_text: str) -> tuple[CaptionPair, ...]:
 # ---------------------------------------------------------------------------
 
 
+# 2026-12-19 (P0): match_panel re-renders the SAME candidate list once per
+# panel of a figure (a 20-panel plate rendered a 20-entry list 20 times with
+# indent=2). Memoise the rendered string by content; the cache is bounded and
+# cleared wholesale when full, so a long run cannot grow it without limit.
+_PAIRS_JSON_CACHE: dict[tuple, str] = {}
+_PAIRS_JSON_LOCK = RLock()
+_PAIRS_JSON_CACHE_MAX = 256
+
+
+def _caption_pairs_json_cached(pairs: list[CaptionPair]) -> str:
+    """Render caption pairs as pretty JSON, memoised by content."""
+    key_parts: list[tuple] = []
+    for p in pairs:
+        try:
+            conf = round(float(p.confidence or 0.0), 4)
+        except (TypeError, ValueError):
+            # A malformed confidence (str/None/NaN) must not break the
+            # prompt build; it only costs a cache miss.
+            conf = 0.0
+        labels = p.labels or ()
+        if isinstance(labels, str):
+            labels = (labels,)
+        key_parts.append(
+            (
+                tuple(str(x) for x in labels),
+                str(p.species or ""),
+                str(p.modifier or ""),
+                conf,
+            )
+        )
+    key = tuple(key_parts)
+    with _PAIRS_JSON_LOCK:
+        hit = _PAIRS_JSON_CACHE.get(key)
+    if hit is not None:
+        return hit
+    rendered = json.dumps([p.to_dict() for p in pairs], ensure_ascii=False, indent=2)
+    with _PAIRS_JSON_LOCK:
+        if len(_PAIRS_JSON_CACHE) >= _PAIRS_JSON_CACHE_MAX:
+            _PAIRS_JSON_CACHE.clear()
+        _PAIRS_JSON_CACHE[key] = rendered
+    return rendered
+
+
 @dataclass(slots=True)
 class CaptionPair:
     """A parsed (label-set -> species) clause from a caption."""
@@ -4003,6 +4047,12 @@ class SemanticEngine:
         out: dict[str, list[CaptionPair]] = {}
         if not items:
             return out
+        # 2026-12-19 (P0): the batch prompt is English-only, while the
+        # per-figure path auto-detects Japanese and switches to the JA
+        # system prompt. Batching a JA paper would silently downgrade its
+        # Stage-1 quality, so hand JA captions back to the per-figure path.
+        if any(_detect_caption_lang(v) == "ja" for v in items.values()):
+            return out
         batches: list[dict[str, str]] = []
         current: dict[str, str] = {}
         budget = 0
@@ -4077,8 +4127,13 @@ class SemanticEngine:
                 if pairs:
                     out[fid] = pairs
                 else:
-                    # per-figure fallback guarantees no degradation
-                    out[fid] = self.parse_caption(txt)
+                    # 2026-12-19 (P0): the batch call already saw this
+                    # caption. Try the deterministic regex parser before
+                    # spending a SECOND LLM round-trip on the same text;
+                    # only fall back to parse_caption when regex finds
+                    # nothing (so quality can never degrade).
+                    regex_pairs = _regex_parse_caption(txt)
+                    out[fid] = regex_pairs or self.parse_caption(txt)
         return out
 
     # ------------------------------------------------------------------ stage 2
@@ -4249,22 +4304,24 @@ class SemanticEngine:
                 else ""
             )
             prompt = (
-                f"{caption_block}"
-                f"{hint}\n"
-                "模式：visual-only。无候选物种清单，请完全依靠形态特征鉴定。\n"
-                "请为该 panel 选出最可能的属/种，严格输出 JSON。"
+                # 2026-12-19 (P1): the caption block is identical for every
+                # panel of this figure -> cacheable prefix.
+                (f"{caption_block}{_CACHE_PREFIX_MARKER}" if caption_block else "")
+                + f"{hint}\n"
+                + "模式：visual-only。无候选物种清单，请完全依靠形态特征鉴定。\n"
+                + "请为该 panel 选出最可能的属/种，严格输出 JSON。"
             )
         else:
             system_prompt = _MATCH_PANEL_SYSTEM
-            pairs_json = json.dumps(
-                [p.to_dict() for p in caption_pairs], ensure_ascii=False, indent=2
-            )
+            pairs_json = _caption_pairs_json_cached(caption_pairs)
             hint = f"\n提示标签（来自 LLM 阶段 3）：{suggested_label}\n" if suggested_label else ""
             caption_block = f"\n[完整图说]\n{caption_text.strip()}\n" if caption_text else ""
+            # 2026-12-19 (P1): everything before the marker is identical
+            # for every panel of this figure, so it becomes ONE cacheable
+            # prefix instead of being re-sent per panel.
             prompt = (
-                "[候选配对（caption 解析）]\n"
-                f"{pairs_json}\n"
-                f"{caption_block}"
+                f"[候选配对（caption 解析）]\n{pairs_json}\n{caption_block}"
+                f"{_CACHE_PREFIX_MARKER}"
                 f"{hint}\n"
                 "请为该 panel 选出最可能的 label + 物种，严格输出 JSON。"
             )

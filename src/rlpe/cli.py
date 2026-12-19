@@ -1005,6 +1005,21 @@ def build_parser() -> argparse.ArgumentParser:
         default=1,
         help="Number of self-consistency samples for stage 4 (default 1)",
     )
+    p.add_argument(
+        "--llm-batch-caption-parse",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Parse figure captions in batches of <=6 per LLM call "
+        "(default on; --no-llm-batch-caption-parse to disable)",
+    )
+    p.add_argument(
+        "--llm-prompt-caching",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Emit Anthropic cache_control breakpoints on the system prompt "
+        "and the stable user-prompt prefix (default on; auto-disabled if the "
+        "provider rejects the field)",
+    )
     # ---- Stage 4.5: per-panel LLM vision species ID (opt-in) ----------------
     # Threshold / cap defaults mirror the PipelineConfig defaults so the
     # CLI and the YAML/GUI paths agree when no flag is passed.
@@ -1677,6 +1692,12 @@ def _run_pipeline(args: argparse.Namespace) -> int:
         cfg.extra[f"llm_stage_{n}"] = False
     if args.llm_match_samples:
         cfg.extra["llm_match_samples"] = int(args.llm_match_samples)
+    # 2026-12-19 (P0/P1): explicit tri-state so the pipeline default
+    # (batch parse ON, prompt caching ON) is not overwritten by None.
+    if args.llm_batch_caption_parse is not None:
+        cfg.extra["llm_batch_caption_parse"] = bool(args.llm_batch_caption_parse)
+    if args.llm_prompt_caching is not None:
+        cfg.extra["llm_prompt_caching"] = bool(args.llm_prompt_caching)
     # Audit 2026-08-17: the pipeline's Stage 4.5 / Stage 3 / multi-plate
     # enrichment gates now read the typed attributes
     # (``cfg.llm_per_panel_enabled`` / ``cfg.llm_stage3_enabled`` /

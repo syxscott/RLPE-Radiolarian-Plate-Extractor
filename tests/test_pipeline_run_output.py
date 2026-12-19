@@ -169,15 +169,13 @@ class TestPipelineRunOutput:
 
         # Force the run_output.json write path to explode. ``matches.jsonl``
         # is written first and must survive.
-        def boom(_payload):
+        def boom(*_args, **_kwargs):
             raise RuntimeError("synthetic run_output.json failure")
 
-        # Audit 2026-08-21: patch ``rlpe.pipeline._safe_write_json``
-        # on the module attribute. The consumer call sites in
-        # pipeline.py now dispatch via
-        # ``sys.modules[__name__].__dict__["_safe_write_json"]`` so
-        # the patched attribute wins regardless of PEP 659 caching.
-        monkeypatch.setattr("rlpe.pipeline._safe_write_json", boom, raising=True)
+        # 2026-12-19 (P2): run_output.json is now written by the streaming
+        # writer (it no longer goes through ``_safe_write_json``), so patch
+        # that entry point instead.
+        monkeypatch.setattr("rlpe.converters.write_run_output_streaming", boom, raising=True)
 
         rows = pipe.run()
         assert rows == [fake_match]

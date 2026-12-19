@@ -801,6 +801,10 @@ class JobOptions(BaseModel):
     llm_stage_4: bool | None = None
     llm_stage_5: bool | None = None
     llm_match_samples: int | None = None
+    # 2026-12-19 (P0/P1): batch caption parsing and provider prompt caching.
+    # None = pipeline default (both ON).
+    llm_batch_caption_parse: bool | None = None
+    llm_prompt_caching: bool | None = None
     # ---- Audit 2026-08-02: LLM morphology Stage-6 (opt-in) ----
     # When True, the pipeline asks LLM for one MorphologyRecord per
     # unique (paper, species) pair with an anchorable Description /
@@ -4749,6 +4753,8 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
             "llm_stage_4",
             "llm_stage_5",
             "llm_match_samples",
+            "llm_batch_caption_parse",
+            "llm_prompt_caching",
             "llm_diagnostic_dir",
             # Audit 2026-08-02: Stage-6 morphology knobs.
             "llm_stage_6",
