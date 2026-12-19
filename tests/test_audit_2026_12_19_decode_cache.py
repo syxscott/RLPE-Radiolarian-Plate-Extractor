@@ -232,3 +232,113 @@ def test_pipeline_wires_cache_limit_from_config(tmp_path):
     )
     assert _DECODE_CACHE.limit_bytes == 0
     assert imread_unicode(p) is not imread_unicode(p)
+
+
+# ---------------------------------------------------------------------------
+# Task 4.2: plate-OCR cache entry also carries the plate ndarray
+# ---------------------------------------------------------------------------
+
+
+def test_plate_ocr_tokens_cache_entry_stores_image_and_reads_legacy_list():
+    from types import SimpleNamespace
+
+    from rlpe.pipeline import RadiolarianPipeline
+
+    pipe = object.__new__(RadiolarianPipeline)
+    pipe._plate_ocr_tokens_cache = {}
+    img = np.arange(12, dtype=np.uint8).reshape(2, 2, 3)
+    tokens = [SimpleNamespace(text="1")]
+    pipe._plate_ocr_tokens_cache_put(("p", "f"), tokens, image_hash="h1", image=img)
+    entry = pipe._plate_ocr_tokens_cache_get_entry(("p", "f"))
+    assert entry["image"] is img
+    assert entry["image_hash"] == "h1"
+    assert pipe._plate_ocr_tokens_cache_get(("p", "f"), image_hash="h1") is tokens
+    assert pipe._plate_ocr_tokens_cache_get(("p", "f"), image_hash="other") is None
+
+    pipe._plate_ocr_tokens_cache[("p", "legacy")] = tokens
+    legacy = pipe._plate_ocr_tokens_cache_get_entry(("p", "legacy"))
+    assert legacy["tokens"] is tokens
+    assert legacy["image"] is None
+    assert pipe._plate_ocr_tokens_cache_get(("p", "legacy")) is tokens
+
+
+def test_ocr_printed_panel_assignments_caches_plate_image():
+    from types import SimpleNamespace
+
+    from rlpe.pipeline import RadiolarianPipeline
+    from rlpe.types import PanelCandidate
+
+    pipe = object.__new__(RadiolarianPipeline)
+    pipe._plate_ocr_tokens_cache = {}
+    pipe._pass0_diag_by_fig = {}
+    pipe.config = SimpleNamespace(extra={})
+    pipe.ocr = SimpleNamespace(
+        backend="easyocr",
+        recognize_panel=lambda image, bbox: [
+            SimpleNamespace(text="2", confidence=0.9, bbox=(40, 40, 10, 10))
+        ],
+    )
+    region = np.zeros((100, 100, 3), dtype=np.uint8)
+    segment = PanelCandidate(panel_id=None, bbox=(0, 0, 100, 100), score=0.9)
+    pipe._ocr_printed_panel_assignments(region, [segment], {2}, cache_key=("p1", "f1"))
+    entry = pipe._plate_ocr_tokens_cache_get_entry(("p1", "f1"))
+    assert entry is not None
+    assert entry["image"] is region
+
+
+def test_verify_pairings_reuses_cached_plate_image(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from rlpe import preprocess
+    from rlpe.pipeline import RadiolarianPipeline
+
+    plate = tmp_path / "plate.png"
+    _write_png(plate, shape=(300, 300, 3), value=9)
+    pipe = object.__new__(RadiolarianPipeline)
+    cached_img = np.full((300, 300, 3), 5, dtype=np.uint8)
+    pipe._plate_ocr_tokens_cache = {
+        ("p", "f"): {"tokens": None, "image_hash": None, "image": cached_img}
+    }
+    pipe._pass0_diag_by_fig = {}
+    pipe.config = SimpleNamespace(extra={}, use_gpu=False)
+    pipe._readback_ocr_fallback = False
+    seen = []
+
+    def _recognize(image, bbox):
+        seen.append(image)
+        return [
+            SimpleNamespace(text="1", confidence=0.9, bbox=(92, 44, 16, 12)),
+            SimpleNamespace(text="2", confidence=0.9, bbox=(92, 194, 16, 12)),
+        ]
+
+    pipe.ocr = SimpleNamespace(recognize_panel=_recognize)
+
+    def _forbidden_imread(*args, **kwargs):
+        raise AssertionError("read-back must reuse the cached plate image")
+
+    monkeypatch.setattr(preprocess, "imread_unicode", _forbidden_imread)
+
+    rows = [
+        {
+            "figure_id": "f",
+            "panel_id": "1",
+            "species": "Genus a",
+            "panel_path": str(tmp_path / "missing1.png"),
+            "bbox": [0, 0, 160, 100],
+            "metadata": {"figure_image_path": str(plate)},
+        },
+        {
+            "figure_id": "f",
+            "panel_id": "2",
+            "species": "Genus b",
+            "panel_path": str(tmp_path / "missing2.png"),
+            "bbox": [0, 150, 160, 250],
+            "metadata": {"figure_image_path": str(plate)},
+        },
+    ]
+    out = pipe._verify_panel_pairings(rows, "p")
+    assert seen and seen[0] is cached_img
+    entry = pipe._plate_ocr_tokens_cache_get_entry(("p", "f"))
+    assert entry["tokens"]
+    assert entry["image"] is cached_img
+    assert out[0]["metadata"]["association_method"] == "printed_number_ocr_readback"
