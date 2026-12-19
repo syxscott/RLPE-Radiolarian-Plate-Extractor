@@ -67,3 +67,58 @@ def test_normalize_prefix_variants():
     assert _normalize_od_caption_text("Fig. 10 Fig. 10 Middle").startswith("Fig. 10 ")
     assert _normalize_od_caption_text("Fig. 3 Age").startswith("Fig. 3 ")
     assert _normalize_od_caption_text("The Fig. 2 shows") == "The Fig. 2 shows"
+
+
+def test_stitches_list_item_caption_with_following_label_group():
+    kids = [
+        {
+            "type": "list",
+            "page number": 11,
+            "list items": [
+                {
+                    "type": "list item",
+                    "content": (
+                        "Fig. 10 Fig. 10 Middle Jurassic radiolarians from the "
+                        "Kurohone–Kiryu Complex. (1, 4) Striatojaponocapsa sp. cf. "
+                        "S. plicarum (Yao)."
+                    ),
+                }
+            ],
+        },
+        {
+            "type": "paragraph",
+            "page number": 11,
+            "content": (
+                "(2, 3, 5) Closed nassellarian. (6) Eucyritidiellum sp. "
+                "(7) Archaeodictyomitra sp. (8–18) Hsuum sp. (19) Parahsuum sp."
+            ),
+        },
+    ]
+    out = _stitch_caption_blocks(kids)
+    assert len(out) == 1
+    item = out[0]["list items"][0]["content"]
+    assert item.startswith("Fig. 10 Middle Jurassic")
+    assert "(2, 3, 5) Closed nassellarian." in item
+
+
+def test_non_caption_list_is_not_merged_with_following_paragraph():
+    kids = [
+        {
+            "type": "list",
+            "page number": 3,
+            "list items": [{"type": "list item", "content": "1. body list item"}],
+        },
+        {"type": "paragraph", "page number": 3, "content": "(1) another body list item"},
+    ]
+    out = _stitch_caption_blocks(kids)
+    assert len(out) == 2
+
+
+def test_normalize_strips_duplicated_figure_number_inside_title():
+    out = _normalize_od_caption_text(
+        "Fig. Fig.5 Middle5 Jurassic radiolarians from the Omama Complex. (1) Closed."
+    )
+    assert out == (
+        "Fig. 5 Middle Jurassic radiolarians from the Omama Complex. (1) Closed."
+    )
+

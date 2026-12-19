@@ -25,3 +25,29 @@ def test_real_binomial_unchanged():
     parts = _taxon_parts("Japonocapsa japonica")
     assert parts["genus"] == "Japonocapsa"
     assert parts["specific_epithet"] == "japonica"
+
+
+def test_conodont_fragment_is_not_a_binomial():
+    parts = _taxon_parts("Conodont fragment")
+    assert parts["genus"] is None
+    assert parts["specific_epithet"] is None
+    assert parts["qualifier"] == "Conodont fragment"
+
+
+def test_sanitize_drops_informal_descriptor_phrases():
+    from rlpe.taxon import sanitize_species_value
+
+    for value in ("Conodont fragment", "Closed nassellarian"):
+        res = sanitize_species_value(value)
+        assert res.action == "drop"
+        assert res.reason == "informal_descriptor"
+        assert res.species is None
+
+
+def test_sanitize_keeps_real_binomial():
+    from rlpe.taxon import sanitize_species_value
+
+    res = sanitize_species_value("Japonocapsa japonica")
+    assert res.action == "keep"
+    assert res.species == "Japonocapsa japonica"
+

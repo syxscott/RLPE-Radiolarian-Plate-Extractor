@@ -2480,6 +2480,9 @@ _CAPTION_TRAILING_INCOMPLETE_RE = re.compile(
 _NEW_CAPTION_START_RE = re.compile(
     r"^\s*(?:Fig(?:ure)?|Plate|Pl\.|图版|圖版|図版|図)\s*[.\dIVX]", re.IGNORECASE
 )
+# A panel-label group at the start of a paragraph ("(2, 3, 5) Closed ...")
+# means the paragraph continues the caption's species list.
+_CAPTION_LABEL_GROUP_RE = re.compile(r"^\(\s*\d[\d\s,–—\-]*\)")
 _FIG_PREFIX_RE = re.compile(r"^\s*(?P<prefix>(?:Fig(?:ure)?\s*\.?\s*)+)\s*", re.IGNORECASE)
 _FIG_NUM_TOKEN_RE = re.compile(r"^(?:\s*(?:Fig(?:ure)?\s*\.?\s*)*)(?P<num>\d{1,3})(?!\d)", re.IGNORECASE)
 _FIG_TOKEN_RE = re.compile(r"Fig(?:ure)?", re.IGNORECASE)
@@ -2519,6 +2522,14 @@ def _normalize_od_caption_text(text: str) -> str:
     rest = rest.strip()
     if rest.startswith("."):
         rest = rest[1:].strip()
+    # OD sometimes duplicates the figure number INSIDE the caption title
+    # ("Fig. Fig.5 Middle5 Jurassic ..." -> "Middle Jurassic"). Strip a run
+    # of the same number glued to the end of a word in the title segment
+    # (before the first panel-label "(n" group).
+    head, sep, tail = rest.partition("(")
+    if head:
+        head = re.sub(r"(?<=[A-Za-z])" + re.escape(num) + r"(?=\s)", "", head)
+        rest = head + sep + tail
     return f"Fig. {int(num)} {rest}" if rest else f"Fig. {int(num)}"
 
 
@@ -2544,6 +2555,62 @@ def _stitch_caption_blocks(kids: list[dict[str, Any]]) -> list[dict[str, Any]]:
         content = node.get("content") or ""
         if ntype in ("caption", "heading", "paragraph"):
             content = _normalize_od_caption_text(content)
+        if ntype == "list":
+            # 2026-12-20 live-test fix (Ito 2021 Fig.10): OD parks the caption
+            # header in a single-item list and puts the remaining species list
+            # in the NEXT paragraph. Normalize the list-item content and merge
+            # the continuation paragraph into it so the later list-item
+            # expansion in _find_plate_captions sees the full caption.
+            items = node.get("list items") or []
+            norm_items = [
+                (
+                    {**li, "content": _normalize_od_caption_text(li.get("content") or "")}
+                    if isinstance(li, dict) and li.get("content")
+                    else li
+                )
+                for li in items
+            ]
+            node = {**node, "list items": norm_items}
+            if (
+                len(norm_items) == 1
+                and isinstance(norm_items[0], dict)
+                and _NEW_CAPTION_START_RE.match((norm_items[0].get("content") or "").strip())
+            ):
+                cur = (norm_items[0].get("content") or "").strip()
+                page = node.get("page number")
+                j = i + 1
+                while j < len(kids):
+                    nxt = kids[j]
+                    if (
+                        not isinstance(nxt, dict)
+                        or nxt.get("type") != "paragraph"
+                        or nxt.get("page number") != page
+                    ):
+                        break
+                    nxt_text = (nxt.get("content") or "").strip()
+                    if not nxt_text or _NEW_CAPTION_START_RE.match(nxt_text):
+                        break
+                    # Continue while the caption is visibly unfinished
+                    # (open paren / trailing comma) OR the next paragraph
+                    # starts with a panel-label group "(2, 3, 5) ...".
+                    if not (
+                        _caption_expects_continuation(cur)
+                        or _CAPTION_LABEL_GROUP_RE.match(nxt_text)
+                    ):
+                        break
+                    cur = cur.rstrip() + " " + nxt_text
+                    j += 1
+                if j > i + 1:
+                    node = {
+                        **node,
+                        "list items": [{**norm_items[0], "content": cur}, *norm_items[1:]],
+                    }
+                out.append(node)
+                i = j
+                continue
+            out.append(node)
+            i += 1
+            continue
         if ntype in ("caption", "heading") and _caption_expects_continuation(content):
             merged = {**node, "content": content}
             page = node.get("page number")
@@ -2671,7 +2738,7 @@ def _find_plate_captions(
                         {
                             "type": "paragraph",
                             "page number": _list_page,
-                            "content": _txt,
+                            "content": _normalize_od_caption_text(_txt),
                         }
                     )
                     _plate_match_count += 1

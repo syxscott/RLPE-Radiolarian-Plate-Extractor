@@ -40,6 +40,7 @@ from .schema_models import (
     TaxonRecord,
     WarningRecord,
 )
+from .taxon import INFORMAL_DESCRIPTOR_TOKENS
 from .types import MatchResult
 from .types import PaperMetadata as InternalPaperMetadata
 from .utils import _json_default, ensure_dir
@@ -643,16 +644,7 @@ def _taxon_parts(species: str | None) -> dict[str, str | None]:
     # informal morphology descriptor, not a Latin binomial. Treating its
     # second word as a specific epithet minted a fake species rank.
     # Keep the whole string in ``qualifier`` and leave genus/epithet None.
-    _informal_second_tokens = {
-        "nassellarian",
-        "nassellaria",
-        "spumellarian",
-        "spumellaria",
-        "radiolarian",
-        "radiolaria",
-        "indeterminate",
-    }
-    if len(tokens) >= 2 and tokens[1].rstrip(".,;?").lower() in _informal_second_tokens:
+    if len(tokens) >= 2 and tokens[1].rstrip(".,;?").lower() in INFORMAL_DESCRIPTOR_TOKENS:
         return {
             "genus": None,
             "specific_epithet": None,
