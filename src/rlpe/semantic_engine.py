@@ -2906,6 +2906,55 @@ class CaptionPair:
         return asdict(self)
 
 
+_NOMENCLATURE_STRENGTH_BY_MODIFIER: dict[str, str] = {
+    "cf.": "cf.",
+    "sp. cf.": "cf.",
+    "aff.": "aff.",
+    "ex gr.": "ex gr.",
+    "?": "?",
+    "(?)": "?",
+}
+
+
+def caption_nomenclature_strength_for_label(
+    caption_text: str, label: str
+) -> tuple[str | None, str]:
+    """Return the caption's species string for a panel label + open-nomenclature strength.
+
+    2026-12-20 live-test fix: LLM-first output dropped the ``sp. cf.``
+    qualifier (Ito 2021 Fig.6/Fig.10) and stamped the bare binomial with
+    confidence 0.98. This helper recovers the caption-side wording so the
+    pipeline can keep the qualifier and cap confidence.
+    """
+    if not caption_text:
+        return None, "none"
+    target = str(label or "").strip()
+    if not target:
+        return None, "none"
+    try:
+        pairs = _regex_parse_caption(caption_text) or []
+    except Exception:
+        pairs = []
+    for pair in pairs:
+        labels = [str(x).strip() for x in (getattr(pair, "labels", None) or [])]
+        if target not in labels:
+            continue
+        species = (getattr(pair, "species", None) or "").strip()
+        mod = (getattr(pair, "modifier", None) or "").strip().lower()
+        strength = _NOMENCLATURE_STRENGTH_BY_MODIFIER.get(mod, "none")
+        low = species.lower()
+        if strength == "none":
+            if "sp. cf." in low or low.startswith("cf.") or " cf. " in low:
+                strength = "cf."
+            elif " aff. " in low or low.startswith("aff."):
+                strength = "aff."
+            elif "ex gr." in low or "ex gr" in low:
+                strength = "ex gr."
+            elif "?" in species:
+                strength = "?"
+        return (species or None), strength
+    return None, "none"
+
 @dataclass(slots=True)
 class PlateClassification:
     """LLM's view of the entire plate."""
