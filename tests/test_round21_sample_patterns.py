@@ -96,10 +96,9 @@ def test_bragin_parenthesized_numbered_list():
     ]
     samples = sample_records_from_matches(matches)
     sids = {s["sample_id"] for s in samples}
-    # The regex consumes the parentheses too; sample_id is the full token.
-    assert "L_(1)" in sids, f"L_(1) missing: {sids}"
-    assert "L_(2)" in sids, f"L_(2) missing: {sids}"
-    assert "L_(3)" in sids, f"L_(3) missing: {sids}"
+    # 2026-12-20 live-test fix: bare "(N)" panel labels are NOT samples.
+    # The old ``L_`` pattern minted L_(1) etc. on every Ito-style plate.
+    assert not any(s.startswith("L_") for s in sids), f"bare (N) leaked as sample: {sids}"
 
 
 # --- 3) Bragin-style "pl. N" plate reference ---------------------------
