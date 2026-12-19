@@ -865,6 +865,11 @@ class JobOptions(BaseModel):
     grobid_max_retries: int | None = None  # 1..10
     grobid_timeout: int | None = None  # 10..3600
     disable_od_fallback: bool = False
+    # Task 2.2 (2026-12-19): opt in to incremental row streaming. When
+    # True, ``_run_job`` consumes ``RadiolarianPipeline.run_streaming()``
+    # and persists each row to the job's result cache as it arrives; the
+    # final result is the merged aggregate on ``pipe._last_run_rows``.
+    stream_rows: bool = False
 
     @field_validator("llm_backend")
     @classmethod
@@ -4602,6 +4607,8 @@ _JOB_OPTION_ROUTES: tuple[tuple[str, str, str], ...] = (
     ("grobid_max_retries", "extra", "int"),
     ("grobid_timeout", "extra", "int"),
     ("disable_od_fallback", "extra", "true"),
+    # Task 2.2: streaming rows opt-in -> first-class PipelineConfig field.
+    ("stream_rows", "top", "true"),
 )
 
 
@@ -5028,7 +5035,27 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
         # predictor's GPU memory even when ``run()`` raises (cancelled,
         # pipeline failure, OOM during inference).
         _pipeline = RadiolarianPipeline(cfg, progress_callback=_on_progress)
-        rows = _pipeline.run()
+        if cfg.stream_rows:
+            # Task 2.2 (2026-12-19): streaming opt-in. Consume the
+            # generator one row at a time so the job's result cache grows
+            # incrementally instead of holding the whole batch in memory.
+            # NOTE: run_streaming() yields RAW rows, including the stub-only
+            # current rows the resume merge later drops, so the streamed
+            # yields are only the incremental progress view. The FINAL
+            # result is the merged aggregate recorded on
+            # _pipeline._last_run_rows (the same list run() returns),
+            # persisted below through the normalised-rows path.
+            rows = []
+            for row in _pipeline.run_streaming():
+                rows.append(row)
+                with RESULT_LOCK:
+                    _stream_entry = RESULT_CACHE.get(job_id)
+                    if _stream_entry is not None:
+                        _stream_entry.setdefault("result", []).append(row)
+            # Persist the merged aggregate, not the raw yields (see above).
+            rows = _pipeline._last_run_rows
+        else:
+            rows = _pipeline.run()
         # Audit 2026-09-06 (truthfulness audit A4): the xlsx export
         # reads geology_contexts / localities / paleo_coordinates from
         # the job dict, but nothing ever wrote them — both sheets were

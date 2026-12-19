@@ -413,6 +413,13 @@ class PipelineConfig:
     # one ``infer_panel`` call per panel. 1 (default) keeps the original
     # per-panel behaviour.
     llm_per_panel_batch_size: int = 1
+    # Task 2.2 (2026-12-19): streaming rows opt-in. When True the web API
+    # (_run_job) consumes RadiolarianPipeline.run_streaming() and persists
+    # each row to the job's result cache as it arrives instead of holding
+    # the whole batch in memory. The FINAL result is still the merged
+    # aggregate on pipe._last_run_rows (the same list run() returns), never
+    # the raw streamed yields. Default False preserves the run() path.
+    stream_rows: bool = False
     # Round 14: default OFF. When True, _process_region dumps a
     # per-region ``auto_fig_pNNN_rNN.json`` to disk (34 MB each on
     # 200-page PDFs) and _process_one_pdf dumps the full

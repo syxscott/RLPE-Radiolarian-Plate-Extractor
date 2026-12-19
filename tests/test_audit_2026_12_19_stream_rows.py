@@ -162,3 +162,49 @@ def test_run_excludes_stub_only_current_rows_on_resume(tmp_path, monkeypatch):
     rows = pipe.run()
     assert [r["panel_id"] for r in rows] == ["real"]
     assert not any(RadiolarianPipeline._is_stub_row(r) for r in rows)
+
+
+# ---------------------------------------------------------------------------
+# Task 2.2: API opt-in (``PipelineConfig.stream_rows``)
+# ---------------------------------------------------------------------------
+
+
+def _run_job_source_contains(needle):
+    """True when the source of ``_run_job`` contains *needle*.
+
+    ``rlpe.api.app`` pulls FastAPI; skip (never fail) when the API extras
+    are missing so the suite stays green on hosts without them.
+    """
+    import inspect
+
+    app = pytest.importorskip("rlpe.api.app")
+    return needle in inspect.getsource(app._run_job)
+
+
+def test_api_uses_streaming_when_enabled():
+    """``_run_job`` consumes the streaming generator when opted in."""
+    assert _run_job_source_contains("run_streaming")
+
+
+def test_api_run_job_persists_last_run_rows_as_final_result():
+    """The final result is the merged aggregate on ``_last_run_rows``.
+
+    ``run_streaming()`` yields raw rows (including stub-only current rows
+    the resume merge drops), so ``_run_job`` must persist
+    ``pipe._last_run_rows`` -- never the raw yields -- as the final result.
+    """
+    assert _run_job_source_contains("_pipeline._last_run_rows")
+
+
+def test_pipeline_config_stream_rows_defaults_off():
+    """``stream_rows`` defaults to False so the ``run()`` path is unchanged."""
+    cfg = PipelineConfig(pdf_dir=Path("."), work_dir=Path(".") / "work")
+    assert cfg.stream_rows is False
+
+
+def test_api_job_options_forwards_stream_rows():
+    """The API surface exposes ``stream_rows`` for callers to opt in."""
+    from rlpe.api.app import JobOptions
+
+    assert JobOptions().stream_rows is False
+    assert JobOptions(stream_rows=True).stream_rows is True
