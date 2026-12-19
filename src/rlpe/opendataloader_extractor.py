@@ -106,9 +106,13 @@ class OpenDataLoaderExtractor:
         rescue_ocr: bool = True,
         cross_page_captions: bool = True,
         rescue_ocr_inprocess: bool = False,
+        ocr_zoom: float = 2.0,
     ) -> None:
         self.use_ocr = use_ocr
         self.ocr_lang = ocr_lang
+        # Task 4.3 (2026-12-19): render zoom for the full-page rescue OCR
+        # pass; non-positive / non-numeric values fall back to 2.0.
+        self.ocr_zoom = _ocr_full_page_zoom(ocr_zoom)
         self.image_format = image_format
         # 2026-09-12: journal-style cross-page caption binding
         # (multi-evidence gated; see _bind_journal_cross_page_captions).
@@ -407,7 +411,11 @@ class OpenDataLoaderExtractor:
                 for job in jobs:
                     try:
                         if job["mode"] == "full":
-                            texts.append(_ocr_full_page(doc, job["page_index"], ocr_engine, np))
+                            texts.append(
+                                _ocr_full_page(
+                                    doc, job["page_index"], ocr_engine, np, zoom=self.ocr_zoom
+                                )
+                            )
                         else:
                             texts.append(
                                 _ocr_caption_band(
@@ -418,7 +426,9 @@ class OpenDataLoaderExtractor:
                         texts.append(None)
             else:
                 _scratch = (output_dir or pdf_path.parent) / "od_output"
-                texts = _run_rescue_ocr_batch(pdf_path, jobs, self.ocr_lang, _scratch)
+                texts = _run_rescue_ocr_batch(
+                    pdf_path, jobs, self.ocr_lang, _scratch, zoom=self.ocr_zoom
+                )
             for (page_index, bbox_key), text in zip(job_idx_by_cache.keys(), texts):
                 ocr_cache[(page_index, bbox_key)] = text
 
@@ -591,7 +601,11 @@ class OpenDataLoaderExtractor:
             for job in ocr_jobs:
                 try:
                     if job["mode"] == "full":
-                        texts.append(_ocr_full_page(doc, job["page_index"], ocr_engine, np))
+                        texts.append(
+                            _ocr_full_page(
+                                doc, job["page_index"], ocr_engine, np, zoom=self.ocr_zoom
+                            )
+                        )
                     else:
                         texts.append(
                             _ocr_caption_band(doc, job["page_index"], job["bbox"], ocr_engine, np)
@@ -599,7 +613,9 @@ class OpenDataLoaderExtractor:
                 except Exception:
                     texts.append(None)
         else:
-            texts = _run_rescue_ocr_batch(pdf_path, ocr_jobs, self.ocr_lang, output_dir)
+            texts = _run_rescue_ocr_batch(
+                pdf_path, ocr_jobs, self.ocr_lang, output_dir, zoom=self.ocr_zoom
+            )
         if not texts or all(t is None for t in texts):
             if ocr_jobs:
                 logger.info(
@@ -1636,6 +1652,26 @@ def _downscale_for_ocr(img_bgr: Any) -> Any:
         return img_bgr
 
 
+_DEFAULT_OCR_FULL_PAGE_ZOOM = 2.0
+
+
+def _ocr_full_page_zoom(zoom: Any) -> float:
+    """Normalise the full-page OCR render zoom.
+
+    Task 4.3 (2026-12-19): the zoom is operator-configurable
+    (``PipelineConfig.od_ocr_zoom``). A non-positive or non-numeric value
+    falls back to 2.0 so a bad config never renders a 0×0 pixmap or
+    raises inside fitz.
+    """
+    try:
+        value = float(zoom)
+    except (TypeError, ValueError):
+        return _DEFAULT_OCR_FULL_PAGE_ZOOM
+    if value != value or value <= 0.0:  # NaN or non-positive
+        return _DEFAULT_OCR_FULL_PAGE_ZOOM
+    return value
+
+
 def _ocr_full_page(
     doc: Any,
     page_index: int,
@@ -1647,10 +1683,11 @@ def _ocr_full_page(
 
     F1 (audit 2026-09-06): full-page scanned plates have no caption band
     "below" the figure — the caption is printed ON the plate. Renders at
-    2x (a 595×842pt page → 1190×1684px, comfortable for EasyOCR) and
-    returns the OCR text joined in reading order. Caller applies the
-    caption-marker / clause-list checks.
+    *zoom* (default 2x: a 595×842pt page → 1190×1684px, comfortable for
+    EasyOCR) and returns the OCR text joined in reading order. Caller
+    applies the caption-marker / clause-list checks.
     """
+    zoom = _ocr_full_page_zoom(zoom)
     try:
         page = doc[page_index]
         mat = fitz.Matrix(zoom, zoom)
@@ -3796,12 +3833,13 @@ def _rescue_ocr_worker_cli(argv: list[str]) -> int:
         quantize=False,
     )
     doc = fitz.open(tasks["pdf"])
+    page_zoom = _ocr_full_page_zoom(tasks.get("ocr_zoom", 2.0))
     texts: list[str | None] = []
     for job in tasks.get("jobs", []):
         page_index = int(job["page_index"])
         try:
             if job.get("mode") == "full":
-                text = _ocr_full_page(doc, page_index, reader, np)
+                text = _ocr_full_page(doc, page_index, reader, np, zoom=page_zoom)
             else:
                 text = _ocr_caption_band(doc, page_index, job.get("bbox"), reader, np)
             texts.append(text)
@@ -3820,6 +3858,7 @@ def _run_rescue_ocr_batch(
     jobs: list[dict[str, Any]],
     ocr_lang: str,
     scratch_dir: Path,
+    zoom: float = 2.0,
 ) -> list[str | None]:
     """Run the rescue OCR jobs in an isolated worker process.
 
@@ -3854,6 +3893,7 @@ def _run_rescue_ocr_batch(
     tasks = {
         "pdf": str(pdf_path),
         "lang": ocr_lang,
+        "ocr_zoom": _ocr_full_page_zoom(zoom),
         "jobs": [
             {"page_index": j["page_index"], "mode": j["mode"], "bbox": j.get("bbox")} for j in jobs
         ],

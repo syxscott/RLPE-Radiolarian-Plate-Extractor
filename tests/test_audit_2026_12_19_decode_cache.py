@@ -342,3 +342,27 @@ def test_verify_pairings_reuses_cached_plate_image(tmp_path, monkeypatch):
     assert entry["tokens"]
     assert entry["image"] is cached_img
     assert out[0]["metadata"]["association_method"] == "printed_number_ocr_readback"
+
+
+# ---------------------------------------------------------------------------
+# Task 4.3: configurable od_ocr_zoom
+# ---------------------------------------------------------------------------
+
+
+def test_ocr_full_page_uses_configured_zoom():
+    from rlpe.opendataloader_extractor import _ocr_full_page_zoom
+
+    assert _ocr_full_page_zoom(0.5) == 0.5
+    assert _ocr_full_page_zoom(2) == 2.0
+    assert _ocr_full_page_zoom(0) == 2.0
+    assert _ocr_full_page_zoom(-1) == 2.0
+    assert _ocr_full_page_zoom("not-a-number") == 2.0
+
+
+def test_od_ocr_zoom_config_and_extractor_wiring():
+    from rlpe.opendataloader_extractor import OpenDataLoaderExtractor
+
+    assert _cfg().od_ocr_zoom == 2.0
+    assert _cfg(extra={"od_ocr_zoom": "1.5"}).od_ocr_zoom == 1.5
+    assert OpenDataLoaderExtractor(ocr_zoom=0.75).ocr_zoom == 0.75
+    assert OpenDataLoaderExtractor(ocr_zoom=0).ocr_zoom == 2.0
