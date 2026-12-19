@@ -58,17 +58,28 @@ class _BoundedDecodeCache:
 
     def put(self, key: tuple[Any, ...], value: np.ndarray | None) -> None:
         """Insert ``value`` under ``key``, evicting the oldest entries."""
-        if self.limit_bytes <= 0:
-            return
         nbytes = 0 if value is None else int(value.nbytes)
-        if nbytes > self.limit_bytes:
-            return
         with self._lock:
+            limit_bytes = self.limit_bytes
+            if limit_bytes <= 0 or nbytes > limit_bytes:
+                return
             previous = self._store.pop(key, _MISS)
             if previous is not _MISS:
                 self._bytes -= 0 if previous is None else int(previous.nbytes)
             self._store[key] = value
             self._bytes += nbytes
+            while self._bytes > limit_bytes and self._store:
+                _, evicted = self._store.popitem(last=False)
+                self._bytes -= 0 if evicted is None else int(evicted.nbytes)
+
+    def set_limit_bytes(self, limit_bytes: int) -> None:
+        """Atomically retune the byte cap, evicting entries or clearing at 0."""
+        with self._lock:
+            self.limit_bytes = max(0, int(limit_bytes))
+            if self.limit_bytes <= 0:
+                self._store.clear()
+                self._bytes = 0
+                return
             while self._bytes > self.limit_bytes and self._store:
                 _, evicted = self._store.popitem(last=False)
                 self._bytes -= 0 if evicted is None else int(evicted.nbytes)
@@ -78,10 +89,12 @@ _DECODE_CACHE = _BoundedDecodeCache()
 
 
 def set_decode_cache_limit_mb(limit_mb: int) -> None:
-    """Retune the decode-cache cap (``0`` disables caching and clears it)."""
-    _DECODE_CACHE.limit_bytes = max(0, int(limit_mb)) * 1024 * 1024
-    if _DECODE_CACHE.limit_bytes <= 0:
-        _DECODE_CACHE.clear()
+    """Retune the decode-cache cap (``0`` disables caching and clears it).
+
+    The store is process-global: concurrent pipelines share one cache and
+    the most recent call wins. The update itself is lock-protected.
+    """
+    _DECODE_CACHE.set_limit_bytes(max(0, int(limit_mb)) * 1024 * 1024)
 
 
 def imread_unicode(path: str | Path, flags: int = cv2.IMREAD_COLOR) -> np.ndarray | None:

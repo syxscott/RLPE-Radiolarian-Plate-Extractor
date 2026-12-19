@@ -357,6 +357,9 @@ def test_ocr_full_page_uses_configured_zoom():
     assert _ocr_full_page_zoom(0) == 2.0
     assert _ocr_full_page_zoom(-1) == 2.0
     assert _ocr_full_page_zoom("not-a-number") == 2.0
+    assert _ocr_full_page_zoom(float("inf")) == 2.0
+    assert _ocr_full_page_zoom(float("-inf")) == 2.0
+    assert _ocr_full_page_zoom(float("nan")) == 2.0
 
 
 def test_od_ocr_zoom_config_and_extractor_wiring():

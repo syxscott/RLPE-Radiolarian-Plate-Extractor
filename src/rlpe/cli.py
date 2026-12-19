@@ -604,6 +604,20 @@ def build_parser() -> argparse.ArgumentParser:
         "layouts. 1..200.",
     )
     p.add_argument(
+        "--od-ocr-zoom",
+        type=float,
+        default=None,
+        help="Render zoom for the OpenDataLoader full-page rescue OCR pass "
+        "(default 2.0; non-positive or non-finite values fall back to 2.0)",
+    )
+    p.add_argument(
+        "--image-decode-cache-mb",
+        type=int,
+        default=None,
+        help="Cap in MB for the process-wide decoded-image LRU cache "
+        "(default 256; 0 disables and clears the cache)",
+    )
+    p.add_argument(
         "--num-workers",
         type=int,
         default=4,
@@ -1012,6 +1026,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Stage 4 batch size: group this many panels per LLM call "
         "(default 1 = one match_panel call per panel; >1 uses one "
         "multi-image match_panels_batch call per group)",
+    )
+    p.add_argument(
+        "--llm-per-panel-batch-size",
+        type=int,
+        default=None,
+        help="Stage 4.5 batch size: group this many panels per LLM call "
+        "(default 1 = one infer_panel call per panel; >1 uses one "
+        "multi-image identify_panels_batch call per group)",
     )
     p.add_argument(
         "--llm-batch-caption-parse",
@@ -1706,6 +1728,18 @@ def _run_pipeline(args: argparse.Namespace) -> int:
     # value in place.
     if args.llm_match_batch_size is not None:
         cfg.llm_match_batch_size = max(1, int(args.llm_match_batch_size))
+    # 2026-12-19 (review fix): expose the remaining Task 1.4 / 4.1 / 4.3 knobs
+    # on the CLI too (previously only reachable through the config file's
+    # ``extra`` block).
+    _pp_batch_size = getattr(args, "llm_per_panel_batch_size", None)
+    if _pp_batch_size is not None:
+        cfg.llm_per_panel_batch_size = max(1, int(_pp_batch_size))
+    _decode_cache_mb = getattr(args, "image_decode_cache_mb", None)
+    if _decode_cache_mb is not None:
+        cfg.image_decode_cache_mb = max(0, int(_decode_cache_mb))
+    _od_ocr_zoom = getattr(args, "od_ocr_zoom", None)
+    if _od_ocr_zoom is not None:
+        cfg.od_ocr_zoom = float(_od_ocr_zoom)
     # 2026-12-19 (P0/P1): explicit tri-state so the pipeline default
     # (batch parse ON, prompt caching ON) is not overwritten by None.
     if args.llm_batch_caption_parse is not None:

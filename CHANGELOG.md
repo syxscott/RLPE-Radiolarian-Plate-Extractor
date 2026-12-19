@@ -11,6 +11,23 @@ P0/P1 pass over the LLM extraction path. Measured baseline on a real run:
 146 LLM calls per paper, 27,795 input / 68,620 output tokens, and zero
 prompt-cache hits (no `cache_control` anywhere in the repo).
 
+- **Code-review fixes (2026-12-19).** (1) API `stream_rows=True` no longer
+  crashes on its first row: the job's `result` slot starts as `None` and is
+  now replaced with a list before appending. (2) `match_panels_batch` now
+  carries the same audit/telemetry fields as `match_panel`
+  (`is_radiolarian_verdict_missing`, `open_nomenclature_strength`,
+  `alternative`, `llm_*` telemetry), and falls back to the visual-only
+  system prompt when there are no caption pairs. (3) Batch telemetry only
+  counts panels actually served by a real multi-image call (failed chunks,
+  per-panel fallbacks and 1-panel tails no longer inflate
+  `batch_groups`/`batch_calls_saved`). (4) Stage 4 loads panel images per
+  chunk instead of materialising every panel up front. (5) The remaining
+  knobs `llm_per_panel_batch_size`, `image_decode_cache_mb` and
+  `od_ocr_zoom` are exposed on API `JobOptions` and the CLI. (6) Stage 4.5
+  batch fallback forwards per-panel `caption_text`/`ocr_labels`. (7)
+  `_ocr_full_page_zoom` rejects `inf`. (8) The decode-cache limit is
+  updated under its lock and shrinking/clearing evicts immediately.
+
 - **Prompt caching (P1).** `AnthropicCompatBackend` now emits an ephemeral
   `cache_control` breakpoint on the system prompt and on an explicit
   user-prompt prefix (`_CACHE_PREFIX_MARKER`). `match_panel` puts the

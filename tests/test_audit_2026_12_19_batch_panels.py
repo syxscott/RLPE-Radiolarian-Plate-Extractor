@@ -230,7 +230,26 @@ def _make_pipe_with_fake_engine(
         )
 
     def _batch(panel_images, caption_pairs, caption_text="", suggested_labels=None):
-        return [_panel_match() for _ in panel_images]
+        if len(panel_images) == 1:
+            # Mirror the real match_panels_batch: a single image delegates to
+            # match_panel and therefore carries no batch_index marker.
+            return [
+                engine.match_panel(
+                    panel_images[0], caption_pairs, caption_text, (suggested_labels or [None])[0]
+                )
+            ]
+        return [
+            PanelMatch(
+                panel_id="?",
+                label=None,
+                species=None,
+                confidence=0.5,
+                reasoning="",
+                is_radiolarian=False,
+                raw={"batch_index": i + 1},
+            )
+            for i in range(len(panel_images))
+        ]
 
     def _single(panel_image, caption_pairs, caption_text, suggested_label=None):
         return _panel_match()
@@ -238,7 +257,7 @@ def _make_pipe_with_fake_engine(
     engine.match_panels_batch.side_effect = _batch
     engine.match_panel.side_effect = _single
 
-    def _identify_batch(panel_images, prompts):
+    def _identify_batch(panel_images, prompts, *args, **kwargs):
         return [
             {
                 "label": str(i + 1),
@@ -246,6 +265,7 @@ def _make_pipe_with_fake_engine(
                 "confidence": 0.9,
                 "reasoning": "",
                 "alternative": None,
+                "_batch_request": len(panel_images) > 1,
             }
             for i in range(len(panel_images))
         ]
@@ -476,22 +496,26 @@ def test_collect_llm_usage_surfaces_batch_counters_from_backend():
 
 
 def test_stage4_batch_telemetry_counts_groups_and_saved_calls():
-    """9 rows at batch_size 4 -> 3 batch calls, 3+3+0 sequential calls saved."""
+    """9 rows at batch_size 4 -> 2 real batch calls (4,4) + a 1-panel tail.
+
+    The tail delegates to match_panel and is not a batch request, so it counts
+    neither as a group nor as saved calls (3+3 saved).
+    """
     pipe = _make_pipe_with_fake_engine(batch_size=4)
     rows = _make_rows(9)
     pipe._apply_llm_stage4(rows, caption_pairs=[], caption_text="p1", region_img=None)
     backend = pipe.semantic_engine.backend
-    assert backend.batch_groups == 3
+    assert backend.batch_groups == 2
     assert backend.batch_calls_saved == 6
 
 
 def test_per_panel_batch_telemetry_counts_groups_and_saved_calls():
-    """9 rows at per-panel batch_size 4 -> 3 batch calls, 3+3+0 calls saved."""
+    """9 rows at per-panel batch_size 4 -> 2 batch calls (4,4) + a 1-panel tail."""
     pipe = _make_pipe_with_fake_engine(per_panel_batch_size=4)
     rows = _make_rows_with_crops(9)
     pipe._apply_llm_per_panel_species_id(rows, "p1")
     backend = pipe.semantic_engine.backend
-    assert backend.batch_groups == 3
+    assert backend.batch_groups == 2
     assert backend.batch_calls_saved == 6
 
 
@@ -523,5 +547,149 @@ def test_collect_llm_usage_reads_batch_counters_from_shared_backend():
     pipe._apply_llm_stage4(rows, caption_pairs=[], caption_text="p1", region_img=None)
     usage = pipe._collect_llm_usage()
     assert usage is not None
-    assert usage["batch_groups"] == 3
+    assert usage["batch_groups"] == 2
     assert usage["batch_calls_saved"] == 6
+
+
+# ---------------------------------------------------------------------------
+# Review fixes 2026-12-19: batch parity + telemetry accuracy
+# ---------------------------------------------------------------------------
+
+
+def test_match_panels_batch_preserves_audit_fields_and_telemetry():
+    """Batch matches must mirror match_panel's verdict flag, nomenclature,
+    alternative and llm_* telemetry instead of returning raw={"batch_index"}."""
+    engine = _make_engine_with_fake_backend(
+        {"panels": [{"label": "A", "species": "Genus one", "confidence": 0.9}]}
+    )
+    payload = {
+        "panels": [
+            {
+                "index": 1,
+                "label": "A",
+                "species": "Genus one",
+                "confidence": 0.9,
+                "reasoning": "",
+                "open_nomenclature_strength": "cf.",
+                "alternative": "Genus two",
+            },
+            {
+                "index": 2,
+                "label": "B",
+                "species": "Genus two",
+                "confidence": 0.8,
+                "is_radiolarian": False,
+                "reasoning": "",
+            },
+        ]
+    }
+    raw = {
+        "raw_text": json.dumps(payload, ensure_ascii=False),
+        "request_id": "req-1",
+        "model_version": "v1",
+        "usage": {
+            "input_tokens": 10,
+            "output_tokens": 5,
+            "cache_read_input_tokens": 2,
+            "internal_field": "drop",
+        },
+    }
+    engine._infer_vision_multi = lambda *args, **kwargs: raw  # type: ignore[method-assign]
+    imgs = [Image.new("RGB", (8, 8)) for _ in range(2)]
+    first, second = engine.match_panels_batch(imgs, [])
+    assert first.raw.get("is_radiolarian_verdict_missing") is True
+    assert first.open_nomenclature_strength == "cf."
+    assert first.alternative == "Genus two"
+    assert first.raw.get("llm_request_id") == "req-1"
+    assert first.raw.get("llm_model_version") == "v1"
+    assert first.raw.get("llm_usage") == {
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "cache_read_input_tokens": 2,
+    }
+    assert second.raw.get("is_radiolarian_verdict_missing") is None
+    assert second.is_radiolarian is False
+
+
+def test_match_panels_batch_without_captions_uses_visual_only_prompt():
+    from rlpe.semantic_engine import _MATCH_PANEL_SYSTEM_VISUAL_ONLY
+
+    engine = _make_engine_with_fake_backend({"panels": []})
+    captured: dict[str, str] = {}
+
+    def _fake_multi(system_prompt, user_prompt, panel_images):
+        captured["system_prompt"] = system_prompt
+        captured["user_prompt"] = user_prompt
+        return {
+            "raw_text": json.dumps(
+                {
+                    "panels": [
+                        {"index": 1, "label": "A", "species": "Genus one", "confidence": 0.9},
+                        {"index": 2, "label": "B", "species": "Genus two", "confidence": 0.9},
+                    ]
+                }
+            )
+        }
+
+    engine._infer_vision_multi = _fake_multi  # type: ignore[method-assign]
+    imgs = [Image.new("RGB", (8, 8)) for _ in range(2)]
+    out = engine.match_panels_batch(imgs, [], caption_text="Fig. 1. Genus one")
+    assert len(out) == 2
+    assert captured["system_prompt"] == _MATCH_PANEL_SYSTEM_VISUAL_ONLY
+    assert "visual-only" in captured["user_prompt"]
+    assert "[候选配对" not in captured["user_prompt"]
+
+
+def test_identify_panels_batch_fallback_passes_caption_and_ocr_labels():
+    engine = _make_engine_with_fake_backend({"panels": []})
+    calls: list[dict[str, Any]] = []
+
+    def _rec(img, prompt, **kwargs):
+        calls.append(kwargs)
+        return {"label": "1"}
+
+    engine._identify_panel_dict = _rec  # type: ignore[method-assign]
+    engine._infer_vision_multi = lambda *args, **kwargs: {  # type: ignore[method-assign]
+        "raw_text": "not json",
+        "fallback_used": True,
+    }
+    imgs = [Image.new("RGB", (8, 8)) for _ in range(2)]
+    out = engine.identify_panels_batch(
+        imgs,
+        ["p1", "p2"],
+        caption_texts=["cap one", "cap two"],
+        ocr_labels=[["1"], ["2"]],
+    )
+    assert len(out) == 2
+    assert calls == [
+        {"caption_text": "cap one", "ocr_labels": ["1"]},
+        {"caption_text": "cap two", "ocr_labels": ["2"]},
+    ]
+
+
+def test_stage4_batch_failure_does_not_count_batch_telemetry():
+    pipe = _make_pipe_with_fake_engine(batch_size=4)
+    pipe.semantic_engine.match_panels_batch.side_effect = RuntimeError("batch exploded")
+    rows = _make_rows(4)
+    pipe._apply_llm_stage4(rows, caption_pairs=[], caption_text="p1", region_img=None)
+    backend = pipe.semantic_engine.backend
+    for attr in ("batch_groups", "batch_calls_saved"):
+        val = getattr(backend, attr, 0)
+        assert not (isinstance(val, int) and val > 0)
+
+
+def test_per_panel_batch_failure_does_not_count_batch_telemetry():
+    pipe = _make_pipe_with_fake_engine(per_panel_batch_size=4)
+    pipe.semantic_engine.identify_panels_batch.side_effect = RuntimeError("batch exploded")
+    pipe.semantic_engine.backend.infer_panel.return_value = {
+        "species": "Emiluvia orea",
+        "label": "1",
+        "confidence": 0.9,
+        "reasoning": "",
+    }
+    rows = _make_rows_with_crops(4)
+    pipe._apply_llm_per_panel_species_id(rows, "p1")
+    backend = pipe.semantic_engine.backend
+    for attr in ("batch_groups", "batch_calls_saved"):
+        val = getattr(backend, attr, 0)
+        assert not (isinstance(val, int) and val > 0)

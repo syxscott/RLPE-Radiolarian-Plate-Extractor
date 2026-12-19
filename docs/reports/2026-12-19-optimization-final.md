@@ -128,7 +128,7 @@ So the smoke produced valid files but **not** a valid species extraction: with t
 
 - **Task 3.2** (privacy cache variant) cancelled per decision D4 (document only).
 - **Task 5.4** Release blocked: no version number supplied; no tag, GitHub Release, or changelog bump was created.
-- `od_ocr_zoom` is exposed as a `PipelineConfig` field and `extra` key, but not yet in CLI/GUI/`config_io`.
+- Review fixes (2026-12-19, follow-up commit): API `stream_rows` crash, batch `PanelMatch` audit/telemetry parity, batch telemetry counting, Stage 4 lazy chunk image loading, CLI/API exposure for `llm_per_panel_batch_size`/`image_decode_cache_mb`/`od_ocr_zoom`, Stage 4.5 fallback caption/OCR forwarding, `inf` zoom rejection, and lock-protected decode-cache limit updates. GUI form controls for the three knobs remain unchanged.
 - `production/` ruff format has 24 pre-existing unformatted files (untouched).
 - Batch accuracy under `data_outbound_policy=api_full` should be re-measured before any consideration of changing the default.
 - Other merged branches (`chore/repo-layout-pass2-2026-12-15`, `chore/tidy-root-2026-12-15`, `fix/audit-all-2026-12-05`, `fix/frontend-backend-data-2026-12-13`) were left in place; only `perf/llm-cache-p2-2026-12-19` was deleted per Task 5.3.

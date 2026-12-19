@@ -208,3 +208,109 @@ def test_api_job_options_forwards_stream_rows():
 
     assert JobOptions().stream_rows is False
     assert JobOptions(stream_rows=True).stream_rows is True
+
+
+def test_api_streaming_persists_rows_without_crashing(tmp_path, monkeypatch):
+    """Regression: a fresh job entry carries ``"result": None``.
+
+    ``_run_job`` must replace it with a list before appending streamed rows;
+    previously ``setdefault("result", [])`` returned None and the first
+    yielded row raised AttributeError.
+    """
+    app = pytest.importorskip("rlpe.api.app")
+
+    job_id = "stream-job-1"
+    work_dir = tmp_path / "work"
+    app_root = tmp_path / "app"
+    monkeypatch.setattr(app, "WORK_DIR", work_dir)
+    monkeypatch.setattr(app, "APP_ROOT", app_root)
+    app.RESULT_CACHE.pop(job_id, None)
+    job_root = work_dir / job_id
+    job_root.mkdir(parents=True, exist_ok=True)
+    upload = tmp_path / "upload.pdf"
+    upload.write_bytes(b"%PDF-1.4 stub")
+
+    def _fake_store(src, dst, _jid):
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(Path(src).read_bytes())
+
+    monkeypatch.setattr(app, "_store_uploaded_pdf", _fake_store)
+    app.RESULT_CACHE[job_id] = {
+        "status": "queued",
+        "result": None,
+        "error": None,
+        "detail": None,
+        "created_at": "2026-12-19T00:00:00",
+        "filename": "paper.pdf",
+        "progress": 0,
+        "_root": str(job_root.resolve()),
+    }
+    row = {
+        "paper_id": "p1",
+        "figure_id": "f1",
+        "panel_id": "1",
+        "species": "Genus species",
+        "panel_path": None,
+        "bbox": None,
+        "confidence": 0.9,
+        "label_text": "1",
+        "caption_snippet": "",
+        "ocr_text": "",
+        "metadata": {},
+        "paper_metadata": None,
+    }
+
+    class _FakeSegmenter:
+        def unload_sam2(self):
+            return None
+
+    class _FakePipeline:
+        def __init__(self, cfg, progress_callback=None):
+            self._last_run_rows = [row]
+            self.segmenter = _FakeSegmenter()
+
+        def run_streaming(self):
+            yield row
+
+        def run(self):
+            raise AssertionError("run() must not be called when stream_rows=True")
+
+    monkeypatch.setattr(app, "RadiolarianPipeline", _FakePipeline)
+    app._run_job(job_id, upload, {"stream_rows": True, "use_gpu": False})
+    entry = app.RESULT_CACHE[job_id]
+    assert entry["status"] == "done", entry
+    assert [r["panel_id"] for r in entry["result"]] == ["1"]
+    app.RESULT_CACHE.pop(job_id, None)
+
+
+def test_new_config_knobs_are_exposed_on_api_and_cli():
+    import inspect
+
+    app = pytest.importorskip("rlpe.api.app")
+    from rlpe.cli import build_parser
+
+    opts = app.JobOptions(
+        llm_per_panel_batch_size=4,
+        image_decode_cache_mb=0,
+        od_ocr_zoom=1.5,
+    )
+    assert opts.llm_per_panel_batch_size == 4
+    assert opts.image_decode_cache_mb == 0
+    assert opts.od_ocr_zoom == 1.5
+    src = inspect.getsource(app._run_job)
+    for key in ("llm_per_panel_batch_size", "image_decode_cache_mb", "od_ocr_zoom"):
+        assert key in src
+
+    args = build_parser().parse_args(
+        [
+            "--llm-per-panel-batch-size",
+            "4",
+            "--image-decode-cache-mb",
+            "0",
+            "--od-ocr-zoom",
+            "1.5",
+        ]
+    )
+    assert args.llm_per_panel_batch_size == 4
+    assert args.image_decode_cache_mb == 0
+    assert args.od_ocr_zoom == 1.5
