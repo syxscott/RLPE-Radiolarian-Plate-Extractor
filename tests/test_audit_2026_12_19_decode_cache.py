@@ -36,6 +36,7 @@ def reset_decode_cache():
     _DECODE_CACHE.limit_bytes = _DEFAULT_DECODE_CACHE_MB * 1024 * 1024
     yield
     _DECODE_CACHE.clear()
+    _DECODE_CACHE.limit_bytes = _DEFAULT_DECODE_CACHE_MB * 1024 * 1024
 
 
 def _write_png(path: Path, shape=(8, 8, 3), value: int = 0) -> None:
@@ -204,3 +205,30 @@ def test_pipeline_config_zero_disables_cache():
 
 def test_pipeline_config_promotes_cache_mb_from_extra():
     assert _cfg(extra={"image_decode_cache_mb": "512"}).image_decode_cache_mb == 512
+
+
+# ---------------------------------------------------------------------------
+# Runtime wiring: RadiolarianPipeline pushes image_decode_cache_mb into the cache
+# ---------------------------------------------------------------------------
+
+
+def test_pipeline_wires_cache_limit_from_config(tmp_path):
+    """The pipeline must push ``image_decode_cache_mb`` into the cache.
+
+    Default config -> cache active -> two reads return the same object.
+    ``image_decode_cache_mb=0`` -> cache disabled -> two reads differ.
+    """
+    from rlpe.pipeline import RadiolarianPipeline
+
+    p = tmp_path / "wired.png"
+    _write_png(p)
+
+    RadiolarianPipeline(PipelineConfig(pdf_dir=tmp_path, work_dir=tmp_path / "w"))
+    assert _DECODE_CACHE.limit_bytes == _DEFAULT_DECODE_CACHE_MB * 1024 * 1024
+    assert imread_unicode(p) is imread_unicode(p)
+
+    RadiolarianPipeline(
+        PipelineConfig(pdf_dir=tmp_path, work_dir=tmp_path / "w", image_decode_cache_mb=0)
+    )
+    assert _DECODE_CACHE.limit_bytes == 0
+    assert imread_unicode(p) is not imread_unicode(p)
