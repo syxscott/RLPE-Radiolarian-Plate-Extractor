@@ -212,6 +212,10 @@ _KNOWN_EXTRA_KEYS = {
     # ``extra`` without tripping the unknown-key warning.
     "llm_match_batch_size",
     "llm_per_panel_batch_size",
+    # Task 4.1 (2026-12-19): decode-cache cap. Read by preprocess.py as a
+    # typed field; listed here so the CLI / web layer can forward it
+    # through ``extra`` without tripping the unknown-key warning.
+    "image_decode_cache_mb",
     "llm_diagnostic_dir",
     "llm_skip_match_on_empty_caption",
     # 2026-09-12: skip Stage-4 match_panel for panels whose label is
@@ -413,6 +417,11 @@ class PipelineConfig:
     # one ``infer_panel`` call per panel. 1 (default) keeps the original
     # per-panel behaviour.
     llm_per_panel_batch_size: int = 1
+    # Task 4.1 (2026-12-19): bounded image-decode cache cap, in MB. The
+    # pipeline's ``imread_unicode`` (``preprocess.py``) memoises decoded
+    # plate / panel arrays up to this many megabytes, evicting the oldest
+    # entries past the cap. ``0`` disables the cache. Default 256 MB.
+    image_decode_cache_mb: int = 256
     # Task 2.2 (2026-12-19): streaming rows opt-in. When True the web API
     # (_run_job) consumes RadiolarianPipeline.run_streaming() and persists
     # each row to the job's result cache as it arrives instead of holding
@@ -638,6 +647,20 @@ class PipelineConfig:
                 raise ValueError(
                     "llm_per_panel_batch_size must be an integer, got "
                     f"{self.extra['llm_per_panel_batch_size']!r} ({exc})"
+                ) from exc
+
+        # Task 4.1 (2026-12-19): promote the decode-cache cap from
+        # ``extra`` (where the CLI / web layer forward it) onto the typed
+        # field, mirroring the batch-size precedent above. Clamp to >= 0
+        # so a bad value degrades to the default instead of disabling the
+        # cache silently.
+        if self.extra.get("image_decode_cache_mb") is not None:
+            try:
+                self.image_decode_cache_mb = max(0, int(self.extra["image_decode_cache_mb"]))
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    "image_decode_cache_mb must be an integer, got "
+                    f"{self.extra['image_decode_cache_mb']!r} ({exc})"
                 ) from exc
 
         # Phase 38: warn (don't raise) for unknown extra-config keys.
