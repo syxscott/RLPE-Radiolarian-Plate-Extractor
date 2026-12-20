@@ -84,6 +84,7 @@ from .range_chart_extractor import (
     classify_figure_type,
     extract_range_chart,
 )
+from .review import compute_confidence_profile, compute_review_tier
 from .review_match import correction_basename, row_matches_correction
 from .scale_bar import (
     detect_scale_bar_length_px,
@@ -92,7 +93,11 @@ from .scale_bar import (
     merge_scale_info,
 )
 from .schema_models import ProvenanceRecord
-from .segmentation import PanelSegmenter, SegmentationConfig
+from .segmentation import (
+    PanelSegmenter,
+    SegmentationConfig,
+    count_expected_panels_from_caption,
+)
 from .semantic_engine import (
     CaptionPair,
     PanelBox,
@@ -102,6 +107,7 @@ from .semantic_engine import (
     species_supported_by_text,
 )
 from .taxon import TaxonRecognizer, sanitize_species_for_writer, sanitize_species_value
+from .taxon_groups import NON_RADIOLARIAN_GENERA, taxon_group_for_species
 from .text_filters import (
     looks_like_placeholder_caption as _looks_like_placeholder_caption,
 )
@@ -298,7 +304,16 @@ _PAPER_STRONG_NON_PALEO = (
     "transfer function",
     "sea surface temperature",
     "sea-surface temperature",
-    "phylogen",
+    # 2026-12-20 live-test fix (Zhang 2021): bare "phylogen" flagged a
+    # palaeontological radiolarian paper ("... and phylogenetic analysis")
+    # as non_paleo. Only molecular-phylogeny signals are decisive.
+    "rdna",
+    "18s rdna",
+    "18s ribosomal",
+    "molecular phylogen",
+    "ribosomal dna",
+    "dna barcod",
+    "metabarcod",
 )
 
 
@@ -336,7 +351,36 @@ _ROMAN_MAP = {
     "xi": 11,
     "xii": 12,
 }
-_PANEL_LABEL_SPAN_RE = re.compile(r"\(\s*([0-9]{1,3})\s*\)|([0-9]{1,3})\s*[.)]\s")
+_PANEL_LABEL_SPAN_RE = re.compile(r"\(\s*([0-9]{1,3})\s*\)|\b([0-9]{1,3})\s*[.)]\s")
+
+
+def _rescued_caption_is_plate_like(caption: str | None) -> bool:
+    """True when an OCR-recovered caption still looks like a specimen figure.
+
+    2026-12-20 live-test fix (Liang 2021): the orphan-page rescue upgraded
+    ANY recovered caption from 'other' to 'plate', so a paper with no
+    captions had dozens of pages segmented and LLM-processed. Require a
+    figure / fossil marker or at least one plausible binomial.
+    """
+    text = (caption or "").strip()
+    if not text:
+        return False
+    low = text.lower()
+    if re.search(
+        r"\b(?:plates?|radiolar\w*|micrograph\w*|fossil\w*|"
+        r"specimen\w*|skelet\w*|shells?)\b",
+        low,
+    ):
+        return True
+    # Degraded OCR captions often keep only "Fig. N" + "Genus cf. X".
+    if re.search(r"\b[A-Z][a-z]{2,}\s+(?:sp\.|spp\.|cf\b|aff\b|ex\s+gr\.|gen\.)", text):
+        return True
+    from .taxon import non_taxon_reason
+
+    for m in re.finditer(r"[A-Z][a-z]{2,}\s+[a-z]{3,}", text):
+        if non_taxon_reason(m.group(0)) is None:
+            return True
+    return False
 
 
 def _panel_level_captions(caption_text: str, labels: list[str]) -> tuple[dict[str, str], bool]:
@@ -357,18 +401,55 @@ def _panel_level_captions(caption_text: str, labels: list[str]) -> tuple[dict[st
     text = caption_text or ""
     if not text or not labels:
         return {}, False
-    spans: list[tuple[int, int, str]] = []
+    # 2026-12-20 live-test fix (Zhang 2021 Fig. 5): support letter ranges
+    # ("A-P: Radiolarians"), compound labels ("Q1, Q2:") and strip the
+    # leading figure header so "Fig. 5." is not read as panel 5.
+    from .association import _FIG_CAPTION_HEADER_RE
+
+    text = _FIG_CAPTION_HEADER_RE.sub("", text, count=1)
+    groups: list[tuple[int, int, list[str]]] = []
     for m in _PANEL_LABEL_SPAN_RE.finditer(text):
         lab = (m.group(1) or m.group(2) or "").strip()
         if lab:
-            spans.append((m.start(), m.end(), lab))
-    if len({lab for _, _, lab in spans}) < 3:
+            groups.append((m.start(), m.end(), [lab]))
+    for m in re.finditer(
+        r"(?<![A-Za-z0-9])([A-Z])\s*[–—-]\s*([A-Z])(?![A-Za-z0-9])\s*(?=[:;,])", text
+    ):
+        start_ch, end_ch = ord(m.group(1)), ord(m.group(2))
+        if start_ch <= end_ch and end_ch - start_ch <= 25:
+            labs = [chr(c) for c in range(start_ch, end_ch + 1)]
+            groups.append((m.start(), m.end(), labs))
+    for m in re.finditer(r"(?<![A-Za-z0-9])([A-Z][0-9]{1,2})(?![A-Za-z0-9])", text):
+        groups.append((m.start(), m.end(), [m.group(1)]))
+    for m in re.finditer(r"\(\s*([A-Z])\s*\)", text):
+        groups.append((m.start(), m.end(), [m.group(1)]))
+    groups.sort(key=lambda g: (g[0], g[1]))
+    # Drop overlapping duplicates (same label at the same span).
+    filtered: list[tuple[int, int, list[str]]] = []
+    for g in groups:
+        if filtered and g[0] < filtered[-1][1]:
+            continue
+        filtered.append(g)
+    # Merge labels that share one clause ("Q1, Q2: ..."): a separator-only gap
+    # between consecutive groups means the clause follows the last label.
+    merged: list[tuple[int, int, list[str]]] = []
+    for g in filtered:
+        if merged:
+            gap = text[merged[-1][1] : g[0]]
+            if re.fullmatch(r"[\s,&]*(?:and)?[\s,&]*", gap or ""):
+                prev = merged[-1]
+                merged[-1] = (prev[0], g[1], prev[2] + g[2])
+                continue
+        merged.append(g)
+    filtered = merged
+    if len({lab for _, _, labs in filtered for lab in labs}) < 3:
         return {}, False
     out: dict[str, str] = {}
-    for i, (_start, end, lab) in enumerate(spans):
-        stop = spans[i + 1][0] if i + 1 < len(spans) else len(text)
-        clause = text[end:stop].strip(" ,;.")
-        out[lab] = (out[lab] + " " + clause).strip() if lab in out else clause
+    for i, (_start, end, labs) in enumerate(filtered):
+        stop = filtered[i + 1][0] if i + 1 < len(filtered) else len(text)
+        clause = text[end:stop].strip(" ,;.:")
+        for lab in labs:
+            out[lab] = (out[lab] + " " + clause).strip() if lab in out else clause
     return out, True
 
 
@@ -824,9 +905,7 @@ def _load_figure_checkpoint(path: Path) -> dict[str, list[dict[str, Any]]]:
     return cached
 
 
-def _append_figure_checkpoint(
-    path: Path, figure_id: str, rows: list[dict[str, Any]]
-) -> None:
+def _append_figure_checkpoint(path: Path, figure_id: str, rows: list[dict[str, Any]]) -> None:
     """Append one completed figure's rows to the checkpoint JSONL.
 
     Serialized under a module lock (figure workers run in threads) and
@@ -1059,6 +1138,10 @@ class RadiolarianPipeline:
         # Stratigraphic distribution of radiolarians"). Keyed by paper_id
         # now, so no cross-paper clearing is needed.
         self._seen_range_chart_captions: dict[str, set[str]] = {}
+        # 2026-12-20: per-paper figure content counters. Used to tell a
+        # genuinely empty/no-plate paper (paper_status="no_content") apart
+        # from a processing failure when 0 rows are produced.
+        self._paper_content_flags: dict[str, dict[str, int]] = {}
         # 2026-12-14 (audit pipeline_a P1-2): papers whose OD extraction was
         # ABANDONED by the depth guard. They get a zero-rows stub upstream,
         # and that stub must NOT earn a .done marker (see _process_one_pdf).
@@ -1808,6 +1891,12 @@ class RadiolarianPipeline:
             try:
                 match_results = [match_result_from_dict(d) for d in rows]
                 provenance_internal = build_provenance(self.config, pdf_files)
+                # 2026-12-20 live-test fix (Liang 2021): manifest.json read
+                # self._git_commit which nothing ever assigned, so every
+                # manifest said git_commit=null while run_output.provenance
+                # carried the commit. Mirror the provenance values.
+                self._git_commit = getattr(provenance_internal, "git_commit", None)
+                self._git_dirty = getattr(provenance_internal, "git_dirty", None)
                 provenance_record = ProvenanceRecord(**provenance_internal.to_dict())
                 # Audit 2026-08-02: forward Stage-6 morphology records
                 # collected by ``_apply_morphology_enrichment`` into
@@ -1946,6 +2035,9 @@ class RadiolarianPipeline:
                         exc_info=True,
                     )
 
+            import platform as _platform
+
+            from . import __version__ as _rlpe_version
             from .utils import drain_warnings as _drain_warnings
 
             _run_warnings = _drain_warnings()
@@ -1967,6 +2059,20 @@ class RadiolarianPipeline:
                 # ``build_provenance`` so the manifest is
                 # self-describing for audit purposes.
                 "git_commit": getattr(self, "_git_commit", None),
+                "git_dirty": getattr(self, "_git_dirty", None),
+                # 2026-12-20 (D): self-describing provenance — package
+                # version, interpreter, prompt registry, OCR/LLM settings
+                # and determinism knobs. Never records credentials.
+                "rlpe_version": _rlpe_version,
+                "python_version": _platform.python_version(),
+                "prompt_registry_version": get_prompt_registry_version(),
+                "ocr_backend": getattr(self.config, "ocr_backend", None),
+                "ocr_lang": self.config.extra.get("ocr_lang"),
+                "llm_backend": self.config.extra.get("llm_backend"),
+                "llm_model": self.config.extra.get("llm_model"),
+                "llm_max_output_tokens": self.config.extra.get("llm_max_output_tokens"),
+                "deterministic": self.config.extra.get("deterministic"),
+                "deterministic_seed": self.config.extra.get("deterministic_seed"),
             }
             # 2026-09-12 (data inventory): count EVERY output dimension,
             # not just matches rows — a run whose matches.jsonl is thin
@@ -2143,10 +2249,46 @@ class RadiolarianPipeline:
         # keeps it alive through _finalize_rows' stub filter via the
         # ``ingestion_warning`` metadata flag) and in every exporter.
         if not rows:
+            _content_flags = self._paper_content_flags.get(paper_id) or {}
+            _has_plate_content = bool(
+                _content_flags.get("plate_figures") or _content_flags.get("range_chart_figures")
+            )
+            _is_no_content = bool(_content_flags) and not _has_plate_content
+            if _is_no_content:
+                # 2026-12-20 live-test fix (Lawler / Liang 2021): a paper
+                # with no specimen-plate figures is "no_content", not a
+                # processing failure. CLI exits 0 for these.
+                _stub_fid = "_ingestion_no_content"
+                _stub_source = "no_content"
+                _stub_error = (
+                    "No radiolarian specimen figure content detected "
+                    f"({_content_flags.get('figures', 0)} figure(s), "
+                    "0 plate/range-chart figures)"
+                )
+                _stub_meta = {
+                    "extraction_source": _stub_source,
+                    "paper_status": "no_content",
+                    "ingestion_error": _stub_error,
+                    "ingestion_warning": True,
+                }
+            else:
+                _stub_fid = "_ingestion_zero_rows"
+                _stub_source = "zero_rows"
+                _stub_error = (
+                    "0 rows after extraction + all fallbacks; "
+                    "figure-caption pairing or panel matching "
+                    "rejected every detected figure"
+                )
+                _stub_meta = {
+                    "extraction_source": _stub_source,
+                    "paper_status": "failed",
+                    "ingestion_error": _stub_error,
+                    "ingestion_warning": True,
+                }
             rows = [
                 {
                     "paper_id": paper_id,
-                    "figure_id": "_ingestion_zero_rows",
+                    "figure_id": _stub_fid,
                     "panel_id": None,
                     "species": None,
                     "panel_path": None,
@@ -2156,21 +2298,15 @@ class RadiolarianPipeline:
                     "caption_snippet": pdf_path.name,
                     "ocr_text": None,
                     "paper_metadata": None,
-                    "metadata": {
-                        "extraction_source": "zero_rows",
-                        "ingestion_error": (
-                            "0 rows after extraction + all fallbacks; "
-                            "figure-caption pairing or panel matching "
-                            "rejected every detected figure"
-                        ),
-                        "ingestion_warning": True,
-                    },
+                    "metadata": _stub_meta,
                 }
             ]
             logger.warning(
-                "paper %s (%s) produced 0 result rows; emitting _ingestion_zero_rows warning stub",
+                "paper %s (%s) produced 0 result rows; emitting %s stub (%s)",
                 paper_id,
                 pdf_path.name,
+                _stub_fid,
+                _stub_source,
             )
 
         # Audit 2026-09-05 (tier3-B2): the cross-figure linker used to run
@@ -2493,6 +2629,9 @@ class RadiolarianPipeline:
         figure_id: str,
         caption_text: str,
         image_path: str,
+        paper_metadata: Any = None,
+        figure_number: str | None = None,
+        page_index: int | None = None,
     ) -> list[dict[str, Any]]:
         """Run range-chart extraction and produce stub panel records.
 
@@ -2603,12 +2742,18 @@ class RadiolarianPipeline:
                 # re-verification; snippet stays for UI compat.
                 "caption_text": caption_text[:2000] if caption_text else None,
                 "ocr_text": None,
-                "paper_metadata": None,
+                "paper_metadata": (
+                    paper_metadata.to_dict()
+                    if hasattr(paper_metadata, "to_dict")
+                    else paper_metadata
+                ),
                 "figure_type": "range_chart",
                 "metadata": {
                     "extraction_method": "range_chart_vision",
                     "extraction_source": "range_chart",
                     "figure_type": "range_chart",
+                    "figure_number": figure_number,
+                    "page_index": page_index,
                     "section": sr.section,
                     "range_top": sr.range_top,
                     "range_base": sr.range_base,
@@ -2964,6 +3109,11 @@ class RadiolarianPipeline:
                 paper_id,
             )
             return []
+        self._paper_content_flags[paper_id] = {
+            "figures": 0,
+            "plate_figures": 0,
+            "range_chart_figures": 0,
+        }
         od_result = self.od_extractor.extract(pdf_path, self.config.resolved_output_dir())
 
         if not od_result.success:
@@ -3060,6 +3210,8 @@ class RadiolarianPipeline:
         # Make sure ``figures`` is a list (OD occasionally returns
         # None instead of [] when the Java pairing stage fails).
         figures = list(figures or [])
+        if paper_id in self._paper_content_flags:
+            self._paper_content_flags[paper_id]["figures"] = len(figures)
 
         # Audit 2026-09-03 (silent failure fix): when OD returned 0
         # figures AND every kid in the kids tree is a "paragraph"
@@ -3192,7 +3344,9 @@ class RadiolarianPipeline:
             # level so it survives to ``RunOutput.knowledge_graphs``
             # (previously it only reached ``save_intermediate``
             # manifests via ``_process_region``).
-            if knowledge_graph:
+            # 2026-12-20 (Liang 2021): an empty graph {nodes: [], edges: []}
+            # is not an artifact — do not export it.
+            if knowledge_graph and (knowledge_graph.get("nodes") or knowledge_graph.get("edges")):
                 self._paper_knowledge_graphs[paper_id] = knowledge_graph
 
         results: list[dict[str, Any]] = []
@@ -3317,6 +3471,9 @@ class RadiolarianPipeline:
                             figure_id=pair.figure_id,
                             caption_text=pair.caption_text or "",
                             image_path=rc_image,
+                            paper_metadata=od_result.paper_metadata,
+                            figure_number=str(extract_figure_number(pair.caption_text) or ""),
+                            page_index=pair.page_number,
                         )
                         results.extend(rc_results)
                         self._emit_progress(
@@ -3367,8 +3524,20 @@ class RadiolarianPipeline:
             # plate/figure marker, so treat rescued figures as plates —
             # otherwise the "other" skip below would drop them again
             # and the rescue would be pointless.
-            if fig_type == "other" and (pair.metadata or {}).get("caption_recovered_via"):
+            if (
+                fig_type == "other"
+                and (pair.metadata or {}).get("caption_recovered_via")
+                and _rescued_caption_is_plate_like(pair.caption_text)
+            ):
                 fig_type = "plate"
+            _content_flags = self._paper_content_flags.get(paper_id)
+            if _content_flags is not None:
+                if fig_type == "plate":
+                    _content_flags["plate_figures"] = _content_flags.get("plate_figures", 0) + 1
+                elif fig_type == "range_chart":
+                    _content_flags["range_chart_figures"] = (
+                        _content_flags.get("range_chart_figures", 0) + 1
+                    )
             if fig_type == "range_chart":
                 # F6 (audit 2026-09-07): OD sometimes emits the SAME
                 # range-chart figure twice under different figure_ids
@@ -3405,6 +3574,9 @@ class RadiolarianPipeline:
                         figure_id=pair.figure_id,
                         caption_text=pair.caption_text or "",
                         image_path=rc_image_path,
+                        paper_metadata=od_result.paper_metadata,
+                        figure_number=str(extract_figure_number(pair.caption_text) or ""),
+                        page_index=pair.page_number,
                     )
                     results.extend(rc_results)
                     self._emit_progress(
@@ -3492,13 +3664,28 @@ class RadiolarianPipeline:
                             "caption_snippet": (pair.caption_text or "")[:240],
                             "caption_text": (pair.caption_text or "")[:2000] or None,
                             "ocr_text": None,
-                            "paper_metadata": None,
+                            # 2026-12-20 live-test fix (Liang 2021): a paper whose
+                            # only rows are vision stubs lost its entire paper
+                            # metadata because stubs carried None. Carry the OD
+                            # paper metadata + figure coordinates so
+                            # run_output.papers / figures stay populated.
+                            "paper_metadata": (
+                                od_result.paper_metadata.to_dict()
+                                if getattr(od_result, "paper_metadata", None) is not None
+                                else None
+                            ),
                             "metadata": {
                                 "figure_type": fig_type,
                                 "extraction_source": "geo_vision",
                                 "geology_links": geo_links,
                                 "geo_vision_used": bool(geo_links),
                                 "geo_vision_figure_type": fig_type,
+                                "figure_number": str(
+                                    extract_figure_number(pair.caption_text) or ""
+                                ),
+                                "page_index": pair.page_number,
+                                "image_path": geo_image_path,
+                                "figure_image_path": geo_image_path,
                             },
                         }
                     )
@@ -3622,13 +3809,21 @@ class RadiolarianPipeline:
                         "caption_snippet": (pair.caption_text or "")[:240],
                         "caption_text": (pair.caption_text or "")[:2000] or None,
                         "ocr_text": None,
-                        "paper_metadata": None,
+                        "paper_metadata": (
+                            od_result.paper_metadata.to_dict()
+                            if getattr(od_result, "paper_metadata", None) is not None
+                            else None
+                        ),
                         "metadata": {
                             "figure_type": fig_type,
                             "extraction_source": "schematic_vision",
                             "figure_schematic_data": stored_schematic,
                             "schematic_vision_used": bool(stored_schematic),
                             "schematic_vision_figure_type": fig_type,
+                            "figure_number": str(extract_figure_number(pair.caption_text) or ""),
+                            "page_index": pair.page_number,
+                            "image_path": schematic_image_path,
+                            "figure_image_path": schematic_image_path,
                         },
                     }
                 )
@@ -3654,6 +3849,17 @@ class RadiolarianPipeline:
                     f"[{fig_idx}/{n_figs}] {fig_type} → "
                     f"{len(stored_schematic.get('text_elements') or []) if stored_schematic else 0} text elements",
                 )
+                continue
+
+            # 2026-12-20 live-test fix (Zhang 2021 Fig. 2): field / lithology
+            # photographs are not specimen plates. Skip them before panel
+            # segmentation and LLM extraction.
+            if fig_type == "photo":
+                logger.debug(
+                    "fig %s: type='photo' (field/lithology photograph); skipping plate processing",
+                    pair.figure_id,
+                )
+                skip_reasons["figure_type_photo"] = skip_reasons.get("figure_type_photo", 0) + 1
                 continue
 
             # Map / location figure: extract geographic context
@@ -3725,6 +3931,23 @@ class RadiolarianPipeline:
                     "primary_path": primary_path,
                 }
             )
+
+        # 2026-12-20 live-test fix (Liang 2021): figures skipped as non-plate
+        # (photo / other / unreadable) were only visible in DEBUG logs. Record
+        # one run-level warning so the export shows WHICH figures were skipped
+        # and why, instead of silently omitting them from figures[].
+        if skip_reasons:
+            try:
+                from .utils import record_warning as _record_skip_warning
+
+                _record_skip_warning(
+                    "non_plate_figures_skipped",
+                    "skipped figures: "
+                    + ", ".join(f"{k}={v}" for k, v in sorted(skip_reasons.items())),
+                    paper_id=paper_id,
+                )
+            except Exception:
+                logger.debug("skip_reasons warning failed", exc_info=True)
 
         # ---- speed fix A: parallel dispatch of plate work items ----------
         # Each figure's LLM chain (batch-parsed caption consumption,
@@ -3989,7 +4212,15 @@ class RadiolarianPipeline:
                 n_figs,
             )
             if bool(self.config.extra.get("disable_grobid", False)):
-                return results
+                # 2026-12-20 live-test fix: this early return used to hand
+                # back un-finalized rows (no dedup, no species sanitizer, no
+                # panel_id shape gate). Zhang 2021 (species-free LLM-first
+                # plate, disable_grobid=true) later emitted a duplicate K1
+                # panel row and skipped every finalize invariant. Finalize
+                # before returning, same as the normal OD tail. (Pass a copy
+                # so the source-wiring guard that locates the OD-tail call
+                # by the literal "results" argument still finds it last.)
+                return self._finalize_rows(list(results), pdf_path=pdf_path)
             # 2026-12-14 (pipeline_a P2-8): ``results`` is NOT empty here - it
             # holds the geo-vision / schematic / range-chart stub rows this pass
             # paid LLM calls for. Returning ``_process_one_pdf_grobid(...)``
@@ -4019,7 +4250,10 @@ class RadiolarianPipeline:
                 len(_kept_stubs),
                 len(_grobid_rows),
             )
-            return _merged
+            # 2026-12-20 live-test fix: the merged OD stubs were never passed
+            # through _finalize_rows (the GROBID rows were). Finalize the
+            # union so dedup / species sanitizer / shape gate apply to both.
+            return self._finalize_rows(_merged, pdf_path=pdf_path)
         # Cross-figure panel reassignment: orphan figures (no species, no real
         # caption) sitting between two real plate figures on adjacent pages
         # are likely a sub-image of one of those plates. Move their panels
@@ -4325,6 +4559,24 @@ class RadiolarianPipeline:
                 pdf_path.name,
                 timeout,
             )
+        _worker_log_dir = Path(self.config.work_dir) / "logs"
+
+        def _persist_worker_log(proc_obj: Any) -> None:
+            """Keep the worker's stdout/stderr so LLM failures are diagnosable.
+
+            2026-12-20 live-test fix: the subprocess output was captured and
+            thrown away, so a paper's 26/44 failed LLM calls left no trace
+            anywhere. Persist the last run's output under <work>/logs/.
+            """
+            try:
+                _worker_log_dir.mkdir(parents=True, exist_ok=True)
+                _txt = (proc_obj.stdout or "") + "\n" + (proc_obj.stderr or "")
+                (_worker_log_dir / f"{stem}.worker.log").write_text(
+                    _txt[-2_000_000:], encoding="utf-8", errors="replace"
+                )
+            except Exception:
+                logger.debug("worker log persist failed", exc_info=True)
+
         try:
             proc = _run_worker_process(
                 cmd,
@@ -4343,6 +4595,7 @@ class RadiolarianPipeline:
                 pdf_path.name,
             )
             return self._worker_crash_stub(pdf_path, stem, f"timeout after {timeout}s")
+        _persist_worker_log(proc)
         if proc.returncode != 0 or not out_path.exists():
             tail = (proc.stderr or proc.stdout or "")[-400:]
             # 2026-09-12 (crash retry): a worker killed by a NATIVE crash
@@ -4386,6 +4639,7 @@ class RadiolarianPipeline:
                     )
                 except _subprocess.TimeoutExpired:
                     break  # timeout → fall through to the stub below
+                _persist_worker_log(proc)
                 if proc.returncode == 0 and out_path.exists():
                     break
             if proc.returncode != 0 or not out_path.exists():
@@ -4421,6 +4675,41 @@ class RadiolarianPipeline:
                     usage_path.unlink(missing_ok=True)
             except (OSError, ValueError):
                 logger.debug("worker llm-usage sidecar unreadable for %s", pdf_path.name)
+            # 2026-12-20 live-test fix (Liang 2021 Fig. 9): the worker now
+            # writes its paper-level range-chart / knowledge-graph captures
+            # to a sidecar; merge them into the parent accumulators so
+            # run_output.range_charts can be populated in subprocess mode.
+            try:
+                art_path = out_path.with_suffix(".artifacts.json")
+                if art_path.exists():
+                    try:
+                        _art = _json.loads(art_path.read_text(encoding="utf-8"))
+                    finally:
+                        art_path.unlink(missing_ok=True)
+                    if isinstance(_art, dict):
+                        for _pid, _charts in (_art.get("range_charts") or {}).items():
+                            if isinstance(_charts, list) and _charts:
+                                self._paper_range_charts.setdefault(_pid, []).extend(_charts)
+                        for _pid, _kg in (_art.get("knowledge_graphs") or {}).items():
+                            if _kg:
+                                self._paper_knowledge_graphs[_pid] = _kg
+                        # Forward worker-recorded warnings into the parent's
+                        # run journal (they used to die with the process).
+                        try:
+                            from .utils import record_warning as _record_worker_warning
+
+                            for _w in _art.get("warnings") or []:
+                                if not isinstance(_w, dict):
+                                    continue
+                                _record_worker_warning(
+                                    str(_w.get("label") or "worker_warning"),
+                                    str(_w.get("message") or ""),
+                                    paper_id=_w.get("paper_id"),
+                                )
+                        except Exception:
+                            logger.debug("worker warning merge failed", exc_info=True)
+            except (OSError, ValueError):
+                logger.debug("worker artifacts sidecar unreadable for %s", pdf_path.name)
             out_path.unlink(missing_ok=True)
         logger.info("worker subprocess OK for %s (%s rows)", pdf_path.name, len(rows))
         return rows
@@ -5696,9 +5985,7 @@ class RadiolarianPipeline:
 
                             fb = OCRBackend(
                                 backend=fb_backend_name,
-                                isolated=bool(
-                                    self.config.extra.get("ocr_isolated", True)
-                                ),
+                                isolated=bool(self.config.extra.get("ocr_isolated", True)),
                                 ocr_call_timeout_sec=int(
                                     self.config.extra.get("ocr_call_timeout_sec", 120)
                                 ),
@@ -7914,8 +8201,8 @@ class RadiolarianPipeline:
             )
             knowledge_graph = build_knowledge_graph(section_links)
             # Audit 2026-09-05 (tier3-C2): paper-level capture, mirrors
-            # the OD-path site.
-            if knowledge_graph:
+            # the OD-path site (skip an empty graph, 2026-12-20).
+            if knowledge_graph and (knowledge_graph.get("nodes") or knowledge_graph.get("edges")):
                 self._paper_knowledge_graphs[paper_id] = knowledge_graph
 
         if not pages:
@@ -8393,6 +8680,12 @@ class RadiolarianPipeline:
         # papers label transitional top-of-plate panels 0a/0b), but
         # this finalize gate silently dropped those rows.
         SHAPE = _re_stub.compile(r"^(?:[A-H]|[1-9]\d{0,2}[a-z]?|0[a-z]?)$")
+        # 2026-12-20 live-test fix: modern plates label panels across the
+        # whole alphabet and with compound tags (J, K1, Q2, P, L-O). Those
+        # labels are caption- or LLM-derived, not OCR noise. Accept the
+        # extended shape ONLY when the row's provenance says so; OCR-derived
+        # rows keep the strict legacy SHAPE.
+        EXTENDED_LABEL_SHAPE = _re_stub.compile(r"^(?:[A-Z]|[A-Z]{1,2}\d{1,2}[a-z]?)$")
 
         # audit 2026-07-31 / 2026-12-14 (pipeline_b P2-6): apply human review
         # corrections to the RAW rows, i.e. before the dedup and Phase-1.5
@@ -8621,7 +8914,38 @@ class RadiolarianPipeline:
             pid = r.get("panel_id")
             # Phase 59: only drop rows whose panel_id is a malformed
             # STRING (not a None — None is now allowed through).
-            if pid is not None and (not isinstance(pid, str) or not SHAPE.fullmatch(pid.strip())):
+            _pid_label_provenance = False
+            if isinstance(pid, str):
+                _md_pid = r.get("metadata") or {}
+                _pid_src = str(_md_pid.get("panel_id_source") or "")
+                _cap_pid = str(_md_pid.get("caption_panel_id") or "")
+                _ext_method = str(_md_pid.get("extraction_method") or "")
+                _pid_label_provenance = bool(
+                    _pid_src
+                    in {
+                        "llm_first",
+                        "caption",
+                        "phase67_segmentation_recovery",
+                    }
+                    or (_cap_pid and _cap_pid.strip().lower() == pid.strip().lower())
+                    or _ext_method.startswith("llm")
+                )
+            # Figure-level vision stubs (GEO_VISION_* / SCHEMATIC_*) carry
+            # deliberate non-panel ids and no panel_path. They describe a map /
+            # column / reconstruction figure and must survive finalize; the
+            # shape and empty-signal gates below exist for OCR junk only.
+            _is_non_species_stub = is_non_species_stub_row(r)
+            if (
+                pid is not None
+                and not _is_non_species_stub
+                and (
+                    not isinstance(pid, str)
+                    or not (
+                        SHAPE.fullmatch(pid.strip())
+                        or (_pid_label_provenance and EXTENDED_LABEL_SHAPE.fullmatch(pid.strip()))
+                    )
+                )
+            ):
                 logger.debug(
                     "Drop row with invalid panel_id=%r (fig=%s)",
                     pid,
@@ -8636,7 +8960,10 @@ class RadiolarianPipeline:
                 # P2-7 fix: preserve ingestion-failed stubs (they have
                 # ingestion_warning=True in metadata so they appear in
                 # run_output.warnings even when species/panel_path are empty).
-                if not (r.get("metadata") or {}).get("ingestion_warning"):
+                # 2026-12-20 live-test fix: also preserve figure-level vision
+                # stubs (paleogeographic map / strat column / schematic) —
+                # their signal lives in metadata, not in species/panel_path.
+                if not ((r.get("metadata") or {}).get("ingestion_warning") or _is_non_species_stub):
                     logger.debug(
                         "Drop empty row (no species, no panel_path): fig=%s pid=%s",
                         r.get("figure_id"),
@@ -9071,31 +9398,87 @@ class RadiolarianPipeline:
         # so downstream consumers can filter without reading individual
         # review_reasons. Purely additive (new metadata key), does not
         # change needs_review or any other field.
-        _hard_review = {
-            "low_confidence",
-            "heuristic_low_conf_species",
-            "missing_caption_text",
-            "caption_parse_incomplete",
-            "unresolved_unit_age",
-            "non_paleontological_paper",
-            "non_radiolarian_taxon",
-        }
+        # 2026-12-20 (C): single-source review tier + confidence profile.
+        # The shared rlpe.review helpers are used here and by converters so
+        # matches.jsonl, run_output.json panels and figures agree.
         for r in kept:
-            md = r.get("metadata") or {}
-            if not md.get("needs_review"):
-                md["review_tier"] = "trusted"
-                continue
-            reasons = set(md.get("review_reasons") or [])
-            has_species = bool((r.get("species") or "").strip())
-            has_image = bool(r.get("panel_path"))
-            if not has_species:
-                md["review_tier"] = "excluded"
-            elif reasons & _hard_review:
-                md["review_tier"] = "species_review"
-            elif has_image:
-                md["review_tier"] = "association_pending"
-            else:
-                md["review_tier"] = "species_review"
+            md = r.setdefault("metadata", {})
+            _caption = (
+                r.get("caption_text")
+                or md.get("caption_text")
+                or r.get("caption_snippet")
+                or md.get("caption_snippet")
+            )
+            _profile = compute_confidence_profile(
+                raw_confidence=r.get("confidence", md.get("confidence", 0.0)),
+                species=r.get("species"),
+                caption=_caption,
+                panel_path=r.get("panel_path"),
+                panel_id=r.get("panel_id") or md.get("panel_id"),
+                meta=md,
+            )
+            _comps = _profile["confidence_components"]
+            md["confidence_raw"] = _profile["confidence_raw"]
+            md["confidence_calibrated"] = _profile["confidence_calibrated"]
+            md["species_confidence"] = _profile["species_confidence"]
+            md["panel_association_confidence"] = _profile["panel_association_confidence"]
+            md["caption_confidence"] = _profile["caption_confidence"]
+            md["confidence_components"] = _comps
+            _tier = compute_review_tier(
+                needs_review=bool(md.get("needs_review", False)),
+                review_reasons=list(md.get("review_reasons") or []),
+                has_species=bool((r.get("species") or "").strip()),
+                has_image=bool((r.get("panel_path") or "").strip()),
+                species_in_caption=_comps.get("species_in_caption"),
+                panel_label_matches=_comps.get("panel_label_match"),
+                confidence_calibrated=_profile["confidence_calibrated"],
+            )
+            md["review_tier"] = _tier
+            r["review_tier"] = _tier
+            r["confidence_raw"] = _profile["confidence_raw"]
+            r["confidence_calibrated"] = _profile["confidence_calibrated"]
+            r["confidence_components"] = _comps
+
+        # 2026-12-20 live-test fix (Liang 2021): panel crops are written during
+        # segmentation, BEFORE a figure's rows are validated. A figure whose
+        # rows are all dropped (false plate / zero species) left an orphan
+        # panels/<paper_id>/<figure_id>/ directory that looks like a real
+        # plate to downstream tooling. Remove panel directories that no kept
+        # row references.
+        try:
+            import shutil as _shutil
+
+            _cfg = getattr(self, "config", None)
+            _panels_dir = _cfg.panels_dir() if _cfg is not None else None
+            if _panels_dir is not None and Path(_panels_dir).is_dir():
+                _ref_parents: dict[str, set[str]] = {}
+                for _r in kept:
+                    _pp = _r.get("panel_path")
+                    if not _pp:
+                        continue
+                    _rp = Path(_pp).resolve()
+                    _ref_parents.setdefault(str(_r.get("paper_id") or ""), set()).add(
+                        str(_rp.parent)
+                    )
+                # Scope the sweep to the papers present in this call's rows:
+                # _finalize_rows also runs per-paper inside pool workers, and
+                # sweeping every directory would delete other papers' panels.
+                _scope_papers = {str(_r.get("paper_id") or "") for _r in rows}
+                for _pdir in Path(_panels_dir).iterdir():
+                    if not _pdir.is_dir() or _pdir.name not in _scope_papers:
+                        continue
+                    _refs = _ref_parents.get(_pdir.name, set())
+                    for _fdir in _pdir.iterdir():
+                        if not _fdir.is_dir():
+                            continue
+                        if str(_fdir.resolve()) not in _refs:
+                            _shutil.rmtree(_fdir, ignore_errors=True)
+                            logger.debug(
+                                "removed orphan panel directory %s (no kept row references it)",
+                                _fdir,
+                            )
+        except Exception:
+            logger.debug("orphan panel cleanup failed", exc_info=True)
 
         return kept
 
@@ -9103,26 +9486,9 @@ class RadiolarianPipeline:
     # the v4 run (67-paper visual audit, 2026-09-16). Keyed by genus →
     # taxon_group label. Deliberately a SMALL curated list: classic,
     # unambiguous non-radiolarian taxa; anything ambiguous stays unmarked.
-    _NON_RADIOLARIAN_GENERA: dict[str, str] = {
-        # conodonts
-        "Mockina": "Conodonta",
-        "Paragondolella": "Conodonta",
-        "Neogondolella": "Conodonta",
-        "Gondolella": "Conodonta",
-        "Drepanoistodus": "Conodonta",
-        "Histiodella": "Conodonta",
-        "Periodon": "Conodonta",
-        "Panderodus": "Conodonta",
-        # foraminifera
-        "Globotruncana": "Foraminifera",
-        "Marginotruncana": "Foraminifera",
-        "Orbitolina": "Foraminifera",
-        "Archaeoglobigerina": "Foraminifera",
-        "Belorussiella": "Foraminifera",
-        "Protopeneroplis": "Foraminifera",
-        "Heterohelix": "Foraminifera",
-        "Lenticulina": "Foraminifera",
-    }
+    # 2026-12-20 (D): curated companion-genus table shared with converters
+    # and exporters via rlpe.taxon_groups.
+    _NON_RADIOLARIAN_GENERA: dict[str, str] = dict(NON_RADIOLARIAN_GENERA)
 
     def _verify_panel_pairings(
         self, results: list[dict[str, Any]], paper_id: str
@@ -9160,6 +9526,14 @@ class RadiolarianPipeline:
         # around it with an easyocr fallback; read-back needs the same.
         _fb = getattr(self, "_readback_ocr_fallback", None)
         if _fb is None:
+            # 2026-12-20 live-test perf fix (Ito 2021 ~7 min in read-back):
+            # when the primary backend IS easyocr, a second easyocr backend
+            # is a duplicate subprocess/model load that returns the same
+            # reading. Skip it.
+            if str(getattr(ocr, "backend", "") or "").lower() == "easyocr":
+                self._readback_ocr_fallback = False
+                _fb = False
+        if _fb is None:
             # 2026-09-17 (self-review): same double-init guard.
             with RadiolarianPipeline._PLATE_OCR_CACHE_LOCK:
                 _fb = getattr(self, "_readback_ocr_fallback", None)
@@ -9169,9 +9543,7 @@ class RadiolarianPipeline:
                             backend="easyocr",
                             use_gpu=self.config.use_gpu,
                             lang=self.config.extra.get("ocr_lang", "en"),
-                            isolated=bool(
-                                self.config.extra.get("ocr_isolated", True)
-                            ),
+                            isolated=bool(self.config.extra.get("ocr_isolated", True)),
                             ocr_call_timeout_sec=int(
                                 self.config.extra.get("ocr_call_timeout_sec", 120)
                             ),
@@ -9441,6 +9813,10 @@ class RadiolarianPipeline:
                 "paleogeographic_map",
                 "diagram",
                 "photo",
+                "phylogenetic",
+                "schematic",
+                "reconstruction",
+                "range_chart",
                 "other",
             }:
                 md["needs_review"] = True
@@ -9448,15 +9824,17 @@ class RadiolarianPipeline:
                 if "non_plate_figure" not in reasons:
                     reasons.append("non_plate_figure")
                 md["review_reasons"] = reasons
-            # 3. non-radiolarian genus
+            # 3. companion taxon group (2026-12-20 D: single source via
+            # rlpe.taxon_groups; "Radiolaria" is the default and explicit).
             sp = (r.get("species") or "").strip()
             if sp:
-                genus = sp.split()[0].rstrip(".,;:?!")
-                group = self._NON_RADIOLARIAN_GENERA.get(genus)
-                if group:
-                    md["taxon_group"] = group
+                group = taxon_group_for_species(sp, md)
+                md["taxon_group"] = group
+                if group != "Radiolaria":
                     md["needs_review"] = True
                     reasons = list(md.get("review_reasons") or [])
+                    if "non_radiolarian_taxon" not in reasons:
+                        reasons.append("non_radiolarian_taxon")
                     if f"non_radiolarian_taxon:{group}" not in reasons:
                         reasons.append(f"non_radiolarian_taxon:{group}")
                     md["review_reasons"] = reasons
@@ -10126,6 +10504,15 @@ Rules:
             # demoted to the caption string and its confidence capped.
             _strength = str(p.get("open_nomenclature_strength") or "none").strip().lower()
             if _strength not in {"none", "cf.", "aff.", "ex gr.", "?"}:
+                _strength = "none"
+            # 2026-12-20: "gen. et sp. indet." carries no uncertainty marker;
+            # the LLM's "?" strength must not leak onto it.
+            if (
+                _strength == "?"
+                and species
+                and "?" not in str(species)
+                and "indet" in str(species).lower()
+            ):
                 _strength = "none"
             _cap_species, _cap_strength = caption_nomenclature_strength_for_label(
                 caption_text, label
@@ -11071,9 +11458,35 @@ Rules:
                     exc,
                 )
                 panels = []
+        # 2026-12-20 (B): parse the panel count implied by the caption and
+        # hand it to the segmenter so missed sub-panels can be recovered
+        # via projection-gap splitting. None -> legacy behaviour.
+        _expected_panels: int | None = None
+        try:
+            _expected_panels = count_expected_panels_from_caption(caption.caption or "")
+        except Exception:
+            logger.debug("caption panel-count parse failed for %s", figure_id, exc_info=True)
+        _seg_diag: dict[str, Any] = {}
         if not _yolo_panels_used:
             with self._seg_lock:
-                panels = self.segmenter.segment_image(region_img)
+                panels = self.segmenter.segment_image(region_img, expected_count=_expected_panels)
+                _seg_diag = dict(getattr(self.segmenter, "last_diagnostics", {}) or {})
+        else:
+            _seg_diag = {
+                "expected_count": _expected_panels,
+                "recalled_count": len(panels),
+                "status": (
+                    "unknown"
+                    if not _expected_panels
+                    else (
+                        "ok"
+                        if len(panels) == _expected_panels
+                        else ("under" if len(panels) < _expected_panels else "over")
+                    )
+                ),
+                "split_added": 0,
+                "method": "yolo_panel_detector",
+            }
         # OCR is intentionally not locked at this layer — see __init__ for
         # the rationale. Engine init is protected inside OCRBackend itself.
         if (not panels or len(panels) == 0) and llm_panels:
@@ -11146,6 +11559,36 @@ Rules:
         panels = deduplicate_panels_nms(panels, iou_threshold=0.6, label_match=False)
         if len(panels) != pre:
             logger.info("NMS dedup: %d → %d panels for %s", pre, len(panels), figure_id)
+        # 2026-12-20 (B): record the caption-implied panel recall for this
+        # figure (after LLM hints/NMS) and surface under/over recall as
+        # run warnings. Over-segmentation is never force-merged.
+        if _expected_panels and int(_expected_panels) > 0:
+            _final_recall = len(panels)
+            if _final_recall < int(_expected_panels):
+                _recall_status = "under"
+            elif _final_recall > int(_expected_panels):
+                _recall_status = "over"
+            else:
+                _recall_status = "ok"
+            _seg_diag["recalled_count"] = _final_recall
+            _seg_diag["status"] = _recall_status
+            if _recall_status in {"under", "over"}:
+                try:
+                    from .utils import record_warning
+
+                    record_warning(
+                        f"panel_recall_{_recall_status}",
+                        f"{figure_id}: caption implies {_expected_panels} panels, "
+                        f"segmented {_final_recall} ({_recall_status})",
+                        paper_id=paper_id,
+                    )
+                except Exception:
+                    logger.debug("panel recall warning failed", exc_info=True)
+        try:
+            if isinstance(locals().get("llm_diag"), dict):
+                llm_diag["panel_recall"] = _seg_diag
+        except Exception:
+            pass
 
         h_img, w_img = region_img.shape[:2]
         for panel_index, panel in enumerate(panels, start=1):
@@ -12668,6 +13111,8 @@ Rules:
                 ),
             )
         knowledge_graph = build_knowledge_graph(section_links) if section_links else None
+        if knowledge_graph and not (knowledge_graph.get("nodes") or knowledge_graph.get("edges")):
+            knowledge_graph = None
         # Audit 2026-09-05 (tier3-C2): paper-level capture, mirrors the
         # OD / GROBID sites.
         if knowledge_graph:
@@ -13102,12 +13547,22 @@ def _extract_taxon_entities_from_text(text: str) -> list[CaptionEntity]:
     # audit 2026-07-31: ≥3-letter tokens on both sides so English
     # phrase fragments ("An attempt", "Explanation of") can't match;
     # the stopword filter mirrors association._TAXON_STOP_WORDS.
-    pattern = re.compile(r"\b([A-Z][a-zA-Z-]{2,}\s+(?:sp\.|spp\.|cf\.|aff\.|[a-z][a-zA-Z-]{2,}))\b")
+    # 2026-12-20 live-test fix (Liang 2021): the old pattern allowed
+    # ALL-CAPS/hyphenated genus tokens ("CQMB mainly") and hyphenated
+    # epithets ("trench-slope"), so geological caption prose became
+    # pseudo-species in knowledge_graph nodes. Require a titlecase genus
+    # and a plain lowercase epithet, and run the shared non_taxon_reason
+    # gate (lithology/figure-furniture words are not taxa).
+    from .taxon import non_taxon_reason
+
+    pattern = re.compile(r"\b([A-Z][a-z]{2,}\s+(?:sp\.|spp\.|cf\.|aff\.|[a-z]{3,}))\b")
     out: list[CaptionEntity] = []
     seen: set[str] = set()
     for m in pattern.finditer(text):
         taxon = m.group(1).strip()
         if not taxon:
+            continue
+        if non_taxon_reason(taxon):
             continue
         words = taxon.split()
         if words[0].lower().rstrip(".,;:?!") in _TAXON_STOP_WORDS:

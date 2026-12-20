@@ -267,7 +267,17 @@ def cleanup_authors(authors: list[str] | None) -> list[str]:
         if norm in _AUTHOR_MARKERS:
             logger.debug("Stripping author marker %r", a)
             continue
-        cleaned.append(a.strip())
+        # 2026-12-20 live-test fix (Liang 2021): a title fragment split on
+        # " and " ("... deformation and tectonic implications") reached the
+        # author list. Drop entries that are not person-name shaped.
+        _s = a.strip()
+        if len(_s) > 60 or len(_s.split()) > 6:
+            logger.debug("Stripping title-like author entry %r", a)
+            continue
+        if not _s[:1].isupper() or ":" in _s or ";" in _s:
+            logger.debug("Stripping non-name author entry %r", a)
+            continue
+        cleaned.append(_s)
     return cleaned
 
 
@@ -428,6 +438,80 @@ def needs_journal_enrichment(journal: str | None) -> bool:
     return False
 
 
+_CROSSREF_WORK_CACHE: dict[str, tuple[dict[str, Any] | None, float]] = {}
+
+
+def _crossref_get_work(doi: str, *, timeout_sec: float = 5.0) -> dict[str, Any] | None:
+    """Fetch bibliographic metadata for a DOI from Crossref (cached).
+
+    2026-12-20 live-test fix (Liang 2021): OD-only runs had title/year/doi
+    but no journal/volume/issue/pages, and a stray cover line produced
+    volume="00206" / pages="814". Crossref carries the authoritative
+    container-title / volume / issue / page / issued date / author list.
+    Returns None on any failure (same TTL policy as the journal cache).
+    """
+    if not doi:
+        return None
+    with _CROSSREF_LOOKUP_LOCK:
+        if doi in _CROSSREF_WORK_CACHE:
+            cached, cached_at = _CROSSREF_WORK_CACHE[doi]
+            ttl = _CROSSREF_NEGATIVE_TTL_SEC if cached is None else _CROSSREF_POSITIVE_TTL_SEC
+            if (time.time() - cached_at) < ttl:
+                return cached
+        _CROSSREF_WORK_CACHE[doi] = (None, time.time())
+    try:
+        import requests  # local import to keep cold-import cheap
+    except ImportError:
+        return None
+    try:
+        resp = requests.get(f"https://api.crossref.org/works/{doi}", timeout=timeout_sec)
+        if resp.status_code != 200:
+            logger.warning("Crossref work lookup HTTP %s for DOI=%s", resp.status_code, doi)
+            _CROSSREF_WORK_CACHE[doi] = (None, time.time())
+            return None
+        msg = resp.json().get("message", {}) or {}
+    except Exception as exc:
+        logger.warning("Crossref work lookup failed for DOI=%s: %s", doi, exc)
+        _CROSSREF_WORK_CACHE[doi] = (None, time.time())
+        return None
+
+    def _first(seq: Any) -> Any:
+        if isinstance(seq, list):
+            return seq[0] if seq else None
+        return seq if isinstance(seq, str) else None
+
+    authors: list[str] = []
+    for a in msg.get("author") or []:
+        if not isinstance(a, dict):
+            continue
+        fam = (a.get("family") or "").strip()
+        giv = (a.get("given") or "").strip()
+        if fam and giv:
+            authors.append(f"{giv} {fam}")
+        elif fam:
+            authors.append(fam)
+    year: int | None = None
+    for key in ("published-print", "published-online", "issued"):
+        dp = ((msg.get(key) or {}).get("date-parts") or [[None]])[0]
+        if dp and dp[0]:
+            try:
+                year = int(dp[0])
+                break
+            except Exception:
+                pass
+    work = {
+        "journal": _first(msg.get("container-title")),
+        "title": _first(msg.get("title")),
+        "year": year,
+        "authors": authors,
+        "volume": msg.get("volume") or None,
+        "issue": msg.get("issue") or None,
+        "pages": msg.get("page") or None,
+    }
+    _CROSSREF_WORK_CACHE[doi] = (work, time.time())
+    return work
+
+
 def enrich_journal(journal: str | None, doi: str | None) -> str | None:
     """Return the journal name, falling back to Crossref when GROBID's
     value is missing or implausibly short (or a known publisher name).
@@ -474,6 +558,33 @@ def cleanup_paper_metadata(paper_dict: dict[str, Any]) -> tuple[dict[str, Any], 
 
     # Authors
     cleaned["authors"] = cleanup_authors(cleaned.get("authors") or [])
+
+    # 2026-12-20 live-test fix (Liang 2021): Crossref bibliographic backfill.
+    # Fill missing/implausible journal, authors, year, volume, issue, pages
+    # from the DOI record (authoritative); never fabricate when offline.
+    _doi = (cleaned.get("doi") or "").strip() or None
+    _work = _crossref_get_work(_doi) if _doi else None
+    if _work:
+        if _work.get("journal") and needs_journal_enrichment(cleaned.get("journal")):
+            cleaned["journal"] = _work["journal"]
+        if not cleaned.get("authors") and _work.get("authors"):
+            cleaned["authors"] = list(_work["authors"])
+        if not cleaned.get("year") and _work.get("year"):
+            cleaned["year"] = _work["year"]
+        _vol = cleaned.get("volume")
+        if _work.get("volume") and (not _vol or not re.match(r"^[1-9]\d{0,3}$", str(_vol).strip())):
+            cleaned["volume"] = _work["volume"]
+        _iss = cleaned.get("issue")
+        if _work.get("issue") and (not _iss or not re.match(r"^\d{1,4}$", str(_iss).strip())):
+            cleaned["issue"] = _work["issue"]
+        _pg = str(cleaned.get("pages") or "").strip()
+        _wpg = str(_work.get("pages") or "").strip()
+        if _wpg and (
+            not _pg
+            or not re.match(r"^\d{1,5}(?:\s*[–—\-]\s*\d{1,5})?$", _pg)
+            or (not re.search(r"[–—-]", _pg) and re.search(r"[–—-]", _wpg))
+        ):
+            cleaned["pages"] = _wpg
 
     # Journal via DOI
     cleaned["journal"] = enrich_journal(cleaned.get("journal"), cleaned.get("doi"))

@@ -124,7 +124,8 @@ class TestRowProvenance:
         # matches.jsonl is what the production exports consume
         from rlpe.pipeline import RadiolarianPipeline
 
-        run_src = inspect.getsource(RadiolarianPipeline.run)
+        # run() delegates to run_streaming(); the aggregate tail lives there.
+        run_src = inspect.getsource(RadiolarianPipeline.run_streaming)
         final = run_src.index("write_jsonl(manifest_path, rows)")
         assert run_src.rindex("stamp_row(_row)", 0, final) < final
         append_src = inspect.getsource(RadiolarianPipeline._process_one_pdf)

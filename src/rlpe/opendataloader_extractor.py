@@ -1285,6 +1285,19 @@ class OpenDataLoaderExtractor:
             if not _kept:
                 _p.metadata = dict(_p.metadata or {})
                 _p.metadata["image_unpaired"] = True
+        # 2026-12-20 live-test fix (A2): OD sometimes emits the same caption
+        # twice (Liang 2021 Fig. 9: "Fig. 9 ...\n\nFig. 9 ...\nFig. 10 ...").
+        # Collapse duplicate segments for every pair right before returning —
+        # covers plate pairs, fallback pairs and rescued caption stubs.
+        for _p in pairs:
+            _cap = _p.caption_text
+            if not _cap:
+                continue
+            _deduped = _dedup_caption_text(_cap)
+            if _deduped != _cap:
+                _p.caption_text = _deduped
+                _p.metadata = dict(_p.metadata or {})
+                _p.metadata["caption_deduplicated"] = True
         return pairs
 
 
@@ -2484,7 +2497,9 @@ _NEW_CAPTION_START_RE = re.compile(
 # means the paragraph continues the caption's species list.
 _CAPTION_LABEL_GROUP_RE = re.compile(r"^\(\s*\d[\d\s,–—\-]*\)")
 _FIG_PREFIX_RE = re.compile(r"^\s*(?P<prefix>(?:Fig(?:ure)?\s*\.?\s*)+)\s*", re.IGNORECASE)
-_FIG_NUM_TOKEN_RE = re.compile(r"^(?:\s*(?:Fig(?:ure)?\s*\.?\s*)*)(?P<num>\d{1,3})(?!\d)", re.IGNORECASE)
+_FIG_NUM_TOKEN_RE = re.compile(
+    r"^(?:\s*(?:Fig(?:ure)?\s*\.?\s*)*)(?P<num>\d{1,3})(?!\d)", re.IGNORECASE
+)
 _FIG_TOKEN_RE = re.compile(r"Fig(?:ure)?", re.IGNORECASE)
 
 
@@ -2506,16 +2521,16 @@ def _normalize_od_caption_text(text: str) -> str:
     if not m:
         return text
     n_fig = len(_FIG_TOKEN_RE.findall(m.group("prefix")))
-    rest = text[m.end():]
+    rest = text[m.end() :]
     m2 = _FIG_NUM_TOKEN_RE.match(rest)
     if not m2:
         return text
     num = m2.group("num")
-    rest = rest[m2.end():]
+    rest = rest[m2.end() :]
     # duplicated number: "Fig. 6 6 ...", "Fig. 8Fig. 8 ...", "Fig. 10 Fig. 10 ..."
     m3 = _FIG_NUM_TOKEN_RE.match(rest)
     if m3 and m3.group("num") == num:
-        rest = rest[m3.end():]
+        rest = rest[m3.end() :]
     elif n_fig >= 2 and len(num) == 2 and num[0] == num[1]:
         # "Fig.Fig.44" — OD repeated both the Fig token and the number digit
         num = num[0]
@@ -2632,12 +2647,169 @@ def _stitch_caption_blocks(kids: list[dict[str, Any]]) -> list[dict[str, Any]]:
             i = j
             continue
         out.append(
-            {**node, "content": content}
-            if ntype in ("caption", "heading", "paragraph")
-            else node
+            {**node, "content": content} if ntype in ("caption", "heading", "paragraph") else node
         )
         i += 1
     return out
+
+
+# ---- caption dedup (2026-12-20 live-test fix, A2) --------------------------
+# A caption start marker: "Fig. 9", "Figure 9", "Fig. 9.", "Plate 1", "Pl. 1".
+# Used to (a) split a concatenated caption into per-figure segments and
+# (b) give each segment a canonical key so near-identical copies of the same
+# figure caption can be compared.
+_CAPTION_DEDUP_MARKER_RE = re.compile(
+    r"(?P<kind>Fig(?:ure)?|Plate|Pl\.)\s*\.?\s*(?P<num>\d{1,3})(?!\d)",
+    re.IGNORECASE,
+)
+_CAPTION_DEDUP_BLANK_LINE_RE = re.compile(r"\n[ \t\r]*\n\s*")
+_CAPTION_DEDUP_TRAILING_PUNCT = " \t\r\n.,;:!?，。；：！？"
+
+
+def _caption_marker_key(text: str) -> str | None:
+    """Return a canonical ``fig:9`` / ``plate:1`` key when *text* starts
+    with a figure/plate caption marker, else ``None``."""
+    stripped = (text or "").lstrip()
+    m = _CAPTION_DEDUP_MARKER_RE.match(stripped)
+    if not m:
+        return None
+    kind = m.group("kind").lower()
+    family = "fig" if kind.startswith("fig") else "plate"
+    return f"{family}:{int(m.group('num'))}"
+
+
+def _normalize_caption_for_dedup(text: str) -> str:
+    """Fold whitespace, lowercase and strip trailing punctuation."""
+    t = re.sub(r"\s+", " ", text or "").strip().lower()
+    return t.rstrip(_CAPTION_DEDUP_TRAILING_PUNCT)
+
+
+def _segments_from_cuts(text: str, cuts: set[int]) -> list[tuple[int, int]]:
+    """Return whitespace-trimmed ``(start, end)`` spans split at *cuts*."""
+    ordered = sorted(c for c in cuts if 0 <= c < len(text))
+    if not ordered or ordered[0] != 0:
+        ordered.insert(0, 0)
+    spans: list[tuple[int, int]] = []
+    for i, start in enumerate(ordered):
+        end = ordered[i + 1] if i + 1 < len(ordered) else len(text)
+        seg_start = start
+        while seg_start < end and text[seg_start].isspace():
+            seg_start += 1
+        seg_end = end
+        while seg_end > seg_start and text[seg_end - 1].isspace():
+            seg_end -= 1
+        if seg_end > seg_start:
+            spans.append((seg_start, seg_end))
+    return spans
+
+
+def _caption_segments(text: str) -> list[tuple[str, str]]:
+    """Split *text* into ``(segment_text, sep_before)`` pairs.
+
+    Splits on blank lines, on a caption marker that starts a line, and on a
+    repeated copy of the segment's own leading marker appearing later in the
+    same segment (OD sometimes glues two copies together without a newline).
+    ``sep_before`` is the original whitespace preceding the segment so
+    rejoining surviving segments preserves the author's layout. When no
+    duplicate is removed ``_dedup_caption_text`` returns the original text
+    untouched, so speculative splits never alter a normal caption.
+    """
+    cuts: set[int] = {0}
+    for m in _CAPTION_DEDUP_BLANK_LINE_RE.finditer(text):
+        if 0 < m.end() < len(text):
+            cuts.add(m.end())
+    for m in _CAPTION_DEDUP_MARKER_RE.finditer(text):
+        start = m.start()
+        if start <= 0:
+            continue
+        nl = text.rfind("\n", 0, start)
+        if nl != -1 and text[nl + 1 : start].strip() == "":
+            cuts.add(start)
+    spans = _segments_from_cuts(text, cuts)
+    # Split inline repeated leading markers ("Fig. 9 A Fig. 9 A").
+    for _ in range(4):
+        new_cuts: set[int] = set()
+        for seg_start, seg_end in spans:
+            seg_text = text[seg_start:seg_end]
+            key = _caption_marker_key(seg_text)
+            if not key:
+                continue
+            lead = len(seg_text) - len(seg_text.lstrip())
+            first = _CAPTION_DEDUP_MARKER_RE.match(seg_text.lstrip())
+            if first is None:
+                continue
+            search_from = lead + first.end()
+            for m in _CAPTION_DEDUP_MARKER_RE.finditer(seg_text, search_from):
+                if _caption_marker_key(seg_text[m.start() :]) == key:
+                    new_cuts.add(seg_start + m.start())
+        if not new_cuts:
+            break
+        cuts |= new_cuts
+        spans = _segments_from_cuts(text, cuts)
+    if not spans:
+        return [(text, "")] if text else []
+    segments: list[tuple[str, str]] = []
+    prev_end = 0
+    for i, (seg_start, seg_end) in enumerate(spans):
+        sep = text[prev_end:seg_start] if i > 0 else ""
+        segments.append((text[seg_start:seg_end], sep))
+        prev_end = seg_end
+    return segments
+
+
+def _dedup_caption_text(text: str) -> str:
+    """Collapse repeated caption segments emitted twice by OpenDataLoader.
+
+    Two segments are duplicates when their normalised text (whitespace
+    collapsed, lowercased, trailing punctuation stripped) is identical, or
+    when they carry the same ``Fig. N`` / ``Plate N`` marker and their
+    ``difflib.SequenceMatcher`` ratio is >= 0.9. Keep the longest copy (ties
+    keep the earliest) and preserve the original order of surviving
+    segments. Captions without duplicates are returned byte-identical.
+    """
+    if not text or not text.strip():
+        return text
+    segments = _caption_segments(text)
+    if len(segments) < 2:
+        return text
+    kept: list[tuple[str, str]] = []
+    changed = False
+    for seg_text, sep in segments:
+        seg_norm = _normalize_caption_for_dedup(seg_text)
+        if not seg_norm:
+            kept.append((seg_text, sep))
+            continue
+        seg_key = _caption_marker_key(seg_text)
+        dup_idx: int | None = None
+        for i, (kept_text, _kept_sep) in enumerate(kept):
+            kept_norm = _normalize_caption_for_dedup(kept_text)
+            if seg_norm == kept_norm:
+                dup_idx = i
+                break
+            if seg_key is not None and seg_key == _caption_marker_key(kept_text):
+                ratio = difflib.SequenceMatcher(None, seg_norm, kept_norm).ratio()
+                if ratio >= 0.9:
+                    dup_idx = i
+                    break
+        if dup_idx is None:
+            kept.append((seg_text, sep))
+            continue
+        changed = True
+        kept_text, kept_sep = kept[dup_idx]
+        if len(seg_text) > len(kept_text):
+            # Longest wins, staying at the earliest slot so the caption
+            # still leads with the surviving figure marker.
+            kept[dup_idx] = (seg_text, kept_sep)
+    if not changed:
+        return text
+    parts: list[str] = []
+    for i, (seg_text, sep) in enumerate(kept):
+        if i > 0:
+            parts.append(sep)
+        parts.append(seg_text)
+    result = "".join(parts)
+    return result if result.strip() else text
+
 
 def _find_plate_captions(
     kids: list[dict[str, Any]],
@@ -3257,6 +3429,7 @@ def _select_caption_adjacent_image(
 
     return [min(candidates, key=_score)]
 
+
 def _build_figures_from_plate_captions(
     plate_captions: list[dict[str, Any]],
     images: list[dict[str, Any]],
@@ -3368,9 +3541,7 @@ def _build_figures_from_plate_captions(
             # captioned on the image's own page, so claim same-page
             # images first and only widen to the window when the
             # caption page has no unclaimed image at all.
-            candidates = _select_caption_adjacent_image(
-                _unclaimed_in_range(page_lo, page_lo), cap
-            )
+            candidates = _select_caption_adjacent_image(_unclaimed_in_range(page_lo, page_lo), cap)
             if not candidates:
                 # 2026-09-12: when widening, skip pages claimed by a
                 # cross-page journal caption — those full-bleed pages
@@ -3820,12 +3991,72 @@ _ABSTRACT_MARKERS = ("abstract", "summary", "摘要", "概要")
 _INTRO_MARKERS = ("introduction", "1.", "1 ")
 
 
+def _strip_author_affiliation(raw: str) -> str:
+    """Drop superscript affiliation markers / footnote symbols from a name."""
+    s = re.sub(r"[0-9]+(?:\s*,\s*[0-9]+)*", " ", raw)
+    s = re.sub(r"[*†‡§¶]", " ", s)
+    s = re.sub(r"\s+", " ", s)
+    return s.strip(" ,;")
+
+
+_AUTHOR_NAME_RE = re.compile(
+    r"^[A-Z][A-Za-z'\u2019\-]+(?:\s+(?:[a-z]{2,}\s+)?[A-Z][A-Za-z'\u2019\-]+){1,4}$"
+)
+
+
+def _is_plausible_person_name(name: str) -> bool:
+    if not name or len(name) > 60:
+        return False
+    if ":" in name or ";" in name:
+        return False
+    return bool(_AUTHOR_NAME_RE.match(name))
+
+
+def _looks_like_author_block(text: str) -> bool:
+    """True for a heading like 'Xiao Liang1,2 | Genhou Wang1 | ...'."""
+    if not text or len(text) > 600:
+        return False
+    low = text.lower()
+    if any(w in low for w in ("abstract", "introduction", "doi:", "received", "http")):
+        return False
+    if ":" in text and "|" not in text:
+        return False
+    parts = re.split(r"[|;]", text)
+    if len(parts) >= 2:
+        return sum(1 for p in parts if _is_plausible_person_name(_strip_author_affiliation(p))) >= 2
+    return (
+        bool(_is_plausible_person_name(_strip_author_affiliation(text))) and len(text.split()) <= 5
+    )
+
+
+def _parse_od_authors(author_str: str) -> list[str]:
+    """Parse an OD author heading into individual names.
+
+    2026-12-20 live-test fix (Liang 2021): OD's first two heading nodes are
+    NOT reliably title + authors — Wiley PDFs emit a publisher brand heading
+    ("EAGE") then the full title, so the old code fed the title into
+    ``_split_authors`` and " ... deformation and tectonic implications"
+    became two author names.
+    """
+    if not author_str:
+        return []
+    parts = re.split(r"[|;]", author_str)
+    if len(parts) < 2:
+        parts = [author_str]
+    out: list[str] = []
+    for p in parts:
+        nm = _strip_author_affiliation(p)
+        if _is_plausible_person_name(nm) and nm not in out:
+            out.append(nm)
+    return out
+
+
 def _split_authors(author_str: str) -> list[str]:
     """Split an author string on common separators; returns non-empty names."""
     if not author_str:
         return []
     # GROBID often uses "SURNAME, NAME; SURNAME, NAME"
-    for sep in (";", " and "):
+    for sep in (";", "|", " and "):
         if sep in author_str:
             parts = [p.strip() for p in author_str.split(sep) if p.strip()]
             return parts
@@ -3884,11 +4115,30 @@ def _extract_paper_metadata_from_json(
     ):
         meta.title = json_title
 
-    # Authors: prefer the second heading (a "SURNAME, NAME" or "FIRST LAST" list)
-    author_str = (data.get("author") or "").strip()
-    if len(headings) >= 2:
-        author_str = headings[1]
-    authors = _split_authors(author_str)
+    # Authors (2026-12-20 live-test fix): scan headings for the first block
+    # that actually looks like a name list; never reuse the title heading.
+    _title_key = (meta.title or "").strip().lower()
+    _json_author = (data.get("author") or "").strip()
+    _candidates: list[str] = []
+    if _json_author and _json_author.lower() not in {"none", "null"}:
+        _candidates.append(_json_author)
+    for kid in kids:
+        if kid.get("type") == "heading":
+            txt = (kid.get("content") or "").strip()
+            if not txt:
+                continue
+            _low = txt.lower()
+            if _title_key and (_low == _title_key or _low.startswith(_title_key[:40])):
+                continue
+            if _low in {"abstract", "introduction", "keywords", "key words"}:
+                break
+            _candidates.append(txt)
+    author_str = ""
+    for _cand in _candidates:
+        if _looks_like_author_block(_cand):
+            author_str = _cand
+            break
+    authors = _parse_od_authors(author_str)
     if authors:
         meta.authors = authors
 
@@ -4008,8 +4258,10 @@ def _extract_paper_metadata_from_json(
                     meta.journal = cand
                     break
 
-    # Volume / issue / pages: from the same DOI line
-    for p in paras:
+    # Volume / issue / pages: from the same DOI line. 2026-12-20 live-test
+    # fix (Liang 2021): only trust these when a journal line was recognised —
+    # otherwise a copyright/cover line produced volume="00206", pages="814".
+    for p in paras if meta.journal else []:
         if "doi.org" in p.lower():
             m = re.search(r"\b(\d+)\s*(?:\((\d+)\))?\s*[:\s]\s*([0-9–—\-]+)", p)
             if m:

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import logging
+import re
 import threading
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import cv2
 import numpy as np
@@ -15,6 +17,198 @@ from .preprocess import imread_unicode
 from .types import PanelCandidate
 
 logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Caption → expected panel-count parsing (research B / panel recall)
+# ---------------------------------------------------------------------------
+# The existing caption label extractors in ``association.py`` and
+# ``grobid.py`` are tuned for mapping already-segmented panels to caption
+# entries; run on a full caption they return label mentions rather than a
+# panel count (e.g. ``"Fig. 5 (a-f)"`` yields ``['X']`` from a trailing
+# ``"sample X."``; ``"(a,b,c)"`` yields nothing; ``"1-6"`` yields
+# ``['6']``).  Expected-count parsing therefore uses explicit enumeration
+# rules, reusing ``layout.CAPTION_LEAD_PATTERN`` to strip the leading
+# figure header.
+_MAX_EXPECTED_PANELS = 30
+_PANEL_TOKEN_RE = re.compile(r"([A-Za-z]|\d{1,2})(?:-([A-Za-z]|\d{1,2}))?")
+_DASH_TRANSLATION = str.maketrans(
+    {
+        "\u2010": "-",
+        "\u2011": "-",
+        "\u2012": "-",
+        "\u2013": "-",
+        "\u2014": "-",
+        "\u2015": "-",
+        "\u2212": "-",
+        "\u2043": "-",
+    }
+)
+_PAREN_ENUM_RE = re.compile(r"\(([^()]{1,120})\)|\[([^\[\]]{1,120})\]")
+_PAREN_SINGLE_LABEL_RE = re.compile(r"[\(\[]\s*([A-Za-z]|\d{1,2})\s*[\)\]]")
+_KEYWORD_ENUM_RE = re.compile(
+    r"\b(?:figures?|figs?|plates?|pls?)\.?\s*"
+    r"(\d{1,2}(?!\d)(?:\s*-\s*\d{1,2}(?!\d))?"
+    r"(?:\s*(?:[,;&]|\band\b)\s*\d{1,2}(?!\d)(?:\s*-\s*\d{1,2}(?!\d))?)*)",
+    re.IGNORECASE,
+)
+_BARE_LEAD_ENUM_RE = re.compile(r"^\s*[.:;,]*\s*([A-Za-z0-9\s,;\-]+)")
+
+
+def _canonical_panel_token(token: str) -> str:
+    if token.isalpha():
+        return token.lower()
+    return str(int(token))
+
+
+def _expand_panel_range(start: str, end: str) -> list[str] | None:
+    if start.isalpha() and end.isalpha():
+        s, e = start.lower(), end.lower()
+        if not ("a" <= s <= "z" and "a" <= e <= "z") or s > e:
+            return None
+        return [chr(code) for code in range(ord(s), ord(e) + 1)]
+    if start.isdigit() and end.isdigit():
+        s, e = int(start), int(end)
+        if s < 1 or e < s or e - s > 200:
+            return None
+        return [str(n) for n in range(s, e + 1)]
+    return None
+
+
+def _parse_panel_enumeration(spec: str) -> list[str] | None:
+    """Expand a pure panel-label list like ``a-f``, ``a, b, c`` or ``1-6``.
+
+    Returns de-duplicated labels in first-seen order, or ``None`` when the
+    string contains anything other than single letters / 1-2 digit numbers,
+    ranges and list separators. Mixed-kind ranges (``a-3``) are invalid.
+    """
+    spec = spec.strip()
+    if not spec:
+        return None
+    collapsed = re.sub(r"\s*-\s*", "-", spec)
+    parts = [p for p in re.split(r"[\s,;&]+", collapsed) if p]
+    labels: list[str] = []
+    seen: set[str] = set()
+    saw_token = False
+    for part in parts:
+        if part.lower() == "and":
+            continue
+        m = _PANEL_TOKEN_RE.fullmatch(part)
+        if not m:
+            return None
+        saw_token = True
+        start, end = m.group(1), m.group(2)
+        if end is None:
+            expanded = [_canonical_panel_token(start)]
+        else:
+            expanded = _expand_panel_range(start, end)
+            if expanded is None:
+                return None
+        for label in expanded:
+            if label not in seen:
+                seen.add(label)
+                labels.append(label)
+    if not saw_token or not labels:
+        return None
+    return labels
+
+
+def _first_parenthesized_enumeration(text: str) -> list[str] | None:
+    for m in _PAREN_ENUM_RE.finditer(text):
+        content = (m.group(1) or m.group(2) or "").strip()
+        if not content:
+            continue
+        labels = _parse_panel_enumeration(content)
+        if labels and len(labels) >= 2:
+            return labels
+    return None
+
+
+def _keyword_enumeration(text: str, limit: int = 300) -> list[str] | None:
+    for m in _KEYWORD_ENUM_RE.finditer(text[:limit]):
+        labels = _parse_panel_enumeration(m.group(1))
+        if labels and len(labels) >= 2:
+            return labels
+    return None
+
+
+def _bare_leading_enumeration(text: str) -> list[str] | None:
+    m = _BARE_LEAD_ENUM_RE.match(text)
+    if not m:
+        return None
+    spec = m.group(1).strip()
+    # A bare sequence with no range / list delimiter ("1 2", "A B") is too
+    # ambiguous to treat as a panel enumeration.
+    if not re.search(r"[,;\-]", spec):
+        return None
+    labels = _parse_panel_enumeration(spec)
+    if labels and len(labels) >= 2:
+        return labels
+    return None
+
+
+def _repeated_parenthesized_labels(text: str) -> list[str] | None:
+    labels: list[str] = []
+    seen: set[str] = set()
+    for m in _PAREN_SINGLE_LABEL_RE.finditer(text):
+        label = _canonical_panel_token(m.group(1))
+        if label not in seen:
+            seen.add(label)
+            labels.append(label)
+    if len(labels) >= 2:
+        return labels
+    return None
+
+
+def count_expected_panels_from_caption(caption: str) -> int | None:
+    """Count the expected number of sub-panels declared by a figure caption.
+
+    Supported forms (dash may be ASCII or Unicode en/em dash):
+      - parenthesised / bracketed enumerations: ``(a-f)``, ``(a–f)``,
+        ``(a,b,c)``, ``(1-6)``, ``(A–C, E)`` → expanded + de-duplicated;
+      - plural figure/plate range lists: ``figs 1-6``, ``figures 1, 2, 3``,
+        ``pl. 1, figs 1-6`` (only enumerations with >= 2 labels);
+      - bare leading enumerations after the figure header: ``1-6`` or
+        ``A-C`` (requires a range / list delimiter);
+      - repeated single parenthesised labels: ``(a) ... (b) ... (c)``.
+
+    Returns ``None`` when nothing can be parsed (single-token references
+    such as ``(Fig. 9A)`` or plain ``Fig. 9A.`` are never treated as
+    enumerations). The result is capped at ``_MAX_EXPECTED_PANELS`` (30).
+    """
+    if not caption or not isinstance(caption, str):
+        return None
+    normalized = caption.replace("\u00a0", " ")
+    normalized = normalized.translate(_DASH_TRANSLATION)
+    normalized = re.sub(r"\s+", " ", normalized).strip()
+    if not normalized:
+        return None
+    try:
+        from .text_filters import looks_like_placeholder_caption
+
+        if looks_like_placeholder_caption(normalized):
+            return None
+    except Exception:
+        pass
+    body = normalized
+    try:
+        from .layout import CAPTION_LEAD_PATTERN
+
+        body = CAPTION_LEAD_PATTERN.sub("", body, count=1) or body
+    except Exception:
+        pass
+
+    labels: list[str] | None = None
+    labels = _first_parenthesized_enumeration(body)
+    if labels is None:
+        labels = _keyword_enumeration(body)
+    if labels is None:
+        labels = _bare_leading_enumeration(body)
+    if labels is None:
+        labels = _repeated_parenthesized_labels(body)
+    if not labels:
+        return None
+    return min(len(labels), _MAX_EXPECTED_PANELS)
 
 
 class PlateImageReadError(RuntimeError):
@@ -71,6 +265,14 @@ class SegmentationConfig:
     # this are merged into their nearest neighbor (avoids 1-pixel
     # seeds that would over-segment).
     watershed_min_seed_area: int = 800
+    # Expected-count supplementation (panel recall fix): when a caller
+    # supplies ``expected_count`` and the initial segmentation finds fewer
+    # panels, the largest panel is recursively split along a blank / low-ink
+    # valley in its horizontal or vertical foreground projection. Children
+    # shorter than ``projection_split_min_side`` (or below ``min_area``)
+    # are rejected so the splitter cannot manufacture specks.
+    projection_split_min_side: int = 40
+    projection_split_min_gap: int = 8
 
 
 class PanelSegmenter:
@@ -86,6 +288,16 @@ class PanelSegmenter:
         self._predictor = None
         self._sam2_init_failed = False
         self._lock = threading.Lock()
+        # Diagnostics from the most recent ``segment`` / ``segment_image``
+        # call. ``status`` is "unknown" when no ``expected_count`` was
+        # supplied, otherwise "ok" | "under" | "over".
+        self.last_diagnostics: dict[str, Any] = {
+            "expected_count": None,
+            "recalled_count": 0,
+            "status": "unknown",
+            "split_added": 0,
+            "method": "",
+        }
 
     def _lazy_init_sam2(self):
         if self._predictor is not None:
@@ -117,7 +329,9 @@ class PanelSegmenter:
                 self._sam2_init_failed = True
         return self._predictor
 
-    def segment(self, image_path: str | Path) -> list[PanelCandidate]:
+    def segment(
+        self, image_path: str | Path, expected_count: int | None = None
+    ) -> list[PanelCandidate]:
         path = Path(image_path)
         image = imread_unicode(str(path))
         if image is None:
@@ -130,13 +344,258 @@ class PanelSegmenter:
             except OSError:
                 reason = "unreadable file"
             raise PlateImageReadError(f"cannot read plate image {path.name}: {reason}")
-        return self.segment_image(image)
+        if expected_count is None:
+            return self.segment_image(image)
+        return self.segment_image(image, expected_count=expected_count)
 
-    def segment_image(self, image: np.ndarray) -> list[PanelCandidate]:
+    def segment_image(
+        self, image: np.ndarray, expected_count: int | None = None
+    ) -> list[PanelCandidate]:
         predictor = self._lazy_init_sam2()
         if predictor is not None:
-            return self._segment_with_sam2(image, predictor)
-        return self._segment_with_opencv(image)
+            panels = self._segment_with_sam2(image, predictor)
+        else:
+            panels = self._segment_with_opencv(image)
+        return self._finalize_expected_count(image, panels, expected_count)
+
+    def _finalize_expected_count(
+        self,
+        image: np.ndarray,
+        panels: list[PanelCandidate],
+        expected_count: int | None,
+    ) -> list[PanelCandidate]:
+        """Apply optional expected-count supplementation + record diagnostics.
+
+        ``expected_count is None`` keeps the legacy behaviour (the exact
+        panel list is returned unchanged; only ``last_diagnostics`` is
+        updated with ``status="unknown"``). When supplied and the initial
+        count is lower, the largest panels are recursively split along a
+        projection-profile gap until the target is reached or no panel can
+        be split. Over-counts are never merged (``status="over"``).
+        """
+        base_method = "opencv"
+        for panel in panels:
+            method = str((panel.metadata or {}).get("method", ""))
+            if method.startswith("sam2"):
+                base_method = "sam2"
+                break
+            if method.startswith("opencv"):
+                base_method = "opencv"
+        target: int | None = None
+        if expected_count is not None:
+            try:
+                target = int(expected_count)
+            except (TypeError, ValueError):
+                target = None
+            if target is not None and target <= 0:
+                target = None
+        if target is None:
+            self.last_diagnostics = {
+                "expected_count": None,
+                "recalled_count": len(panels),
+                "status": "unknown",
+                "split_added": 0,
+                "method": base_method,
+            }
+            return panels
+        result = list(panels)
+        split_added = 0
+        if len(result) < target:
+            result, split_added = self._supplement_panels_by_projection_split(image, result, target)
+        final = len(result)
+        if final == target:
+            status = "ok"
+        elif final < target:
+            status = "under"
+        else:
+            status = "over"
+        method = f"{base_method}+projection_gap_split" if split_added > 0 else base_method
+        self.last_diagnostics = {
+            "expected_count": target,
+            "recalled_count": final,
+            "status": status,
+            "split_added": split_added,
+            "method": method,
+        }
+        return result
+
+    def _supplement_panels_by_projection_split(
+        self,
+        image: np.ndarray,
+        panels: list[PanelCandidate],
+        expected_count: int,
+    ) -> tuple[list[PanelCandidate], int]:
+        """Recursively split the largest panels until ``expected_count``.
+
+        Returns ``(panels, split_added)`` where ``split_added`` is the net
+        number of panels added over the input list. When the input list is
+        empty the full image is used as a seed candidate, but only if a real
+        split (>= 2 children) can be produced — otherwise the original empty
+        result is preserved.
+        """
+        fg = self._preprocess_gray(image)
+        img_area = int(image.shape[0] * image.shape[1])
+        initial_count = len(panels)
+        working = list(panels)
+        seeded = False
+        if not working and expected_count >= 2:
+            h, w = image.shape[:2]
+            working.append(
+                PanelCandidate(
+                    panel_id=None,
+                    bbox=(0, 0, int(w), int(h)),
+                    score=1.0,
+                    metadata={"method": "projection_gap_split"},
+                )
+            )
+            seeded = True
+        failed: set[tuple[int, int, int, int]] = set()
+        while len(working) < expected_count:
+            order = sorted(
+                range(len(working)),
+                key=lambda i: working[i].bbox[2] * working[i].bbox[3],
+                reverse=True,
+            )
+            split_done = False
+            for idx in order:
+                candidate = working[idx]
+                if candidate.bbox in failed:
+                    continue
+                children = self._split_panel_by_projection(fg, candidate, img_area)
+                if children:
+                    working[idx : idx + 1] = children
+                    split_done = True
+                    break
+                failed.add(candidate.bbox)
+            if not split_done:
+                break
+        if seeded and len(working) < 2:
+            return [], 0
+        working.sort(key=lambda c: (c.bbox[1], c.bbox[0]))
+        added = max(0, len(working) - initial_count)
+        return working, added
+
+    def _projection_gaps(self, profile: np.ndarray) -> list[tuple[int, int]]:
+        """Return ``(start, end)`` runs of low-ink profile positions."""
+        n = int(profile.shape[0])
+        if n <= 0:
+            return []
+        max_val = float(profile.max())
+        if max_val <= 0:
+            return []
+        threshold = max(0.01, 0.10 * max_val)
+        active = profile > threshold
+        if not bool(active.any()):
+            return []
+        first = int(np.argmax(active))
+        last = n - 1 - int(np.argmax(active[::-1]))
+        min_gap = max(int(self.config.projection_split_min_gap), int(0.01 * n))
+        gaps: list[tuple[int, int]] = []
+        i = first + 1
+        while i < last:
+            if not active[i]:
+                j = i
+                while j < last and not active[j]:
+                    j += 1
+                if j - i >= min_gap:
+                    gaps.append((i, j))
+                i = j
+            else:
+                i += 1
+        return gaps
+
+    def _split_panel_by_projection(
+        self,
+        fg: np.ndarray,
+        panel: PanelCandidate,
+        img_area: int,
+    ) -> list[PanelCandidate]:
+        """Split one panel into two along its widest blank projection valley."""
+        x, y, w, h = (int(v) for v in panel.bbox)
+        if w <= 1 or h <= 1:
+            return []
+        img_h, img_w = fg.shape[:2]
+        x0 = max(0, x)
+        y0 = max(0, y)
+        x1 = min(img_w, x + w)
+        y1 = min(img_h, y + h)
+        if x1 - x0 <= 1 or y1 - y0 <= 1:
+            return []
+        crop = fg[y0:y1, x0:x1]
+        if not bool(np.any(crop)):
+            return []
+        candidates: list[tuple[int, str, int]] = []
+        col_profile = (crop > 0).mean(axis=0)
+        row_profile = (crop > 0).mean(axis=1)
+        for axis, profile in (("x", col_profile), ("y", row_profile)):
+            for gap_start, gap_end in self._projection_gaps(profile):
+                gap_width = int(gap_end - gap_start)
+                candidates.append((gap_width, axis, int((gap_start + gap_end) // 2)))
+        candidates.sort(key=lambda item: (-item[0], 0 if item[1] == "x" else 1, item[2]))
+        for _gap_width, axis, cut in candidates:
+            children = self._build_projection_children(crop, panel, x0, y0, axis, cut, img_area)
+            if children:
+                return children
+        return []
+
+    def _build_projection_children(
+        self,
+        crop: np.ndarray,
+        panel: PanelCandidate,
+        x0: int,
+        y0: int,
+        axis: str,
+        cut: int,
+        img_area: int,
+    ) -> list[PanelCandidate]:
+        if cut <= 0:
+            return []
+        if axis == "x":
+            if cut >= crop.shape[1]:
+                return []
+            regions = [(crop[:, :cut], 0, 0), (crop[:, cut:], cut, 0)]
+        else:
+            if cut >= crop.shape[0]:
+                return []
+            regions = [(crop[:cut, :], 0, 0), (crop[cut:, :], 0, cut)]
+        children: list[PanelCandidate] = []
+        for region, offset_x, offset_y in regions:
+            if region.size == 0 or not bool(np.any(region)):
+                return []
+            cols = np.flatnonzero(region.any(axis=0))
+            rows = np.flatnonzero(region.any(axis=1))
+            if cols.size == 0 or rows.size == 0:
+                return []
+            rx0, rx1 = int(cols[0]), int(cols[-1]) + 1
+            ry0, ry1 = int(rows[0]), int(rows[-1]) + 1
+            bw, bh = rx1 - rx0, ry1 - ry0
+            if bw <= 0 or bh <= 0:
+                return []
+            if min(bw, bh) < self.config.projection_split_min_side:
+                return []
+            area = bw * bh
+            if area < self.config.min_area:
+                return []
+            aspect = max(bw, bh) / max(1, min(bw, bh))
+            if aspect > self.config.max_aspect_ratio:
+                return []
+            bx = x0 + offset_x + rx0
+            by = y0 + offset_y + ry0
+            source_method = (panel.metadata or {}).get("method")
+            metadata: dict[str, Any] = dict(panel.metadata or {})
+            metadata["method"] = "projection_gap_split"
+            metadata["split_axis"] = "vertical" if axis == "x" else "horizontal"
+            if source_method and source_method != "projection_gap_split":
+                metadata["source_method"] = source_method
+            children.append(
+                PanelCandidate(
+                    panel_id=None,
+                    bbox=(int(bx), int(by), int(bw), int(bh)),
+                    score=min(1.0, float(area) / float(img_area)) if img_area > 0 else 0.0,
+                    metadata=metadata,
+                )
+            )
+        return children if len(children) == 2 else []
 
     def unload_sam2(self) -> None:
         """Drop the SAM2 predictor reference and release CUDA memory.

@@ -1,0 +1,36 @@
+{
+  "synthetic": true,
+  "note": "SYNTHETIC fixture for scripts/eval_panel_recall.py --expectations; not real paper data.",
+  "figures": [
+    {
+      "figure_id": "synthetic_fig_1",
+      "caption": "Fig. 1. Synthetic plate (a-d).",
+      "expected_count": 4,
+      "panels": [
+        "p1",
+        "p2",
+        "p3"
+      ]
+    },
+    {
+      "figure_id": "synthetic_fig_2",
+      "caption": "Fig. 2. Synthetic plate (a-f).",
+      "panels": [
+        "p1",
+        "p2",
+        "p3",
+        "p4",
+        "p5",
+        "p6"
+      ]
+    },
+    {
+      "figure_id": "synthetic_fig_3",
+      "caption": "Fig. 3. Caption without a panel enumeration.",
+      "panels": [
+        "p1",
+        "p2"
+      ]
+    }
+  ]
+}

@@ -253,16 +253,19 @@ class TestB8ParseCaptionNormalizes:
             [
                 {
                     "labels": ["A"],
-                    "species": "Foo bar",
+                    # 2026-12-20: "Foo bar" trips the non-taxon gate ("bar"
+                    # is a geological term); use a realistic binomial so the
+                    # test still pins the normalizer no-op contract.
+                    "species": "Unuma echinatus",
                     "modifier": "",
                     "confidence": 0.9,
                 }
             ]
         )
         engine = self._engine_with_llm(payload)
-        pairs = engine.parse_caption("Fig. 1. Foo caption text")
+        pairs = engine.parse_caption("Fig. 1. Unuma echinatus caption text")
         assert len(pairs) == 1
-        assert pairs[0].species == "Foo bar"
+        assert pairs[0].species == "Unuma echinatus"
 
 
 # ---------------------------------------------------------------------------

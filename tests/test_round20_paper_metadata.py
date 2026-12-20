@@ -176,10 +176,28 @@ def test_journal_crossref_handles_404():
 # --- Combined end-to-end ---------------------------------------------------
 
 
-def test_cleanup_paper_metadata_combined():
+def test_cleanup_paper_metadata_combined(monkeypatch):
     """End-to-end: a paper record with all 3 garbage values is cleaned
-    in a single call and review_reasons is populated."""
+    in a single call and review_reasons is populated.
+
+    2026-12-20: works offline — the Crossref work lookup is stubbed;
+    the live-DOI smoke test above still covers the real HTTP path."""
+    from rlpe import paper_metadata_cleanup as pmc
     from rlpe.paper_metadata_cleanup import cleanup_paper_metadata
+
+    monkeypatch.setattr(
+        pmc,
+        "_crossref_get_work",
+        lambda doi, *, timeout_sec=5.0: {
+            "journal": "Stratigraphy and Geological Correlation",
+            "title": "Real title from Crossref",
+            "year": 2024,
+            "authors": ["Nikolay Yu. Bragin"],
+            "volume": "30",
+            "issue": "4",
+            "pages": "400-410",
+        },
+    )
 
     dirty = {
         "paper_id": "bragin2025",
@@ -192,13 +210,15 @@ def test_cleanup_paper_metadata_combined():
     cleaned, reasons = cleanup_paper_metadata(dirty)
 
     assert cleaned["title"] is None, "Garbage title not cleaned"
-    assert cleaned["authors"] == [], "Input2 marker not stripped"
-    # Crossref for this DOI should return "Stratigraphy and Geological
-    # Correlation" — but we don't hard-code it (it might be renamed).
-    # We just check that journal is enriched to a non-garbage value.
-    if cleaned["journal"]:
-        assert len(cleaned["journal"]) > 5, f"Journal too short: {cleaned['journal']!r}"
-        assert cleaned["journal"] != "Scale", "Original 'Scale' not replaced"
+    assert "Input2" not in cleaned["authors"], "Input2 marker not stripped"
+    assert cleaned["authors"] == ["Nikolay Yu. Bragin"], (
+        "empty author list after marker strip must be backfilled from Crossref"
+    )
+    assert cleaned["journal"] != "Scale", "Original 'Scale' not replaced"
+    assert len(cleaned["journal"]) > 5
+    assert cleaned["volume"] == "30"
+    assert cleaned["issue"] == "4"
+    assert cleaned["pages"] == "400-410"
     assert "title_extraction_failed" in reasons
 
 

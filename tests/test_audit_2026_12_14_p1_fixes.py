@@ -237,7 +237,8 @@ def test_completion_marker_checks_aborts():
 
 
 def test_cancel_path_drains_writers_before_persisting():
-    src = inspect.getsource(RadiolarianPipeline.run)
+    # The pool path lives in run_streaming(); run() delegates to it.
+    src = inspect.getsource(RadiolarianPipeline.run_streaming)
     assert "_drain_pool_writers(futures, _CANCEL_DRAIN_TIMEOUT)" in src, (
         "returning straight from the cancel branch skips the merge/stamp/"
         "write tail, so the returned rows are not the rows on disk"

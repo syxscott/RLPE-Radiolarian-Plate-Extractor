@@ -37,11 +37,13 @@ class TestExtractSampleIDs:
         assert "Greece" in loc_values
 
     def test_loc_dot_keyword(self):
-        out = extract_sample_ids("Loc. Sicily, Sample A")
+        out = extract_sample_ids("Loc. Sicily, Sample A1")
         loc_values = [s.value for s in out if s.kind == "loc"]
         assert "Sicily" in loc_values
         sample_values = [s.value for s in out if s.kind == "sample"]
-        assert "A" in sample_values
+        assert "A1" in sample_values
+        # 2026-12-20 (A3): bare single letters are pseudo-samples (X_K bug class).
+        assert "A" not in sample_values
 
     def test_bare_id(self):
         out = extract_sample_ids("Specimen ID-42 was photographed.")
@@ -49,8 +51,8 @@ class TestExtractSampleIDs:
         assert any(i.value == "42" for i in ids)
 
     def test_dedup(self):
-        out = extract_sample_ids("Sample A. Then again sample a.")
-        sample_a = [s for s in out if s.kind == "sample" and s.value.upper() == "A"]
+        out = extract_sample_ids("Sample A1. Then again sample a1.")
+        sample_a = [s for s in out if s.kind == "sample" and s.value.upper() == "A1"]
         assert len(sample_a) == 1
 
     def test_empty(self):
