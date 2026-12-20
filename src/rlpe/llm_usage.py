@@ -133,6 +133,10 @@ _COUNTER_KEYS = (
     # 2026-12-20 (live-test fix Task 9): thinking-only max_tokens
     # truncations (adaptive-thinking models). Summed across workers.
     "thinking_truncated_calls",
+    # 2026-12-20 (A1): thinking-only escalation attempts; must survive the
+    # worker-subprocess merge so llm_usage.json shows how often the
+    # escalated 32768-token retry fired.
+    "escalation_calls",
 )
 
 

@@ -129,16 +129,20 @@ def test_parse_failure_is_attributed_by_type_and_stage_and_merged_in_llm_usage()
     be._thread_local.stage = "parse_caption"
     res = be.infer_text("sys", "prompt")
     assert res["error_type"] == "JSONParseError"
+    be.escalation_calls = 2
     summary = be.cost_summary()
     assert summary["errors_by_type"]["JSONParseError"] == 1
     assert summary["errors_by_stage"]["parse_caption"] == 1
+    assert summary["escalation_calls"] == 2
     usage = collect_llm_usage(SimpleNamespace(backend=be))
     assert usage is not None
     assert usage["errors_by_stage"]["parse_caption"] == 1
+    assert usage["escalation_calls"] == 2
     merged = merge_llm_usage([usage, usage])
     assert merged is not None
     assert merged["errors_by_type"]["JSONParseError"] == 2
     assert merged["errors_by_stage"]["parse_caption"] == 2
+    assert merged["escalation_calls"] == 4
 
 
 def _range_resp(status_code=200, payload=None, text=""):
