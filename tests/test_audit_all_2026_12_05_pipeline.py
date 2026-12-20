@@ -274,6 +274,11 @@ def test_cancel_does_not_replace_manifest_while_workers_may_write(tmp_path, monk
     monkeypatch.setattr(pipe, "_process_one_pdf", fake_process)
     monkeypatch.setattr("rlpe.pipeline.write_jsonl", lambda path, rows: writes.append((path, rows)))
     monkeypatch.setattr(RadiolarianPipeline, "_write_job_meta", lambda self, *a, **k: None)
+    # 2026-12-20: the 2026-12-14 P1-1 contract writes the aggregate when
+    # in-flight writers drain within the grace period; this test pins the
+    # OTHER branch — writers still busy at the deadline -> no aggregate
+    # write, the per-paper journal is the durable handoff.
+    monkeypatch.setattr("rlpe.pipeline._drain_pool_writers", lambda *a, **k: False)
 
     rows = pipe.run()
     assert rows

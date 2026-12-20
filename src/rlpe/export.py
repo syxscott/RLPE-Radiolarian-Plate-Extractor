@@ -203,6 +203,8 @@ _MD_LIFT_KEYS: tuple[tuple[str, str], ...] = (
     ("latitude", "latitude"),
     ("longitude", "longitude"),
     ("paper_metadata", "paper_metadata"),
+    # 2026-12-20 (C): review tier + calibrated confidence lifted to CSV.
+    ("review_tier", "review_tier"),
 )
 
 

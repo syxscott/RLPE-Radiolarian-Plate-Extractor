@@ -590,11 +590,23 @@ _FORM_LABEL_PRECEDERS: frozenset[str] = frozenset({"sp", "spp", "cf", "aff", "su
 INFORMAL_DESCRIPTOR_TOKENS: frozenset[str] = frozenset(
     {
         "nassellarian",
+        "nassellarians",
         "nassellaria",
         "spumellarian",
+        "spumellarians",
         "spumellaria",
         "radiolarian",
+        "radiolarians",
         "radiolaria",
+        "foraminifer",
+        "foraminifera",
+        "foraminifers",
+        "conodont",
+        "conodonts",
+        "ostracod",
+        "ostracods",
+        "sponge",
+        "sponges",
         "indeterminate",
         "fragment",
         "fragments",
@@ -614,6 +626,448 @@ INFORMAL_DESCRIPTOR_TOKENS: frozenset[str] = frozenset(
         "cones",
     }
 )
+
+
+# 2026-12-20 live-test fix (Zhang 2021): the species field is a Latin
+# taxon designation, never a caption prose fragment, lithology term, figure
+# furniture word, or non-radiolarian component label. These shared word sets
+# are used by the species gate (semantic_engine._species_candidate_rejected),
+# the finalize sanitizer, the converter splitter and the figure classifier so
+# all writers agree on what cannot be a taxon name.
+#
+# Open-nomenclature markers legitimate a string even when it also carries a
+# descriptive word (e.g. "Multi-segmented Nassellaria gen. et sp. indet.").
+OPEN_NOMENCLATURE_MARKERS: frozenset[str] = frozenset(
+    {
+        "sp",
+        "spp",
+        "cf",
+        "aff",
+        "ex",
+        "gr",
+        "group",
+        "gen",
+        "et",
+        "indet",
+        "subsp",
+        "var",
+        "nov",
+        "juv",
+        "sensu",
+    }
+)
+# Function words / prepositions that never occur inside a binomial.
+PROSE_NON_TAXON_TOKENS: frozenset[str] = frozenset(
+    {
+        "between",
+        "with",
+        "without",
+        "from",
+        "within",
+        "into",
+        "onto",
+        "upon",
+        "over",
+        "under",
+        "near",
+        "along",
+        "across",
+        "through",
+        "during",
+        "after",
+        "before",
+        "about",
+        "above",
+        "below",
+        "the",
+        "and",
+        "or",
+        "but",
+        "for",
+        "nor",
+        "yet",
+        "of",
+        "in",
+        "on",
+        "at",
+        "to",
+        "by",
+        "as",
+        "is",
+        "are",
+        "was",
+        "were",
+        "be",
+        "been",
+        "being",
+        "this",
+        "that",
+        "these",
+        "those",
+        "its",
+        "their",
+        "which",
+        "where",
+        "when",
+        "while",
+        "only",
+        "same",
+        "also",
+        "more",
+        "most",
+        "less",
+        "least",
+        "than",
+        "then",
+        "there",
+        "here",
+        "shown",
+        "showing",
+        "shows",
+        "each",
+        "every",
+        "both",
+        "all",
+        "some",
+        "any",
+        "many",
+        "much",
+        "few",
+        "several",
+        "other",
+        "another",
+        "such",
+        "no",
+        "none",
+        "time",
+        "times",
+    }
+)
+# Rock / sediment / microscopy / figure-furniture words: impossible as a
+# binomial component (genus or epithet) when the value carries no open-
+# nomenclature marker.
+HARD_NON_TAXON_TOKENS: frozenset[str] = frozenset(
+    {
+        # sedimentology / lithology / stratigraphy
+        "boundary",
+        "boundaries",
+        "contact",
+        "contacts",
+        "interbedded",
+        "interbedding",
+        "bed",
+        "beds",
+        "bedded",
+        "nodule",
+        "nodules",
+        "nodular",
+        "lens",
+        "lenses",
+        "layer",
+        "layers",
+        "lamina",
+        "laminae",
+        "laminated",
+        "chert",
+        "cherts",
+        "shale",
+        "shales",
+        "mudstone",
+        "mudstones",
+        "siltstone",
+        "sandstone",
+        "sandstones",
+        "limestone",
+        "limestones",
+        "dolomite",
+        "dolomites",
+        "dolostone",
+        "argillaceous",
+        "calcareous",
+        "siliceous",
+        "phosphorus",
+        "phosphorous",
+        "phosphatic",
+        "phosphorite",
+        "spicule",
+        "spicules",
+        "spicular",
+        "radiolarite",
+        "radiolarites",
+        "basalt",
+        "basalts",
+        "volcanic",
+        "volcanics",
+        "tuff",
+        "tuffs",
+        "conglomerate",
+        "calcarenite",
+        "flysch",
+        "silex",
+        "clay",
+        "clays",
+        "marl",
+        "marls",
+        "gypsum",
+        "coal",
+        # microscopy / sample / figure furniture
+        "sample",
+        "samples",
+        "specimen",
+        "specimens",
+        "section",
+        "sections",
+        "thinsection",
+        "micrograph",
+        "micrographs",
+        "microscope",
+        "optical",
+        "photo",
+        "photograph",
+        "photographs",
+        "photographic",
+        "outcrop",
+        "outcrops",
+        "field",
+        "fieldwork",
+        "map",
+        "maps",
+        "mapping",
+        "tree",
+        "trees",
+        "cladogram",
+        "cladograms",
+        "phylogeny",
+        "phylogenetic",
+        "phylogenies",
+        "chart",
+        "charts",
+        "graph",
+        "graphs",
+        "plot",
+        "plots",
+        "diagram",
+        "diagrams",
+        "figure",
+        "figures",
+        "fig",
+        "figs",
+        "plate",
+        "plates",
+        "table",
+        "tables",
+        "legend",
+        "caption",
+        "captions",
+        "scale",
+        "bar",
+        "bars",
+        "data",
+        "dataset",
+        "datasets",
+        "analysis",
+        "analyses",
+        "model",
+        "models",
+        "method",
+        "methods",
+        "site",
+        "sites",
+        "locality",
+        "localities",
+        "location",
+        "locations",
+        "area",
+        "areas",
+        "basin",
+        "basins",
+        "river",
+        "creek",
+        "formation",
+        "formations",
+        "member",
+        "members",
+        "unit",
+        "units",
+        "zone",
+        "zones",
+        "stage",
+        "stages",
+        "age",
+        "ages",
+        "assemblage",
+        "assemblages",
+        "abundance",
+        "abundances",
+        "distribution",
+        "distributions",
+        "occurrence",
+        "occurrences",
+        "record",
+        "records",
+        "range",
+        "ranges",
+        "diversity",
+        "temperature",
+        "salinity",
+        # 2026-12-20 live-test fix (Lawler Fig. 1): common caption / chart
+        # nouns that form capitalised-lowercase prose pairs ("Surface
+        # sediment", "Ocean frontal") and were mis-counted as binomials by
+        # the figure classifier's species-clause override.
+        "sediment",
+        "sediments",
+        "sedimentary",
+        "ocean",
+        "oceans",
+        "surface",
+        "surfaces",
+        "frontal",
+        "water",
+        "waters",
+        "depth",
+        "depths",
+        "sea",
+        "seas",
+        "ice",
+        "line",
+        "lines",
+        "dashed",
+        "solid",
+        "median",
+        "extent",
+        "sector",
+        "sectors",
+        "coast",
+        "coastal",
+        "margin",
+        "margins",
+        "slope",
+        "slopes",
+        "column",
+        "columns",
+        "row",
+        "rows",
+        "value",
+        "values",
+        "variable",
+        "variables",
+        "cell",
+        "cells",
+        "grid",
+        "grids",
+        "concentration",
+        "concentrations",
+        "dot",
+        "dots",
+        "circle",
+        "circles",
+        "diameter",
+        "size",
+        "sizes",
+        "black",
+        "green",
+        "orange",
+        "purple",
+        "red",
+        "blue",
+        "latitude",
+        "longitude",
+        "elevation",
+        "bathymetry",
+        "oxygen",
+        "carbon",
+        "isotope",
+        "isotopes",
+        "composition",
+        "content",
+        "contents",
+        "structure",
+        "structures",
+        "morphology",
+        "morphologies",
+        "node",
+        "nodes",
+        "clade",
+        "clades",
+        "branch",
+        "branches",
+        "calibrated",
+        "molecular",
+        "clock",
+        "divergence",
+        "credible",
+        "interval",
+        "intervals",
+        # 2026-12-20 (Liang 2021 Fig. 3/6/7): plain geological caption prose
+        # that the figure classifier's species-clause override mistook for
+        # binomials ("Dark grey", "Bouma sequence", "General lithofacies").
+        "grey",
+        "gray",
+        "dark",
+        "sequence",
+        "sequences",
+        "lithofacies",
+        "petrology",
+        "lamination",
+        "foliated",
+        "dioritic",
+        "pyrite",
+        "rippled",
+        "boudinaged",
+        "asymmetric",
+        "measured",
+        "trench",
+    }
+)
+
+
+def non_taxon_reason(value: str | None) -> str | None:
+    """Return a rejection reason when *value* cannot be a Latin taxon name.
+
+    Shared by every species writer (LLM-first gate, caption parser, finalize
+    sanitizer, converter splitter) and by the figure classifier's species-
+    clause override. Purely lexical: rejects descriptive phrases
+    ('Closed nassellarian'), rock/sediment/figure furniture words
+    ('Boundary between', 'Chert interbedded', 'Phosphorus nodules',
+    'Siliceous sponge spicules') and English function-word fragments.
+    Legitimate open-nomenclature forms ('Nassellaria gen. et sp. indet.')
+    are preserved because they carry an explicit marker.
+    """
+    s = " ".join(str(value or "").split())
+    if not s:
+        return None
+    raw_tokens = re.findall(r"[A-Za-z][A-Za-z\-']*", s)
+    if not raw_tokens:
+        return None
+    lowered = [t.lower().strip(".,;:?!()[]\"'").rstrip("-'") for t in raw_tokens]
+    has_open_marker = any(t in OPEN_NOMENCLATURE_MARKERS for t in lowered)
+    # Plain-English morphology descriptors in epithet position: reject unless
+    # the string is an explicit open-nomenclature citation (which legitimately
+    # mentions the higher rank, e.g. 'Multi-segmented Nassellaria gen. et sp.
+    # indet.'). A lone descriptor ('Radiolarians') is never a species.
+    if not has_open_marker:
+        if len(lowered) == 1 and lowered[0] in INFORMAL_DESCRIPTOR_TOKENS:
+            return "informal_descriptor"
+        if len(lowered) >= 2 and lowered[1] in INFORMAL_DESCRIPTOR_TOKENS:
+            return "informal_descriptor"
+    if len(lowered) < 2:
+        return None
+    if any(t in HARD_NON_TAXON_TOKENS for t in lowered):
+        return "non_taxon_word"
+    if any(t in PROSE_NON_TAXON_TOKENS for t in lowered):
+        return "prose_fragment"
+    return None
+
+
+_OPEN_NOM_SPACING_RE = re.compile(r"\b(sp|spp|cf|aff)\.(?=[A-Za-z])")
+
+
+def normalize_open_nomenclature_spacing(value: str) -> str:
+    """Insert the missing space after sp./spp./cf./aff. markers."""
+    if not value or "." not in value:
+        return value
+    out = _OPEN_NOM_SPACING_RE.sub(r"\1. ", value)
+    return re.sub(r"\s+", " ", out).strip()
 
 
 class SpeciesSanitizeResult(NamedTuple):
@@ -638,6 +1092,10 @@ def sanitize_species_value(value: str | None, caption: str | None = None) -> Spe
     s = re.sub(r"\s+", " ", str(value).strip())
     if not s:
         return SpeciesSanitizeResult(None, "keep", None)
+    # 2026-12-20 live-test fix: normalize missing space after open-
+    # nomenclature markers ("sp. cf.Y." -> "sp. cf. Y.") without dropping
+    # information.
+    s = normalize_open_nomenclature_spacing(s)
 
     lowered = s.lower()
     if _VERDICT_ECHO_RE.search(s) or lowered in ("no indication", "none", "null", "n/a", "na"):
@@ -648,11 +1106,12 @@ def sanitize_species_value(value: str | None, caption: str | None = None) -> Spe
     tokens = s.split()
     if any(t.lower().strip(".,;:()") in _WATERMARK_TOKENS for t in tokens) or _URLISH_RE.search(s):
         return SpeciesSanitizeResult(None, "drop", "watermark_token")
-    # 2026-12-20 live-test fix (Ito 2021): "Conodont fragment" / "Closed
-    # nassellarian" are descriptive phrases, not species names. Drop them so
-    # the row keeps its panel but carries species=None.
-    if len(tokens) >= 2 and tokens[1].lower().strip(".,;:()") in INFORMAL_DESCRIPTOR_TOKENS:
-        return SpeciesSanitizeResult(None, "drop", "informal_descriptor")
+    # 2026-12-20 live-test fix (Ito 2021 / Zhang 2021): descriptive phrases,
+    # lithology / figure-furniture words and prose fragments are not species
+    # names. Drop them so the row keeps its panel but carries species=None.
+    _non_taxon = non_taxon_reason(s)
+    if _non_taxon:
+        return SpeciesSanitizeResult(None, "drop", _non_taxon)
     if not any(ch.isalpha() for ch in s) or _PURE_NUMBER_RE.match(s):
         return SpeciesSanitizeResult(None, "drop", "not_a_name")
 

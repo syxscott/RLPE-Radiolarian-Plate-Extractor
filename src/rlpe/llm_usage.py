@@ -164,6 +164,16 @@ def merge_llm_usage(summaries: list[dict[str, Any] | None]) -> dict[str, Any] | 
         for key in ("backend", "model"):
             if key not in merged and s.get(key):
                 merged[key] = s[key]
+        # 2026-12-20 (A1): merge the structured error diagnostic dicts
+        # (errors_by_type / errors_by_stage) by summing matching keys.
+        for key in ("errors_by_type", "errors_by_stage"):
+            raw = s.get(key)
+            if not isinstance(raw, dict):
+                continue
+            bucket = merged.setdefault(key, {})
+            for sub, count in raw.items():
+                if isinstance(count, (int, float)):
+                    bucket[sub] = bucket.get(sub, 0) + count
     if not any(isinstance(merged.get(k), (int, float)) and merged[k] > 0 for k in _COUNTER_KEYS):
         return None
     return merged

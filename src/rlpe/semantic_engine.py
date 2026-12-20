@@ -28,6 +28,7 @@ import json
 import logging
 import math
 import re
+import sys
 import threading
 import time
 import unicodedata
@@ -1707,6 +1708,18 @@ def _species_candidate_rejected(species: str) -> str | None:
     # "n/a") reaching the species field are never taxa.
     if lowered == ["none"] or lowered == ["null"] or lowered == ["na"]:
         return "stringified_null"
+    # 2026-12-20 live-test fix (Zhang 2021): share the finalize sanitizer's
+    # lexical gate so LLM-first / caption-parser candidates cannot ship
+    # descriptive phrases or lithology / figure-furniture words as species
+    # ("Boundary between", "Chert interbedded", "Siliceous sponge spicules").
+    try:
+        from .taxon import non_taxon_reason
+
+        _non_taxon = non_taxon_reason(species)
+        if _non_taxon:
+            return _non_taxon
+    except Exception:  # shared gate unavailable -> skip that guard
+        pass
     try:
         from .association import _TAXON_STOP_WORDS
 
@@ -2954,6 +2967,7 @@ def caption_nomenclature_strength_for_label(
                 strength = "?"
         return (species or None), strength
     return None, "none"
+
 
 @dataclass(slots=True)
 class PlateClassification:
@@ -4824,6 +4838,7 @@ class SemanticEngine:
         """
         if self.backend is None:
             return {}
+        self._mark_llm_stage("match_panel")
         try:
             raw = self.backend.infer_panel(
                 panel_image=panel_image,
@@ -5015,7 +5030,23 @@ class SemanticEngine:
             tel["llm_error"] = llm_error
         return tel
 
+    def _mark_llm_stage(self, stage: str | None = None) -> None:
+        """2026-12-20 (A1): stamp the calling stage on the backend so
+        ``errors_by_stage`` in llm_usage.json can attribute failures."""
+        if stage is None:
+            try:
+                stage = sys._getframe(1).f_code.co_name
+            except Exception:
+                stage = "unknown"
+        tl = getattr(self.backend, "_thread_local", None)
+        if tl is not None and stage:
+            try:
+                tl.stage = str(stage)
+            except Exception:
+                pass
+
     def _infer_text(self, system_prompt: str, user_prompt: str) -> dict[str, Any]:
+        self._mark_llm_stage()
         self._raise_if_cancelled("text inference")
         if self.backend is None:
             return {
@@ -5160,6 +5191,7 @@ class SemanticEngine:
             backends (e.g. ``LlamaCppGemmaBackend``) silently drop the
             second image after recording an explanatory prompt note.
         """
+        self._mark_llm_stage()
         self._raise_if_cancelled("vision inference")
         if self.backend is None:
             return {
@@ -5310,6 +5342,7 @@ class SemanticEngine:
         exception mapping mirrors ``_infer_vision`` so callers see the
         same ``fallback_used`` / ``_telemetry.llm_error`` contract.
         """
+        self._mark_llm_stage()
         self._raise_if_cancelled("vision inference")
         if self.backend is None:
             return {

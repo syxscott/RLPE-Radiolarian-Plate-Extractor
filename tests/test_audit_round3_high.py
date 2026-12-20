@@ -66,11 +66,12 @@ class TestWriteJsonIsAtomic:
             raise TypeError("synthetic serialization failure")
 
         monkeypatch.setattr(_json, "dumps", _boom)
+        # 2026-12-20: write_json streams via json.dump (2026-12-19 P2
+        # memory change), so break the streaming call instead.
+        monkeypatch.setattr(_json, "dump", _boom)
         from rlpe import utils as _utils
 
-        # Re-import the module-level reference (json.dumps captured at
-        # import time inside write_json).
-        monkeypatch.setattr(_utils.json, "dumps", _boom)
+        monkeypatch.setattr(_utils.json, "dump", _boom)
 
         with pytest.raises(TypeError):
             _utils.write_json(target, {"oops": 1})

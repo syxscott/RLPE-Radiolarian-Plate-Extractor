@@ -1811,10 +1811,12 @@ def _run_pipeline(args: argparse.Namespace) -> int:
         ):
             _logger.warning(
                 "model %s requires adaptive thinking; a thinking-only truncation "
-                "will escalate max_tokens once to %s (slow: ~2 min/vision call on "
-                "M3.1-Flash) — raise --llm-max-output-tokens or switch models if too slow",
+                "will escalate the output budget once to %s (slow: ~2 min/vision "
+                "call on M3.1-Flash) — raise the --llm-%s flag or switch models if "
+                "too slow",
                 _resolved_model,
                 cfg.extra.get("llm_adaptive_thinking_max_tokens") or 16384,
+                "max-output-tokens",
             )
         for _env_var in ("ANTHROPIC_MODEL", "ANTHROPIC_BASE_URL"):
             _env_val = os.environ.get(_env_var, "").strip()
@@ -1855,11 +1857,32 @@ def _run_pipeline(args: argparse.Namespace) -> int:
     _flush_print(
         f"processed={len(list(cfg.pdf_dir.glob('*.pdf')))} rows={len(rows)} output={cfg.resolved_output_dir()}"
     )
+
+    def _row_paper_status(r: dict) -> str:
+        md = r.get("metadata")
+        if isinstance(md, dict):
+            return str(md.get("paper_status") or "")
+        return ""
+
+    no_content_papers = {
+        str(r.get("paper_id") or "")
+        for r in rows
+        if isinstance(r, dict)
+        and RadiolarianPipeline._is_stub_row(r)
+        and _row_paper_status(r) == "no_content"
+    }
     failed_papers = {
         str(r.get("paper_id") or "")
         for r in rows
-        if isinstance(r, dict) and RadiolarianPipeline._is_stub_row(r)
+        if isinstance(r, dict)
+        and RadiolarianPipeline._is_stub_row(r)
+        and _row_paper_status(r) != "no_content"
     }
+    if no_content_papers:
+        _flush_print(
+            f"NOTE: {len(no_content_papers)} paper(s) contained no radiolarian "
+            "figure content (no_content, not a failure): " + ", ".join(sorted(no_content_papers))
+        )
     if failed_papers:
         _flush_print(
             f"ERROR: {len(failed_papers)} paper(s) failed during processing: "

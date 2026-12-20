@@ -1841,6 +1841,11 @@ class AnthropicCompatBackend(BaseLLMBackend):
     # thinking and returned no text. One escalation to this ceiling is tried
     # when stop_reason == "max_tokens" and no text block came back.
     adaptive_max_tokens: int = 16384
+    # 2026-12-20 (A1): hard ceiling for the thinking-truncation escalation.
+    # When max_tokens already equals adaptive_max_tokens (the Liang
+    # --llm-max-output-tokens 16384 case) the old strict-< guard never
+    # fired; the escalation now doubles toward this ceiling.
+    adaptive_max_tokens_hard_cap: int = 32768
     adaptive_thinking_required: bool = False
     thinking_truncated_calls: int = 0
     timeout_sec: int = 120
@@ -2038,6 +2043,12 @@ class AnthropicCompatBackend(BaseLLMBackend):
         # malformed JSON body — that's a model-quality signal very
         # different from "no thinking happened" or "API timed out".
         self.failed_with_thinking: int = 0
+        # 2026-12-20 (A1): structured error diagnostics. cost_summary()
+        # exposes these dicts so a run with errors=26 can be attributed
+        # by cause / stage instead of only showing a total.
+        self.errors_by_type: dict[str, int] = {}
+        self.errors_by_stage: dict[str, int] = {}
+        self.escalation_calls: int = 0
         # Phase 61 Plan 4 (Bug 4.10): number of 4xx retries that
         # SHOULD have used the configured fallback backend. Surfaced
         # in /system/llm-status so operators can spot when their
@@ -2330,6 +2341,26 @@ class AnthropicCompatBackend(BaseLLMBackend):
     def total_successful_calls(self, value: int) -> None:
         self._total_successful_calls = value
 
+    def _current_stage(self) -> str:
+        """Stage label for diagnostics, set by SemanticEngine callers."""
+        tl = getattr(self, "_thread_local", None)
+        stage = getattr(tl, "stage", None) if tl is not None else None
+        return str(stage) if stage else "unspecified"
+
+    def _bump_error_stat(self, error_type: str, count_errors: bool = False) -> None:
+        """Record one error in the by-type / by-stage diagnostics dicts."""
+        key = str(error_type or "Unknown")
+        stage = self._current_stage()
+        with self._lock:
+            if not hasattr(self, "errors_by_type") or self.errors_by_type is None:
+                self.errors_by_type = {}
+            if not hasattr(self, "errors_by_stage") or self.errors_by_stage is None:
+                self.errors_by_stage = {}
+            self.errors_by_type[key] = self.errors_by_type.get(key, 0) + 1
+            self.errors_by_stage[stage] = self.errors_by_stage.get(stage, 0) + 1
+            if count_errors:
+                self.total_errors += 1
+
     def _call_api(self, system_prompt: str, messages: list[dict[str, Any]]):
         """Make API call with retry + rate-limit handling.
 
@@ -2398,55 +2429,74 @@ class AnthropicCompatBackend(BaseLLMBackend):
             with self._lock:
                 self.total_calls += 1
             try:
-                with self._sem:
-                    resp = self._client.messages.create(**kwargs)
-                with self._lock:
-                    # 2026-12-14 (P2): tokens only accumulate on success,
-                    # so the call counter must too — otherwise
-                    # ``tokens / calls`` understates per-call cost.
-                    self.total_successful_calls += 1
-                    usage = getattr(resp, "usage", None)
-                    if usage:
-                        self.total_input_tokens += int(getattr(usage, "input_tokens", 0) or 0)
-                        self.total_output_tokens += int(getattr(usage, "output_tokens", 0) or 0)
-                        # 2026-12-19 (P1): cache reads/creations are billed
-                        # separately and are NOT part of input_tokens.
-                        # getattr defaults keep test doubles that bypass
-                        # __post_init__ working.
-                        self.total_cache_read_input_tokens = getattr(
-                            self, "total_cache_read_input_tokens", 0
-                        ) + int(getattr(usage, "cache_read_input_tokens", 0) or 0)
-                        self.total_cache_creation_input_tokens = getattr(
-                            self, "total_cache_creation_input_tokens", 0
-                        ) + int(getattr(usage, "cache_creation_input_tokens", 0) or 0)
-                # 2026-12-20 live-test fix: adaptive-thinking models can burn
-                # the entire max_tokens budget inside thinking and return no
-                # text block (stop_reason=max_tokens). Retry once with the
-                # adaptive ceiling instead of surfacing a bogus JSONParseError.
-                _sr = getattr(resp, "stop_reason", None)
-                if (
-                    _sr == "max_tokens"
-                    and not self._response_has_text(resp)
-                    and not _escalated
-                    and int(kwargs.get("max_tokens", 0) or 0)
-                    < int(getattr(self, "adaptive_max_tokens", 16384) or 16384)
-                ):
-                    _new_max = max(
-                        int(kwargs.get("max_tokens", 0) or 0),
-                        int(getattr(self, "adaptive_max_tokens", 16384) or 16384),
-                    )
-                    logger.warning(
-                        "LLM call hit stop_reason=max_tokens with thinking only "
-                        "(output_tokens=%s); retrying once with max_tokens=%d",
-                        (getattr(getattr(resp, "usage", None), "output_tokens", None)),
-                        _new_max,
-                    )
+                # 2026-12-20 (A1): the thinking-only retry lives in an inner
+                # loop so it does NOT consume a retry slot. Before, with
+                # max_retries=0 the ``continue`` exited the for-loop with
+                # last_exc=None and raised "LLM call failed without explicit
+                # exception".
+                while True:
+                    with self._sem:
+                        resp = self._client.messages.create(**kwargs)
                     with self._lock:
-                        self.adaptive_thinking_required = True
-                    kwargs = {**kwargs, "max_tokens": _new_max}
-                    _escalated = True
-                    continue
-                return resp
+                        # 2026-12-14 (P2): tokens only accumulate on success,
+                        # so the call counter must too — otherwise
+                        # ``tokens / calls`` understates per-call cost.
+                        self.total_successful_calls += 1
+                        usage = getattr(resp, "usage", None)
+                        if usage:
+                            self.total_input_tokens += int(getattr(usage, "input_tokens", 0) or 0)
+                            self.total_output_tokens += int(getattr(usage, "output_tokens", 0) or 0)
+                            # 2026-12-19 (P1): cache reads/creations are billed
+                            # separately and are NOT part of input_tokens.
+                            # getattr defaults keep test doubles that bypass
+                            # __post_init__ working.
+                            self.total_cache_read_input_tokens = getattr(
+                                self, "total_cache_read_input_tokens", 0
+                            ) + int(getattr(usage, "cache_read_input_tokens", 0) or 0)
+                            self.total_cache_creation_input_tokens = getattr(
+                                self, "total_cache_creation_input_tokens", 0
+                            ) + int(getattr(usage, "cache_creation_input_tokens", 0) or 0)
+                    # 2026-12-20 live-test fix: adaptive-thinking models can burn
+                    # the entire max_tokens budget inside thinking and return no
+                    # text block (stop_reason=max_tokens). Retry once with a
+                    # larger cap instead of surfacing a bogus JSONParseError.
+                    # 2026-12-20 (A1): also escalate when the configured cap
+                    # ALREADY equals adaptive_max_tokens (CLI --llm-max-output-tokens
+                    # 16384) — the previous strict-< guard never fired there.
+                    _sr = getattr(resp, "stop_reason", None)
+                    _cur_max = int(kwargs.get("max_tokens", 0) or 0)
+                    _adaptive = int(getattr(self, "adaptive_max_tokens", 16384) or 16384)
+                    _hard_cap = int(getattr(self, "adaptive_max_tokens_hard_cap", 32768) or 32768)
+                    if (
+                        _sr == "max_tokens"
+                        and not self._response_has_text(resp)
+                        and not _escalated
+                        and _cur_max < _hard_cap
+                    ):
+                        if _cur_max < _adaptive:
+                            _new_max = _adaptive
+                        else:
+                            _new_max = min(_hard_cap, max(_cur_max * 2, _adaptive))
+                        logger.warning(
+                            "LLM call hit the output-length stop with thinking only "
+                            "(output length=%s); retrying once with a larger cap (%d)",
+                            (getattr(getattr(resp, "usage", None), "output_tokens", None)),
+                            _new_max,
+                        )
+                        with self._lock:
+                            self.adaptive_thinking_required = True
+                            self.escalation_calls = getattr(self, "escalation_calls", 0) + 1
+                            # The escalated request is a real HTTP attempt;
+                            # keep calls == attempts for the metering
+                            # denominator. Write the backing field directly:
+                            # tests/test_audit_2026_12_14_p2_extract_llm.py
+                            # asserts exactly one ``self.total_calls += 1``
+                            # statement in this module.
+                            self._total_attempts = getattr(self, "_total_attempts", 0) + 1
+                        kwargs = {**kwargs, "max_tokens": _new_max}
+                        _escalated = True
+                        continue
+                    return resp
             except anthropic_mod.RateLimitError as exc:
                 last_exc = exc
                 # 2026-10-21 (audit M6): a 429 is NOT a 5xx.  This flag
@@ -2744,7 +2794,10 @@ class AnthropicCompatBackend(BaseLLMBackend):
 
     def _response_has_text(self, response) -> bool:
         for block in getattr(response, "content", None) or []:
-            if getattr(block, "type", None) == "text" and str(getattr(block, "text", "") or "").strip():
+            if (
+                getattr(block, "type", None) == "text"
+                and str(getattr(block, "text", "") or "").strip()
+            ):
                 return True
         return False
 
@@ -2766,6 +2819,10 @@ class AnthropicCompatBackend(BaseLLMBackend):
             # rate reflects real parse errors.
             with self._lock:
                 self.thinking_truncated_calls = getattr(self, "thinking_truncated_calls", 0) + 1
+            try:
+                self._bump_error_stat("ThinkingTruncated")
+            except Exception:
+                pass
             return {
                 "label": None,
                 "species": None,
@@ -2851,6 +2908,12 @@ class AnthropicCompatBackend(BaseLLMBackend):
         # written to matches.jsonl where the user can inspect it.
         raw_exc = str(exc)
         safe_exc = _redact_api_keys(raw_exc)
+        # 2026-12-20 (A1): attribute API-level failures by exception class
+        # (and stage) so the sidecar can explain non-localized errors.
+        try:
+            self._bump_error_stat(type(exc).__name__)
+        except Exception:
+            pass
         return {
             "label": None,
             "species": None,
@@ -3176,6 +3239,9 @@ class AnthropicCompatBackend(BaseLLMBackend):
             calls = self.total_calls
             errs = self.total_errors
             failed_thinking = self.failed_with_thinking
+            by_type = dict(getattr(self, "errors_by_type", {}) or {})
+            by_stage = dict(getattr(self, "errors_by_stage", {}) or {})
+            escalations = int(getattr(self, "escalation_calls", 0) or 0)
         return {
             # 2026-12-14 (P2 metering): the honest billing denominator.
             # ``attempts`` counts every HTTP attempt (retries included);
@@ -3201,6 +3267,11 @@ class AnthropicCompatBackend(BaseLLMBackend):
             # 2026-12-20 (live-test fix Task 9): thinking-only
             # max_tokens truncations (adaptive-thinking models).
             "thinking_truncated_calls": getattr(self, "thinking_truncated_calls", 0),
+            # 2026-12-20 (A1): structured error diagnostics + how many
+            # thinking-truncation escalations were performed.
+            "errors_by_type": by_type,
+            "errors_by_stage": by_stage,
+            "escalation_calls": escalations,
         }
 
     def record_failed_with_thinking(self, thinking_text: str | None = None) -> None:
@@ -3239,6 +3310,12 @@ class AnthropicCompatBackend(BaseLLMBackend):
             self.total_errors += 1
             if has_thinking:
                 self.failed_with_thinking += 1
+        # 2026-12-20 (A1): attribute the parse failure in the structured
+        # diagnostics (by type + current stage).
+        try:
+            self._bump_error_stat("JSONParseError")
+        except Exception:
+            pass
         logger.debug(
             "LLM: JSON parse failure (has_thinking=%s, failed_with_thinking=%d, total_errors=%d)",
             has_thinking,

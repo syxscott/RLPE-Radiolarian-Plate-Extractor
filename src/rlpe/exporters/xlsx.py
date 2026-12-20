@@ -184,6 +184,16 @@ _PANEL_HEADERS = [
     "Link Source",
     "Link Confidence",
     "Link Figure",
+    # 2026-12-20 (C/D): single-source review tier, calibrated confidence
+    # breakdown and companion taxon group. Appended at the end so the
+    # historical column indexes stay stable.
+    "Review Tier",
+    "Confidence Raw",
+    "Confidence Calibrated",
+    "Species Confidence",
+    "Panel Association Confidence",
+    "Caption Confidence",
+    "Taxon Group",
 ]
 # --- geology_context columns ------------------------------------------------
 _GEOLOGY_HEADERS = [
@@ -377,6 +387,23 @@ def _row_for_panel(p: dict[str, Any]) -> list[Any]:
         md.get("link_source") or "",
         md.get("link_confidence") if md.get("link_confidence") is not None else "",
         md.get("link_figure_id") or "",
+        # 2026-12-20 (C/D): review tier (top-level panel field preferred,
+        # metadata fallback), calibrated confidence breakdown, taxon group.
+        p.get("review_tier") or md.get("review_tier") or "",
+        p.get("confidence_raw") if p.get("confidence_raw") is not None else p.get("confidence"),
+        (
+            p.get("confidence_calibrated")
+            if p.get("confidence_calibrated") is not None
+            else md.get("confidence_calibrated", "")
+        ),
+        p.get("species_confidence") if p.get("species_confidence") is not None else "",
+        (
+            p.get("panel_association_confidence")
+            if p.get("panel_association_confidence") is not None
+            else ""
+        ),
+        p.get("caption_confidence") if p.get("caption_confidence") is not None else "",
+        p.get("taxon_group") or md.get("taxon_group") or "",
     ]
 
 

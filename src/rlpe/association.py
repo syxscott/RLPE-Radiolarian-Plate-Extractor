@@ -47,6 +47,17 @@ SUBPANEL_LABEL_PATTERN = re.compile(
     r"(?:\(|\[)([A-Z]|[0-9]{1,2})(?:\)|\])"
     r"|(?<!\w)([A-Z]|[0-9]{1,2})(?=\.|\:)\s*"
 )
+# 2026-12-20 live-test fix (Zhang 2021 Fig. 5): letter-labelled plates use
+# ranges ("A-P: Radiolarians") and compound labels ("Q1, Q2:", "K3").
+# Strip the leading figure header first so "Fig. 5." is never read as panel 5.
+_FIG_CAPTION_HEADER_RE = re.compile(
+    r"^\s*(?:fig(?:ure)?s?\.?\s*[0-9]{1,3}(?:\s*[–—-]\s*[0-9]{1,3})?[A-Za-z]?\.?\s*)",
+    re.IGNORECASE,
+)
+_PANEL_LETTER_RANGE_RE = re.compile(
+    r"(?<![A-Za-z0-9])([A-Z])\s*[–—-]\s*([A-Z])(?![A-Za-z0-9])\s*(?=[:;,])"
+)
+_COMPOUND_PANEL_LABEL_RE = re.compile(r"(?<![A-Za-z0-9])([A-Z][0-9]{1,2})(?![A-Za-z0-9])")
 # Phase 60 Plan 3 (Bug 3.1): the previous pattern only allowed the
 # ``cf./aff.`` qualifier AFTER the species epithet (``Genus sp. cf.``),
 # but real radiolarian captions (Bandini 2011 pl08 / pl09) use the
@@ -154,6 +165,44 @@ _TAXON_STOP_WORDS: frozenset[str] = frozenset(
         "belt",
         "zone",
         "zones",
+        # 2026-12-20 live-test fix (Liang 2021): geological-caption prose
+        # that matched the genus+epithet shape and leaked into the
+        # knowledge graph as pseudo-species ("Jinsha suture",
+        # "Detrital zircon", "Triassic forearc", ...).
+        "suture",
+        "sutures",
+        "zircon",
+        "detrital",
+        "relief",
+        "continental",
+        "metamorphic",
+        "forearc",
+        "schematic",
+        "cartoon",
+        "cartoons",
+        "simplified",
+        "geological",
+        "tectonic",
+        "suites",
+        "suite",
+        "blocks",
+        "block",
+        "buckle",
+        "trending",
+        "mainly",
+        "three",
+        "two",
+        "trench",
+        "sandstones",
+        "palaeozoic",
+        "carboniferous",
+        "triassic",
+        "permian",
+        "jurassic",
+        "cretaceous",
+        "ordovician",
+        "silurian",
+        "devonian",
     }
 )
 # Phase 60 Plan 3 (Bug 3.1): ``cf. <Author>. <epithet>`` / ``aff. <Author>. <epithet>``
@@ -437,13 +486,27 @@ def extract_panel_labels(caption_text: str) -> list[str]:
         return []
     if is_placeholder_caption(caption_text):
         return []
+    text = _FIG_CAPTION_HEADER_RE.sub("", caption_text, count=1)
     labels: list[str] = []
-    # SUBPANEL_LABEL_PATTERN has two alternatives (parenthesized vs.
-    # separator-followed); check both groups to find the captured label.
-    for m in SUBPANEL_LABEL_PATTERN.finditer(caption_text):
-        label = (m.group(1) or m.group(2) or "").strip()
+
+    def _add(label: str) -> None:
         if label and label not in labels:
             labels.append(label)
+
+    # Letter ranges ("A-P:") — expand only when followed by list punctuation.
+    for m in _PANEL_LETTER_RANGE_RE.finditer(text):
+        start, end = ord(m.group(1)), ord(m.group(2))
+        if start <= end and end - start <= 25:
+            for code in range(start, end + 1):
+                _add(chr(code))
+    # Compound labels ("Q1", "K3").
+    for m in _COMPOUND_PANEL_LABEL_RE.finditer(text):
+        _add(m.group(1))
+    # SUBPANEL_LABEL_PATTERN has two alternatives (parenthesized vs.
+    # separator-followed); check both groups to find the captured label.
+    for m in SUBPANEL_LABEL_PATTERN.finditer(text):
+        label = (m.group(1) or m.group(2) or "").strip()
+        _add(label)
     return labels
 
 
@@ -464,7 +527,7 @@ def extract_taxa_from_caption(caption_text: str) -> list[str]:
     caption_text = _normalize_ocr_chars(caption_text)
     # audit 2026-07-31: strip the "Explanation of Plate N." header the
     # same way taxon.py does — "Explanation of" is not a binomial.
-    from .taxon import TaxonRecognizer
+    from .taxon import TaxonRecognizer, non_taxon_reason
 
     text = TaxonRecognizer._clean_caption_for_taxon(caption_text)
     taxa: list[str] = []
@@ -472,6 +535,10 @@ def extract_taxa_from_caption(caption_text: str) -> list[str]:
         tax = m.group(1).strip()
         words = tax.split()
         if not words:
+            continue
+        # 2026-12-20 live-test fix (Zhang 2021): a caption pair that is a
+        # lithology descriptor or prose fragment is never a taxon.
+        if non_taxon_reason(tax):
             continue
         # Word-boundary filter: neither the genus token nor the
         # epithet may be an English function/phrase word ("An

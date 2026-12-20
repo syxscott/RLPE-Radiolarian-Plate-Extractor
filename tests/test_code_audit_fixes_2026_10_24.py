@@ -363,5 +363,6 @@ def test_run_retries_failed_pdf_once():
 
     src = Path("src/rlpe/pipeline.py").read_text(encoding="utf-8")
     assert "retry also failed for" in src
-    assert "rows.extend(retry_rows)" in src
+    assert "retry_rows = submit_fn(pdf)" in src
+    assert "for _r in retry_rows:" in src
     assert "cancel_event is not None and cancel_event.is_set()" in src

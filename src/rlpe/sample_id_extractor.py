@@ -494,6 +494,15 @@ def extract_sample_ids(caption: str) -> list[SampleID]:
             value = re.sub(r"^ID[-:]\s*", "", value, flags=re.IGNORECASE)
             if not value:
                 continue
+        # 2026-12-20 live-test fix (A3): the letter branch of _SAMPLE_RE
+        # accepts any 1-6 letter word, so prose/caption tokens like
+        # "Sample K" (a panel label / grammar word) passed through and
+        # downstream converters minted phantom "X_K" sample rows.
+        # Pure-ASCII letter tokens of 1-2 chars are never real sample
+        # codes: drop them here, but keep digit-bearing values ("12",
+        # "A1", "K1", "CH4") and pure-letter codes of length >= 3.
+        if value.isascii() and value.isalpha() and len(value) <= 2:
+            continue
         key = ("sample", value.casefold())
         if key in seen:
             continue
@@ -625,6 +634,12 @@ def extract_sample_code_ids(caption: str) -> list[SampleID]:
     for m in _SAMPLE_CODE_RE.finditer(caption):
         value = m.group(1).strip()
         if not value or value.casefold() in _SAMPLE_CODE_STOPWORDS:
+            continue
+        # 2026-12-20 live-test fix (A3): real specimen codes (e.g.
+        # "B_DP2", "Al74_300", "CH4") all contain at least one digit;
+        # pure-letter captures are prose tokens ("Sample K", "specimen X")
+        # that would otherwise become phantom sample ids.
+        if not any(ch.isdigit() for ch in value):
             continue
         key = value.casefold()
         if key in seen:

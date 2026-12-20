@@ -169,5 +169,6 @@ pythonpath = ["src"]
 addopts = "-ra --strict-markers"
 markers = [
     "slow: marks tests as slow (deselect with -m 'not slow')",
+    "slow: 标记慢测试（CI 单独分片运行）",
     "integration: marks tests that require a real PDF run (deselect with -m 'not integration')",
 ]

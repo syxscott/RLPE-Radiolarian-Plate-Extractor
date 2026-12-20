@@ -81,6 +81,34 @@ def main(argv: list[str] | None = None) -> int:
         import logging
 
         logging.getLogger(__name__).debug("worker llm-usage sidecar write failed", exc_info=True)
+    # 2026-12-20 live-test fix (Liang 2021 Fig. 9): the worker's paper-level
+    # range-chart and knowledge-graph captures live on the pipeline instance
+    # and died with the process, so run_output.range_charts was always [] in
+    # subprocess isolation. Persist them next to the rows file; the parent
+    # merges them into its own accumulators before writing run_output.json.
+    try:
+        import logging
+
+        from .utils import _json_default, drain_warnings
+
+        artifacts = {
+            "range_charts": getattr(pipe, "_paper_range_charts", {}) or {},
+            "knowledge_graphs": getattr(pipe, "_paper_knowledge_graphs", {}) or {},
+            # 2026-12-20: warnings are accumulated in process-global state and
+            # died with the worker, so records like non_plate_figures_skipped
+            # never reached manifest.warnings / run_output.warnings.
+            "warnings": drain_warnings(),
+        }
+        if artifacts["range_charts"] or artifacts["knowledge_graphs"] or artifacts["warnings"]:
+            art_path = out_path.with_suffix(".artifacts.json")
+            art_path.write_text(
+                json.dumps(artifacts, ensure_ascii=False, default=_json_default),
+                encoding="utf-8",
+            )
+    except Exception:  # artifact sidecar must never fail the worker
+        import logging
+
+        logging.getLogger(__name__).debug("worker artifacts sidecar write failed", exc_info=True)
     return 0
 
 

@@ -23,6 +23,12 @@ from typing import Any
 
 from .evaluation.metrics import wilson_score_interval
 from .gbdb import normalize_species_key
+from .review import (
+    REVIEW_TIERS,
+    aggregate_review_tier,
+    compute_confidence_profile,
+    compute_review_tier,
+)
 from .schema_models import (
     FigureRecord,
     GeologyContextRecord,
@@ -40,7 +46,7 @@ from .schema_models import (
     TaxonRecord,
     WarningRecord,
 )
-from .taxon import INFORMAL_DESCRIPTOR_TOKENS
+from .taxon_groups import taxon_group_for_species
 from .types import MatchResult
 from .types import PaperMetadata as InternalPaperMetadata
 from .utils import _json_default, ensure_dir
@@ -90,9 +96,15 @@ def match_result_from_dict(d: dict[str, Any]) -> MatchResult:
         confidence=d.get("confidence", 0.0),
         label_text=d.get("label_text"),
         caption_snippet=d.get("caption_snippet"),
+        # 2026-12-20 live-test fix (Liang 2021): this round-trip dropped the
+        # two fields the converters rely on — caption_text (full caption;
+        # figures[].caption fell back to the 240-char snippet) and
+        # panel_index (PanelRecord.pipeline_panel_index was always None).
+        caption_text=d.get("caption_text"),
         ocr_text=d.get("ocr_text"),
         metadata=d.get("metadata", {}) or {},
         paper_metadata=pm,
+        panel_index=d.get("panel_index"),
     )
 
 
@@ -297,6 +309,8 @@ def panel_metadata_from_match(match: MatchResult) -> PanelMetadata:
         extraction_method=str(meta.get("extraction_method", "") or ""),
         needs_review=bool(meta.get("needs_review", False)),
         review_reasons=list(meta.get("review_reasons", []) or []),
+        review_tier=_opt_str("review_tier"),
+        taxon_group=_opt_str("taxon_group") or taxon_group_for_species(match.species, meta),
         geology_scope=str(meta.get("geology_scope", "") or ""),
         figure_schematic_data=schematic_data,
         link_source=link_source_val,
@@ -640,11 +654,14 @@ def _taxon_parts(species: str | None) -> dict[str, str | None]:
             "generic_name": None,
         }
 
-    # 2026-12-20 live-test fix (Ito 2021): "Closed nassellarian" is an
-    # informal morphology descriptor, not a Latin binomial. Treating its
-    # second word as a specific epithet minted a fake species rank.
-    # Keep the whole string in ``qualifier`` and leave genus/epithet None.
-    if len(tokens) >= 2 and tokens[1].rstrip(".,;?").lower() in INFORMAL_DESCRIPTOR_TOKENS:
+    # 2026-12-20 live-test fix (Ito 2021 / Zhang 2021): descriptive phrases,
+    # lithology / figure-furniture words and prose fragments are not Latin
+    # binomials. Treating their second word as a specific epithet minted a
+    # fake species rank. Keep the whole string in qualifier and leave
+    # genus/epithet None.
+    from .taxon import non_taxon_reason
+
+    if non_taxon_reason(name):
         return {
             "genus": None,
             "specific_epithet": None,
@@ -1159,6 +1176,42 @@ def panel_record_from_match(match: MatchResult) -> PanelRecord:
         if _priority_meta is not None
         else _review_priority_from_reasons(review_reasons)
     )
+    # 2026-12-20 (C): single-source review tier + evidence-weighted
+    # confidence. The raw model score stays in ``confidence``; the
+    # calibrated score never exceeds it and records its evidence factors.
+    _caption_text = (
+        getattr(match, "caption_text", None)
+        or meta.get("caption_text")
+        or match.caption_snippet
+        or meta.get("caption_snippet")
+    )
+    _profile = compute_confidence_profile(
+        raw_confidence=match.confidence,
+        species=match.species,
+        caption=_caption_text,
+        panel_path=match.panel_path,
+        panel_id=match.panel_id,
+        meta=meta,
+    )
+    _components = _profile["confidence_components"]
+    _needs_review_final = bool(review_reasons) or bool(meta.get("needs_review", False))
+    _meta_tier = meta.get("review_tier")
+    if isinstance(_meta_tier, str) and _meta_tier in REVIEW_TIERS:
+        _tier_final = _meta_tier
+    else:
+        _tier_final = compute_review_tier(
+            needs_review=_needs_review_final,
+            review_reasons=review_reasons,
+            has_species=bool((match.species or "").strip()),
+            has_image=bool((match.panel_path or "").strip()),
+            species_in_caption=_components.get("species_in_caption"),
+            panel_label_matches=_components.get("panel_label_match"),
+            confidence_calibrated=_profile["confidence_calibrated"],
+        )
+    _taxon_group_final = taxon_group_for_species(match.species, meta)
+    _panel_metadata = panel_metadata_from_match(match)
+    _panel_metadata.review_tier = _tier_final
+    _panel_metadata.taxon_group = _taxon_group_final
     return PanelRecord(
         paper_id=match.paper_id,
         figure_id=match.figure_id,
@@ -1193,8 +1246,16 @@ def panel_record_from_match(match: MatchResult) -> PanelRecord:
         caption_snippet=match.caption_snippet,
         ocr_text=match.ocr_text,
         extraction_method=str(meta.get("extraction_method", "") or ""),
-        needs_review=bool(review_reasons) or bool(meta.get("needs_review", False)),
+        needs_review=_needs_review_final,
         review_reasons=review_reasons,
+        review_tier=_tier_final,
+        taxon_group=_taxon_group_final,
+        confidence_raw=_profile["confidence_raw"],
+        confidence_calibrated=_profile["confidence_calibrated"],
+        species_confidence=_profile["species_confidence"],
+        panel_association_confidence=_profile["panel_association_confidence"],
+        caption_confidence=_profile["caption_confidence"],
+        confidence_components=_profile["confidence_components"],
         # audit 2026-08-02 (Schema v1.1.0): forward the three new
         # optional fields from match metadata onto the published
         # PanelRecord. All three are producer-side hints: the
@@ -1208,7 +1269,7 @@ def panel_record_from_match(match: MatchResult) -> PanelRecord:
         confidence_interval_high=_ci_high_final,
         image_verified=bool(meta.get("image_verified", False)),
         review_priority=_priority_final,
-        metadata=panel_metadata_from_match(match),
+        metadata=_panel_metadata,
         paper_metadata=paper_metadata_from_internal(match.paper_metadata),
     )
 
@@ -1345,7 +1406,13 @@ def run_output_from_provenance(
     if paper_warns:
         warnings_dump = warnings_dump + paper_warns
     figure_dump = figure_records_from_matches(matches)
-    taxon_dump = taxon_records_from_matches(matches)
+    # 2026-12-20 (D): non-radiolarian companion taxa are exported separately
+    # from the radiolarian taxa main table (each still carries taxon_group).
+    _taxon_all = taxon_records_from_matches(matches)
+    taxon_dump = [t for t in _taxon_all if (t.get("taxon_group") or "Radiolaria") == "Radiolaria"]
+    companion_taxon_dump = [
+        t for t in _taxon_all if (t.get("taxon_group") or "Radiolaria") != "Radiolaria"
+    ]
     sample_dump = sample_records_from_matches(matches)
     geology_dump = geology_contexts_from_matches(matches)
     locality_dump = locality_records_from_geology(matches)
@@ -1390,6 +1457,7 @@ def run_output_from_provenance(
         "figures": figure_dump,
         "panels": panel_dump,
         "taxa": taxon_dump,
+        "companion_taxa": companion_taxon_dump,
         "samples": sample_dump,
         "geology_contexts": geology_dump,
         "localities": locality_dump,
@@ -1514,10 +1582,23 @@ def paper_records_from_matches(
     pdf_map = pdf_info or {}
     seen: dict[str, dict[str, Any]] = {}
     warnings_out: list[dict[str, Any]] = []
+    # 2026-12-20 live-test fix: a paper block can now start with a non-specimen
+    # stub row (geo/schematic vision) carrying paper_metadata=None, so taking
+    # simply the FIRST match dropped the paper's title/journal/doi. Pick the
+    # first row that carries usable paper metadata instead.
+    first_by_pid: dict[str, list[MatchResult]] = {}
+    for _m in matches:
+        if _m.paper_id:
+            first_by_pid.setdefault(_m.paper_id, []).append(_m)
     for m in matches:
         pid = m.paper_id
         if not pid or pid in seen:
             continue
+        for _cand in first_by_pid.get(pid, []):
+            _pm = paper_metadata_from_internal(_cand.paper_metadata)
+            if _pm is not None and (_pm.title or _pm.doi):
+                m = _cand
+                break
         pm = paper_metadata_from_internal(m.paper_metadata)
         rec = PaperRecord(
             paper_id=pid,
@@ -1613,31 +1694,86 @@ def _blank_to_none(v: Any) -> Any:
 
 
 def figure_records_from_matches(matches: list[MatchResult]) -> list[dict[str, Any]]:
-    seen: dict[tuple[str, str], dict[str, Any]] = {}
+    """Build one FigureRecord per (paper, figure).
+
+    2026-12-20 (C): review fields are aggregated across ALL matches of the
+    figure (the earlier implementation took only the first match's
+    metadata, so a figure whose first panel was clean was exported as
+    trusted even when later panels needed review). The aggregated tier is
+    computed with the shared rlpe.review rules.
+    """
+    grouped: dict[tuple[str, str], list[MatchResult]] = {}
     for m in matches:
-        meta = m.metadata or {}
-        key = (m.paper_id, m.figure_id)
-        if not m.figure_id or key in seen:
+        if not m.figure_id:
             continue
+        grouped.setdefault((m.paper_id, m.figure_id), []).append(m)
+    out: list[dict[str, Any]] = []
+    for _key, group in grouped.items():
+        m = group[0]
+        meta = m.metadata or {}
         fig_no = _blank_to_none(meta.get("figure_number"))
+        reasons: list[str] = []
+        tiers: list[str] = []
+        any_needs_review = False
+        for mm in group:
+            mmeta = mm.metadata or {}
+            any_needs_review = any_needs_review or bool(mmeta.get("needs_review", False))
+            for reason in mmeta.get("review_reasons", []) or []:
+                text = str(reason)
+                if text and text not in reasons:
+                    reasons.append(text)
+            _cap = (
+                getattr(mm, "caption_text", None)
+                or mmeta.get("caption_text")
+                or mm.caption_snippet
+                or mmeta.get("caption_snippet")
+            )
+            _prof = compute_confidence_profile(
+                raw_confidence=mm.confidence,
+                species=mm.species,
+                caption=_cap,
+                panel_path=mm.panel_path,
+                panel_id=mm.panel_id,
+                meta=mmeta,
+            )
+            _comps = _prof["confidence_components"]
+            _mtier = mmeta.get("review_tier")
+            if isinstance(_mtier, str) and _mtier in REVIEW_TIERS:
+                tiers.append(_mtier)
+            else:
+                _reasons_mm = list(mmeta.get("review_reasons", []) or [])
+                tiers.append(
+                    compute_review_tier(
+                        needs_review=bool(mmeta.get("needs_review", False)) or bool(_reasons_mm),
+                        review_reasons=_reasons_mm,
+                        has_species=bool((mm.species or "").strip()),
+                        has_image=bool((mm.panel_path or "").strip()),
+                        species_in_caption=_comps.get("species_in_caption"),
+                        panel_label_matches=_comps.get("panel_label_match"),
+                        confidence_calibrated=_prof["confidence_calibrated"],
+                    )
+                )
         rec = FigureRecord(
             figure_id=m.figure_id,
             paper_id=m.paper_id,
             figure_number=str(fig_no) if fig_no is not None else None,
             figure_type=_blank_to_none(meta.get("figure_type")),
             page_index=meta.get("page_index"),
-            caption=_blank_to_none(m.caption_snippet),
+            # 2026-12-20: export the full caption when available; the
+            # 240-char caption_snippet truncated downstream evidence.
+            caption=_blank_to_none(m.caption_text or m.caption_snippet),
             caption_source=_blank_to_none(meta.get("caption_source")),
             image_path=_blank_to_none(meta.get("image_path") or meta.get("figure_image_path")),
             bbox=list(meta.get("bbox")) if isinstance(meta.get("bbox"), list) else None,
             scale_bar=_scale_bar_from_meta(meta),
             panel_ids=list(meta.get("panel_ids") or []),
             confidence=float(m.confidence),
-            needs_review=bool(meta.get("needs_review", False)),
-            review_reasons=list(meta.get("review_reasons", []) or []),
+            needs_review=any_needs_review or bool(reasons),
+            review_reasons=reasons,
+            review_tier=aggregate_review_tier(tiers),
         )
-        seen[key] = rec.model_dump()
-    return list(seen.values())
+        out.append(rec.model_dump())
+    return out
 
 
 def taxon_records_from_matches(matches: list[MatchResult]) -> list[dict[str, Any]]:
@@ -1762,6 +1898,7 @@ def taxon_records_from_matches(matches: list[MatchResult]) -> list[dict[str, Any
             confidence=float(m.confidence),
             needs_review=bool(meta.get("needs_review", False)),
             review_reasons=list(meta.get("review_reasons", []) or []),
+            taxon_group=taxon_group_for_species(m.species, meta),
             # Phase 63 Plan 6.16 (Bug 6.16): ICZN is the default;
             # explicit so the export self-documents.
             nomenclatural_code="ICZN",

@@ -294,6 +294,10 @@ class FigureRecord(BaseModel):
     confidence: float = Field(default=0.0, ge=0.0, le=1.0)
     needs_review: bool = False
     review_reasons: list[str] = Field(default_factory=list)
+    # 2026-12-20 (C): figure-level aggregation of the panel review tiers
+    # (all trusted -> trusted; all excluded -> excluded; any hard-review
+    # or excluded panel -> species_review; else association_pending).
+    review_tier: str | None = None
 
 
 class TaxonRecord(BaseModel):
@@ -335,6 +339,10 @@ class TaxonRecord(BaseModel):
     confidence: float = Field(default=0.0, ge=0.0, le=1.0)
     needs_review: bool = False
     review_reasons: list[str] = Field(default_factory=list)
+    # 2026-12-20 (D): companion-type label. "Radiolaria" for the main
+    # ``taxa`` table; non-radiolarian genera carry Conodonta /
+    # Foraminifera / Ostracoda and are exported in ``companion_taxa``.
+    taxon_group: str | None = None
     # Phase 63 Plan 6.16 (Bug 6.16): Darwin Core requires
     # ``nomenclaturalCode`` on acceptedNameUsage / recordedName
     # usages. Radiolarians are governed by ICZN
@@ -548,6 +556,9 @@ class PanelMetadata(BaseModel):
     extraction_method: str = ""
     needs_review: bool = False
     review_reasons: list[str] = Field(default_factory=list)
+    # 2026-12-20 (C/D): single-source review tier + companion taxon group.
+    review_tier: str | None = None
+    taxon_group: str | None = None
     reassigned_from_figure: str | None = None
     reassigned_reason: str | None = None
     # Round 18 audit: marks the SCOPE of the geology_links attached
@@ -700,6 +711,27 @@ class PanelRecord(BaseModel):
     extraction_method: str = ""
     needs_review: bool = False
     review_reasons: list[str] = Field(default_factory=list)
+    # 2026-12-20 (C): unified review tier + evidence-weighted confidence.
+    # ``review_tier`` is one of trusted / association_pending /
+    # species_review / excluded (see rlpe.review). ``confidence`` stays
+    # the raw model score for backward compatibility; ``confidence_raw``
+    # mirrors it and ``confidence_calibrated`` is the deterministic
+    # evidence-weighted score. ``confidence_components`` records the
+    # individual evidence factors so the number is auditable.
+    review_tier: str | None = Field(
+        default=None,
+        description="trusted | association_pending | species_review | excluded",
+    )
+    taxon_group: str | None = Field(
+        default=None,
+        description="Radiolaria (default) or companion group (Conodonta, Foraminifera, Ostracoda)",
+    )
+    confidence_raw: float | None = Field(default=None, ge=0.0, le=1.0)
+    confidence_calibrated: float | None = Field(default=None, ge=0.0, le=1.0)
+    species_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    panel_association_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    caption_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    confidence_components: dict[str, Any] | None = None
     # audit 2026-08-02 (Schema v1.1.0): three new optional fields
     # for downstream scientific use.
     #
@@ -777,6 +809,10 @@ class RunOutput(BaseModel):
     # downstream consumers round-trip without re-marshalling.
     knowledge_graphs: list[dict[str, Any]] = Field(default_factory=list)
     range_charts: list[dict[str, Any]] = Field(default_factory=list)
+    # 2026-12-20 (D): non-radiolarian taxa that co-occur with radiolarians
+    # (conodonts / foraminifera / ostracods) are kept out of ``taxa`` and
+    # listed here with an explicit taxon_group label.
+    companion_taxa: list[dict[str, Any]] = Field(default_factory=list)
     warnings: list[WarningRecord] = Field(default_factory=list)
     # 2026-11-24 (schema 1.4.0): batch-level engine composition
     # (``rlpe.engine_mix``): {"n_rows", "by_engine", "classical_share",

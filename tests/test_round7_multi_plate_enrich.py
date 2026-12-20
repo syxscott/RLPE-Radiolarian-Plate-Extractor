@@ -117,7 +117,9 @@ class TestEnrichPlatePanels:
         backend = MagicMock()
         backend.infer_panel = MagicMock(
             return_value={
-                "raw_text": '{"panels": [{"label": "1", "species": "Foo bar", '
+                # 2026-12-20: "Foo bar" trips the non-taxon gate ("bar" is
+                # a geological term); use a realistic binomial.
+                "raw_text": '{"panels": [{"label": "1", "species": "Unuma echinatus", '
                 '"confidence": 0.9}, {"label": "2", "species": null, '
                 '"confidence": 0.5}]}',
             }
@@ -128,13 +130,13 @@ class TestEnrichPlatePanels:
         img = Image.new("RGB", (256, 256))
         out = engine.enrich_plate_panels(
             image=img,
-            page_caption="Plate 7 Fig 1 Foo bar Fig 2 sp.",
+            page_caption="Plate 7 Fig 1 Unuma echinatus Fig 2 sp.",
             paper_id="test",
             figure_id="test_fig",
         )
         assert len(out) == 2
         assert out[0]["label"] == "1"
-        assert out[0]["species"] == "Foo bar"
+        assert out[0]["species"] == "Unuma echinatus"
         assert out[1]["label"] == "2"
         assert out[1]["species"] is None
         assert out[0]["confidence"] == 0.9

@@ -49,10 +49,13 @@ import json
 import logging
 import math
 import re
+import time
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
 import requests
+
+from .taxon import non_taxon_reason
 
 logger = logging.getLogger(__name__)
 
@@ -223,6 +226,14 @@ _FIGURE_TYPE_PROMPT_KEYWORDS = {
         "outcrop view",
         "outcrop photo",
         "field exposure",
+        # 2026-12-20 live-test fix (Zhang 2021 Fig. 2): lithology-of-section
+        # captions are field photographs of rock units, never fossil plates.
+        "lithology of",
+        "lithological photograph",
+        "lithological photo",
+        "lithologic photograph",
+        "rock photograph",
+        "rock photo",
     ),
     # Phase 64 Plan B: schematic / diagram / reconstruction /
     # phylogenetic figure types. These four new types route to a
@@ -278,11 +289,29 @@ _FIGURE_TYPE_PROMPT_KEYWORDS = {
     ),
     "phylogenetic": (
         "phylogenetic tree",
-        "cladogram",
+        "phylogenies",
         "phylogeny",
-        "evolutionary tree",
         "phylogenetic",
+        "phylogenomic",
+        "cladogram",
         "cladistic",
+        "evolutionary tree",
+        # 2026-12-20 live-test fix (Zhang 2021 Fig. 4): molecular-clock /
+        # time-calibrated trees carry no specimen panels.
+        "time-calibrated tree",
+        "time calibrated tree",
+        "time-calibrated phylogeny",
+        "dated tree",
+        "molecular clock",
+        "mcmc tree",
+        "mcmc",
+        "divergence-time",
+        "divergence time",
+        "bayesian tree",
+        "maximum likelihood tree",
+        "neighbor-joining tree",
+        "neighbour-joining tree",
+        "species tree",
     ),
 }
 
@@ -349,7 +378,10 @@ def classify_figure_type(caption: str | None, image_path: str | None = None) -> 
     # then got species-mined ("An attempt of" shipped as a species).
     # Match "plate"/"plates" as a whole word and veto the words that
     # merely contain the substring.
-    if not any(w in low for w in _PLATE_SUBSTRING_VETO_WORDS) and _PLATE_WORD_RE.search(low):
+    # 2026-12-20: _PLATE_WORD_RE is a whole-word matcher, so plateau/platform
+    # never match it. The old substring veto suppressed genuine "Plate N"
+    # captions that merely mentioned a carbonate platform.
+    if _PLATE_WORD_RE.search(low):
         # Even if plate-like, check if the caption ALSO mentions
         # range/distribution — that overrides.
         for rc_kw in _FIGURE_TYPE_PROMPT_KEYWORDS["range_chart"]:
@@ -360,6 +392,36 @@ def classify_figure_type(caption: str | None, image_path: str | None = None) -> 
     for kw in _FIGURE_TYPE_PROMPT_KEYWORDS["plate"][1:]:
         if kw in low:
             return "plate"
+    # 2026-12-20 live-test fix (Liang 2021 Fig. 10): petrographic thin-section
+    # photomicrographs are photographs, not plates and not range charts.
+    # OpenDataLoader sometimes stitches a same-page neighbour's caption onto
+    # this caption, injecting a chart keyword (e.g. "biostratigraphic") — the
+    # micrograph cue must win over that bleed-through. Runs after the explicit
+    # plate-keyword check so "Plate 1. ... photomicrographs" stays a plate.
+    # Position matters: OpenDataLoader stitches same-page captions, so a
+    # photomicrograph neighbour can be glued onto the tail of a genuine
+    # biostratigraphic compilation caption (and vice versa). Only veto when
+    # the micrograph cue is the EARLIEST cue in the caption.
+    _pm_positions = [
+        _idx
+        for _idx in (
+            low.find(_k)
+            for _k in (
+                "photomicrograph",
+                "microscopic petrology",
+                "cross-polarized light",
+                "plane-polarized light",
+            )
+        )
+        if _idx >= 0
+    ]
+    _rc_positions = [
+        _idx
+        for _idx in (low.find(_k) for _k in _FIGURE_TYPE_PROMPT_KEYWORDS["range_chart"])
+        if _idx >= 0
+    ]
+    if _pm_positions and (not _rc_positions or min(_pm_positions) < min(_rc_positions)):
+        return "photo"
     # 2. Check the more specific paleogeographic_map BEFORE the
     # generic map because "paleogeographic map of..." contains the
     # substring "map of" which would otherwise match the map list.
@@ -413,12 +475,44 @@ def classify_figure_type(caption: str | None, image_path: str | None = None) -> 
     # ... Site U1417").
     if _looks_like_core_chart(caption):
         return "diagram"
+    # 2026-12-20 live-test fix (Zhang 2021 Fig. 2/Fig. 4): only count
+    # plausible binomials, not prose pairs like "Time calibrated" /
+    # "Each node" / "Boundary between".
     _species_clause = re.compile(
-        r"(?:\d{1,2}\s*[.):]\s+[A-Z][a-z]{2,})"  # "1. Dictyomitra"
-        r"|(?:[A-Z][a-z]{3,}\s+[a-z]{3,})"  # "Dictyomitra formosa"
+        r"(?:\d{1,2}\s*[.):]\s+([A-Z][a-z]{2,}))"  # "1. Dictyomitra"
+        r"|([A-Z][a-z]{3,}\s+[a-z]{3,})"  # "Dictyomitra formosa"
         r"|(?:Figs?\s+\d)",  # "Figs 1" / "Fig 2"
     )
-    if len(_species_clause.findall(caption)) >= 2:
+    # 2026-12-20 live-test fix (Liang 2021 Fig. 3/6/7): a real binomial is
+    # followed by punctuation, an author-year citation or a taxonomic
+    # connector — never by another plain lowercase English word. Caption
+    # prose such as "Three measured geological sections", "General
+    # lithofacies and sedimentary structures" or "Triassic trench-slope
+    # basin" ends the candidate pair in a lowercase continuation word;
+    # counting those as species turned every cross-section / outcrop-photo
+    # collage caption into a "plate" and burned the whole figure budget on
+    # segmenting images that produce zero species rows.
+    _TAXON_FOLLOW_WORDS = frozenset(
+        {"et", "ex", "sp", "spp", "cf", "aff", "nov", "gen", "indet", "sensu", "emend"}
+    )
+
+    def _pair_continues_in_prose(caption_text: str, end: int) -> bool:
+        tail = caption_text[end : end + 40]
+        follow = re.match(r"\s*-?\s*([a-z][a-z-]*)", tail)
+        if not follow:
+            return False
+        word = follow.group(1)
+        return len(word) >= 2 and word not in _TAXON_FOLLOW_WORDS
+
+    _species_hits = 0
+    for _m in _species_clause.finditer(caption):
+        _pair = _m.group(2)
+        if _pair:
+            if non_taxon_reason(_pair) is None and not _pair_continues_in_prose(caption, _m.end()):
+                _species_hits += 1
+        else:
+            _species_hits += 1
+    if _species_hits >= 2:
         return "plate"
     # 9. Fallback.
     return "other"
@@ -542,6 +636,9 @@ class RangeChartResult:
     status: str = "ok"
     error: str | None = None
     error_message: str | None = None
+    # 2026-12-20 (A1): structured error classification so callers can
+    # distinguish ThinkingTruncated / HTTP429 / JSONParseError / Timeout.
+    error_type: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -564,6 +661,7 @@ class RangeChartResult:
             # class + message) for callers that need structured failure
             # context (e.g. UI banners, log aggregators).
             "error_message": self.error_message,
+            "error_type": self.error_type,
         }
 
 
@@ -735,30 +833,16 @@ def extract_range_chart(
     base_url: str,
     model: str,
     timeout_sec: int = 120,
+    max_tokens: int = 16384,
+    max_tokens_cap: int = 32768,
+    max_retries: int = 2,
 ) -> RangeChartResult:
     """Extract geological info from a stratigraphic range chart image.
 
-    Parameters
-    ----------
-    paper_id, figure_id : str
-        Identifiers propagated into the result so downstream code can
-        join range-chart records to per-panel records by figure_id.
-    caption : str
-        Figure caption; included in the prompt for grounding.
-    image_path : str
-        Absolute path to the figure image (PNG/JPG). Must be readable.
-    api_key, base_url, model : str
-        LLM-Anthropic-compatible API configuration. The caller is
-        responsible for sourcing these from the active environment
-        (typically loaded from ``.env``).
-    timeout_sec : int
-        Request timeout for the API call.
-
-    Returns
-    -------
-    RangeChartResult with the parsed fields. On error, returns a result
-    with empty lists and confidence=0.0; never raises — the caller
-    decides how to handle the failure (typically: log + skip).
+    Returns a RangeChartResult (empty lists + confidence 0.0 on error;
+    never raises). ``error_type`` classifies failures. Retries transient
+    HTTP/transport errors, and escalates max_tokens once when the model
+    exhausts the budget inside thinking (stop_reason=max_tokens, no text).
     """
     import base64
     import mimetypes
@@ -795,25 +879,33 @@ def extract_range_chart(
         "Extract the geological information as the strict JSON contract."
     )
 
-    resp = None
-    try:
-        # Audit H4: use ``with`` so the response is closed even if a
-        # non-RequestException (e.g. MemoryError, urllib3 internal
-        # error) escapes ``requests.post``. Pre-fix, ``resp`` could
-        # remain undefined when the post raised; the trailing
-        # ``finally`` block then raised NameError, both masking the
-        # real error and leaking the connection.
+    _rt_max_tokens = max(1024, int(max_tokens or 16384))
+    _rt_hard_cap = max(_rt_max_tokens, int(max_tokens_cap or 32768))
+    _rt_attempts_left = max(0, int(max_retries or 0))
+    _rt_escalated = False
+    _rt_url = f"{base_url.rstrip('/')}/v1/messages"
+    _rt_headers = {
+        "x-api-key": api_key,
+        "anthropic-version": "2023-06-01",
+        "content-type": "application/json",
+    }
+    payload: dict[str, Any] | None = None
+    raw_text = ""
+
+    while True:
+        _http_status: int | None = None
+        _http_snippet = ""
+        payload = None
         try:
+            # Audit H4: use ``with`` so the response is closed even if a
+            # non-RequestException (e.g. MemoryError, urllib3 internal
+            # error) escapes ``requests.post``.
             with requests.post(
-                f"{base_url.rstrip('/')}/v1/messages",
-                headers={
-                    "x-api-key": api_key,
-                    "anthropic-version": "2023-06-01",
-                    "content-type": "application/json",
-                },
+                _rt_url,
+                headers=_rt_headers,
                 json={
                     "model": model,
-                    "max_tokens": 4000,
+                    "max_tokens": _rt_max_tokens,
                     "system": _RANGE_CHART_SYSTEM_PROMPT,
                     "messages": [
                         {
@@ -836,64 +928,117 @@ def extract_range_chart(
             ) as _resp:
                 resp = _resp
                 if resp.status_code != 200:
-                    logger.warning(
-                        "range_chart API returned %d for %s/%s: %s",
-                        resp.status_code,
-                        paper_id,
-                        figure_id,
-                        resp.text[:200],
-                    )
-                    # M21: don't return a silent empty result. Mark
-                    # the result as an error and attach a short
-                    # description so callers / the UI can surface
-                    # the actual failure mode.
-                    result.status = "error"
-                    result.error = f"HTTP {resp.status_code}: {resp.text[:200]}"
-                    result.error_message = f"HTTPError: status={resp.status_code}"
-                    return result
-                try:
-                    payload = resp.json()
-                except ValueError as exc:
-                    # M21: JSON-decode failures used to be silent
-                    # (empty result, no error). Mark them as errors
-                    # with the underlying message.
-                    result.status = "error"
-                    result.error = f"JSON decode error: {exc}"
-                    result.error_message = f"ValueError: {exc}"
-                    return result
+                    _http_status = int(resp.status_code)
+                    try:
+                        _http_snippet = resp.text[:200]
+                    except Exception:
+                        _http_snippet = ""
+                else:
+                    try:
+                        payload = resp.json()
+                    except ValueError as exc:
+                        result.status = "error"
+                        result.error_type = "JSONDecodeError"
+                        result.error = f"JSON decode error: {exc}"
+                        result.error_message = f"ValueError: {exc}"
+                        return result
         except requests.RequestException as exc:
+            if _rt_attempts_left > 0:
+                _rt_attempts_left -= 1
+                _rt_wait = min(2.0, 0.5 * (2 ** (1 - _rt_attempts_left)))
+                logger.warning(
+                    "range_chart API call failed for %s/%s (%s); retrying in %.1fs",
+                    paper_id,
+                    figure_id,
+                    exc,
+                    _rt_wait,
+                )
+                time.sleep(_rt_wait)
+                continue
             logger.warning("range_chart API call failed for %s/%s: %s", paper_id, figure_id, exc)
-            # M21: transport-level failures (DNS, connect, timeout)
-            # used to return an empty result indistinguishable from
-            # success-with-no-data. Mark as error.
             result.status = "error"
             exc_cls = exc.__class__.__name__
+            result.error_type = exc_cls
             result.error = str(exc)
             result.error_message = f"{exc_cls}: {exc}"
             return result
-    finally:
-        # Belt-and-braces: ``with`` already closed, but if the
-        # assignment to ``resp`` itself failed before ``with`` entered,
-        # we still need to drop the attribute to allow GC.
-        resp = None
+        finally:
+            resp = None
 
-    raw_text = ""
-    for c in payload.get("content", []):
-        if c.get("type") == "text":
-            raw_text = c.get("text", "")
-            break
+        if payload is None:
+            # Non-200 HTTP response.
+            if (_http_status == 429 or (_http_status or 0) >= 500) and _rt_attempts_left > 0:
+                _rt_attempts_left -= 1
+                _rt_wait = min(2.0, 0.5 * (2 ** (1 - _rt_attempts_left)))
+                logger.warning(
+                    "range_chart API returned %s for %s/%s; retrying in %.1fs",
+                    _http_status,
+                    paper_id,
+                    figure_id,
+                    _rt_wait,
+                )
+                time.sleep(_rt_wait)
+                continue
+            logger.warning(
+                "range_chart API returned %s for %s/%s: %s",
+                _http_status,
+                paper_id,
+                figure_id,
+                _http_snippet,
+            )
+            result.status = "error"
+            result.error_type = f"HTTP{_http_status}"
+            result.error = f"HTTP {_http_status}: {_http_snippet}"
+            result.error_message = f"HTTPError: status={_http_status}"
+            return result
+
+        raw_text = ""
+        for _c in payload.get("content", []) or []:
+            if not isinstance(_c, dict):
+                continue
+            if _c.get("type") == "text":
+                _candidate = _c.get("text", "") or ""
+                if _candidate.strip():
+                    raw_text = _candidate
+                    break
+        _stop_reason = payload.get("stop_reason")
+        if not raw_text.strip() and _stop_reason == "max_tokens":
+            # 2026-12-20 (A1): adaptive-thinking models can burn the whole
+            # max_tokens budget inside thinking and return no text block.
+            # Escalate once (doubling) instead of surfacing the misleading
+            # "JSON parse error: empty text".
+            if not _rt_escalated and _rt_max_tokens < _rt_hard_cap:
+                _rt_new_max = min(_rt_hard_cap, max(_rt_max_tokens * 2, _rt_max_tokens + 8192))
+                logger.warning(
+                    "range_chart hit thinking-only max_tokens stop for %s/%s; "
+                    "retrying once with max_tokens=%d",
+                    paper_id,
+                    figure_id,
+                    _rt_new_max,
+                )
+                _rt_max_tokens = _rt_new_max
+                _rt_escalated = True
+                continue
+            result.raw_response = ""
+            result.status = "error"
+            result.error_type = "ThinkingTruncated"
+            result.error = "ThinkingTruncated: LLM output exhausted max_tokens inside thinking"
+            result.error_message = (
+                f"ThinkingTruncated: no text block (stop_reason=max_tokens, "
+                f"max_tokens={_rt_max_tokens})"
+            )
+            return result
+        break
+
     result.raw_response = raw_text
 
     try:
         parsed = _safe_json_loads(raw_text)
     except ValueError as exc:
         logger.warning("range_chart JSON parse failed for %s/%s: %s", paper_id, figure_id, exc)
-        # M21 (audit 2026-08-01): previously this returned a
-        # ``status="ok"`` empty result — indistinguishable from
-        # "API said no data here". Mark as error and surface the
-        # exception class + message so callers can distinguish
-        # JSON-parse failures from genuine empty extractions.
+        # M21 (audit 2026-08-01): mark parse failures as status="error".
         result.status = "error"
+        result.error_type = "JSONParseError"
         result.error = f"JSON parse error: {exc}"
         result.error_message = f"ValueError: {exc}"
         return result
