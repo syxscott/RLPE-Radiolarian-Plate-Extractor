@@ -20,7 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 
-APP_SRC = (Path(__file__).resolve().parents[1] / "src" / "rlpe" / "api" / "app.py").read_text(
+APP_SRC = (Path(__file__).resolve().parents[1] / "src" / "rlpe" / "api" / "jobs_service.py").read_text(
     encoding="utf-8"
 )
 

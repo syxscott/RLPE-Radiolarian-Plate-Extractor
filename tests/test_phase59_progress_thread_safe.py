@@ -13,6 +13,7 @@ concurrent worker emissions are serialised.
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_module_source
 
 import sys
 import threading
@@ -36,7 +37,7 @@ def _make_pipeline_with_callback(cb):
 
 def test_emit_progress_uses_lock() -> None:
     """Bug 2.5 source-guard: _emit_progress wraps the callback in a lock."""
-    src = (Path(__file__).resolve().parents[1] / "src/rlpe/pipeline.py").read_text(encoding="utf-8")
+    src = pipeline_module_source("runtime")
     assert "self._progress_lock" in src, (
         "Pipeline must expose _progress_lock (threading.Lock) for serialised progress callbacks."
     )

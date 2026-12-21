@@ -16,6 +16,7 @@ the same-day scientific round in test_scientific_fixes_2026_10_24.py):
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_module_source
 
 from types import SimpleNamespace
 
@@ -361,7 +362,7 @@ def test_regex_parse_caption_cached_and_isolated():
 def test_run_retries_failed_pdf_once():
     from pathlib import Path
 
-    src = Path("src/rlpe/pipeline.py").read_text(encoding="utf-8")
+    src = pipeline_module_source("runtime")
     assert "retry also failed for" in src
     assert "retry_rows = submit_fn(pdf)" in src
     assert "for _r in retry_rows:" in src

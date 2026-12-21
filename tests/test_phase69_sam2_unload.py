@@ -171,7 +171,7 @@ class TestWebApiUnloadsSam2:
         ``unload_sam2()`` inside its finally block (the block at line
         ~2587 that owns ``stop_hb``/``hb_thread.join`` — NOT the small
         ``finally`` inside ``_run_job_with_concurrency``)."""
-        src = (Path(__file__).resolve().parents[1] / "src" / "rlpe" / "api" / "app.py").read_text(
+        src = (Path(__file__).resolve().parents[1] / "src" / "rlpe" / "api" / "jobs_service.py").read_text(
             encoding="utf-8"
         )
         # The structural fix must be present somewhere in the file.
@@ -212,7 +212,7 @@ class TestWebApiUnloadsSam2:
         never assigned because ``.run()`` raised before assignment).
         The audit caught this exact class of leak in M-YO-1.
         """
-        src = (Path(__file__).resolve().parents[1] / "src" / "rlpe" / "api" / "app.py").read_text(
+        src = (Path(__file__).resolve().parents[1] / "src" / "rlpe" / "api" / "jobs_service.py").read_text(
             encoding="utf-8"
         )
         # Look for the binding pattern: ``_pipeline = RadiolarianPipeline(...)``.

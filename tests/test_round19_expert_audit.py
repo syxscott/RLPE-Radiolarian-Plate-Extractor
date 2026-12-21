@@ -28,6 +28,7 @@ causes, each of which produced fabricated per-panel data:
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_source
 
 import sys
 from pathlib import Path
@@ -87,11 +88,11 @@ def test_caller_assigns_geology_scope():
     ``_enrich_llm_first_results`` path must stamp ``geology_scope``
     on every panel so the operator can distinguish figure-level
     data from panel-specific data from empty (no info)."""
-    src = _read("src/rlpe/pipeline.py")
+    src = pipeline_source()
     # Both call sites must set the scope. The function bodies are
     # large (>5000 chars), so we look at the section between the
     # function header and the next ``def `` at the same indent.
-    for call in ("_process_region", "_enrich_llm_first_results"):
+    for call in ("_match_and_enrich_classical", "_enrich_llm_first_results"):
         idx = src.find(f"def {call}")
         assert idx > 0, f"{call} missing"
         # Find the next "def " at column 0 (next top-level function).
@@ -121,8 +122,8 @@ def test_first_panel_only_inherits_figure_level():
     from setting text ("section_context"), or nothing ("none"). The
     fabrication risk the old guard guarded against is now handled by
     the caption-first priority plus the ages_consistent filter."""
-    src = _read("src/rlpe/pipeline.py")
-    for call in ("_process_region", "_enrich_llm_first_results"):
+    src = pipeline_source()
+    for call in ("_match_and_enrich_classical", "_enrich_llm_first_results"):
         idx = src.find(f"def {call}")
         assert idx > 0, f"{call} missing"
         next_def = src.find("\n    def ", idx + 10)
@@ -140,7 +141,7 @@ def test_placeholder_function_name_correct():
     ``_is_placeholder_caption``). The pipeline caller must import
     the correct name or the panel-scope check NameErrors and
     silently falls back to fabricating data."""
-    src = _read("src/rlpe/pipeline.py")
+    src = pipeline_source()
     # Must NOT use the wrong name
     assert "_is_placeholder_caption(" not in src, (
         "pipeline.py uses _is_placeholder_caption which doesn't exist. "

@@ -30,7 +30,8 @@ REPO = Path(__file__).resolve().parents[1]
 WEB_HTML = REPO / "web" / "index.html"
 WEB_JS = REPO / "web" / "js" / "app.js"
 WEB_CSS = REPO / "web" / "css" / "style.css"
-API_APP = REPO / "src" / "rlpe" / "api" / "app.py"
+API_JOBS = REPO / "src" / "rlpe" / "api" / "routers" / "jobs.py"
+API_SECURITY = REPO / "src" / "rlpe" / "api" / "security.py"
 GUI = REPO / "src" / "rlpe" / "gui"
 
 
@@ -324,8 +325,8 @@ class TestExportSearchMatchesFrontend:
     """导出必须与前端 filterRows 搜同一套字段（否则「看得见却导不出」）。"""
 
     def test_export_filter_includes_caption_snippet_source_guard(self) -> None:
-        src = API_APP.read_text(encoding="utf-8")
-        m = re.search(r"def export_job_xlsx\(.*?(?=\n    @app\.|\ndef |\n@app\.)", src, re.S)
+        src = API_JOBS.read_text(encoding="utf-8")
+        m = re.search(r"def export_job_xlsx\(.*?(?=\n    @router\.|\ndef |\n@router\.)", src, re.S)
         assert m, "找不到 export_job_xlsx 定义"
         body = m.group(0)
         assert "caption_snippet" in body, (
@@ -609,7 +610,7 @@ class TestWebUploadLimit:
         m = re.search(r"MAX_FILE_SIZE\s*=\s*(\d+)\s*\*\s*1024\s*\*\s*1024", js)
         assert m, "找不到 MAX_FILE_SIZE 定义"
         mb = int(m.group(1))
-        api_src = API_APP.read_text(encoding="utf-8")
+        api_src = API_SECURITY.read_text(encoding="utf-8")
         # 服务端可能写成 `MAX_UPLOAD_SIZE_MB = 100` 或
         # `MAX_UPLOAD_SIZE_MB = _env_int("RLPE_MAX_UPLOAD_MB", 100)`，
         # 两种形式都要能取到默认值。

@@ -14,6 +14,7 @@ These tests lock down the four expected behaviours + a source guard.
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_module_source
 
 import sys
 from pathlib import Path
@@ -333,9 +334,7 @@ class TestPhase67SourceGuard:
         relationship between ``_recover_bboxes_via_segmentation`` and
         ``self.segmenter._segment_with_opencv``.
         """
-        src = (Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py").read_text(
-            encoding="utf-8"
-        )
+        src = pipeline_module_source("detection")
         # Both pieces of the design must be present.
         assert "def _recover_bboxes_via_segmentation" in src, (
             "_recover_bboxes_via_segmentation removed — Phase 67 fix reverted"
@@ -375,9 +374,7 @@ class TestRecoverBboxesIoUPairing:
         The two-pass design (hinted panels first, then Hungarian on
         the rest) is the BLOCKER-#4 fix.
         """
-        src = (Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py").read_text(
-            encoding="utf-8"
-        )
+        src = pipeline_module_source("detection")
         marker_start = src.find("def _recover_bboxes_via_segmentation")
         assert marker_start >= 0
         marker_end = src.find("\n    def ", marker_start + 1)

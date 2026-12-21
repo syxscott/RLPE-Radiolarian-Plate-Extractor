@@ -21,6 +21,7 @@ silently reopen it:
 
 from __future__ import annotations
 
+import ast
 import importlib
 import json
 import sys
@@ -526,7 +527,7 @@ def test_delete_all_results_leaves_running_job_rows(monkeypatch) -> None:
 
 
 def test_upload_forwards_expert_options_to_the_pipeline() -> None:
-    src = _text("src/rlpe/api/app.py")
+    src = _text("src/rlpe/api/jobs_service.py")
 
     # Scope the assertions to the kwargs-construction block. A plain
     # substring search over the whole file would still pass if the
@@ -545,7 +546,15 @@ def test_upload_forwards_expert_options_to_the_pipeline() -> None:
         "the per-field option routes are no longer applied before PipelineConfig"
     )
 
-    table = src[src.index("_JOB_OPTION_ROUTES:") : src.index("def _coerce_job_option(")]
+    tree = ast.parse(src)
+    route_table = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.AnnAssign)
+        and isinstance(node.target, ast.Name)
+        and node.target.id == "_JOB_OPTION_ROUTES"
+    )
+    table = ast.get_source_segment(src, route_table) or ""
     for key in (
         "caption_window",
         "od_caption_window",
@@ -579,7 +588,7 @@ def test_upload_forwards_expert_options_to_the_pipeline() -> None:
 
 
 def test_run_job_tolerates_a_purged_cache_entry() -> None:
-    src = _text("src/rlpe/api/app.py")
+    src = _text("src/rlpe/api/jobs_service.py")
 
     assert 'entry is not None and entry.get("status") not in {"cancelled"}' in src, (
         "deleting a job while its worker finishes raised AttributeError on the missing cache entry"

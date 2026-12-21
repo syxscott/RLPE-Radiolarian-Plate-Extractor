@@ -19,6 +19,7 @@ and ``test_round28_caption_page_distance.py``.
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_source
 
 import sys
 from pathlib import Path
@@ -96,14 +97,14 @@ def test_grobid_error_types_constant_defined():
 def test_pipeline_forwards_retry_and_timeout_to_grobid_client():
     """pipeline.py must forward ``grobid_max_retries`` + ``grobid_timeout``
     from config.extra into the GrobidClient constructor."""
-    src = _read("src/rlpe/pipeline.py")
+    src = pipeline_source()
     assert 'max_retries=int(self.config.extra.get("grobid_max_retries"' in src
     assert 'timeout=int(self.config.extra.get("grobid_timeout"' in src
 
 
 def test_pipeline_od_fallback_block_present():
     """The OD-fallback path inside ``_process_one_pdf_grobid`` must exist."""
-    src = _read("src/rlpe/pipeline.py")
+    src = pipeline_source()
     assert "self._process_one_pdf_od" in src
     assert "extraction_source" in src  # the row-tagging
     assert "od_after_grobid_failed" in src
@@ -111,7 +112,7 @@ def test_pipeline_od_fallback_block_present():
 
 def test_pipeline_cycle_guard_set_present():
     """The ``_grobid_in_progress`` set must be declared + used."""
-    src = _read("src/rlpe/pipeline.py")
+    src = pipeline_source()
     assert "_grobid_in_progress" in src
     assert "_grobid_in_progress.add" in src
     assert "_grobid_in_progress.discard" in src
@@ -120,7 +121,7 @@ def test_pipeline_cycle_guard_set_present():
 def test_pipeline_od_skips_recursive_grobid_call():
     """``_process_one_pdf_od`` must skip the recursive GROBID call when
     paper_id is already in ``_grobid_in_progress`` to break the cycle."""
-    src = _read("src/rlpe/pipeline.py")
+    src = pipeline_source()
     assert "in self._grobid_in_progress" in src
     # Comment must explain the cycle
     assert "cycle" in src.lower()

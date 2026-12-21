@@ -13,6 +13,7 @@ Locks in the four-part Round 18 user-requested enrichment:
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_source
 
 import sys
 from pathlib import Path
@@ -92,7 +93,7 @@ def test_geology_record_dataclass_has_new_fields():
 def test_use_geo_vision_default_true_in_joboptions():
     """``JobOptions.use_geo_vision`` must default to True so web-UI
     users get all 25 geology fields without flipping a flag."""
-    src = _read("src/rlpe/api/app.py")
+    src = _read("src/rlpe/api/schemas.py")
     assert "use_geo_vision: bool = True" in src, (
         "JobOptions.use_geo_vision default must be True. The Round 18 "
         "enrichment is opt-in otherwise and most users never see the "
@@ -104,7 +105,7 @@ def test_plate_figure_type_in_geo_vision_allowlist():
     """``plate`` must be in the default ``geo_vision_figure_types``
     allowlist so per-plate figures (the bulk of radiolarian papers)
     are extracted via the vision path."""
-    src = _read("src/rlpe/pipeline.py")
+    src = pipeline_source()
     # Locate the default list and confirm "plate" is the first entry
     # (it should be — plate figures are the common case).
     idx = src.find('"plate",\n                "range_chart"')
@@ -119,7 +120,7 @@ def test_geo_vision_options_propagate_to_extra():
     """``use_geo_vision`` and ``geo_vision_figure_types`` must be
     copied from JobOptions into ``cfg.extra`` so the pipeline
     actually reads them."""
-    src = _read("src/rlpe/api/app.py")
+    src = _read("src/rlpe/api/jobs_service.py")
     # The propagation block must list both keys.
     assert '"use_geo_vision"' in src, "use_geo_vision not propagated to extra"
     assert '"geo_vision_figure_types"' in src, "geo_vision_figure_types not propagated to extra"
@@ -153,14 +154,14 @@ def test_paleo_enrichment_wired_into_pipeline():
     the default OD path — and every LLM-first row — gets paleo
     enrichment too. The guard tracks the new location.
     """
-    src = _read("src/rlpe/pipeline.py")
+    src = pipeline_source()
     assert "enrich_geology_record" in src, (
         "Pipeline doesn't call enrich_geology_record. The C fix is "
         "staged in the module but never invoked."
     )
     # Must import the helper inside _finalize_rows and iterate the
     # geology_links list of each kept row.
-    assert "from .paleo_reconstruction import enrich_geology_record" in src, (
+    assert "from ..paleo_reconstruction import enrich_geology_record" in src, (
         "Pipeline must import enrich_geology_record in _finalize_rows."
     )
     idx = src.find("for gl in geo_links:")

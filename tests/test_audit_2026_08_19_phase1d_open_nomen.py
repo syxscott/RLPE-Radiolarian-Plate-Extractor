@@ -22,6 +22,10 @@ prompt drift and accidental removal of the discount helper.
 
 from __future__ import annotations
 
+from tests._source_helpers import (
+    semantic_engine_module_source,
+)
+
 import json
 import sys
 from pathlib import Path
@@ -362,7 +366,7 @@ class TestSourceGuards:
         cannot be silently removed."""
         from rlpe import semantic_engine
 
-        src = Path(semantic_engine.__file__).read_text(encoding="utf-8")
+        src = semantic_engine_module_source("engine_stages")
         # Locate the parse_caption function (it contains
         # ``_normalize_species`` call) — we just check the file
         # overall has the call.

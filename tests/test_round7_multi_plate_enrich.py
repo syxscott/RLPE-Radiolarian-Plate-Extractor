@@ -9,6 +9,7 @@ Verify that:
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_source
 
 import sys
 from pathlib import Path
@@ -172,18 +173,14 @@ class TestPipelineEnrichmentGate:
     """Source guard: pipeline._apply_multi_plate_enrichment must gate correctly."""
 
     def test_method_exists(self):
-        text = (Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py").read_text(
-            encoding="utf-8"
-        )
+        text = pipeline_source()
         assert "_apply_multi_plate_enrichment" in text, (
             "pipeline.py must implement _apply_multi_plate_enrichment for Round 7"
         )
 
     def test_skips_map_range_chart_stubs(self):
         """The enrichment pass must not re-process MAP_CONTEXT / RANGE_CHART stubs."""
-        text = (Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py").read_text(
-            encoding="utf-8"
-        )
+        text = pipeline_source()
         idx = text.find("def _apply_multi_plate_enrichment")
         assert idx > 0
         # Find next method definition
@@ -197,9 +194,7 @@ class TestPipelineEnrichmentGate:
     def test_accepts_od_figures_param(self):
         """The enrichment pass must accept ``od_figures`` so it can rescue
         figures the per-figure loop dropped entirely (Bug #1 fix)."""
-        text = (Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py").read_text(
-            encoding="utf-8"
-        )
+        text = pipeline_source()
         idx = text.find("def _apply_multi_plate_enrichment")
         assert idx > 0
         # Scan forward for the next def or top-level keyword to find the
@@ -226,9 +221,7 @@ class TestPipelineEnrichmentGate:
         """When an OD figure has NO matching results row (because the per-
         figure loop crashed or skipped), enrichment must still fire for
         that figure (the original Bandini 2011 pl05/pl08/pl09 case)."""
-        text = (Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py").read_text(
-            encoding="utf-8"
-        )
+        text = pipeline_source()
         idx = text.find("def _apply_multi_plate_enrichment")
         assert idx > 0
         next_def = text.find("\n    def ", idx + 1)

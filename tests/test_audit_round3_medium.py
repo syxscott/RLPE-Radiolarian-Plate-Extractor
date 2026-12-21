@@ -19,6 +19,10 @@ working for trailing-fence / trailing-prose responses.
 
 from __future__ import annotations
 
+from tests._source_helpers import (
+    semantic_engine_module_source,
+)
+
 import json
 import sys
 from pathlib import Path
@@ -200,8 +204,7 @@ class TestThinkingRetryLockScope:
         """
         from pathlib import Path as _Path
 
-        path = _Path(__file__).resolve().parents[1] / "src" / "rlpe" / "semantic_engine.py"
-        text = path.read_text(encoding="utf-8")
+        text = semantic_engine_module_source("engine_core")
         marker = "def _infer_vision("
         i = text.find(marker)
         assert i > 0
@@ -238,8 +241,7 @@ class TestThinkingRetryLockScope:
         handler) doesn't deadlock."""
         from pathlib import Path as _Path
 
-        path = _Path(__file__).resolve().parents[1] / "src" / "rlpe" / "semantic_engine.py"
-        text = path.read_text(encoding="utf-8")
+        text = semantic_engine_module_source("engine_core")
         # The lock is constructed as either ``RLock()`` or
         # ``threading.RLock()``. We accept both spellings.
         assert "RLock" in text, (
@@ -250,7 +252,7 @@ class TestThinkingRetryLockScope:
         init_marker = "self._thinking_retry_lock = "
         i = text.find(init_marker)
         assert i > 0
-        snippet = text[i : i + 40]
+        snippet = text[i : i + 80]
         assert "RLock" in snippet, (
             f"_thinking_retry_lock must be assigned from RLock(), got: {snippet!r}"
         )

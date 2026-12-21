@@ -66,7 +66,8 @@ class TestDeterministicWiring:
 
 class TestWebForwardingGuards:
     def test_extra_builder_forwards_dropped_fields(self):
-        src = (_ROOT / "src" / "rlpe" / "api" / "app.py").read_text(encoding="utf-8")
+        src = (_ROOT / "src" / "rlpe" / "api" / "jobs_service.py").read_text(encoding="utf-8")
+        schema_src = (_ROOT / "src" / "rlpe" / "api" / "schemas.py").read_text(encoding="utf-8")
         for key in (
             "gemma_conf_threshold",
             "llm_prompt_lang",
@@ -76,7 +77,7 @@ class TestWebForwardingGuards:
             assert f'"{key}",' in src, (
                 f"web extra builder must forward {key} (audit 2026-09-06 A2/A3/B11)"
             )
-        assert "llm_interactive: bool | None = None" in src, (
+        assert "llm_interactive: bool | None = None" in schema_src, (
             "JobOptions must declare llm_interactive to stop the "
             "dropped-unknown-field warning on every LLM upload"
         )
@@ -91,7 +92,7 @@ class TestWebForwardingGuards:
         assert "models/radiolarian_yolo_v1.pt" in src
 
     def test_web_yolo_default_fallback(self):
-        src = (_ROOT / "src" / "rlpe" / "api" / "app.py").read_text(encoding="utf-8")
+        src = (_ROOT / "src" / "rlpe" / "api" / "jobs_service.py").read_text(encoding="utf-8")
         assert 'options.get("yolo_model_path") or "models/radiolarian_yolo_v1.pt"' in src, (
             "web YOLO jobs with the default empty model path must fall back "
             "to the packaged radiolarian weights instead of failing config "

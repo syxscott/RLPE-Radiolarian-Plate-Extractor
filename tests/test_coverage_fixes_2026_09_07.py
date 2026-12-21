@@ -16,6 +16,7 @@ Covers the fixes from the 40-paper coverage run:
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_source
 
 import sys
 from pathlib import Path
@@ -98,7 +99,7 @@ class TestStage2Override:
         """The F4 override must exist at the Stage 2 rejection point with
         the >=2 evidence threshold, and the rejection must remain the
         default for weak captions."""
-        src = (_ROOT / "src" / "rlpe" / "pipeline.py").read_text(encoding="utf-8")
+        src = pipeline_source()
         assert "stage2_overridden" in src, "F4 override diagnostic flag missing"
         assert "_cap_evidence >= 2" in src, "F4 threshold must be >=2 signals"
         # override sits inside the Stage 2 rejection branch
@@ -167,7 +168,7 @@ class TestYoloPanelDetectorWiring:
         assert 'cfg.extra["od_panel_detector"]' in src
 
     def test_pipeline_source_guard(self):
-        src = (_ROOT / "src" / "rlpe" / "pipeline.py").read_text(encoding="utf-8")
+        src = pipeline_source()
         assert 'self.config.extra.get("od_panel_detector") == "yolo"' in src
         assert "_yolo_panels_used" in src
         # weights committed

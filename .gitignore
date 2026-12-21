@@ -106,6 +106,7 @@ replay_pid*.log
 
 # 大体量数据导出与本地报告(344MB pptx 模板/渲染产物):留在本地,不入 git
 /放射虫图版数据导出_*.csv
+/data/exports/
 /reports/
 
 # gbdb_prep regenerable artifacts

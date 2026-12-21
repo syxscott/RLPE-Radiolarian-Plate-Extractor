@@ -5,6 +5,11 @@ Every test cites the defect it pins, with the evidence that surfaced it
 """
 
 from __future__ import annotations
+from tests._source_helpers import (
+    pipeline_source,
+    semantic_engine_module_source,
+    semantic_engine_source,
+)
 
 import importlib
 import re
@@ -138,7 +143,7 @@ def test_verdict_missing_stamp_source_guard():
     """The majority-vote PanelMatch construction must stamp the absence of
     an is_radiolarian verdict into raw (the stage-4 merge refuses to
     promote the species on that flag)."""
-    se = Path("src/rlpe/semantic_engine.py").read_text(encoding="utf-8")
+    se = semantic_engine_module_source("engine_stages")
     assert '"is_radiolarian_verdict_missing": True' in se
     assert '_verdict_missing = "is_radiolarian" not in (best or {})' in se
     # the archive of the winning sample text must also be present
@@ -148,17 +153,17 @@ def test_verdict_missing_stamp_source_guard():
 def test_stage4_source_guards():
     """Source guards: stage-4 merge consults the verdict-missing flag and
     both attestation gates; PanelMatch carries open_nomenclature_strength."""
-    src = Path("src/rlpe/pipeline.py").read_text(encoding="utf-8")
+    src = pipeline_source()
     assert "is_radiolarian_verdict_missing" in src
     assert "_genus_supported(" in src
     assert "_epithet_supported(" in src
     assert "epithet_not_in_text" in src
     assert "open_nomenclature_strength" in src
 
-    se = Path("src/rlpe/semantic_engine.py").read_text(encoding="utf-8")
+    se = semantic_engine_source()
     assert "open_nomenclature_strength: str = " in se
     # the majority-vote construction must parse the field from `best`
-    assert 'best.get("open_nomenclature_strength")' in se
+    assert 'best.get("open_nomenclature_strength")' in semantic_engine_module_source("engine_stages")
 
 
 # ---------------------------------------------------------------------------
@@ -542,7 +547,7 @@ def test_anchor_filter_collects_dropped_conflicts():
 
 
 def test_pipeline_stamps_age_conflicts_metadata():
-    src = Path("src/rlpe/pipeline.py").read_text(encoding="utf-8")
+    src = pipeline_source()
     assert "age_conflicts_dropped" in src
 
 
@@ -582,7 +587,7 @@ def test_engine_temperature_default_is_zero():
 
     from rlpe.semantic_engine import SemanticEngine
 
-    src = inspect.getsource(SemanticEngine)
+    src = inspect.getsource(SemanticEngine.__init__)
     m = re.search(r'setdefault\("llm_temperature",\s*([\d.]+)\)', src)
     assert m, "llm_temperature default not found"
     assert float(m.group(1)) == 0.0
@@ -599,7 +604,7 @@ def test_backend_temperature_defaults_are_zero():
 
 
 def test_model_version_fallback_source_guard():
-    src = Path("src/rlpe/pipeline.py").read_text(encoding="utf-8")
+    src = pipeline_source()
     assert "llm_model_version" in src
     assert 'get("llm_model")' in src
 

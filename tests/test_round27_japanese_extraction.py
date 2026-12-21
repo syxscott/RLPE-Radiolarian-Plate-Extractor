@@ -20,6 +20,10 @@ source-guard assertions.
 """
 
 from __future__ import annotations
+from tests._source_helpers import (
+    pipeline_source,
+    semantic_engine_module_source,
+)
 
 import sys
 from pathlib import Path
@@ -260,7 +264,7 @@ def test_cli_exposes_llm_prompt_lang_flag():
 def test_pipeline_forwards_ocr_lang_to_ocr_backend():
     """Source guard: pipeline.py must pass ``lang=`` to ``OCRBackend``
     so the configured languages actually reach the engine."""
-    src = _read("src/rlpe/pipeline.py")
+    src = pipeline_source()
     # The OCRBackend( ... ) call must include lang=...
     assert "OCRBackend(" in src
     # Find the call and verify lang is forwarded.
@@ -273,7 +277,7 @@ def test_pipeline_forwards_ocr_lang_to_ocr_backend():
 def test_pipeline_forwards_llm_prompt_lang_to_parse_caption():
     """Source guard: pipeline.py must thread ``llm_prompt_lang`` through
     ``_resolve_llm_prompt_lang`` to the two ``parse_caption`` call sites."""
-    src = _read("src/rlpe/pipeline.py")
+    src = pipeline_source()
     assert "_resolve_llm_prompt_lang" in src
     assert "llm_prompt_lang" in src
 
@@ -413,7 +417,7 @@ def test_phase27_anchored_in_opendataloader_extractor():
 
 
 def test_phase27_anchored_in_semantic_engine():
-    src = _read("src/rlpe/semantic_engine.py")
+    src = semantic_engine_module_source("prompts") + "\n" + semantic_engine_module_source("engine_stages")
     assert "_PARSE_CAPTION_SYSTEM_JA" in src
     assert "_detect_caption_lang" in src
     # The parse_caption signature must accept lang=

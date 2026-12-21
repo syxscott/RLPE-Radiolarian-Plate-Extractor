@@ -49,7 +49,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
-_SRC_APP = _REPO_ROOT / "src" / "rlpe" / "api" / "app.py"
+_API_SOURCE_PATHS = (
+    _REPO_ROOT / "src" / "rlpe" / "api" / "jobs_service.py",
+    _REPO_ROOT / "src" / "rlpe" / "api" / "routers" / "jobs.py",
+    _REPO_ROOT / "src" / "rlpe" / "api" / "state.py",
+)
+
+
+def _api_source() -> str:
+    """Aggregate the real implementation modules behind the API facade."""
+    return "\n".join(path.read_text(encoding="utf-8") for path in _API_SOURCE_PATHS)
 
 
 class TestSweep7N2FallbackClosureRelease:
@@ -58,7 +67,7 @@ class TestSweep7N2FallbackClosureRelease:
     def test_finally_drops_llm_fallback_handler(self):
         """The finally block of ``_run_job`` must ``pop("llm_fallback_handler")``
         from the job's RESULT_CACHE entry."""
-        src = _SRC_APP.read_text(encoding="utf-8")
+        src = _api_source()
         assert '"llm_fallback_handler"' in src
         assert 'entry.pop("llm_fallback_handler", None)' in src, (
             "_run_job finally block must drop llm_fallback_handler "
@@ -70,7 +79,7 @@ class TestSweep7N2FallbackClosureRelease:
         """The finally block must also unconditionally pop
         FALLBACK_PENDING[jid] so a worker that exited via the exception
         path doesn't leak the entry forever."""
-        src = _SRC_APP.read_text(encoding="utf-8")
+        src = _api_source()
         # We expect at least 4 occurrences of ``FALLBACK_PENDING.pop(job_id, None)``
         # (cancel_job, delete_job, the popup cleanup, and finally).
         count = src.count("FALLBACK_PENDING.pop(job_id, None)")
@@ -110,7 +119,7 @@ class TestSweep7N3ConcurrencyAcquireTimeout:
 
     def test_concurrency_acquire_uses_timeout(self):
         """Source guard: ``JOB_CONCURRENCY.acquire(timeout=...)``."""
-        src = _SRC_APP.read_text(encoding="utf-8")
+        src = _api_source()
         # The bounded-acquire pattern must exist; bare ``acquire()``
         # would block forever.
         assert "JOB_CONCURRENCY.acquire(timeout=" in src, (
@@ -128,7 +137,7 @@ class TestSweep7N3ConcurrencyAcquireTimeout:
         """Source guard: when the semaphore can't be acquired, the
         job's RESULT_CACHE entry is marked ``queued_timeout`` (not
         left in ``queued`` forever)."""
-        src = _SRC_APP.read_text(encoding="utf-8")
+        src = _api_source()
         assert '"queued_timeout"' in src, (
             "queued_timeout status not set on semaphore-acquire timeout — "
             "clients polling /jobs/{id}/status never get actionable feedback"
@@ -141,7 +150,7 @@ class TestSweep7O5HeartbeatAfterPreflight:
     def test_heartbeat_starts_after_preflight(self):
         """``hb_thread.start()`` must appear AFTER the pre-flight
         cancel check that bails on ``status == 'cancelled'``."""
-        src = _SRC_APP.read_text(encoding="utf-8")
+        src = _api_source()
         # Find the pre-flight cancel check.
         preflight_idx = src.find('if cur.get("status") == "cancelled":')
         assert preflight_idx > 0, "pre-flight cancel check missing"
@@ -157,7 +166,7 @@ class TestSweep7O5HeartbeatAfterPreflight:
     def test_preflight_check_appears_only_in_one_block(self):
         """There must be exactly ONE ``if cur.get('status') == 'cancelled'``
         pre-flight check (not duplicated)."""
-        src = _SRC_APP.read_text(encoding="utf-8")
+        src = _api_source()
         count = src.count('if cur.get("status") == "cancelled":')
         assert count == 1, (
             f"pre-flight cancel check duplicated {count}× — "
@@ -170,7 +179,7 @@ class TestSweep7C2FallbackPendingCleanup:
 
     def test_no_del_fallback_pending(self):
         """The lone ``del FALLBACK_PENDING[job_id]`` must be gone."""
-        src = _SRC_APP.read_text(encoding="utf-8")
+        src = _api_source()
         assert "del FALLBACK_PENDING[job_id]" not in src, (
             "del FALLBACK_PENDING[job_id] still present — use "
             ".pop(job_id, None) for parity with the other 3 cleanup sites"
@@ -179,7 +188,7 @@ class TestSweep7C2FallbackPendingCleanup:
     def test_pop_fallback_pending_consistent(self):
         """All FALLBACK_PENDING cleanups must use the same
         ``.pop(job_id, None)`` pattern."""
-        src = _SRC_APP.read_text(encoding="utf-8")
+        src = _api_source()
         pop_count = src.count("FALLBACK_PENDING.pop(job_id, None)")
         del_count = src.count("del FALLBACK_PENDING[")
         # ≥4 sites, all using the same pattern.
@@ -196,14 +205,14 @@ class TestSweep7C5RootStorageConsistency:
     def test_root_storage_calls_resolve(self):
         """Both ``_root`` storage sites must call ``.resolve()``.
         Source guard ensures future additions follow the same pattern."""
-        src = _SRC_APP.read_text(encoding="utf-8")
+        src = _api_source()
         # Find every line that writes to ``_root`` and check resolve().
         # Both should produce absolute, resolved path strings.
         # The "str(root.resolve())" pattern at line ~596 is the
         # CLI-discovered path; the new web-upload path uses
         # "str((WORK_DIR / job_id).resolve())".
         assert "str(root.resolve())" in src, "CLI-discovered _root site no longer calls .resolve()"
-        assert "str((WORK_DIR / job_id).resolve())" in src, (
+        assert "str((_compat.WORK_DIR / job_id).resolve())" in src, (
             "Web-upload _root site no longer calls .resolve() — "
             "storing an unresolved path can differ from the .resolve()'d "
             "form the CLI-discovered site produces, breaking "
@@ -213,7 +222,7 @@ class TestSweep7C5RootStorageConsistency:
     def test_no_unresolved_root_storage(self):
         """Source guard: no remaining ``"_root": str(... )`` site
         stores an unresolved path."""
-        src = _SRC_APP.read_text(encoding="utf-8")
+        src = _api_source()
         import re
 
         # Find every '"_root": str(...)' assignment. Use a non-greedy

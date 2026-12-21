@@ -60,7 +60,7 @@ def test_xlsx_exporter_module_exists():
 def test_xlsx_endpoint_exists():
     """The ``/jobs/{job_id}/export.xlsx`` endpoint must exist in
     the API app and return the right media type."""
-    src = _read("src/rlpe/api/app.py")
+    src = _read("src/rlpe/api/routers/jobs.py")
     assert "/export.xlsx" in src, (
         "api/app.py missing /export.xlsx endpoint — Round 24 added this for the Excel download."
     )

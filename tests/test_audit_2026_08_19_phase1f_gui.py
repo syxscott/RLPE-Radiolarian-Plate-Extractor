@@ -35,6 +35,7 @@ behind ``_HAS_PYSIDE6`` so they are skipped on a slim install.
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_module_source
 
 import re
 import sys
@@ -287,27 +288,27 @@ class TestOCRErrorLogging:
     """M-1: pipeline.py must log OCR backend failures, not swallow them."""
 
     def test_per_panel_ocr_failure_is_logged(self):
-        src = _read("src/rlpe/pipeline.py")
+        src = pipeline_module_source("semantic")
         # The fix turns "except Exception: pass" into a debug log.
         # Pin the new log message so a future refactor can't silently
         # strip it.
         assert "per-panel OCR failed" in src, "M-1 fix: pipeline.py must log per-panel OCR failures"
 
     def test_label_region_ocr_failure_is_logged(self):
-        src = _read("src/rlpe/pipeline.py")
+        src = pipeline_module_source("semantic")
         assert "label-region OCR failed" in src, (
             "M-1 fix: pipeline.py must log label-region OCR failures"
         )
 
     def test_minimax_concurrency_failure_is_logged(self):
-        src = _read("src/rlpe/pipeline.py")
+        src = pipeline_module_source("semantic")
         assert "llm_max_concurrent read failed" in src, (
             "M-1 fix: pipeline.py must log llm_max_concurrent read failures"
         )
 
     def test_no_silent_pass_in_per_panel_ocr_block(self):
         """The 5322-5329 block must NO LONGER be ``except Exception: pass``."""
-        src = _read("src/rlpe/pipeline.py")
+        src = pipeline_module_source("semantic")
         idx = src.find('panel.metadata["panel_ocr_token_count"] = len(panel_tokens)')
         assert idx != -1, "could not locate per-panel OCR block"
         window = src[idx : idx + 800]
@@ -322,7 +323,7 @@ class TestOCRErrorLogging:
         )
 
     def test_no_silent_pass_in_label_region_ocr_block(self):
-        src = _read("src/rlpe/pipeline.py")
+        src = pipeline_module_source("semantic")
         idx = src.find('panel.metadata["label_region_picked"] = best.text')
         assert idx != -1, "could not locate label-region OCR block"
         window = src[idx : idx + 600]

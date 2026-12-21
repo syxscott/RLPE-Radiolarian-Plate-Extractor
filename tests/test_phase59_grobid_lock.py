@@ -21,6 +21,7 @@ and asserts:
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_module_source
 
 import sys
 import threading
@@ -59,8 +60,8 @@ def test_grobid_in_progress_lock_attribute_exists() -> None:
     ``self._grobid_lock = threading.Lock()`` so concurrent workers
     share a single lock guarding ``_grobid_in_progress``.
     """
-    src = (_REPO / "src/rlpe/pipeline.py").read_text(encoding="utf-8")
-    assert "self._grobid_lock = threading.Lock()" in src, (
+    src = pipeline_module_source("runtime")
+    assert "self._grobid_lock = _compat.threading.Lock()" in src, (
         "Pipeline.__init__ must declare self._grobid_lock = threading.Lock()"
     )
     # Behavioural check: a freshly-``__new__``'d pipeline can have the

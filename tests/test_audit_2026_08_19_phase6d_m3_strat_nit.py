@@ -53,6 +53,10 @@ Run with::
 
 from __future__ import annotations
 
+from tests._source_helpers import (
+    semantic_engine_module_source,
+)
+
 import ast
 import sys
 from pathlib import Path
@@ -205,7 +209,7 @@ class TestNIT1SourceGuard:
     live source code so future refactors don't silently drop it."""
 
     def test_validation_in_source(self):
-        src = _read(_SRC_M3)
+        src = semantic_engine_module_source("coercion")
         assert "_coerce_bbox: negative coordinate" in src, (
             "_coerce_bbox must reject negative coordinates (NIT-1)"
         )
@@ -466,7 +470,7 @@ class TestNIT3ExtractGeologyAutoswaps:
         """The source code must call ``_normalize_ma_pair`` BEFORE
         ``_validate_ma_range`` so the swap happens first and the
         strict null-on-violation check sees a valid pair."""
-        src = _read(_SRC_M3)
+        src = semantic_engine_module_source("engine_enrichment")
         # Find the extract_geology method body and check ordering.
         # The helpers must appear in this order in the geo_list loop.
         extract_geo_idx = src.find("def extract_geology")
@@ -491,7 +495,7 @@ class TestNIT3SourceGuard:
     live source."""
 
     def test_normalize_ma_pair_function_defined(self):
-        src = _read(_SRC_M3)
+        src = semantic_engine_module_source("engine_utils")
         assert "def _normalize_ma_pair" in src, (
             "_normalize_ma_pair function must be defined in semantic_engine.py (NIT-3)"
         )
@@ -499,7 +503,7 @@ class TestNIT3SourceGuard:
     def test_normalize_ma_pair_documented(self):
         """The helper must have a docstring referencing NIT-3 so
         future maintainers know the audit-history."""
-        src = _read(_SRC_M3)
+        src = semantic_engine_module_source("engine_utils")
         # Find the function and the next 60 lines for the docstring.
         idx = src.find("def _normalize_ma_pair")
         assert idx > 0
@@ -568,7 +572,7 @@ class TestNIT4SourceGuard:
     def test_early_whitespace_collapse_in_source(self):
         """The ``re.sub(r"\\s+", " ", s)`` collapse must appear
         in the function body."""
-        src = _read(_SRC_M3)
+        src = semantic_engine_module_source("species")
         idx = src.find("def _normalize_species")
         assert idx > 0
         # Take the next ~5000 chars (the function body is long because
@@ -585,7 +589,7 @@ class TestNIT4SourceGuard:
         """The whitespace collapse must happen BEFORE the
         Spumellaria/Nassellaria fold so multi-space input doesn't
         survive the first structured rule."""
-        src = _read(_SRC_M3)
+        src = semantic_engine_module_source("species")
         idx = src.find("def _normalize_species")
         assert idx > 0
         chunk = src[idx : idx + 5000]

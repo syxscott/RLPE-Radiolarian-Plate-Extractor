@@ -10,6 +10,7 @@ geo_vision for non-classical content.
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_module_source
 
 import sys
 from pathlib import Path
@@ -23,13 +24,11 @@ class TestOtherFigTypeSkipSourceGuard:
     def test_other_branch_in_process_one_pdf_od(self):
         from pathlib import Path as _Path
 
-        text = (_Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py").read_text(
-            encoding="utf-8"
-        )
+        text = pipeline_module_source("ingestion")
         # audit 2026-07-31: the per-PDF body moved to
         # ``_process_one_pdf_od_inner`` (the public entry now only
         # applies the GROBID↔OD cycle guard).
-        marker = "def _process_one_pdf_od_inner("
+        marker = "def _od_collect_figure_work("
         i = text.find(marker)
         assert i > 0
         next_def = text.find("\n    def ", i + 1)

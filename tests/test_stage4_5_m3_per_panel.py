@@ -675,12 +675,9 @@ def test_pipeline_main_loop_calls_stage4_5(tmp_path):
     equivalent) must invoke ``_apply_llm_per_panel_species_id`` after
     Stage 3 bbox crops. Pre-fix the call was missing → opt-in flag
     had no effect."""
-    import inspect
+    from tests._source_helpers import pipeline_module_source
 
-    from rlpe import pipeline as pipeline_mod
-    from rlpe.pipeline import RadiolarianPipeline
-
-    src = inspect.getsource(RadiolarianPipeline)
+    src = pipeline_module_source("ingestion")
     assert "_apply_llm_per_panel_species_id" in src
     # Must be called AFTER stage3 bbox crops, BEFORE multi-plate enrichment
     stage3_idx = src.find("_apply_stage3_bbox_crops")
@@ -799,11 +796,9 @@ def test_pipeline_gates_use_typed_attrs_not_extra(tmp_path):
     gates in ``RadiolarianPipeline.run`` / ``_process_grobid_path`` must
     read typed attributes, not ``config.extra.get(...)`` -- because the
     CLI only sets the typed attributes."""
-    import inspect
+    from tests._source_helpers import pipeline_source
 
-    from rlpe.pipeline import RadiolarianPipeline
-
-    src = inspect.getsource(RadiolarianPipeline)
+    src = pipeline_source()
     # The buggy pattern: ``self.config.extra.get("llm_per_panel_enabled", ...``.
     # After the fix, none of the three LLM gates should still use this
     # pattern.

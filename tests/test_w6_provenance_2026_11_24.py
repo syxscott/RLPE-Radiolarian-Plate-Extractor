@@ -126,11 +126,11 @@ class TestRowProvenance:
 
         # run() delegates to run_streaming(); the aggregate tail lives there.
         run_src = inspect.getsource(RadiolarianPipeline.run_streaming)
-        final = run_src.index("write_jsonl(manifest_path, rows)")
-        assert run_src.rindex("stamp_row(_row)", 0, final) < final
-        append_src = inspect.getsource(RadiolarianPipeline._process_one_pdf)
-        assert append_src.index("stamp_row(_row)") < append_src.index(
-            "_append_jsonl(_matches_path, rows)"
+        final = run_src.index("_compat.write_jsonl(manifest_path, rows)")
+        assert run_src.rindex("_compat.stamp_row(_row)", 0, final) < final
+        append_src = inspect.getsource(RadiolarianPipeline._process_one_pdf_in_context)
+        assert append_src.index("_compat.stamp_row(_row)") < append_src.index(
+            "_compat._append_jsonl(_matches_path, rows)"
         )
 
     def test_prompt_version_reaches_llm_rows(self):

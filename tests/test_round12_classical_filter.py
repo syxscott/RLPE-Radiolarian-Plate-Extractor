@@ -9,6 +9,7 @@ rejects.
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_module_source
 
 import sys
 from pathlib import Path
@@ -22,12 +23,13 @@ def test_classical_hallucination_filter_present():
     classical path branch (right after ``match_panels``).
     """
     src = Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py"
-    src_text = src.read_text(encoding="utf-8")
-    assert "def _filter_classical_hallucinations(" in src_text, (
+    definition_src = pipeline_module_source("finalize")
+    assert "def _filter_classical_hallucinations(" in definition_src, (
         "Missing _filter_classical_hallucinations method on RadiolarianPipeline"
     )
     # It must be called from the classical path branch (after
     # match_panels, before LLM stage 4).
+    src_text = pipeline_module_source("semantic")
     assert "self._filter_classical_hallucinations(" in src_text, (
         "_filter_classical_hallucinations must be called from the classical path branch"
     )

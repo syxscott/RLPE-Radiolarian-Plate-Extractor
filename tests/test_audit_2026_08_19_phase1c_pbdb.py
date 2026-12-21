@@ -20,6 +20,7 @@ regress to the over-aggressive rate limit or strip the env-var hook.
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_module_source
 
 import sys
 import time as time_mod
@@ -296,7 +297,7 @@ class TestPipelineDoesNotOverrideDefault:
     B-4 fix removed from the default."""
 
     def test_pipeline_does_not_pass_hard_coded_min_interval(self) -> None:
-        src = _read("src/rlpe/pipeline.py")
+        src = pipeline_module_source("metadata")
         # The hard-coded literal ``min_interval=0.2,`` (followed by
         # ``,`` or ``\n`` — i.e. an actual kwarg, not a comment that
         # talks about the historical bug) is the B-4 bug pattern.
@@ -318,7 +319,7 @@ class TestPipelineDoesNotOverrideDefault:
     def test_pipeline_can_opt_into_custom_min_interval_via_config(self) -> None:
         """Operators who really want to exceed 30 req/min may set
         ``paleodb_min_interval`` in extra config. Verify the wiring."""
-        src = _read("src/rlpe/pipeline.py")
+        src = pipeline_module_source("metadata")
         assert "paleodb_min_interval" in src, (
             "pipeline must read paleodb_min_interval from config.extra"
         )

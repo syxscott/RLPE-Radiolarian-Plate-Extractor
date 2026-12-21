@@ -66,7 +66,7 @@ def test_figure_level_caption_is_not_enumerated():
 
 
 def test_figure_level_caption_is_labelled_as_such():
-    src = inspect.getsource(RadiolarianPipeline._process_region)
+    src = inspect.getsource(RadiolarianPipeline._match_and_enrich_classical)
     assert '"figure_caption"' in src, (
         "a figure-level caption applied to many panels must not be labelled "
         "geology_scope=panel_caption - that is what made the fabrication look "

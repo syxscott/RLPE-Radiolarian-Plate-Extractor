@@ -24,35 +24,35 @@ def _read(path: str) -> str:
 
 def test_delete_all_results_endpoint_exists():
     """``DELETE /results`` must exist and clear every done job's result list."""
-    api_src = _read("src/rlpe/api/app.py")
-    assert '@app.delete("/results")' in api_src, (
-        "src/rlpe/api/app.py is missing @app.delete('/results') — the 一键删除 button would 404."
+    api_src = _read("src/rlpe/api/routers/results.py")
+    assert '@router.delete("/results")' in api_src, (
+        "src/rlpe/api/app.py is missing @router.delete('/results') — the 一键删除 button would 404."
     )
     # The handler must touch RESULT_CACHE under the lock so concurrent
     # uploads don't race a clear. The 600-char window was too small
     # after the audit 2026-08-01 W1 docstring expansion; bump to
     # 1500 to cover the full handler body.
-    assert "RESULT_LOCK" in api_src.split('@app.delete("/results")')[1][:1500], (
+    assert "RESULT_LOCK" in api_src.split('@router.delete("/results")')[1][:1500], (
         "DELETE /results handler must acquire RESULT_LOCK before clearing each job's result list."
     )
 
 
 def test_delete_results_batch_endpoint_exists():
     """``DELETE /results/batch`` must exist with a ``row_ids`` payload."""
-    api_src = _read("src/rlpe/api/app.py")
-    assert '@app.delete("/results/batch")' in api_src, (
-        "src/rlpe/api/app.py is missing @app.delete('/results/batch') — "
+    api_src = _read("src/rlpe/api/routers/results.py")
+    assert '@router.delete("/results/batch")' in api_src, (
+        "src/rlpe/api/app.py is missing @router.delete('/results/batch') — "
         "the 批量删除 button would 404."
     )
     # Must accept a row_ids list.
-    assert "row_ids" in api_src.split('@app.delete("/results/batch")')[1][:600], (
+    assert "row_ids" in api_src.split('@router.delete("/results/batch")')[1][:600], (
         "DELETE /results/batch must accept a row_ids payload."
     )
 
 
 def test_row_id_field_in_result_record():
     """ResultRecord must declare ``row_id`` so the frontend can address rows."""
-    api_src = _read("src/rlpe/api/app.py")
+    api_src = _read("src/rlpe/api/schemas.py")
     # Find the ResultRecord class body
     idx = api_src.find("class ResultRecord")
     assert idx > 0
@@ -66,7 +66,7 @@ def test_row_id_field_in_result_record():
 
 def test_row_id_synthesised_in_get_results():
     """get_results() must inject ``row_id`` into each returned row."""
-    api_src = _read("src/rlpe/api/app.py")
+    api_src = _read("src/rlpe/api/routers/results.py")
     # The get_results function must call _row_id or set filtered["row_id"].
     assert 'filtered["row_id"]' in api_src, (
         "get_results() must synthesise row_id per row. Frontend receives "

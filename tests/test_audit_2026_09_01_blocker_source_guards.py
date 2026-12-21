@@ -16,7 +16,12 @@ corresponding BL entry from the report.
 """
 
 from __future__ import annotations
+from tests._source_helpers import (
+    pipeline_source,
+    semantic_engine_module_source,
+)
 
+import ast
 import re
 import unittest
 from pathlib import Path
@@ -41,10 +46,10 @@ class TestGemmaLockIsRLock(unittest.TestCase):
     ``_gemma_lock`` is a regression."""
 
     def test_gemma_lock_is_rlock(self) -> None:
-        src = _read("pipeline.py")
+        src = pipeline_source()
         # Find the _gemma_lock assignment in __init__.
         match = re.search(
-            r"self\._gemma_lock\s*=\s*threading\.(R?Lock)\(\)",
+            r"self\._gemma_lock\s*=\s*(?:_compat\.)?threading\.(R?Lock)\(\)",
             src,
         )
         self.assertIsNotNone(match, "_gemma_lock assignment not found")
@@ -147,15 +152,24 @@ class TestGlobal422HandlerScoped(unittest.TestCase):
     routes."""
 
     def test_handler_reraises_for_non_test_llm(self) -> None:
-        src = _read("api/app.py")
-        # Find the @app.exception_handler(RequestValidationError) block.
-        handler = re.search(
-            r"@app\.exception_handler\(RequestValidationError\)(.*?)async def _validation_error_handler(.*?)(?=\n@app\.|\nclass |\n# ---)",
-            src,
-            re.DOTALL,
+        app_src = _read("api/app.py")
+        self.assertIn(
+            "app.add_exception_handler(RequestValidationError, _validation_error_handler)",
+            app_src,
+            "RequestValidationError handler must remain registered on the FastAPI app",
         )
-        self.assertIsNotNone(handler, "_validation_error_handler not found")
-        body = handler.group(2)
+        src = _read("api/security.py")
+        tree = ast.parse(src)
+        handler_node = next(
+            (
+                node
+                for node in tree.body
+                if isinstance(node, ast.AsyncFunctionDef) and node.name == "_validation_error_handler"
+            ),
+            None,
+        )
+        self.assertIsNotNone(handler_node, "_validation_error_handler not found")
+        body = ast.get_source_segment(src, handler_node) or ""
         self.assertIn(
             'path != "/system/test-llm"',
             body,
@@ -176,16 +190,16 @@ class TestFallbackGETRequiresAPIKey(unittest.TestCase):
     previously let any LAN caller probe job job state."""
 
     def test_fallback_get_has_auth_dep(self) -> None:
-        src = _read("api/app.py")
+        src = _read("api/routers/jobs.py")
         # Find the GET fallback endpoint and the function signature
         # block that follows. The signature may include type-annotated
         # parameters (``job_id: str``) that contain ``:`` so anchor on
         # the closing ``) -> ...`` form instead.
         match = re.search(
-            r'@app\.get\("/jobs/\{job_id\}/llm-fallback"\)\s*\n'
+            r'@router\.get\("/jobs/\{job_id\}/llm-fallback"\)\s*\n'
             # F17: a deprecated legacy alias route may be stacked between
             # the canonical decorator and the function definition.
-            r"(?:@app\.[a-z]+\([^\n]*\)\s*\n)*"
+            r"(?:@router\.[a-z]+\([^\n]*\)\s*\n)*"
             r"def get_llm_fallback\((.+?)\)\s*->",
             src,
             re.DOTALL,
@@ -251,7 +265,7 @@ class TestBatchResultsPersistRecheck(unittest.TestCase):
     is still in ``RESULT_CACHE`` inside the per-job lock."""
 
     def test_persist_block_validates_job_present(self) -> None:
-        src = _read("api/app.py")
+        src = _read("api/routers/results.py")
         # Locate the function body by its known sentinel lines.
         idx = src.find("def delete_results_batch(")
         self.assertGreater(idx, -1, "delete_results_batch not found")
@@ -261,7 +275,7 @@ class TestBatchResultsPersistRecheck(unittest.TestCase):
         # None:`` and ``continue``.
         snippet = src[idx:]
         match = re.search(
-            r"job\s*=\s*RESULT_CACHE\.get\(job_id\)\s*\n\s*if\s+job\s+is\s+None:.*?continue",
+            r"job\s*=\s*(?:_compat\.)?RESULT_CACHE\.get\(job_id\)\s*\n\s*if\s+job\s+is\s+None:.*?continue",
             snippet,
             re.DOTALL,
         )
@@ -279,7 +293,7 @@ class TestSafeValueHasRecursionGuard(unittest.TestCase):
     the literal ``"<truncated>"``."""
 
     def test_safe_value_has_depth_param(self) -> None:
-        src = _read("api/app.py")
+        src = _read("api/jobs_service.py") + "\n" + _read("api/state.py")
         # Both the helper signature and the constant must exist.
         self.assertIn(
             "_SAFE_VALUE_MAX_DEPTH",
@@ -305,7 +319,7 @@ class TestFallbackPopupTimeoutBounded(unittest.TestCase):
     5 minutes, freezing the whole FastAPI process. Lower to 30 s."""
 
     def test_fallback_timeout_ms_bounded(self) -> None:
-        src = _read("api/app.py")
+        src = _read("api/state.py")
         match = re.search(
             r"FALLBACK_POPUP_TIMEOUT_MS:\s*int\s*=\s*(\d+)",
             src,
@@ -326,17 +340,17 @@ class TestNoneCrashGuards(unittest.TestCase):
     the None return explicitly."""
 
     def test_llm_first_extract_guards_none_result(self) -> None:
-        src = _read("pipeline.py")
+        src = pipeline_source()
         # Must check `if result is None: return None` after the
         # ``infer_panel`` call inside ``_llm_first_extract``.
         self.assertRegex(
             src,
-            r"if result is None:\s*\n\s*logger\.debug\(\"LLM-first returned None",
+            r"if result is None:\s*\n\s*(?:_compat\.)?logger\.debug\(\"LLM-first returned None",
             "_llm_first_extract must guard None result from infer_panel (BL-2)",
         )
 
     def test_llm_stage4_guards_none_match(self) -> None:
-        src = _read("pipeline.py")
+        src = pipeline_source()
         self.assertIn(
             "llm_stage4_error",
             src,
@@ -350,16 +364,16 @@ class TestNoneCrashGuards(unittest.TestCase):
         )
 
     def test_normalize_panel_label_none_guard(self) -> None:
-        src = _read("pipeline.py")
+        src = pipeline_source()
         # Both usages must be wrapped: ``(x or "")`` or ``_normalize_panel_label(x) or ""``.
         self.assertRegex(
             src,
-            r"\(_normalize_panel_label\(lbl\)\s+or\s+\"\"\)",
+            r"\((?:_compat\.)?_normalize_panel_label\(lbl\)\s+or\s+\"\"\)",
             '_normalize_panel_label must be guarded with `or ""` fallback (BL-10)',
         )
 
     def test_rescue_target_page_none_guard(self) -> None:
-        src = _read("pipeline.py")
+        src = pipeline_source()
         self.assertRegex(
             src,
             r"int\(getattr\(target,\s*\"page_number\",\s*None\)\s+or\s+0\)",
@@ -420,7 +434,7 @@ class TestLabelRangeExpansionHandlesReverse(unittest.TestCase):
     iterating."""
 
     def test_label_range_sorts_bounds(self) -> None:
-        src = _read("semantic_engine.py")
+        src = semantic_engine_module_source("coercion")
         self.assertRegex(
             src,
             r"sorted\(\[ord\(a\),\s*ord\(b\)\]\)",
@@ -458,10 +472,10 @@ class TestArrayLabelsSplitBeforeExpand(unittest.TestCase):
     matched every panel. Split on commas first."""
 
     def test_string_labels_split_on_comma(self) -> None:
-        src = _read("semantic_engine.py")
+        src = semantic_engine_module_source("engine_stages")
         self.assertRegex(
             src,
-            r"labels\.split\(\",\"\)\s*\n\s*for\s+lab\s+in\s+_expand_label_range\(seg\)",
+            r"labels\.split\(\",\"\)\s*\n\s*for\s+lab\s+in\s+(?:_compat\.)?_expand_label_range\(seg\)",
             "string labels must be split on commas before expansion (BL-20)",
         )
 
@@ -716,7 +730,7 @@ class TestRadiolarianPipelineHasClose(unittest.TestCase):
     context-manager protocol) release all held resources."""
 
     def test_close_method_defined(self) -> None:
-        src = _read("pipeline.py")
+        src = pipeline_source()
         self.assertRegex(
             src,
             r"def\s+close\(self\)\s*->\s*None:",
@@ -828,7 +842,7 @@ class TestExpandLabelRangeHandlesReverse(unittest.TestCase):
     iterating."""
 
     def test_expand_label_range_sorts_bounds(self) -> None:
-        src = _read("semantic_engine.py")
+        src = semantic_engine_module_source("coercion")
         # Look for sorted([ia, ib]) and sorted([ord(a), ord(b)]).
         self.assertRegex(
             src,
@@ -899,7 +913,7 @@ class TestCLIAPIParameterConsistency(unittest.TestCase):
         """JobOptions must expose ``llm_prompt_lang`` so the web UI can
         route JA / ZH / EN captions through the correct LLM prompt
         template (Phase 27 JA caption routing fix)."""
-        api_src = _read("api/app.py")
+        api_src = _read("api/schemas.py")
         self.assertRegex(
             api_src,
             r"llm_prompt_lang:\s*str\s*=\s*\"auto\"",
@@ -912,7 +926,7 @@ class TestCLIAPIParameterConsistency(unittest.TestCase):
         prompt builder. Without this, the API field is a no-op."""
         # The string appears in either cli.py (the JobOptions-to-extra
         # conversion) or pipeline.py (the actual default lookup).
-        joined = _read("cli.py") + "\n" + _read("pipeline.py")
+        joined = _read("cli.py") + "\n" + pipeline_source()
         self.assertRegex(
             joined,
             r"llm_prompt_lang",
@@ -946,7 +960,7 @@ class TestManifestWrittenAtEndOfRun(unittest.TestCase):
     ``run_output.json`` at the end of every ``run()`` call."""
 
     def test_manifest_write_call_present(self) -> None:
-        src = _read("pipeline.py")
+        src = pipeline_source()
         self.assertIn(
             "manifest.json",
             src,
@@ -960,7 +974,7 @@ class TestAtomicPerPaperAppend(unittest.TestCase):
     crashed batch preserves the work done so far."""
 
     def test_per_paper_append_call_present(self) -> None:
-        src = _read("pipeline.py")
+        src = pipeline_source()
         # Look for the audit-block call that writes matches.jsonl
         # inside _process_one_pdf.
         self.assertIn(
@@ -975,7 +989,7 @@ class TestStreamingSSEHasDisconnectGuard(unittest.TestCase):
     and exit early when the client closes the tab."""
 
     def test_sse_disconnect_check_present(self) -> None:
-        src = _read("api/app.py")
+        src = _read("api/streaming.py")
         self.assertIn(
             "is_disconnected",
             src,
@@ -989,7 +1003,7 @@ class TestM3SamplingLockPresent(unittest.TestCase):
     other."""
 
     def test_semantic_engine_has_sampling_lock(self) -> None:
-        src = _read("semantic_engine.py")
+        src = semantic_engine_module_source("engine_core")
         self.assertIn(
             "_sampling_lock",
             src,
@@ -1049,7 +1063,7 @@ class TestReviewCorrectionsPathFix(unittest.TestCase):
     and CLI / Phase 53 corrections paths both resolve."""
 
     def test_corrections_path_includes_work_subdir(self) -> None:
-        src = _read("pipeline.py")
+        src = pipeline_source()
         # The function body must include BOTH candidate paths.
         self.assertIn(
             'work / "corrections" / "corrections.jsonl"',
@@ -1130,7 +1144,7 @@ class TestM3SafeJSONBalancedObjects(unittest.TestCase):
     array with missing commas."""
 
     def test_safe_json_extracts_balanced_objects(self) -> None:
-        src = _read("semantic_engine.py")
+        src = semantic_engine_module_source("json_utils")
         self.assertIn(
             "_extract_balanced_objects",
             src,
@@ -1209,7 +1223,7 @@ class TestDeleteResultsBatchRaceFix(unittest.TestCase):
     The fix re-validates the job is still in ``RESULT_CACHE``."""
 
     def test_persist_validates_job_still_in_cache(self) -> None:
-        src = _read("api/app.py")
+        src = _read("api/routers/results.py")
         # Same check as TestBatchResultsPersistRecheck but verifies the
         # BLOCKER-level invariant (job presence) without depending on
         # the specific source-of-truth comment block.
@@ -1218,7 +1232,7 @@ class TestDeleteResultsBatchRaceFix(unittest.TestCase):
         snippet = src[idx:]
         self.assertRegex(
             snippet,
-            r"job\s*=\s*RESULT_CACHE\.get\(job_id\)\s*\n\s*if\s+job\s+is\s+None:",
+            r"job\s*=\s*(?:_compat\.)?RESULT_CACHE\.get\(job_id\)\s*\n\s*if\s+job\s+is\s+None:",
             "delete_results_batch persist must validate job presence (BL-7)",
         )
 

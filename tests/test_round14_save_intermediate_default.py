@@ -19,6 +19,7 @@ This test locks in two invariants:
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_source
 
 import sys
 from pathlib import Path
@@ -56,7 +57,7 @@ def test_pipeline_intermediate_writes_are_gated():
     ``if self.config.save_intermediate:`` blocks — otherwise the
     user's CLI flag is a no-op and the 117 GB problem comes back."""
     pipeline_src = Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py"
-    src = pipeline_src.read_text(encoding="utf-8")
+    src = pipeline_source()
 
     # Find the two _process_region / _process_one_pdf_grobid write sites
     # that produce per-region or per-figure JSON. The structure is:
