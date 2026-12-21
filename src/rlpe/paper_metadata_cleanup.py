@@ -296,6 +296,62 @@ import threading as _threading
 
 _CROSSREF_LOOKUP_LOCK: _threading.Lock = _threading.Lock()
 
+# In-flight fetch markers keyed by (kind, doi). A sentinel value in the cache
+# dict cannot distinguish "fetch in progress" from "cached failure" — the old
+# (None, now) placeholder made concurrent callers return None immediately
+# instead of waiting for the real result.
+_CROSSREF_INFLIGHT: dict[tuple[str, str], _threading.Event] = {}
+
+
+def _crossref_claim_lookup(
+    doi: str,
+    cache: dict[str, tuple[Any, float]],
+    kind: str,
+    *,
+    timeout_sec: float,
+) -> tuple[bool, Any, _threading.Event | None]:
+    """Claim a TTL cache lookup with single-flight coordination.
+
+    Returns (hit, value, event). When hit is True the caller should return
+    value. When hit is False the caller owns the fetch and MUST call
+    _crossref_store_result(..., event) when finished so waiters wake up.
+    Concurrent callers for the same (kind, doi) wait on the owner's event
+    rather than treating an in-flight lookup as a negative cache hit.
+    """
+    deadline = time.time() + max(0.1, timeout_sec + 1.0)
+    while True:
+        with _CROSSREF_LOOKUP_LOCK:
+            if doi in cache:
+                cached, cached_at = cache[doi]
+                ttl = _CROSSREF_NEGATIVE_TTL_SEC if cached is None else _CROSSREF_POSITIVE_TTL_SEC
+                if (time.time() - cached_at) < ttl:
+                    return True, cached, None
+                cache.pop(doi, None)
+            key = (kind, doi)
+            event = _CROSSREF_INFLIGHT.get(key)
+            if event is None:
+                event = _threading.Event()
+                _CROSSREF_INFLIGHT[key] = event
+                return False, None, event
+        remaining = deadline - time.time()
+        if remaining <= 0 or not event.wait(timeout=remaining):
+            return True, None, None
+
+
+def _crossref_store_result(
+    doi: str,
+    cache: dict[str, tuple[Any, float]],
+    kind: str,
+    value: Any,
+    event: _threading.Event,
+) -> None:
+    with _CROSSREF_LOOKUP_LOCK:
+        cache[doi] = (value, time.time())
+        key = (kind, doi)
+        if _CROSSREF_INFLIGHT.get(key) is event:
+            _CROSSREF_INFLIGHT.pop(key, None)
+        event.set()
+
 
 def _crossref_get_journal(doi: str, *, timeout_sec: float = 5.0) -> str | None:
     """Fetch the journal name for a DOI via the Crossref public API.
@@ -315,83 +371,47 @@ def _crossref_get_journal(doi: str, *, timeout_sec: float = 5.0) -> str | None:
     outage at the start of a batch run no longer tags every paper
     with ``journal=None`` for the next hour.
     """
-    # Audit 2026-09-01 CR-22: stampede guard. ``_CROSSREF_CACHE`` is a
-    # module-level dict; the previous implementation checked /
-    # populated it without a lock, so when 5 panels of the same
-    # paper all called this function simultaneously (the common
-    # case for a paper with 5 species and one shared DOI), the
-    # ``doi in _CROSSREF_CACHE`` check fired False on every call
-    # before any of them wrote back to the dict, and we ended up
-    # firing 5 simultaneous HTTP requests to api.crossref.org for
-    # the SAME DOI. Crossref's rate-limiter (50 req/s for the
-    # polite pool) returned 429 on the 4 trailing requests,
-    # costing ~3 s of dead time per paper. The double-checked
-    # locking pattern below ensures only one in-flight request per
-    # DOI regardless of how many callers race.
-    with _CROSSREF_LOOKUP_LOCK:
-        if doi in _CROSSREF_CACHE:
-            cached_value, cached_at = _CROSSREF_CACHE[doi]
-            # Phase 54 audit m19 — TTL on negative (and positive) cache
-            # entries. Previously a 404 from Crossref was cached forever,
-            # so a paper with 5 species of bad DOIs hit the network 5
-            # times per process AND a previously-networked failure kept
-            # re-warning the operator on every call. 1 hour is long
-            # enough to dedupe within a single run (one paper's 5
-            # retries collapse to 1 network call) and short enough that
-            # transient Crossref outages self-heal without a process
-            # restart.
-            #
-            # Phase 62 Plan 5 (Bug 5.14): negative entries (None) use
-            # the much shorter 60s TTL so a transient outage recovers
-            # within a minute rather than an hour.
-            ttl = _CROSSREF_NEGATIVE_TTL_SEC if cached_value is None else _CROSSREF_POSITIVE_TTL_SEC
-            if (time.time() - cached_at) < ttl:
-                return cached_value
-        # Reserve a "pending" marker BEFORE the network call so
-        # concurrent callers see the in-flight state and wait. A
-        # ``None`` value with the current timestamp is a sentinel
-        # meaning "another thread is fetching this DOI right now".
-        _CROSSREF_CACHE[doi] = (None, time.time())
-    try:
-        import requests  # local import to keep cold-import cheap
-    except ImportError:
-        # Round 23 audit: missing requests library is operationally
-        # important (papers will keep GROBID's null journal) so we
-        # upgrade to warning. The cached ``None`` still avoids
-        # retrying on every record.
-        logger.warning("requests not available; cannot call Crossref")
-        _CROSSREF_CACHE[doi] = (None, time.time())
+    hit, cached_value, event = _crossref_claim_lookup(
+        doi, _CROSSREF_CACHE, "journal", timeout_sec=timeout_sec
+    )
+    if hit:
+        return cached_value
+    if event is None:
         return None
-    url = f"https://api.crossref.org/works/{doi}"
+    result: str | None = None
     try:
-        resp = requests.get(url, timeout=timeout_sec)
-        if resp.status_code != 200:
-            # Round 23 audit: non-200 from Crossref is also
-            # operationally relevant (the DOI may be invalid or the
-            # service is degraded); upgrade to warning.
-            logger.warning(
-                "Crossref returned HTTP %s for DOI=%s; journal stays empty",
-                resp.status_code,
-                doi,
-            )
-            _CROSSREF_CACHE[doi] = (None, time.time())
+        try:
+            import requests  # local import to keep cold-import cheap
+        except ImportError:
+            # Round 23 audit: missing requests library is operationally
+            # important (papers will keep GROBID's null journal) so we
+            # upgrade to warning.
+            logger.warning("requests not available; cannot call Crossref")
             return None
-        data = resp.json().get("message", {})
-        container = data.get("container-title") or []
-        title = container[0] if container else None
-        _CROSSREF_CACHE[doi] = (title, time.time())
-        return title
-    except Exception as exc:
-        # Round 23 audit: network / JSON / TLS errors should be
-        # visible to operators (not silent debug-level).
-        logger.warning("Crossref lookup failed for DOI=%s: %s", doi, exc)
-        # Phase 54 audit m19 — TTL the network failure too. Without
-        # the cache entry the next call would hit the network again
-        # and the operator would see the same warning in a tight
-        # loop. The TTL keeps both positive and negative entries on
-        # the same self-healing 1-hour schedule.
-        _CROSSREF_CACHE[doi] = (None, time.time())
-        return None
+        url = f"https://api.crossref.org/works/{doi}"
+        try:
+            resp = requests.get(url, timeout=timeout_sec)
+            if resp.status_code != 200:
+                # Round 23 audit: non-200 from Crossref is also
+                # operationally relevant (the DOI may be invalid or the
+                # service is degraded); upgrade to warning.
+                logger.warning(
+                    "Crossref returned HTTP %s for DOI=%s; journal stays empty",
+                    resp.status_code,
+                    doi,
+                )
+                return None
+            data = resp.json().get("message", {})
+            container = data.get("container-title") or []
+            result = container[0] if container else None
+            return result
+        except Exception as exc:
+            # Round 23 audit: network / JSON / TLS errors should be
+            # visible to operators (not silent debug-level).
+            logger.warning("Crossref lookup failed for DOI=%s: %s", doi, exc)
+            return None
+    finally:
+        _crossref_store_result(doi, _CROSSREF_CACHE, "journal", result, event)
 
 
 # Treat GROBID's journal field as "needs enrichment" when it's
@@ -452,64 +472,66 @@ def _crossref_get_work(doi: str, *, timeout_sec: float = 5.0) -> dict[str, Any] 
     """
     if not doi:
         return None
-    with _CROSSREF_LOOKUP_LOCK:
-        if doi in _CROSSREF_WORK_CACHE:
-            cached, cached_at = _CROSSREF_WORK_CACHE[doi]
-            ttl = _CROSSREF_NEGATIVE_TTL_SEC if cached is None else _CROSSREF_POSITIVE_TTL_SEC
-            if (time.time() - cached_at) < ttl:
-                return cached
-        _CROSSREF_WORK_CACHE[doi] = (None, time.time())
-    try:
-        import requests  # local import to keep cold-import cheap
-    except ImportError:
+    hit, cached_work, event = _crossref_claim_lookup(
+        doi, _CROSSREF_WORK_CACHE, "work", timeout_sec=timeout_sec
+    )
+    if hit:
+        return cached_work
+    if event is None:
         return None
+    result: dict[str, Any] | None = None
     try:
-        resp = requests.get(f"https://api.crossref.org/works/{doi}", timeout=timeout_sec)
-        if resp.status_code != 200:
-            logger.warning("Crossref work lookup HTTP %s for DOI=%s", resp.status_code, doi)
-            _CROSSREF_WORK_CACHE[doi] = (None, time.time())
+        try:
+            import requests  # local import to keep cold-import cheap
+        except ImportError:
             return None
-        msg = resp.json().get("message", {}) or {}
-    except Exception as exc:
-        logger.warning("Crossref work lookup failed for DOI=%s: %s", doi, exc)
-        _CROSSREF_WORK_CACHE[doi] = (None, time.time())
-        return None
+        try:
+            resp = requests.get(f"https://api.crossref.org/works/{doi}", timeout=timeout_sec)
+            if resp.status_code != 200:
+                logger.warning("Crossref work lookup HTTP %s for DOI=%s", resp.status_code, doi)
+                return None
+            msg = resp.json().get("message", {}) or {}
+        except Exception as exc:
+            logger.warning("Crossref work lookup failed for DOI=%s: %s", doi, exc)
+            return None
 
-    def _first(seq: Any) -> Any:
-        if isinstance(seq, list):
-            return seq[0] if seq else None
-        return seq if isinstance(seq, str) else None
+        def _first(seq: Any) -> Any:
+            if isinstance(seq, list):
+                return seq[0] if seq else None
+            return seq if isinstance(seq, str) else None
 
-    authors: list[str] = []
-    for a in msg.get("author") or []:
-        if not isinstance(a, dict):
-            continue
-        fam = (a.get("family") or "").strip()
-        giv = (a.get("given") or "").strip()
-        if fam and giv:
-            authors.append(f"{giv} {fam}")
-        elif fam:
-            authors.append(fam)
-    year: int | None = None
-    for key in ("published-print", "published-online", "issued"):
-        dp = ((msg.get(key) or {}).get("date-parts") or [[None]])[0]
-        if dp and dp[0]:
-            try:
-                year = int(dp[0])
-                break
-            except Exception:
-                pass
-    work = {
-        "journal": _first(msg.get("container-title")),
-        "title": _first(msg.get("title")),
-        "year": year,
-        "authors": authors,
-        "volume": msg.get("volume") or None,
-        "issue": msg.get("issue") or None,
-        "pages": msg.get("page") or None,
-    }
-    _CROSSREF_WORK_CACHE[doi] = (work, time.time())
-    return work
+        authors: list[str] = []
+        for a in msg.get("author") or []:
+            if not isinstance(a, dict):
+                continue
+            fam = (a.get("family") or "").strip()
+            giv = (a.get("given") or "").strip()
+            if fam and giv:
+                authors.append(f"{giv} {fam}")
+            elif fam:
+                authors.append(fam)
+        year: int | None = None
+        for key in ("published-print", "published-online", "issued"):
+            dp = ((msg.get(key) or {}).get("date-parts") or [[None]])[0]
+            if dp and dp[0]:
+                try:
+                    year = int(dp[0])
+                    break
+                except Exception:
+                    pass
+        work = {
+            "journal": _first(msg.get("container-title")),
+            "title": _first(msg.get("title")),
+            "year": year,
+            "authors": authors,
+            "volume": msg.get("volume") or None,
+            "issue": msg.get("issue") or None,
+            "pages": msg.get("page") or None,
+        }
+        result = work
+        return work
+    finally:
+        _crossref_store_result(doi, _CROSSREF_WORK_CACHE, "work", result, event)
 
 
 def enrich_journal(journal: str | None, doi: str | None) -> str | None:
@@ -587,7 +609,13 @@ def cleanup_paper_metadata(paper_dict: dict[str, Any]) -> tuple[dict[str, Any], 
             cleaned["pages"] = _wpg
 
     # Journal via DOI
-    cleaned["journal"] = enrich_journal(cleaned.get("journal"), cleaned.get("doi"))
+    if _work is not None:
+        # _crossref_get_work already fetched the same /works/{doi} record
+        # (container-title included); enrich_journal would request the
+        # identical URL a second time.
+        pass
+    else:
+        cleaned["journal"] = enrich_journal(cleaned.get("journal"), cleaned.get("doi"))
     # audit 2026-07-31: a real run shipped journal="Explanation of
     # Plate" — the caption header leaked into the journal field and
     # went straight into CSV/DwC/EML exports. Drop caption-fragment

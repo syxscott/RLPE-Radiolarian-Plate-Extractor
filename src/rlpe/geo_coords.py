@@ -20,6 +20,8 @@ import re
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from .paleo_keywords import GEO_PALEO_KEYWORDS
+
 
 @dataclass(slots=True)
 class Coordinate:
@@ -463,107 +465,10 @@ def _dms_to_decimal(deg: float, minutes: float, seconds: float) -> float:
 
 
 # Phase 62 Plan 5 (Bug 5.4): same keyword heuristic as
-# ``geology_extraction._classify_coordinate_age``. Kept local so the
-# geo_coords module doesn't depend on geology_extraction (avoids a
-# potential circular import — geology_extraction imports
-# parse_coordinate indirectly through converter chains).
-_PALEO_KEYWORDS_GEO = (
-    "during the ",
-    "at that time",
-    "at the time",
-    "in the late ",
-    "in the early ",
-    "in the middle ",
-    "paleogeographic",
-    "paleolatitude",
-    "paleolongitude",
-    "during deposition",
-    "reconstructed",
-    "was located",
-    "lay at",
-    "was situated",
-    "at deposition",
-    "in triassic",
-    "in jurassic",
-    "in cretaceous",
-    "in permian",
-    "in devonian",
-    "in ordovician",
-    "in silurian",
-    "in cambrian",
-    "in carboniferous",
-    # Phase 62 Plan 5 (Bug 5.15): era + epoch names (mirror copy
-    # of geology_extraction._PALEO_KEYWORDS so the two paths stay
-    # in sync without a circular import).
-    "in mesozoic",
-    "in the mesozoic",
-    "mesozoic",
-    "in cenozoic",
-    "in the cenozoic",
-    "cenozoic",
-    "in paleozoic",
-    "in the paleozoic",
-    "paleozoic",
-    "in paleogene",
-    "in the paleogene",
-    "paleogene",
-    "in neogene",
-    "in the neogene",
-    "neogene",
-    "in eocene",
-    "in the eocene",
-    "eocene",
-    "in oligocene",
-    "in the oligocene",
-    "oligocene",
-    "in miocene",
-    "in the miocene",
-    "miocene",
-    "in pliocene",
-    "in the pliocene",
-    "pliocene",
-    "in pleistocene",
-    "in the pleistocene",
-    "pleistocene",
-    # Audit 2026-09-03 (BLOCKER-#9): British English spellings used in
-    # De Wever 2001, O'Dogherty 1994, Hollis 1997 and other classical
-    # radiolarian literature. The American spellings above (paleo*,
-    # ceno*) are kept so existing matches still work; the British
-    # variants below are added because the previous list only
-    # matched the American forms, causing 56 Ma occurrences in
-    # "during the Palaeocene" text to be misclassified as modern
-    # coordinates (corrupting downstream GBIF submissions).
-    "palaeogeographic",
-    "palaeolatitude",
-    "palaeolongitude",
-    "palaeocene",
-    "in the palaeocene",
-    "in palaeocene",
-    "palaeogene",
-    "in the palaeogene",
-    "in palaeogene",
-    "palaeozoic",
-    "in the palaeozoic",
-    "in palaeozoic",
-    "palaeontological",
-    "cainozoic",
-    "in the cainozoic",
-    "in cainozoic",
-    "caenozoic",
-    "in the caenozoic",
-    "in caenozoic",
-    # French spellings (De Wever 2001 et al.) — these need to be
-    # matched case-insensitively too; the regex below uses
-    # ``re.IGNORECASE`` so the literal accents pass through. Adding
-    # them as plain strings lets the |alternation| work without
-    # extra compilation.
-    "paléocène",
-    "paléogène",
-    "paléozoïque",
-    "mésozoïque",
-    "cénozoïque",
-    "cainozoïque",
-)
+# ``geology_extraction._classify_coordinate_age``. The shared table lives in
+# ``rlpe.paleo_keywords`` (a leaf module) so the two classifiers cannot
+# drift apart without creating a circular import with geology_extraction.
+_PALEO_KEYWORDS_GEO = GEO_PALEO_KEYWORDS
 
 
 # Audit 2026-08-01 (Bug M5): word-boundary regex matching. The
@@ -587,10 +492,9 @@ def _is_paleo_text(text: str, match_start: int) -> bool:
     ``parse_all_coordinates`` to populate ``Coordinate.is_paleo``
     without forcing downstream code to re-walk the text.
 
-    Mirrors ``geology_extraction._classify_coordinate_age``. The two
-    paths use independent keyword copies to keep ``geo_coords``
-    importable without ``geology_extraction`` (which itself imports
-    modules that touch coordinate parsing).
+    Mirrors ``geology_extraction._classify_coordinate_age``; both use the
+    shared tables in ``rlpe.paleo_keywords`` (a leaf module, so geo_coords
+    stays importable without geology_extraction).
     """
     ctx = text[max(0, match_start - 120) : match_start]
     return bool(_PALEO_KEYWORDS_GEO_RE.search(ctx))

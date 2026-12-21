@@ -21,6 +21,7 @@ Tests:
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_source
 
 import sys
 from pathlib import Path
@@ -103,7 +104,7 @@ class TestPipelinePanelIndexSourceGuard:
     """
 
     def _src(self):
-        return Path(_SRC, "rlpe", "pipeline.py").read_text(encoding="utf-8")
+        return pipeline_source()
 
     def test_primary_llm_first_uses_enumerate(self):
         text = self._src()

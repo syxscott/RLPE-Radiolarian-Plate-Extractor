@@ -15,6 +15,7 @@ and use the right kwarg names for the installed library versions.
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_module_source
 
 import sys
 from pathlib import Path
@@ -124,7 +125,7 @@ def test_pipeline_accepts_anthropic_api_key_as_fallback():
     user-facing key (Claude-Code-compatible name). The pipeline
     must inject this into llm_api_key when no vendor-specific
     key is set, so web-UI jobs don't silently lose their key."""
-    src = _read("src/rlpe/pipeline.py")
+    src = pipeline_module_source("runtime")
     # The injection happens in __init__ before _try_init_gemma.
     # Look for the pattern: 'if not self.config.extra.get(...) and
     # ANTHROPIC_API_KEY: ... self.config.extra["llm_api_key"] ='

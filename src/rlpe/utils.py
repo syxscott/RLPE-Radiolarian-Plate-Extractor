@@ -351,7 +351,6 @@ def write_jsonl(path: Path, rows: Iterable[dict[str, Any]]) -> None:
     import os as _os
     import tempfile as _tempfile
 
-    ensure_dir(path.parent)
     fd, tmp_name = _tempfile.mkstemp(
         prefix=path.name + ".",
         suffix=".tmp",

@@ -20,6 +20,7 @@ MAJOR-1 — ``_exit_od_grobid_guard`` default symmetry
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_source
 
 import sys
 from pathlib import Path
@@ -51,7 +52,7 @@ class TestApplyGeoVisionAllowlist:
         """Return the slice of pipeline.py covering the
         ``geo_vision_figure_types`` default-list literal so each
         assertion only looks inside the right scope."""
-        text = _PIPELINE_PATH.read_text(encoding="utf-8")
+        text = pipeline_source()
         # Locate the ``allowed: list[str] = list(...)`` block.
         marker = "allowed: list[str] = list("
         i = text.find(marker)
@@ -246,7 +247,7 @@ class TestOdGrobidGuardDefaultSymmetry:
     def test_enter_and_exit_default_to_zero(self):
         """Source guard: both ``enter`` and ``exit`` must default to 0
         so a fresh thread-local starts and ends at depth 0."""
-        text = _PIPELINE_PATH.read_text(encoding="utf-8")
+        text = pipeline_source()
         # Enter default
         assert 'getattr(self._od_grobid_depth, "depth", 0)' in text, (
             "_enter_od_grobid_guard must default to 0"

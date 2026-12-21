@@ -18,6 +18,7 @@ test file pins the 8 fixes in the "Round 23" pass:
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_module_source
 
 import sys
 from pathlib import Path
@@ -36,7 +37,7 @@ def test_geo_vision_path_emits_stub_even_when_empty():
     """Source guard: the geo_vision route must append the stub record
     unconditionally, not behind ``if geo_links:``. Otherwise LLM
     failures silently drop the figure from ``results``."""
-    src = _read("src/rlpe/pipeline.py")
+    src = pipeline_module_source("ingestion")
     # The previous guard was ``if geo_links:`` followed by the
     # results.append(...) block. The fix removes the guard.
     # We check that the append is at the same indentation as
@@ -60,7 +61,7 @@ def test_geo_vision_path_emits_stub_even_when_empty():
 
 def test_get_results_accepts_limit_offset():
     """The /results endpoint must accept ``?limit=N&offset=M``."""
-    src = _read("src/rlpe/api/app.py")
+    src = _read("src/rlpe/api/routers/results.py")
     assert "def get_results(" in src, "get_results() not found in app.py"
     # Match the function signature
     import re as _re

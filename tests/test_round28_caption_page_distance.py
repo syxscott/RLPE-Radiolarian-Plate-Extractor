@@ -12,6 +12,7 @@ The scaffolding pattern follows ``tests/test_round27_japanese_extraction.py``
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_module_source
 
 import sys
 from pathlib import Path
@@ -66,7 +67,7 @@ def test_cli_caption_window_flag_exists():
 
 def test_app_joboptions_has_od_caption_window():
     """The Web UI ``JobOptions`` must expose the new field."""
-    app = _read("src/rlpe/api/app.py")
+    app = _read("src/rlpe/api/schemas.py")
     assert "od_caption_window" in app
     # Should be in the JobOptions block (not just anywhere)
     assert "od_caption_window: int | None = None" in app
@@ -74,20 +75,20 @@ def test_app_joboptions_has_od_caption_window():
 
 def test_app_joboptions_has_caption_window():
     """``caption_window`` field exposed in JobOptions too."""
-    app = _read("src/rlpe/api/app.py")
+    app = _read("src/rlpe/api/schemas.py")
     assert "caption_window: int | None = None" in app
 
 
 def test_app_joboptions_validators_present():
     """Both new fields have field_validator constraints (1..50 / 1..200)."""
-    app = _read("src/rlpe/api/app.py")
+    app = _read("src/rlpe/api/schemas.py")
     assert "_validate_caption_window" in app
     assert "_validate_od_caption_window" in app
 
 
 def test_pipeline_threads_od_caption_window_to_extractor():
     """pipeline.py must forward ``od_caption_window`` to the OD extractor."""
-    pipe = _read("src/rlpe/pipeline.py")
+    pipe = pipeline_module_source("runtime")
     # Source guard: the literal ``caption_window=self.config.od_caption_window``
     # must appear in pipeline.py inside the OpenDataLoaderExtractor call.
     assert "caption_window=self.config.od_caption_window" in pipe, (
@@ -142,7 +143,7 @@ def test_hardcoded_twenty_cap_parametrized():
 def test_grobid_path_untouched():
     """GROBID ``choose_best_page`` must still consume ``caption_window``
     (not ``od_caption_window``). The two fields are independent."""
-    pipe = _read("src/rlpe/pipeline.py")
+    pipe = pipeline_module_source("ingestion")
     # The GROBID path call site should reference self.config.caption_window
     assert "self.config.caption_window" in pipe
 

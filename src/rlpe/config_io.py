@@ -57,6 +57,21 @@ def save_config(config: PipelineConfig, path: Path) -> None:
         "VERTEX_AI_API_KEY",
     }
     sanitized_extra = {k: v for k, v in (config.extra or {}).items() if k not in secret_keys}
+    # PipelineConfig.__post_init__ re-promotes these keys from extra when
+    # present; if a stale value lingers in extra (e.g. a config file supplied
+    # one and the CLI overrode the typed attribute afterwards), a plain
+    # round-trip would let extra win on reload. Sync them to the live typed
+    # values so save -> load is faithful.
+    _extra_promoted = {
+        "llm_stage_6": config.llm_stage_6,
+        "llm_match_batch_size": config.llm_match_batch_size,
+        "llm_per_panel_batch_size": config.llm_per_panel_batch_size,
+        "image_decode_cache_mb": config.image_decode_cache_mb,
+        "od_ocr_zoom": config.od_ocr_zoom,
+    }
+    for _key, _value in _extra_promoted.items():
+        if _key in sanitized_extra:
+            sanitized_extra[_key] = _value
     # 2026-09-17 (IO review): persist directories RESOLVED. The worker
     # subprocess runs with cwd=<repo root>, so a relative --work-dir saved
     # verbatim made every child resolve wk/ against the wrong directory
@@ -72,10 +87,12 @@ def save_config(config: PipelineConfig, path: Path) -> None:
         "taxon_model": config.taxon_model,
         "min_panel_score": config.min_panel_score,
         "caption_window": config.caption_window,
+        "max_regions_per_caption": config.max_regions_per_caption,
         "num_workers": config.num_workers,
         "render_dpi": config.render_dpi,
         "save_intermediate": config.save_intermediate,
         "od_caption_window": config.od_caption_window,
+        "od_ocr_zoom": config.od_ocr_zoom,
         # audit 2026-07-26: persist YOLO fields so a saved config
         # round-trips (previously load_config read them but save_config
         # never wrote them, so they silently reset to defaults).
@@ -83,6 +100,7 @@ def save_config(config: PipelineConfig, path: Path) -> None:
         "yolo_model_path": config.yolo_model_path,
         "yolo_conf_threshold": config.yolo_conf_threshold,
         "yolo_iou_threshold": config.yolo_iou_threshold,
+        "yolo_device": config.yolo_device,
         # 2026-09-11: persist the typed LLM stage flags so they survive
         # the worker-subprocess handoff. The CLI sets these as typed
         # attributes AFTER construction, and the previous payload never
@@ -97,6 +115,13 @@ def save_config(config: PipelineConfig, path: Path) -> None:
         "llm_per_panel_max_per_paper": config.llm_per_panel_max_per_paper,
         "llm_multi_plate_enrich_enabled": config.llm_multi_plate_enrich_enabled,
         "llm_stage_6": config.llm_stage_6,
+        "llm_morphology_max_species_per_paper": config.llm_morphology_max_species_per_paper,
+        "llm_morphology_max_context_chars": config.llm_morphology_max_context_chars,
+        "llm_morphology_min_caption_chars": config.llm_morphology_min_caption_chars,
+        "llm_match_batch_size": config.llm_match_batch_size,
+        "llm_per_panel_batch_size": config.llm_per_panel_batch_size,
+        "image_decode_cache_mb": config.image_decode_cache_mb,
+        "stream_rows": config.stream_rows,
         "extra": sanitized_extra,
     }
     fd, tmp_path = _tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
@@ -198,10 +223,42 @@ def load_config(path: Path) -> PipelineConfig:
         raise ValueError(
             f"config_io: top-level JSON in {path} must be an object, got {type(payload).__name__}"
         )
+
+    def _require_path(key: str) -> Path:
+        raw = payload.get(key)
+        if raw is None or (isinstance(raw, str) and not raw.strip()):
+            raise ValueError(f"config_io: config {path} is missing required field {key!r}")
+        if not isinstance(raw, str):
+            raise ValueError(
+                f"config_io: field {key!r} in {path} must be a string path, "
+                f"got {type(raw).__name__}"
+            )
+        return Path(raw).expanduser()
+
+    def _optional_path(key: str) -> Path | None:
+        raw = payload.get(key)
+        if raw is None or (isinstance(raw, str) and not raw.strip()):
+            return None
+        if not isinstance(raw, str):
+            raise ValueError(
+                f"config_io: field {key!r} in {path} must be a string path, "
+                f"got {type(raw).__name__}"
+            )
+        return Path(raw).expanduser()
+
+    raw_extra = payload.get("extra", {})
+    if raw_extra is None:
+        raw_extra = {}
+    if not isinstance(raw_extra, dict):
+        raise ValueError(
+            f"config_io: field 'extra' in {path} must be a JSON object, "
+            f"got {type(raw_extra).__name__}"
+        )
+
     return PipelineConfig(
-        pdf_dir=Path(payload["pdf_dir"]).expanduser(),
-        work_dir=Path(payload["work_dir"]).expanduser(),
-        output_dir=Path(payload["output_dir"]).expanduser() if payload.get("output_dir") else None,
+        pdf_dir=_require_path("pdf_dir"),
+        work_dir=_require_path("work_dir"),
+        output_dir=_optional_path("output_dir"),
         grobid_url=_coerce(
             "grobid_url",
             payload.get("grobid_url", "http://localhost:8070"),
@@ -212,12 +269,16 @@ def load_config(path: Path) -> PipelineConfig:
         taxon_model=_coerce("taxon_model", payload.get("taxon_model", "en_eco"), "en_eco"),
         min_panel_score=_coerce("min_panel_score", payload.get("min_panel_score", 0.8), 0.8),
         caption_window=_coerce("caption_window", payload.get("caption_window", 2), 2),
+        max_regions_per_caption=_coerce(
+            "max_regions_per_caption", payload.get("max_regions_per_caption", 3), 3
+        ),
         num_workers=_coerce("num_workers", payload.get("num_workers", 4), 4),
         render_dpi=_coerce("render_dpi", payload.get("render_dpi", 200), 200),
         save_intermediate=_coerce(
             "save_intermediate", payload.get("save_intermediate", False), False
         ),
         od_caption_window=_coerce("od_caption_window", payload.get("od_caption_window", 5), 5),
+        od_ocr_zoom=_coerce("od_ocr_zoom", payload.get("od_ocr_zoom", 2.0), 2.0),
         use_yolo_figures=_coerce("use_yolo_figures", payload.get("use_yolo_figures", False), False),
         yolo_model_path=_coerce("yolo_model_path", payload.get("yolo_model_path", ""), ""),
         yolo_conf_threshold=_coerce(
@@ -227,6 +288,21 @@ def load_config(path: Path) -> PipelineConfig:
             "yolo_iou_threshold", payload.get("yolo_iou_threshold", 0.45), 0.45
         ),
         yolo_device=_coerce("yolo_device", payload.get("yolo_device", "auto"), "auto"),
+        llm_morphology_max_species_per_paper=_coerce(
+            "llm_morphology_max_species_per_paper",
+            payload.get("llm_morphology_max_species_per_paper", 100),
+            100,
+        ),
+        llm_morphology_max_context_chars=_coerce(
+            "llm_morphology_max_context_chars",
+            payload.get("llm_morphology_max_context_chars", 6000),
+            6000,
+        ),
+        llm_morphology_min_caption_chars=_coerce(
+            "llm_morphology_min_caption_chars",
+            payload.get("llm_morphology_min_caption_chars", 120),
+            120,
+        ),
         # 2026-09-11: round-trip the typed LLM stage flags (see the
         # matching comment in save_config — without this the worker
         # children never saw the CLI's --use-llm-stage3 / --llm-per-panel
@@ -252,7 +328,17 @@ def load_config(path: Path) -> PipelineConfig:
             False,
         ),
         llm_stage_6=_coerce("llm_stage_6", payload.get("llm_stage_6", False), False),
-        extra=payload.get("extra", {}) or {},
+        llm_match_batch_size=_coerce(
+            "llm_match_batch_size", payload.get("llm_match_batch_size", 1), 1
+        ),
+        llm_per_panel_batch_size=_coerce(
+            "llm_per_panel_batch_size", payload.get("llm_per_panel_batch_size", 1), 1
+        ),
+        image_decode_cache_mb=_coerce(
+            "image_decode_cache_mb", payload.get("image_decode_cache_mb", 256), 256
+        ),
+        stream_rows=_coerce("stream_rows", payload.get("stream_rows", False), False),
+        extra=raw_extra,
     )
 
 
@@ -291,6 +377,11 @@ def dump_worker_config(config: PipelineConfig, path: Path) -> Path:
     try:
         with _os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(payload, f, ensure_ascii=False, indent=2)
+            f.flush()
+            try:
+                _os.fsync(f.fileno())
+            except OSError:
+                pass
         if _os.name != "nt":
             _os.chmod(tmp_name, 0o600)
         _os.replace(tmp_name, path)

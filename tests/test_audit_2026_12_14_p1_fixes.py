@@ -194,13 +194,13 @@ def test_dedup_plate_figures_counts_its_drops():
 
 
 def test_range_chart_dedup_is_scoped_per_paper():
-    src = inspect.getsource(RadiolarianPipeline._process_one_pdf)
+    src = inspect.getsource(RadiolarianPipeline._process_one_pdf_in_context)
     assert "_seen_range_chart_captions.pop(paper_id" in src
     assert "_seen_range_chart_captions.clear()" not in src, (
         "clearing the whole mapping wipes a sibling worker thread's dedup "
         "state mid-paper (inprocess isolation shares one pipeline instance)"
     )
-    inner = inspect.getsource(RadiolarianPipeline._process_one_pdf_od_inner)
+    inner = inspect.getsource(RadiolarianPipeline._od_collect_figure_work)
     assert "setdefault(paper_id, set())" in inner
 
 
@@ -223,7 +223,7 @@ def test_od_guard_abandonment_is_recorded(tmp_path):
 
 
 def test_completion_marker_checks_aborts():
-    src = inspect.getsource(RadiolarianPipeline._process_one_pdf)
+    src = inspect.getsource(RadiolarianPipeline._process_one_pdf_in_context)
     assert "_od_abandoned = paper_id in self._od_abandoned_papers" in src
     assert "_aborted_now" in src, (
         "a mid-paper Cancel leaves a partial figure set (non-empty rows, no "
@@ -239,7 +239,7 @@ def test_completion_marker_checks_aborts():
 def test_cancel_path_drains_writers_before_persisting():
     # The pool path lives in run_streaming(); run() delegates to it.
     src = inspect.getsource(RadiolarianPipeline.run_streaming)
-    assert "_drain_pool_writers(futures, _CANCEL_DRAIN_TIMEOUT)" in src, (
+    assert "_compat._drain_pool_writers(futures, _compat._CANCEL_DRAIN_TIMEOUT)" in src, (
         "returning straight from the cancel branch skips the merge/stamp/"
         "write tail, so the returned rows are not the rows on disk"
     )

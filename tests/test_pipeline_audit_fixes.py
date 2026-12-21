@@ -13,6 +13,7 @@ AttributeError on ``sec.get(...)``. The fix guards each iteration item.
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_module_source
 
 import sys
 from pathlib import Path
@@ -160,7 +161,7 @@ class TestPipelineSourceAuditFixes:
         from pathlib import Path as _Path
 
         pipeline_path = _Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py"
-        text = pipeline_path.read_text(encoding="utf-8")
+        text = pipeline_module_source("geology")
         # Locate the _apply_geo_vision function body.
         marker = "def _apply_geo_vision("
         i = text.find(marker)
@@ -185,7 +186,7 @@ class TestPipelineSourceAuditFixes:
         from pathlib import Path as _Path
 
         pipeline_path = _Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py"
-        text = pipeline_path.read_text(encoding="utf-8")
+        text = pipeline_module_source("geology")
         marker = "def _link_range_chart_geology("
         i = text.find(marker)
         assert i > 0

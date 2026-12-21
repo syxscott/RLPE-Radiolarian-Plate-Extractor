@@ -13,6 +13,7 @@ guard).
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_module_source
 
 import sys
 from pathlib import Path
@@ -50,7 +51,7 @@ def test_paleodb_has_genus_fallback_source_tag():
 def test_pipeline_calls_lookup_genus():
     """``pipeline._attach_paleodb_metadata`` must call ``lookup_genus``
     on species-level miss."""
-    src = _read("src/rlpe/pipeline.py")
+    src = pipeline_module_source("metadata")
     assert "lookup_genus" in src
     # And it must be the Phase 31 fallback path: only invoked when
     # ``lookup_species`` returned None
@@ -206,7 +207,7 @@ def test_pipeline_genus_fallback_only_when_species_misses():
     """The genus fallback must ONLY fire when ``lookup_species`` returns
     None. If species match exists but is missing fields, genus
     fallback is not currently wired (Phase 32+ candidate)."""
-    src = _read("src/rlpe/pipeline.py")
+    src = pipeline_module_source("metadata")
     # Find the fallback block
     fallback_idx = src.find("lookup_genus")
     # The condition immediately preceding must check tax is None
@@ -219,7 +220,7 @@ def test_pipeline_genus_fallback_only_when_species_misses():
 def test_pipeline_genus_fallback_skips_genus_only_input():
     """A genus-only name (no space) must NOT trigger the genus fallback
     because there's no genus to extract."""
-    src = _read("src/rlpe/pipeline.py")
+    src = pipeline_module_source("metadata")
     # The fallback must check for a space
     assert '" " in name' in src, "Genus fallback must check for a space (binomial format)"
 
@@ -234,7 +235,7 @@ def test_pipeline_genus_fallback_does_not_call_lookup_occurrences():
     ``occs = client.lookup_occurrences(name, max_n=max_occ) if (tax and
     not tax_from_genus) else []``. We pin that gate here.
     """
-    src = _read("src/rlpe/pipeline.py")
+    src = pipeline_module_source("metadata")
     # Find the fallback block. Start a bit before ``lookup_genus`` so
     # the leading comment ("occurrences are species-specific") is
     # included.

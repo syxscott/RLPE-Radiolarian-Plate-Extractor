@@ -12,6 +12,7 @@ batch_2020_ark run:
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_module_source
 
 import sys
 from pathlib import Path
@@ -81,7 +82,7 @@ def test_real_taxa_still_pass():
 def test_stage45_context_excludes_notes():
     """The Stage-4.5 prompt builder must not concatenate CaptionPair.notes."""
     src = Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py"
-    code = src.read_text(encoding="utf-8")
+    code = pipeline_module_source("semantic")
     marker = "parts = [p for p in [species, modifier] if p]"
     assert marker in code
     # no trailing notes in any parts list

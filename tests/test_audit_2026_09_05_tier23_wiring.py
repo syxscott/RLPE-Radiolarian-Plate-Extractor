@@ -32,6 +32,7 @@ exercise without a full pipeline run.
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_source
 
 import sys
 from pathlib import Path
@@ -172,8 +173,8 @@ class TestFinalizeStamping:
 
 class TestLinkerWiringGuards:
     def test_od_path_links_before_finalize(self):
-        src = _read("pipeline.py")
-        inner = src[src.find("def _process_one_pdf_od_inner") :]
+        src = pipeline_source()
+        inner = src[src.find("def _od_postprocess_results") :]
         # Cut at the next METHOD-level def (4-space indent).  A bare
         # "def " would stop at nested closures — the two-phase figure
         # dispatch defines `_stamp_plate_match` inside od_inner, before
@@ -189,7 +190,7 @@ class TestLinkerWiringGuards:
         )
 
     def test_no_outer_linker_call_in_process_one_pdf(self):
-        src = _read("pipeline.py")
+        src = pipeline_source()
         start = src.find("def _process_one_pdf(")
         end = src.find("def _process_one_pdf_od(")
         body = src[start:end]
@@ -200,7 +201,7 @@ class TestLinkerWiringGuards:
         )
 
     def test_figure_views_carry_image_path(self):
-        src = _read("pipeline.py")
+        src = pipeline_source()
         assert '"image_path": row.get("panel_path")' in src, (
             "figure_views must carry the row image path for link_visual_coordinates (tier3-B4)."
         )
@@ -443,7 +444,7 @@ class TestImplicitEnhancedMode:
         )
 
     def test_web_extra_builder_auto_enables(self):
-        src = _read("api/app.py")
+        src = _read("api/jobs_service.py")
         assert 'extra.setdefault("llm_enhanced_mode", True)' in src, (
             "The web extra builder must mirror the CLI's implicit llm_enhanced_mode opt-in."
         )
@@ -493,7 +494,7 @@ class TestPaperLevelPbdb:
             assert tax["class"] == "FakeCls"
 
     def test_paper_level_call_site_guard(self):
-        src = _read("pipeline.py")
+        src = pipeline_source()
         start = src.find("def _process_one_pdf(")
         end = src.find("def _process_one_pdf_od(")
         body = src[start:end]
@@ -526,7 +527,7 @@ class TestPaleoEnrichIdempotent:
         assert rec["paleo_latitude"] == first
 
     def test_finalize_enrichment_guard(self):
-        src = _read("pipeline.py")
+        src = pipeline_source()
         assert "for gl in geo_links:" in src, (
             "_finalize_rows must enrich every geology_links entry (tier3-D4)."
         )

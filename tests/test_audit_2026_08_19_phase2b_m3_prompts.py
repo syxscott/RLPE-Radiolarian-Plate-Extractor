@@ -26,6 +26,10 @@ removal of the Ma-range validation hook.
 
 from __future__ import annotations
 
+from tests._source_helpers import (
+    semantic_engine_module_source,
+)
+
 import json
 import logging
 import sys
@@ -717,7 +721,7 @@ class TestSourceGuards:
         silently bypassed."""
         from rlpe import semantic_engine
 
-        src = Path(semantic_engine.__file__).read_text(encoding="utf-8")
+        src = semantic_engine_module_source("engine_enrichment")
         assert "_apply_geo_whitelist" in src
 
     def test_semantic_engine_defines_validate_ma_range(self):
@@ -730,7 +734,7 @@ class TestSourceGuards:
         extract_geology body so the filter cannot be silently bypassed."""
         from rlpe import semantic_engine
 
-        src = Path(semantic_engine.__file__).read_text(encoding="utf-8")
+        src = semantic_engine_module_source("engine_enrichment")
         assert "_validate_ma_range" in src
 
     def test_semantic_engine_class_structure_intact(self):

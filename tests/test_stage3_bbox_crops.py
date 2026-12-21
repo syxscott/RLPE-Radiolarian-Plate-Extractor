@@ -22,6 +22,7 @@ CV conda env + a MiniMax-M3 API key.
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_source
 
 import sys
 from pathlib import Path
@@ -545,7 +546,7 @@ class TestStage3BboxCropsSourceGuard:
         from pathlib import Path as _Path
 
         path = _Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py"
-        text = path.read_text(encoding="utf-8")
+        text = pipeline_source()
         assert "def _apply_stage3_bbox_crops(" in text, (
             "Stage 3 fix: src/rlpe/pipeline.py must define "
             "_apply_stage3_bbox_crops. The fix is missing from source."
@@ -555,7 +556,7 @@ class TestStage3BboxCropsSourceGuard:
         from pathlib import Path as _Path
 
         path = _Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py"
-        text = path.read_text(encoding="utf-8")
+        text = pipeline_source()
         assert '"llm_vision"' in text, (
             "Stage 3 fix: src/rlpe/pipeline.py must stamp "
             "panel_id_source = 'llm_vision' on enriched rows. The "
@@ -566,7 +567,7 @@ class TestStage3BboxCropsSourceGuard:
         from pathlib import Path as _Path
 
         path = _Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py"
-        text = path.read_text(encoding="utf-8")
+        text = pipeline_source()
         # Production crops live under output/figures/llm_crops/{paper_id}/...
         assert '"llm_crops"' in text, (
             "Stage 3 fix: crops must be written under "
@@ -582,14 +583,14 @@ class TestStage3BboxCropsSourceGuard:
         from pathlib import Path as _Path
 
         path = _Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py"
-        text = path.read_text(encoding="utf-8")
+        text = pipeline_source()
         # Find the _process_one_pdf_od method body (use the next
         # top-level def as the end-marker; the function is large
         # ~17k chars so a 5000-char slice misses the call site).
         # audit 2026-07-31: the per-PDF body moved to
         # ``_process_one_pdf_od_inner`` (the public entry now only
         # applies the GROBID↔OD cycle guard).
-        marker = "def _process_one_pdf_od_inner("
+        marker = "def _od_postprocess_results("
         i = text.find(marker)
         assert i > 0
         # Find the next ``def `` after the marker at column 4.

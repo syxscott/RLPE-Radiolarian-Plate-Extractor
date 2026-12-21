@@ -634,10 +634,7 @@ def _label_sort_key(label: str) -> tuple[int, int, str]:
             return (0, int(s), "")
         except ValueError:
             return (0, 0, "")
-    try:
-        return (1, 0, s)
-    except Exception:
-        return (2, 0, s)
+    return (1, 0, s)
 
 
 @functools.lru_cache(maxsize=8192)

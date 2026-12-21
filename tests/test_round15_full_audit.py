@@ -49,6 +49,7 @@ Bugs fixed (file:line):
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_module_source
 
 import sys
 from pathlib import Path
@@ -155,7 +156,7 @@ def test_gemma_fallback_uses_double_checked_lock():
     must be under ``self._gemma_lock`` so two concurrent LLM-
     fallback workers don't both build the multi-GB model."""
     pipeline = Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py"
-    src = pipeline.read_text(encoding="utf-8")
+    src = pipeline_module_source("semantic")
     # Locate the gemma4 branch and verify the lock pattern.
     idx = src.find('action == "gemma4"')
     assert idx > 0, "Could not find gemma4 fallback branch"
@@ -188,13 +189,13 @@ def test_pipeline_checks_cv2_imwrite_return():
     non-ASCII Windows paths); the return-check contract is unchanged.
     """
     pipeline = Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py"
-    src = pipeline.read_text(encoding="utf-8")
+    src = pipeline_module_source("semantic")
     # Find the imwrite line and verify the return value is checked.
     idx = src.find("imwrite_unicode(panel_path, crop)")
     assert idx > 0, "imwrite_unicode line not found"
     # Look at the surrounding 250 chars
     window = src[max(0, idx - 80) : idx + 250]
-    assert "if not imwrite_unicode" in window, (
+    assert "if not _compat.imwrite_unicode" in window, (
         "imwrite_unicode return value is not checked. A False return "
         "(disk full / invalid path / encoding error) silently leaves "
         "the panel referenced in results with no actual crop file."

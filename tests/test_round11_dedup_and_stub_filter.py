@@ -15,6 +15,7 @@ and (b) the runtime behaviour on small in-memory synthetic row lists.
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_module_source, pipeline_source
 
 import sys
 from pathlib import Path
@@ -46,7 +47,7 @@ def test_hallucination_filter_present():
     with pid=2,4,7,9,10,11,13,14b all invented (caption only lists 6).
     """
     src = Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py"
-    src_text = src.read_text(encoding="utf-8")
+    src_text = pipeline_module_source("semantic")
     # Find the hallucination filter block.
     assert "Hallucination filter" in src_text or "hallucination filter" in src_text, (
         "Missing hallucination filter block in pipeline.py"
@@ -60,7 +61,7 @@ def test_hallucination_filter_present():
     # the same indent level instead of a fixed char window — the
     # method legitimately grew (2026-09 high-parallelism + caption
     # work pushed the filter past the old 25000-char window).
-    pr_idx = src_text.find("def _process_region(")
+    pr_idx = src_text.find("def _try_llm_first_region(")
     assert pr_idx > 0
     next_def = src_text.find("\n    def ", pr_idx + 1)
     region = src_text[pr_idx : next_def if next_def > 0 else len(src_text)]
@@ -79,7 +80,7 @@ def test_hallucination_filter_present():
 
 def test_finalize_rows_helper_exists():
     src = Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py"
-    src_text = src.read_text(encoding="utf-8")
+    src_text = pipeline_source()
     # Helper definition
     assert "def _finalize_rows(" in src_text, (
         "_finalize_rows helper missing — needed for Round 11 dedup + filter"

@@ -24,6 +24,7 @@ The fix:
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_source
 
 import sys
 from pathlib import Path
@@ -85,7 +86,7 @@ def test_collect_fallback_error_info_includes_non_specimen_flag():
     """``_collect_fallback_error_info`` must include
     ``is_non_specimen_figure`` in the returned dict so the popup
     handler can short-circuit."""
-    src = _read("src/rlpe/pipeline.py")
+    src = pipeline_source()
     assert '"is_non_specimen_figure"' in src or "'is_non_specimen_figure'" in src, (
         "_collect_fallback_error_info no longer includes the "
         "is_non_specimen_figure flag in the returned error_info dict."
@@ -99,7 +100,7 @@ def test_apply_gemma_with_fallback_silently_skips_non_specimen():
     """``_apply_gemma_with_fallback`` must check the non-specimen
     flag and skip silently — never call ``gemma_fallback_handler``
     (which would trigger the popup) for these cases."""
-    src = _read("src/rlpe/pipeline.py")
+    src = pipeline_source()
     # Locate the _apply_gemma_with_fallback function
     idx = src.find("def _apply_gemma_with_fallback(")
     assert idx > 0
@@ -124,7 +125,7 @@ def test_non_specimen_skip_records_action_metadata():
     """When skipping a non-specimen figure, the match metadata must
     record ``llm_fallback_action='skipped_non_specimen'`` so
     audit tools can see WHY a figure produced no rows."""
-    src = _read("src/rlpe/pipeline.py")
+    src = pipeline_source()
     assert '"skipped_non_specimen"' in src or "'skipped_non_specimen'" in src, (
         "Pipeline doesn't stamp llm_fallback_action='skipped_non_specimen' "
         "on matches that were silently dropped for non-specimen content."

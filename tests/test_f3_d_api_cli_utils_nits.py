@@ -82,9 +82,9 @@ class TestF3DSleepConstants:
         assert hasattr(app, "FALLBACK_POPUP_TICK_MS")
 
     def test_inlined_magic_numbers_removed(self):
-        src = _read("src/rlpe/api/app.py")
+        src = _read("src/rlpe/api/streaming.py") + "\n" + _read("src/rlpe/api/jobs_service.py")
         # The SSE poll loop used to be ``await _asyncio.sleep(1.0)``.
-        body = re.search(r"def _event_stream.*?\n[ \t]+\}\n", src, re.DOTALL)
+        body = re.search(r"async def _event_stream\(\).*?(?=\n    return StreamingResponse\()", src, re.DOTALL)
         assert body is not None
         assert "_SSE_POLL_INTERVAL_SEC" in body.group(0)
         # The WebSocket handler used to be ``await _asyncio.sleep(0.5)``.

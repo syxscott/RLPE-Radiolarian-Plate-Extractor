@@ -6,6 +6,10 @@ the PBDB/GBDB fixes live in their own test modules.
 """
 
 from __future__ import annotations
+from tests._source_helpers import (
+    pipeline_source,
+    semantic_engine_module_source,
+)
 
 import math
 import sys
@@ -205,9 +209,7 @@ class TestBaseAliasInHallucinationFilters:
         assert lookup2 == {}
 
     def test_all_pair_lookup_builds_apply_alias(self):
-        src = (Path(__file__).resolve().parents[1] / "src/rlpe/pipeline.py").read_text(
-            encoding="utf-8"
-        )
+        src = pipeline_source()
         n = src.count("_alias_bases(cp, pair_lookup)")
         assert n >= 4, (
             f"expected >=4 alias applications (classical filter + 3 hybrid "
@@ -353,7 +355,7 @@ class TestEpithetAttestationBreadth:
 
     def test_all_writers_wired(self):
         repo = Path(__file__).resolve().parents[1]
-        pipe = (repo / "src/rlpe/pipeline.py").read_text(encoding="utf-8")
+        pipe = pipeline_source()
         gemma = (repo / "src/rlpe/gemma_postprocess.py").read_text(encoding="utf-8")
         # LLM-first row builder + multi-plate enricher + both gemma
         # writers (per-match and batch).
@@ -473,13 +475,9 @@ class TestNaNConfidenceBecomesZero:
         # enrich/llm-first float() sites must reject non-finite values
         # (min(1.0, nan) == 1.0 in CPython — the "clamp" upgraded NaN
         # to PERFECT confidence).
-        src = (Path(__file__).resolve().parents[1] / "src/rlpe/semantic_engine.py").read_text(
-            encoding="utf-8"
-        )
+        src = semantic_engine_module_source("coercion")
         assert "math.isfinite" in src
-        pipe_src = (Path(__file__).resolve().parents[1] / "src/rlpe/pipeline.py").read_text(
-            encoding="utf-8"
-        )
+        pipe_src = pipeline_source()
         assert pipe_src.count("math.isfinite") >= 1, (
             "the enrich_plate_panels conf fallback must guard non-finite floats"
         )

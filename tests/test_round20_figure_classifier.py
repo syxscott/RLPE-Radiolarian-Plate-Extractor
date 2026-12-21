@@ -13,6 +13,7 @@ its expected type. They also guard the existing ``plate`` /
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_module_source
 
 import sys
 from pathlib import Path
@@ -136,9 +137,7 @@ def test_pipeline_routes_map_to_geo_vision():
     """Source guard: pipeline.py:1110 must include 'map' in the
     geo_vision figure_type set. Without it, plain map captions route
     to plate segmentation and produce no geology records."""
-    src = Path(Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py").read_text(
-        encoding="utf-8"
-    )
+    src = pipeline_module_source("ingestion")
     # Look for the geo_vision routing tuple
     assert '"map"' in src, (
         "pipeline.py geo_vision routing does not include 'map' as a "

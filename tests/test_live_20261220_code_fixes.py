@@ -5,6 +5,7 @@ Covers the defects observed on Zhang 2021 / Lawler 2021 / Liang 2021 live runs.
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_module_source
 
 import sys
 from pathlib import Path
@@ -583,13 +584,13 @@ class TestMetadataRoundTripAndCrosscheck:
         from pathlib import Path
 
         worker_src = Path("src/rlpe/worker.py").read_text(encoding="utf-8")
-        pipeline_src = Path("src/rlpe/pipeline.py").read_text(encoding="utf-8")
+        pipeline_src = pipeline_module_source("batch")
         assert ".artifacts.json" in worker_src
         assert "range_charts" in worker_src and "knowledge_graphs" in worker_src
         assert ".artifacts.json" in pipeline_src
         assert "_persist_worker_log" in pipeline_src
-        assert "non_plate_figures_skipped" in pipeline_src
-        assert "self._git_commit = getattr(provenance_internal" in pipeline_src
+        assert "non_plate_figures_skipped" in pipeline_module_source("ingestion")
+        assert "self._git_commit = getattr(provenance_internal" in pipeline_module_source("runtime")
 
     def test_extract_taxon_entities_rejects_geology_prose(self):
         from rlpe.pipeline import _extract_taxon_entities_from_text
@@ -606,7 +607,7 @@ class TestMetadataRoundTripAndCrosscheck:
         from pathlib import Path
 
         worker_src = Path("src/rlpe/worker.py").read_text(encoding="utf-8")
-        pipeline_src = Path("src/rlpe/pipeline.py").read_text(encoding="utf-8")
+        pipeline_src = pipeline_module_source("batch")
         assert '"warnings": drain_warnings()' in worker_src
         assert 'artifacts["warnings"]' in worker_src
         assert '_art.get("warnings")' in pipeline_src

@@ -27,6 +27,7 @@ regress:
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_module_source
 
 import inspect
 import sys
@@ -53,7 +54,7 @@ class TestSweep6O1GetattrRemoved:
     """
 
     def test_no_getattr_for_yolo_device(self):
-        src = _SRC_PIPELINE.read_text(encoding="utf-8")
+        src = pipeline_module_source("ingestion")
         # The redundant getattr pattern must be gone.
         assert 'getattr(self.config, "yolo_device"' not in src, (
             "getattr(self.config, 'yolo_device', ...) is dead code now that "
@@ -63,7 +64,7 @@ class TestSweep6O1GetattrRemoved:
     def test_yolo_device_passed_directly(self):
         """Two ``detect_figure_regions`` call sites must both pass
         ``yolo_device=self.config.yolo_device``."""
-        src = _SRC_PIPELINE.read_text(encoding="utf-8")
+        src = pipeline_module_source("ingestion")
         # At least one direct-attribute access must exist (the Opendataloader
         # primary path at ~line 3850) — counting occurrences of the
         # literal pattern pins both sites being patched.
@@ -84,7 +85,7 @@ class TestSweep6N1GrobidFallbackForwardsDevice:
         use_yolo_figures else None`` + ``detect_figure_regions``) must
         forward ``yolo_device`` so operators don't silently lose their
         device choice on the fallback path."""
-        src = _SRC_PIPELINE.read_text(encoding="utf-8")
+        src = pipeline_module_source("ingestion")
         # There are three sites in the file:
         #   1. line ~1999 — internal YOLO helper (not a detect_figure_regions call)
         #   2. line ~3797 — OD-primary path (inside candidate-pages loop)

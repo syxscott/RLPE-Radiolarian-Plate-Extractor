@@ -30,6 +30,7 @@ Root causes:
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_source
 
 import sys
 from pathlib import Path
@@ -178,7 +179,7 @@ class TestGuiLoadsProjectEnv:
 # ----------------------------------------------------------------------
 class TestFallbackLogTransparency:
     def test_rules_branch_logs_error_text(self):
-        src = (_SRC / "rlpe" / "pipeline.py").read_text(encoding="utf-8")
+        src = pipeline_source()
         assert 'error_info.get("error")' in src, (
             "the rules-fallback warning must include the actual error text "
             "(it previously hid local_only short-circuits as 'API error')"

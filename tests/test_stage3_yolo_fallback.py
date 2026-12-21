@@ -377,11 +377,7 @@ def test_panel_id_source_promoted_from_matched(monkeypatch):
 
     from rlpe import pipeline as pipeline_mod
 
-    src = inspect.getsource(
-        pipeline_mod.RadiololarianPipeline
-        if hasattr(pipeline_mod, "RadiololarianPipeline")
-        else pipeline_mod.RadiolarianPipeline
-    )
+    src = inspect.getsource(pipeline_mod.RadiolarianPipeline._apply_stage3_bbox_crops)
     assert 'matched.get("source") or "llm_vision"' in src, (
         "Plan C: stage3 crop pass must read source from the matched dict "
         "so YOLO fallback panels get tagged 'yolo_fallback' instead of "

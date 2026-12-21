@@ -168,6 +168,24 @@ def _get_system_prompt(stage: str = "match_panel") -> str | None:
     return prompts.get(resolved)
 
 
+def _resolve_match_panel_prompt(prompt_lang: str, *, context: str) -> str:
+    """Resolve the canonical per-panel prompt for prompt_lang.
+
+    Audit 2026-08-19 Phase 4C (Bug M-10): both Gemma match writers
+    (per-match and batch) share the same LLM-registry resolution so
+    they cannot drift. Raises RuntimeError when the registry has no
+    prompt for the resolved stage.
+    """
+    stage = "match_panel" if prompt_lang.lower().startswith("zh") else "match_panel_visual_only"
+    llm_prompt = _get_system_prompt(stage)
+    if not llm_prompt:
+        raise RuntimeError(
+            f"{stage} prompt not available from semantic_engine registry — "
+            f"cannot run {context} for prompt_lang={prompt_lang!r}."
+        )
+    return llm_prompt
+
+
 # Audit 2026-08-19 Phase 4C (Bug M-12): LLM emits different field-name
 # variants across stages and migration cycles. ``confidence`` was
 # renamed to ``conf_score`` in some prompts and to ``c_score`` in
@@ -467,32 +485,7 @@ def apply_gemma_to_matches(
     # emitting (single source of truth for prompts). The two legacy
     # ZH / EN inline prompts remain as a last-resort fallback only
     # when LLM is unavailable.
-    is_zh = prompt_lang.lower().startswith("zh")
-    if is_zh:
-        llm_prompt = _get_system_prompt("match_panel")
-        if not llm_prompt:
-            # Same rationale as ``gemma_match_panel`` above: the
-            # legacy GEMMA_SYSTEM_PROMPT_* constants were removed in
-            # Phase 4C; if the LLM registry is empty we MUST surface a
-            # configuration error rather than silently running Gemma
-            # with an empty system prompt.
-            raise RuntimeError(
-                "match_panel prompt not available from semantic_engine "
-                "registry — cannot run Gemma fallback for "
-                f"prompt_lang={prompt_lang!r}."
-            )
-        prompt: str = llm_prompt
-    else:
-        # English pipeline: LLM doesn't ship a dedicated EN match_panel
-        # prompt, so fall back to the visual-only match_panel prompt.
-        llm_prompt = _get_system_prompt("match_panel_visual_only")
-        if not llm_prompt:
-            raise RuntimeError(
-                "match_panel_visual_only prompt not available from "
-                "semantic_engine registry — cannot run Gemma fallback for "
-                f"prompt_lang={prompt_lang!r}."
-            )
-        prompt = llm_prompt
+    prompt = _resolve_match_panel_prompt(prompt_lang, context="Gemma fallback")
     for match in matches:
         _raise_if_cancelled(runtime, "Gemma match postprocess")
         if not match.panel_path:
@@ -637,25 +630,7 @@ def batch_gemma_postprocess_rows(
     # Audit 2026-08-19 Phase 4C (Bug M-10): prefer LLM ``match_panel``
     # prompt so the batch fallback uses the same JSON contract LLM was
     # emitting.
-    is_zh = prompt_lang.lower().startswith("zh")
-    if is_zh:
-        llm_prompt = _get_system_prompt("match_panel")
-        if not llm_prompt:
-            raise RuntimeError(
-                "match_panel prompt not available from semantic_engine "
-                "registry — cannot run batch Gemma fallback for "
-                f"prompt_lang={prompt_lang!r}."
-            )
-        prompt: str = llm_prompt
-    else:
-        llm_prompt = _get_system_prompt("match_panel_visual_only")
-        if not llm_prompt:
-            raise RuntimeError(
-                "match_panel_visual_only prompt not available from "
-                "semantic_engine registry — cannot run batch Gemma fallback "
-                f"for prompt_lang={prompt_lang!r}."
-            )
-        prompt = llm_prompt
+    prompt = _resolve_match_panel_prompt(prompt_lang, context="batch Gemma fallback")
     out_rows: list[dict[str, Any]] = []
     for row in tqdm(rows, desc="Gemma postprocess"):
         _raise_if_cancelled(runtime, "Gemma batch postprocess")
@@ -694,13 +669,20 @@ def batch_gemma_postprocess_rows(
         except (TypeError, ValueError):
             new_row["gemma_confidence"] = 0.0
         species_raw = _pick_field(result, _NAME_FIELD_FALLBACK)
-        new_row["gemma_reasoning"] = result.get("reasoning", "")
-        # Propagate error info from LLM / Ollama / Transformers backends
-        # so downstream tools (e.g. FallbackHandler) can see the real reason.
-        if result.get("error"):
-            new_row["gemma_error"] = str(result.get("error"))
-        if result.get("error_type"):
-            new_row["gemma_error_type"] = str(result.get("error_type"))
+        gemma_conf = new_row["gemma_confidence"]
+        new_row["gemma_reasoning"] = (
+            result.get("reasoning") or "No reasoning provided by LLM backend"
+        )
+        # Bug #3 regression guard (same as apply_gemma_to_matches): only
+        # propagate error info when the call genuinely failed. A successful
+        # call may echo an "error" key from raw_text; stamping it would make
+        # _matches_have_fallback_error misclassify the row.
+        actually_failed = bool(result.get("fallback_used")) or gemma_conf < conf_threshold
+        if actually_failed:
+            if result.get("error"):
+                new_row["gemma_error"] = str(result.get("error"))
+            if result.get("error_type"):
+                new_row["gemma_error_type"] = str(result.get("error_type"))
         if result.get("request_id"):
             new_row["llm_request_id"] = str(result.get("request_id"))
         if result.get("model_version"):
@@ -715,7 +697,7 @@ def batch_gemma_postprocess_rows(
         # Round-6 (P2, same site): the per-match writer refuses degraded
         # fallback verdicts — the batch writer must honour the same
         # contract instead of promoting a fallback_used payload.
-        if new_row["gemma_confidence"] >= conf_threshold and not result.get("fallback_used"):
+        if gemma_conf >= conf_threshold and not result.get("fallback_used"):
             # 2026-09-26 (production audit P1): same is_radiolarian
             # contract as the per-match writer — a high-confidence
             # refusal must not write the verdict text into the species.
@@ -726,6 +708,9 @@ def batch_gemma_postprocess_rows(
             elif not _safe_bool(result.get("is_radiolarian"), default=True):
                 new_row["species"] = None
                 new_row["llm_rejected_non_radiolarian"] = True
+                new_row["gemma_reasoning"] = (
+                    result.get("reasoning") or "LLM: not a radiolarian specimen"
+                )
                 new_row["label_text"] = result.get("label") or new_row.get("label_text")
                 new_row["gemma_used"] = True
             else:
@@ -747,6 +732,12 @@ def batch_gemma_postprocess_rows(
                 )
         else:
             new_row["gemma_used"] = False
-            new_row["gemma_fallback"] = True
+            if not _safe_bool(result.get("is_radiolarian"), default=True):
+                new_row["llm_rejected_non_radiolarian"] = True
+                new_row["gemma_reasoning"] = (
+                    result.get("reasoning") or "LLM: not a radiolarian specimen"
+                )
+            else:
+                new_row["gemma_fallback"] = True
         out_rows.append(new_row)
     return out_rows

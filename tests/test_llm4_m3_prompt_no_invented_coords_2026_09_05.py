@@ -34,6 +34,10 @@ Fix contract:
 
 from __future__ import annotations
 
+from tests._source_helpers import (
+    semantic_engine_module_source,
+)
+
 import re
 import sys
 from pathlib import Path
@@ -80,7 +84,7 @@ class TestM3PromptsDoNotTeachCoordinateInvention:
         the example output JSON) and check whether any non-null
         ``"latitude": <number>`` appears.
         """
-        src = (_SRC / "rlpe" / "semantic_engine.py").read_text(encoding="utf-8")
+        src = semantic_engine_module_source("prompts")
         idx = src.find(f'"{locale}"')
         if idx == -1:
             # Locale not in the file — fix already applied, nothing
@@ -106,7 +110,7 @@ class TestM3PromptsDoNotTeachCoordinateInvention:
 
 class TestPromptForbidsCoordinateInvention:
     def _prompt_body(self, prompt_name: str) -> str:
-        src = (_SRC / "rlpe" / "semantic_engine.py").read_text(encoding="utf-8")
+        src = semantic_engine_module_source("prompts")
         m = re.search(
             rf'"{prompt_name}"\s*:\s*\(\s*"(?P<body>.*?)"\s*,\s*"',
             src,

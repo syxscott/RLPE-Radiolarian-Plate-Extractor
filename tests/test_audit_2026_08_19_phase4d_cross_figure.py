@@ -26,6 +26,7 @@ prompt / contract drift and accidental removal of the new parameters.
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_module_source
 
 import inspect
 import sys
@@ -522,7 +523,7 @@ class TestRegionsCacheInvalidationContract:
         # ``page_index`` only. We pin this by reading pipeline.py and
         # asserting the local-scope pattern.
         src_path = Path(__file__).resolve().parent.parent / "src" / "rlpe" / "pipeline.py"
-        text = src_path.read_text(encoding="utf-8")
+        text = pipeline_module_source("ingestion")
         # The GROBID pipeline method declares ``regions_cache`` as a
         # local dict inside its body. This guarantees no stale entries
         # survive across PDF invocations.

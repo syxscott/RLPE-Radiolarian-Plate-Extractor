@@ -7,6 +7,7 @@ from typing import Any
 
 from .biozone_patterns import RANGE_DASH, SAME_LINE_JOIN, SAME_LINE_WORD_GAP
 from .geo_coords import parse_coordinate
+from .paleo_keywords import QUALIFIED_PALEO_KEYWORDS
 
 logger = logging.getLogger(__name__)
 
@@ -575,57 +576,7 @@ _COUNTRY_RE = re.compile(r"\b(" + "|".join(re.escape(c) for c in _COUNTRIES) + r
 # (e.g. "the basin was located at 23°S, 47°W in the Late Triassic").
 # A "modern" coordinate appears in a present-day framing ("today
 # the locality is at 38°N, 14°E"). Keywords that flip the assignment.
-_PALEO_KEYWORDS = (
-    "during the ",
-    "at that time",
-    "at the time",
-    "in the late ",
-    "in the early ",
-    "in the middle ",
-    "paleogeographic",
-    "paleolatitude",
-    "paleolongitude",
-    "during deposition",
-    "reconstructed",
-    "was located",
-    "lay at",
-    "was situated",
-    "at deposition",
-    "in triassic",
-    "in jurassic",
-    "in cretaceous",
-    "in permian",
-    "in devonian",
-    "in ordovician",
-    "in silurian",
-    "in cambrian",
-    "in carboniferous",
-    # Phase 62 Plan 5 (Bug 5.15): era + epoch names. The original
-    # list covered periods only, so a sentence framed "in the
-    # Eocene" / "in the Mesozoic" was mis-classified as modern.
-    # Both "in the X" and bare "X" framings are covered — real
-    # sentences use both forms interchangeably.
-    "in mesozoic",
-    "in the mesozoic",
-    "in cenozoic",
-    "in the cenozoic",
-    "in paleozoic",
-    "in the paleozoic",
-    "in paleogene",
-    "in the paleogene",
-    "in neogene",
-    "in the neogene",
-    "in eocene",
-    "in the eocene",
-    "in oligocene",
-    "in the oligocene",
-    "in miocene",
-    "in the miocene",
-    "in pliocene",
-    "in the pliocene",
-    "in pleistocene",
-    "in the pleistocene",
-)
+_PALEO_KEYWORDS = QUALIFIED_PALEO_KEYWORDS
 _MODERN_KEYWORDS = (
     "today",
     "present-day",
@@ -1304,6 +1255,49 @@ def extract_geology_from_sections(sections: list[dict[str, str]]) -> list[Geolog
         # 以句子级片段做证据，先走规则抽取。
         # If we have chrono from stratigraphy, use that as age.
         primary_age = chrono if chrono else (ages[0] if ages else None)
+        # Shared field values for every GeologyRecord emitted from this
+        # section. The per-age loop below and the "chrono-only" record after
+        # it used to duplicate this ~25-field constructor verbatim (and the
+        # comments at both sites had to remind editors to keep them in sync).
+        # One dict now guarantees they cannot drift.
+        record_common: dict[str, Any] = {
+            "group": _strip_leading_article(groups[0]) if groups else None,
+            "formation": _strip_leading_article(formations[0]) if formations else None,
+            "member": _strip_leading_article(members[0]) if members else None,
+            "lithology": lithology,
+            # Round 24: environment / geochem proxies.
+            "paleoenvironment": paleoenvironment,
+            "redox": redox,
+            "chemostrat": chemostrat,
+            "facies": facies,
+            "locality": locs[0] if locs else None,
+            # 2026-10-24: every locality keyword match, not just the first —
+            # a section naming three localities previously lost two with no
+            # diagnostic.
+            "localities_all": list(locs) if len(locs or []) > 1 else None,
+            "country": country,
+            "biozone": biozone,
+            "latitude": lat,
+            "longitude": lon,
+            # 2026-10-24: sign-assumed coordinate flag (see
+            # geo_coords._hemisphere_assumed).
+            "hemisphere_assumed": bool(coord_hemisphere_assumed),
+            "modern_latitude": lat if coord_age == "modern" else None,
+            "modern_longitude": lon if coord_age == "modern" else None,
+            "paleo_latitude": lat if coord_age == "paleo" else None,
+            "paleo_longitude": lon if coord_age == "paleo" else None,
+            "section_type": sec.get("section_type"),
+            "section_title": sec.get("title"),
+            # Round 25: append the captured isotope value to the evidence
+            # text so the operator can see "δ13C = -3.2 ‰" without
+            # re-parsing the paper. Truncated to 600 chars (2026-10-24
+            # audit: the previous 300-char cap often cut the verbatim
+            # locality/age sentence off before it started).
+            "evidence_text": (
+                (text + (f"  [isotope: {isotope_value}]" if isotope_value else ""))[:600]
+            ),
+            "coord_source": centroid_source,
+        }
         for age in ages or [None]:
             # 2026-10-25 (round-6 P1): every record used to share the
             # FIRST age mention's chronostratigraphy + Ma — "Triassic
@@ -1330,6 +1324,9 @@ def extract_geology_from_sections(sections: list[dict[str, str]]) -> list[Geolog
                 else:
                     rec_chrono = rec_chrono_rank = None
                     rec_ma_top = rec_ma_base = rec_ma_mid = None
+            # Round 21: country-centroid fallback coords are tagged with
+            # lower confidence (0.3); regex-extracted values stay at
+            # 0.7 (age resolved) / 0.55 (no chronostratigraphy).
             rec = GeologyRecord(
                 age=age or primary_age,
                 chronostratigraphy=rec_chrono,
@@ -1337,50 +1334,8 @@ def extract_geology_from_sections(sections: list[dict[str, str]]) -> list[Geolog
                 ma_top=rec_ma_top,
                 ma_base=rec_ma_base,
                 ma_mid=rec_ma_mid,
-                group=_strip_leading_article(groups[0]) if groups else None,
-                formation=_strip_leading_article(formations[0]) if formations else None,
-                member=_strip_leading_article(members[0]) if members else None,
-                lithology=lithology,
-                # Round 24: environment / geochem proxies.
-                paleoenvironment=paleoenvironment,
-                redox=redox,
-                chemostrat=chemostrat,
-                facies=facies,
-                locality=locs[0] if locs else None,
-                # 2026-10-24: every locality keyword match, not just the
-                # first — a section naming three localities previously
-                # lost two with no diagnostic.
-                localities_all=list(locs) if len(locs or []) > 1 else None,
-                country=country,
-                biozone=biozone,
-                latitude=lat,
-                longitude=lon,
-                # 2026-10-24: sign-assumed coordinate flag (see
-                # geo_coords._hemisphere_assumed).
-                hemisphere_assumed=bool(coord_hemisphere_assumed),
-                modern_latitude=lat if coord_age == "modern" else None,
-                modern_longitude=lon if coord_age == "modern" else None,
-                paleo_latitude=lat if coord_age == "paleo" else None,
-                paleo_longitude=lon if coord_age == "paleo" else None,
-                section_type=sec.get("section_type"),
-                section_title=sec.get("title"),
-                # Round 25: append the captured isotope value to
-                # the evidence text so the operator can see
-                # "δ13C = -3.2 ‰" without re-parsing the paper.
-                # Truncated to 600 chars (2026-10-24 audit: the
-                # previous 300-char cap often cut the verbatim
-                # locality/age sentence off before it started,
-                # defeating the evidence purpose).
-                evidence_text=(
-                    (text + (f"  [isotope: {isotope_value}]" if isotope_value else ""))[:600]
-                ),
-                # Round 21: country-centroid fallback coords are
-                # tagged with lower confidence (0.3) so the
-                # downstream UI / consumers can distinguish them
-                # from regex-extracted coords. Regex-extracted
-                # values stay at 0.7 / 0.55.
                 confidence=0.3 if centroid_source else (0.7 if rec_chrono else 0.55),
-                coord_source=centroid_source,
+                **record_common,
             )
             out.append(rec)
         # If no ages were found but chrono was, still emit a record.
@@ -1405,42 +1360,8 @@ def extract_geology_from_sections(sections: list[dict[str, str]]) -> list[Geolog
                     ma_top=ma_top,
                     ma_base=ma_base,
                     ma_mid=ma_mid,
-                    group=_strip_leading_article(groups[0]) if groups else None,
-                    formation=_strip_leading_article(formations[0]) if formations else None,
-                    member=_strip_leading_article(members[0]) if members else None,
-                    lithology=lithology,
-                    # Round 24: environment / geochem proxies.
-                    paleoenvironment=paleoenvironment,
-                    redox=redox,
-                    chemostrat=chemostrat,
-                    facies=facies,
-                    locality=locs[0] if locs else None,
-                    # 2026-10-24: keep in sync with the with-ages record
-                    # construction above (secondary localities + the
-                    # assumed-sign coordinate flag).
-                    localities_all=list(locs) if len(locs or []) > 1 else None,
-                    country=country,
-                    biozone=biozone,
-                    latitude=lat,
-                    longitude=lon,
-                    hemisphere_assumed=bool(coord_hemisphere_assumed),
-                    modern_latitude=lat if coord_age == "modern" else None,
-                    modern_longitude=lon if coord_age == "modern" else None,
-                    paleo_latitude=lat if coord_age == "paleo" else None,
-                    paleo_longitude=lon if coord_age == "paleo" else None,
-                    section_type=sec.get("section_type"),
-                    section_title=sec.get("title"),
-                    # Round 25: append the captured isotope value to
-                    # the evidence text so the operator can see
-                    # "δ13C = -3.2 ‰" without re-parsing the paper.
-                    # Truncated to 600 chars (2026-10-24 audit: the
-                    # previous 300-char cap often cut the verbatim
-                    # locality/age sentence off before it started).
-                    evidence_text=(
-                        (text + (f"  [isotope: {isotope_value}]" if isotope_value else ""))[:600]
-                    ),
-                    confidence=0.3 if centroid_source else 0.7,
-                    coord_source=centroid_source,
+                    confidence=0.3 if centroid_source else (0.7 if chrono else 0.55),
+                    **record_common,
                 )
                 out.append(rec)
     return dedup_geology_records(out)

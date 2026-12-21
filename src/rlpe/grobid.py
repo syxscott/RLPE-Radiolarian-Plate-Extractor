@@ -15,6 +15,7 @@ from defusedxml.ElementTree import ParseError
 from defusedxml.ElementTree import fromstring as _defused_fromstring
 
 from .layout import extract_figure_number
+from .tei import figure_caption_text
 from .types import CaptionEntity, CaptionRecord, PaperMetadata
 from .utils import ensure_dir, stable_id
 from .xml_utils import XmlElement
@@ -190,16 +191,10 @@ class GrobidClient:
         # ``ConnectionRefusedError(111, ...)`` inside the wrapped
         # ``__cause__`` chain. Check both forms.
         if isinstance(exc, requests.ConnectionError):
-            cause = exc.__cause__ or exc.__context__
-            if isinstance(cause, ConnectionRefusedError):
-                return "connection_refused"
-            # EOF / DNS failure on some platforms shows up as a
-            # generic OSError wrapped by requests.
-            if isinstance(cause, OSError) and getattr(cause, "errno", None) in {
-                111,  # ECONNREFUSED
-                -2,  # Name or service not known (some glibc)
-            }:
-                return "connection_refused"
+            # Every wrapped socket/DNS failure (ConnectionRefusedError,
+            # ECONNREFUSED OSError, generic EOF/DNS error) means GROBID
+            # could not be reached; the old cause-inspection branches all
+            # returned the same bucket, so keep the single classification.
             return "connection_refused"
         if isinstance(exc, requests.HTTPError):
             status = getattr(getattr(exc, "response", None), "status_code", 0) or 0
@@ -373,18 +368,15 @@ def parse_captions_from_tei(
 
 
 def extract_figure_caption(fig: XmlElement, ns: dict[str, str]) -> str:
-    parts: list[str] = []
-    for tag in ("head", "figDesc", "note", "label"):
-        node = fig.find(f"tei:{tag}", ns) if ns.get("tei") else fig.find(tag)
-        if node is not None:
-            text = " ".join(t.strip() for t in node.itertext() if t and t.strip())
-            if text:
-                parts.append(text)
-    if not parts:
-        text = " ".join(t.strip() for t in fig.itertext() if t and t.strip())
-        if text:
-            parts.append(text)
-    return " ".join(parts).strip()
+    # Delegate to the shared TEI helper so GROBID's head/figDesc/note/label
+    # concatenation gets the same dedup guard (Bug 5.12) as
+    # tei.get_figure_caption; GROBID keeps its full-text fallback.
+    return figure_caption_text(
+        fig,
+        ns,
+        ("head", "figDesc", "note", "label"),
+        fallback_itertext=True,
+    )
 
 
 # Phase 54 audit m18 — common false-positive triggers in the
@@ -598,11 +590,21 @@ def parse_paper_metadata_from_tei(tei_xml: str) -> PaperMetadata:
     def find(path: str) -> XmlElement | None:
         return root.find(path, ns) if ns else root.find(path.replace("tei:", ""))
 
+    def find_first(*paths: str) -> XmlElement | None:
+        # ElementTree elements are falsy when they have no children, so
+        # chaining find(...) or find(...) silently skipped every leaf
+        # match. Check is not None explicitly instead.
+        for path in paths:
+            node = find(path)
+            if node is not None:
+                return node
+        return None
+
     # Title: <titleStmt>/<title> (level="a" preferred for article title)
-    title_node = (
-        find(".//tei:titleStmt/tei:title[@type='article']")
-        or find(".//tei:titleStmt/tei:title")
-        or find(".//tei:title")
+    title_node = find_first(
+        ".//tei:titleStmt/tei:title[@type='article']",
+        ".//tei:titleStmt/tei:title",
+        ".//tei:title",
     )
     if title_node is not None:
         title_txt = " ".join(t.strip() for t in title_node.itertext() if t and t.strip())
@@ -667,8 +669,9 @@ def parse_paper_metadata_from_tei(tei_xml: str) -> PaperMetadata:
             meta.doi = m.group(0).rstrip(".,;)")
 
     # Journal title: <titleStmt>/<title level="j"> or <monogr>/<title level="j">
-    jrn_node = find(".//tei:titleStmt/tei:title[@level='j']") or find(
-        ".//tei:monogr/tei:title[@level='j']"
+    jrn_node = find_first(
+        ".//tei:titleStmt/tei:title[@level='j']",
+        ".//tei:monogr/tei:title[@level='j']",
     )
     if jrn_node is None:
         # GROBID may use the second <title> child as the journal

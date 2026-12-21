@@ -41,7 +41,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 WEB_HTML = REPO / "web" / "index.html"
 WEB_JS = REPO / "web" / "js" / "app.js"
-API_APP = REPO / "src" / "rlpe" / "api" / "app.py"
+API_RESULTS = REPO / "src" / "rlpe" / "api" / "routers" / "results.py"
 GUI_PREVIEW = REPO / "src" / "rlpe" / "gui" / "image_preview.py"
 GUI_RESULTS = REPO / "src" / "rlpe" / "gui" / "results_tab.py"
 GUI_JOBS = REPO / "src" / "rlpe" / "gui" / "jobs_tab.py"
@@ -374,9 +374,9 @@ class TestPlateIdEscaped:
 # ======================================================================
 class TestResultsDocstringHonesty:
     def test_docstring_no_false_sort_claim_source_guard(self) -> None:
-        src = _read(API_APP)
+        src = _read(API_RESULTS)
         m = re.search(
-            r'@app\.get\("/results"\)\ndef get_results\(.*?\n    """.*?"""',
+            r'@router\.get\("/results"\)\ndef get_results\(.*?\n    """.*?"""',
             src,
             re.DOTALL,
         )

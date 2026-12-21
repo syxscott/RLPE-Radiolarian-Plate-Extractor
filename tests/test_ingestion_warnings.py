@@ -12,6 +12,7 @@ The fix: when OD or GROBID fails, inject a stub row carrying
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_module_source
 
 import sys
 from pathlib import Path
@@ -37,7 +38,7 @@ class TestIngestionWarningSourceGuard:
         from pathlib import Path as _Path
 
         path = _Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py"
-        text = path.read_text(encoding="utf-8")
+        text = pipeline_module_source("ingestion")
         # Locate _process_one_pdf_od
         marker = "def _process_one_pdf_od_inner("
         i = text.find(marker)
@@ -58,7 +59,7 @@ class TestIngestionWarningSourceGuard:
         from pathlib import Path as _Path
 
         path = _Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py"
-        text = path.read_text(encoding="utf-8")
+        text = pipeline_module_source("ingestion")
         # Phase 29: the GROBID code path was split into
         # ``_process_one_pdf_grobid`` (cycle guard) + an inner helper
         # ``_process_one_pdf_grobid_inner`` (the original body). The

@@ -150,7 +150,7 @@ def test_saved_to_is_a_bare_file_name(app_module, client: TestClient) -> None:
 def test_run_job_does_no_disk_write_under_the_result_lock(app_module) -> None:
     """``RESULT_LOCK`` is process-wide; a ``write_text`` under it stalls every
     endpoint. Parse ``_run_job`` and assert no lock block writes to disk."""
-    source = Path(app_module.__file__).read_text(encoding="utf-8")
+    source = Path(app_module._run_job.__code__.co_filename).read_text(encoding="utf-8")
     tree = ast.parse(source)
     run_job = next(
         node

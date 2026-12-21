@@ -13,6 +13,7 @@ The fix: dedup by (panel_id, bbox-tuple) before calling LLM.
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_module_source
 
 import sys
 from pathlib import Path
@@ -37,7 +38,7 @@ class TestApplyM3Stage4Dedup:
         from pathlib import Path as _Path
 
         path = _Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py"
-        text = path.read_text(encoding="utf-8")
+        text = pipeline_module_source("semantic")
         # Locate _apply_llm_stage4 function body.
         marker = "def _apply_llm_stage4("
         i = text.find(marker)

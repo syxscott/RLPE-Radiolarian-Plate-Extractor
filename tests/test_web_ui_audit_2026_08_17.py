@@ -21,7 +21,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 WEB_JS = REPO_ROOT / "web" / "js" / "app.js"
 WEB_HTML = REPO_ROOT / "web" / "index.html"
-API_PY = REPO_ROOT / "src" / "rlpe" / "api" / "app.py"
+API_PY = REPO_ROOT / "src" / "rlpe" / "api" / "routers" / "jobs.py"
 XLSX_PY = REPO_ROOT / "src" / "rlpe" / "exporters" / "xlsx.py"
 
 
@@ -294,7 +294,7 @@ class TestExportFilterAudit20260817:
         # tracks the code rather than its size.
         assert i >= 0, "export_job_xlsx not found in app.py"
         rest = api_src[i:]
-        m = re.search(r"\n    @app\.|\n    def |\nclass |\n@app\.", rest)
+        m = re.search(r"\n    @router\.|\n    def |\nclass |\n@router\.", rest)
         body = rest[: m.start()] if m else rest
         assert "panel_filter=" in body, (
             "export_job_xlsx must thread a panel_filter callable into "

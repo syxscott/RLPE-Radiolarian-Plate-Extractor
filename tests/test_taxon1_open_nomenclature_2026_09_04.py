@@ -73,10 +73,8 @@ class TestPipelineIntegration:
         """The drop path (skipped_invalid) must still route through
         _is_valid_species — the fix relaxes the shape check, it does
         not remove the guard."""
-        import inspect
+        from tests._source_helpers import pipeline_module_source
 
-        from rlpe import pipeline
-
-        src = inspect.getsource(pipeline)
+        src = pipeline_module_source("semantic")
         assert "skipped_invalid" in src
         assert "_is_valid_species" in src

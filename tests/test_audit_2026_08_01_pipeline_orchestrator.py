@@ -132,9 +132,9 @@ class TestOrphanImageForRangeChart:
         exactly once. The previous code listed it twice (a properly
         computed pass followed by a hard-coded ``page_diff=0`` pass),
         letting the second pass dominate the sort."""
-        from rlpe import pipeline as pipeline_mod
+        from tests._source_helpers import pipeline_module_source
 
-        src = Path(pipeline_mod.__file__).read_text(encoding="utf-8")
+        src = pipeline_module_source("range_chart")
         # Slice to the function body so the count is local.
         marker = "def _find_orphan_image_for_range_chart"
         idx = src.find(marker)

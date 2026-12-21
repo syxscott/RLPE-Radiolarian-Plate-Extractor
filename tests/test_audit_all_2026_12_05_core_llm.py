@@ -58,11 +58,14 @@ class _VisionBackend:
 def test_stage1_llm_failure_still_uses_regex_fallback(result) -> None:
     engine = SemanticEngine(_TextBackend(result), {"llm_retry_without_thinking": False})
 
-    pairs = engine.parse_caption("figs 1-3. Genus species. figs 4-5. Other species.")
+    # 2026-12 review: "Other species" is now intentionally rejected by
+    # taxon.PROSE_NON_TAXON_TOKENS ("other"); use a plausible binomial so the
+    # test keeps exercising the Stage-1 regex fallback, not the prose gate.
+    pairs = engine.parse_caption("figs 1-3. Genus species. figs 4-5. Genus secunda.")
 
     assert [(p.labels, p.species) for p in pairs] == [
         (["1", "2", "3"], "Genus species"),
-        (["4", "5"], "Other species"),
+        (["4", "5"], "Genus secunda"),
     ]
 
 

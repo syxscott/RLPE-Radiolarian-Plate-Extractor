@@ -25,6 +25,7 @@ patch ``_process_one_pdf`` directly on a stub pipeline and drive
 """
 
 from __future__ import annotations
+from tests._source_helpers import pipeline_module_source
 
 import sys
 import tempfile
@@ -87,7 +88,7 @@ def test_pool_uses_cancel_futures_on_cancel_branch() -> None:
     """Bug 2.3 source-guard: pool.shutdown() must use wait=False and
     cancel_futures=True when cancellation is requested (Python 3.9+).
     """
-    src = (Path(__file__).resolve().parents[1] / "src/rlpe/pipeline.py").read_text(encoding="utf-8")
+    src = pipeline_module_source("runtime")
     assert "shutdown(wait=False, cancel_futures=True)" in src, (
         "Cancel branch must call pool.shutdown(wait=False, cancel_futures=True)"
     )
@@ -110,9 +111,9 @@ def test_pool_is_released_in_finally() -> None:
     """Bug 2.3 source-guard: the pool is released in a ``finally`` block
     so the executor is always shut down even on exceptions.
     """
-    src = (Path(__file__).resolve().parents[1] / "src/rlpe/pipeline.py").read_text(encoding="utf-8")
+    src = pipeline_module_source("runtime")
     # Verify try/finally around the executor lifecycle.
-    assert "pool = ThreadPoolExecutor(" in src, (
+    assert "pool = _compat.ThreadPoolExecutor(" in src, (
         "Pool must be assigned to a variable (not context-managed)"
     )
     assert "finally:" in src, "Pool must be shut down in a finally block"

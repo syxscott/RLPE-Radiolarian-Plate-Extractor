@@ -41,18 +41,31 @@ def get_figure_elements(root: XmlElement | None) -> list[XmlElement]:
     return root.findall(".//figure")
 
 
-def get_figure_caption(fig: XmlElement, root: XmlElement | None = None) -> str:
-    ns = tei_namespace(root)
+def figure_caption_text(
+    fig: XmlElement,
+    ns: dict[str, str],
+    tags: tuple[str, ...] = ("figDesc", "head", "note"),
+    *,
+    fallback_itertext: bool = False,
+) -> str:
+    """Collect caption text from fig under tags, deduplicated.
+
+    Phase 62 Plan 5 (Bug 5.12): some GROBID versions populate two or
+    all three of figDesc / head / note with the same caption text;
+    concatenating them doubled the caption and biased the downstream
+    figure-type classifier toward "Figure"-type (because "Figure 1"
+    appeared twice). Skip any subsequent part whose whitespace-
+    normalised, lowercased text matches a previously-seen one.
+
+    Shared by tei.get_figure_caption and grobid.extract_figure_caption
+    so both call sites keep the same dedup contract.
+    fallback_itertext preserves the GROBID parser's legacy behaviour of
+    falling back to the whole <figure> text when none of the requested
+    child tags produced content.
+    """
     parts: list[str] = []
-    # Phase 62 Plan 5 (Bug 5.12): dedup by lowercased text.
-    # Some GROBID versions populate two or all three of figDesc /
-    # head / note with the same caption text; concatenating them
-    # doubled the caption and biased the downstream figure-type
-    # classifier toward "Figure"-type (because "Figure 1" appeared
-    # twice). Skip any subsequent part whose lowercased text
-    # matches a previously-seen one.
     seen: set[str] = set()
-    for tag in ("figDesc", "head", "note"):
+    for tag in tags:
         node = fig.find(f"tei:{tag}", ns) if ns else fig.find(tag)
         if node is not None:
             text = " ".join(t.strip() for t in node.itertext() if t and t.strip())
@@ -65,4 +78,13 @@ def get_figure_caption(fig: XmlElement, root: XmlElement | None = None) -> str:
                 continue
             seen.add(key)
             parts.append(text)
+    if not parts and fallback_itertext:
+        text = " ".join(t.strip() for t in fig.itertext() if t and t.strip())
+        if text:
+            parts.append(text)
     return " ".join(parts).strip()
+
+
+def get_figure_caption(fig: XmlElement, root: XmlElement | None = None) -> str:
+    ns = tei_namespace(root)
+    return figure_caption_text(fig, ns)
