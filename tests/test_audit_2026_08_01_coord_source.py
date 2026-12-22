@@ -6,8 +6,7 @@ import re
 from pathlib import Path
 
 from rlpe.converters import _coordinate_uncertainty_for
-
-CONVERTERS_PATH = Path(__file__).resolve().parents[1] / "src" / "rlpe" / "converters.py"
+from tests._source_helpers import converters_source
 
 
 class TestCoordinateUncertaintyFor:
@@ -36,7 +35,7 @@ class TestCoordinateUncertaintyFor:
         # Source guard: the ``return table.get(coord_source, ...)``
         # line must NOT carry a numeric default.  A numeric default
         # silently mislabels unknown sources as 1-km precise.
-        src = CONVERTERS_PATH.read_text(encoding="utf-8")
+        src = converters_source()
         bad = re.search(r"return\s+table\.get\(\s*coord_source\s*,\s*[^)]+\)", src)
         assert bad is None, (
             f"converters.py must NOT default unknown coord_source "

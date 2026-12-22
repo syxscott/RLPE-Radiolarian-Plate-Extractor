@@ -232,4 +232,3 @@ async def websocket_job_progress(websocket: WebSocket, job_id: str):
             await websocket.close(code=1011)
         except Exception:
             pass
-

@@ -1,21 +1,16 @@
 from __future__ import annotations
 
-import importlib as _importlib
-
-_compat = _importlib.import_module("rlpe.semantic_engine")
-
 from typing import Any
 
 from PIL import Image
 
+from . import _compat
+
 
 class EngineCoreMixin:
-
-
     @property
     def backend(self) -> Any:
         return self._backend
-
 
     @backend.setter
     def backend(self, value: Any) -> None:
@@ -24,7 +19,6 @@ class EngineCoreMixin:
         # replay the configured sampling knobs on the new backend.
         if hasattr(self, "_sampling_lock"):
             self._apply_config_sampling_params()
-
 
     def __init__(
         self,
@@ -74,7 +68,6 @@ class EngineCoreMixin:
         # user's knobs were dead. Push both onto the backend so the
         # sampling parameters actually reach the API call.
         self._apply_config_sampling_params()
-
 
     def _apply_config_sampling_params(self) -> None:
         """Forward ``llm_temperature`` / ``llm_thinking_budget`` from
@@ -153,7 +146,6 @@ class EngineCoreMixin:
         # out of the window where a retry has the flag flipped off.
         self._thinking_gate = _compat._ThinkingFlagGate()
 
-
     # ------------------------------------------------------------------ helpers
     def _wait_or_cancel(self, seconds: float) -> bool:
         """Sleep ``seconds`` (or until ``self._cancel_event`` is set).
@@ -176,13 +168,11 @@ class EngineCoreMixin:
         # guards against a stray negative arg from upstream.
         return evt.wait(timeout=max(0.0, float(seconds)))
 
-
     def _raise_if_cancelled(self, phase: str) -> None:
         """Abort before/after real inference when cancellation is requested."""
         evt = self._cancel_event
         if evt is not None and evt.is_set():
             raise _compat.PipelineCancelledError(f"cancelled during {phase}")
-
 
     def _call_api(
         self,
@@ -248,7 +238,6 @@ class EngineCoreMixin:
             raise last_exc
         return None
 
-
     def _make_telemetry(
         self,
         *,
@@ -289,7 +278,6 @@ class EngineCoreMixin:
             tel["llm_error"] = llm_error
         return tel
 
-
     def _mark_llm_stage(self, stage: str | None = None) -> None:
         """2026-12-20 (A1): stamp the calling stage on the backend so
         ``errors_by_stage`` in llm_usage.json can attribute failures."""
@@ -304,7 +292,6 @@ class EngineCoreMixin:
                 tl.stage = str(stage)
             except Exception:
                 pass
-
 
     def _backend_error_result(
         self,
@@ -338,7 +325,6 @@ class EngineCoreMixin:
             "error": str(exc),
             "_telemetry": self._make_telemetry(start=start, llm_error=error_kind),
         }
-
 
     def _infer_text(self, system_prompt: str, user_prompt: str) -> dict[str, Any]:
         self._mark_llm_stage()
@@ -415,7 +401,6 @@ class EngineCoreMixin:
                 # wall-clock (first attempt + retry sleep + retry).
                 res["_telemetry"] = self._make_telemetry(start=start)
         return res
-
 
     def _infer_vision(
         self,
@@ -540,7 +525,6 @@ class EngineCoreMixin:
                 res["_telemetry"] = self._make_telemetry(start=start)
         return res
 
-
     def _infer_vision_multi(
         self,
         system_prompt: str,
@@ -625,7 +609,6 @@ class EngineCoreMixin:
                 res = dict(results2[0])
                 res["_telemetry"] = self._make_telemetry(start=start)
         return res
-
 
     def _maybe_dump_diagnostic(
         self,

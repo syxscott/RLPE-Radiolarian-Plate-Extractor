@@ -66,17 +66,51 @@ web/
 └── js/
     └── app.js             # 前端应用逻辑
 
-src/rlpe/api/
-├── __init__.py
-└── app.py                 # FastAPI 应用 + 新增 API 端点
+src/rlpe/
+├── pipeline.py / semantic_engine.py   # 兼容 facade（公开导入/monkeypatch 入口）
+├── llm_backends.py / opendataloader_extractor.py / converters.py
+├── _pipeline/             # 提取编排：ingestion/detection/semantic/finalize/runtime
+├── _semantic_engine/      # caption、prompt、stage、enrichment
+├── _llm_backends/         # provider 适配器与公共协议
+├── _opendataloader/       # OD 解析、OCR、caption 配对与 rescue
+├── _converters/            # 输出格式转换
+├── _geology/ _taxon/ _stratigraphy/ _association/
+├── _range_chart/ _paleo_reconstruction/ _segmentation/ _ocr/
+├── cli.py + _cli/        # CLI 兼容入口与命令实现
+├── gui/                    # 桌面页面与 _results/ _jobs/ _settings/ _run/ _main_window/
+├── evaluation/metrics.py + evaluation/_metrics/
+└── api/
+    ├── app.py             # FastAPI 组装与兼容导出
+    ├── state.py           # ApiRuntimeState、路径安全、磁盘恢复
+    ├── jobs_service.py    # 生命周期、任务服务
+    ├── job_execution.py   # 任务执行主体
+    ├── routers/           # HTTP/WS 路由
+    ├── schemas.py         # 请求/响应模型
+    ├── security.py        # 安全边界
+    └── streaming.py       # SSE/WS
+
+production/export/
+├── export_stage_format.py   # 兼容 facade
+└── _stage_format/           # 校验、字段映射、序列化与原子写出
 
 项目根目录/
 ├── bin/run_web_server.py      # 服务器启动脚本
 ├── bin/run_web_server.bat     # Windows 启动脚本
 ├── bin/run_web_server.sh      # Linux/macOS 启动脚本
-├── WEB_GUIDE.md          # Web 界面使用指南
-└── DEPLOY_QUICK_START.md # 快速部署指南
+├── docs/guides/WEB_GUIDE.md          # Web 界面使用指南
+├── docs/guides/DEPLOY_QUICK_START.md # 快速部署指南
+└── docs/api/openapi-1.1.0.json       # 提交的 API 契约快照
 ```
+
+## 运行时状态与部署边界
+
+API 的 `RESULT_CACHE`、`RESULT_LOCK`、`FALLBACK_PENDING`、`JOB_CONCURRENCY` 由
+`api/state.py::ApiRuntimeState` 持有，并通过 `app.state.rlpe_runtime` 暴露。模块级大写
+名称保留为兼容别名，确保既有 `rlpe.api.app` monkeypatch 与 reload 语义不变。
+
+这些状态仍是**进程内**的：当前部署必须使用单 worker。检测到
+`WEB_CONCURRENCY` / `UVICORN_WORKERS` 大于 1 时服务会记录告警；跨 worker 同步需要引入
+外部作业存储（队列 + 状态/结果存储），不能通过进程内字典或 semaphore 实现。
 
 ## 数据流
 
@@ -330,5 +364,6 @@ Response:
 
 ---
 
-**版本**: 0.2.0  
-**最后更新**: 2024年
+**版本**: 1.1.0
+
+**最后更新**: 2026-12-21

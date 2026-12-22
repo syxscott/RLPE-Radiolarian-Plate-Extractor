@@ -18,15 +18,18 @@ test file pins the 8 fixes in the "Round 23" pass:
 """
 
 from __future__ import annotations
-from tests._source_helpers import pipeline_module_source
 
 import sys
 from pathlib import Path
+
+from tests._source_helpers import converters_source, pipeline_module_source
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 
 def _read(rel: str) -> str:
+    if rel == "src/rlpe/converters.py":
+        return converters_source()
     return (Path(__file__).resolve().parents[1] / rel).read_text(encoding="utf-8")
 
 
@@ -37,7 +40,7 @@ def test_geo_vision_path_emits_stub_even_when_empty():
     """Source guard: the geo_vision route must append the stub record
     unconditionally, not behind ``if geo_links:``. Otherwise LLM
     failures silently drop the figure from ``results``."""
-    src = pipeline_module_source("ingestion")
+    src = pipeline_module_source("ingestion_od_work")
     # The previous guard was ``if geo_links:`` followed by the
     # results.append(...) block. The fix removes the guard.
     # We check that the append is at the same indentation as

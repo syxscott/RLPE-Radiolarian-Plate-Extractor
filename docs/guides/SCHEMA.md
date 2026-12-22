@@ -8,7 +8,7 @@ Earlier schema versions (`v1.0.0`–`v1.3.0`) are kept for reference.
 
 ```json
 {
-  "schema_version": "1.0.0",
+  "schema_version": "1.4.0",
   "provenance": { ... },
   "panels": [ ... ]
 }
@@ -28,14 +28,14 @@ Earlier schema versions (`v1.0.0`–`v1.3.0`) are kept for reference.
 | `1.1.0` | shipped (2026-08-02) | Adds 3 `PanelRecord` fields: `confidence_interval_low`, `confidence_interval_high`, `image_verified`, `review_priority`. |
 | `1.2.0` | shipped (2026-08-02) | Adds `MorphologyRecord` (Stage 6, opt-in via `--m3-stage-6`). |
 | `1.3.0` | shipped (2026-09-05) | Adds `RunOutput.knowledge_graphs` / `RunOutput.range_charts` (paper-level views, previously computed but dropped) and `PanelMetadata.matched_location` (map→range-chart bridge result). `ScaleBarRecord.warning` and per-entry `GeologyLinkRecord.link_source` / `figure_id` are now actually populated by the converter. |
-| `1.4.0` | shipped (2026-11-24) | `PanelMetadata` keeps what used to live only in raw `matches.jsonl`: `paleodb`, `gbdb`, `consensus`, `verification`, `emit_band`, `association_method`, `llm_request_id`, `llm_prompt_version`, `rlpe_version`, `git_commit` (the model forbids extra keys and the converter mapped only declared fields, so the canonical package silently dropped the evidence the production gates read). Adds `RunOutput.engine_mix` (batch-level engine composition). |
+| `1.4.0` | shipped (2026-11-24; schema regenerated 2026-12-21) | `PanelMetadata` keeps what used to live only in raw `matches.jsonl`: `paleodb`, `gbdb`, `consensus`, `verification`, `emit_band`, `association_method`, `llm_request_id`, `llm_prompt_version`, `rlpe_version`, `git_commit` (the model forbids extra keys and the converter mapped only declared fields, so the canonical package silently dropped the evidence the production gates read). Adds `RunOutput.engine_mix` (batch-level engine composition). The regenerated artifact also includes the 2026-12-20 review/confidence fields: `review_tier`, `taxon_group`, `caption_confidence`, `confidence_calibrated`, `confidence_components`, `confidence_raw`, `panel_association_confidence`, `species_confidence`, and `companion_taxa`. |
 
 ## Provenance
 
 ```json
 {
   "pipeline_version": "1.1.0",
-  "schema_version": "1.0.0",
+  "schema_version": "1.4.0",
   "git_commit": "5e88953",
   "git_dirty": true,
   "config_snapshot": { "pdf_dir": "...", "min_panel_score": 0.8, ... },

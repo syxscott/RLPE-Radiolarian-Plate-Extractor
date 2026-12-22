@@ -1,17 +1,13 @@
 from __future__ import annotations
 
-import importlib as _importlib
-
-_compat = _importlib.import_module("rlpe.semantic_engine")
-
 from typing import Any
 
 from PIL import Image
 
+from . import _compat
+
 
 class EngineEnrichmentMixin:
-
-
     # ------------------------------------------------------------- stage 6 (geo)
 
     def extract_geology(
@@ -220,7 +216,6 @@ class EngineEnrichmentMixin:
 
         return out
 
-
     # ------------------------------------------------------------- stage 7 (schematic)
 
     def extract_schematic(
@@ -329,7 +324,6 @@ class EngineEnrichmentMixin:
         parsed["_figure_id"] = figure_id
         parsed["_source"] = "schematic_extract"
         return parsed
-
 
     # ------------------------------------------------------------- phase 65 plan a.3
     def infer_species_age_formation(
@@ -487,7 +481,6 @@ class EngineEnrichmentMixin:
             "confidence": conf,
         }
 
-
     # ------------------------------------------------------------------ audit 2026-08-02
     def infer_morphology(
         self,
@@ -604,7 +597,6 @@ class EngineEnrichmentMixin:
         # the record. Provenance is then carried into MorphologyRecord.
         parsed["_source"] = source
         return parsed
-
 
     # ------------------------------------------------------------- phase 66 plan c.1
     def cross_figure_visual_inference(
@@ -831,7 +823,6 @@ class EngineEnrichmentMixin:
             )
 
         return {"plate_panels": cleaned}
-
 
     def enrich_plate_panels(
         self,

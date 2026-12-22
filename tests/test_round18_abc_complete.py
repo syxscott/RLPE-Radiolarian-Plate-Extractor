@@ -13,15 +13,20 @@ Locks in the four-part Round 18 user-requested enrichment:
 """
 
 from __future__ import annotations
-from tests._source_helpers import pipeline_source
 
 import sys
 from pathlib import Path
+
+from tests._source_helpers import geology_source, paleo_reconstruction_source, pipeline_source
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 
 def _read(path: str) -> str:
+    if path == "src/rlpe/geology_extraction.py":
+        return geology_source()
+    if path == "src/rlpe/paleo_reconstruction.py":
+        return paleo_reconstruction_source()
     return Path(__file__).resolve().parents[1].joinpath(path).read_text(encoding="utf-8")
 
 
@@ -120,7 +125,7 @@ def test_geo_vision_options_propagate_to_extra():
     """``use_geo_vision`` and ``geo_vision_figure_types`` must be
     copied from JobOptions into ``cfg.extra`` so the pipeline
     actually reads them."""
-    src = _read("src/rlpe/api/jobs_service.py")
+    src = _read("src/rlpe/api/jobs_service.py") + "\n" + _read("src/rlpe/api/job_execution.py")
     # The propagation block must list both keys.
     assert '"use_geo_vision"' in src, "use_geo_vision not propagated to extra"
     assert '"geo_vision_figure_types"' in src, "geo_vision_figure_types not propagated to extra"

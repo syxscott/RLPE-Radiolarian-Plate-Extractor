@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import importlib as _importlib
-
-_compat = _importlib.import_module("rlpe.pipeline")
-
 from pathlib import Path
 from typing import Any
+
+from . import _compat
 
 
 # Audit 2026-08-20: ``write_json`` is imported from ``rlpe.utils``
@@ -14,15 +12,15 @@ from typing import Any
 # reference inside this module's bytecode; ``monkeypatch.setattr(
 # "rlpe.pipeline.write_json", ...)`` lands on the module attribute
 # but the cached LOAD_GLOBAL bytecode keeps calling the original
-# function object. The dispatch in the call sites uses
-# ``sys.modules[__name__].__dict__[...]`` so the lookup happens via
-# dict subscript, which PEP 659 cannot specialise. Tests patch
-# ``rlpe.pipeline._safe_write_json`` (the module attribute) and
-# the call sites re-fetch it via the module dict on every call.
+# function object. The dispatch in the call sites therefore goes through
+# the ``_compat`` bridge, whose module-level ``__getattr__`` re-fetches
+# the facade attribute on every call (PEP 659 cannot specialise an
+# attribute load on a module that defines ``__getattr__``). Tests patch
+# ``rlpe.pipeline._safe_write_json`` (the module attribute) and the call
+# sites re-fetch it through the bridge on every call.
 def _safe_write_json(path, payload):
     # Pass-through normal write_json.
     return _compat.write_json(path, payload)
-
 
 
 def _short_sha256_file(path: Path) -> str:
@@ -49,7 +47,6 @@ def _short_sha256_file(path: Path) -> str:
         while chunk := f.read(8192):
             h.update(chunk)
     return h.hexdigest()[:16]
-
 
 
 def _pdf_title_fingerprint(pdf_path: Path | str) -> str | None:
@@ -89,7 +86,6 @@ def _pdf_title_fingerprint(pdf_path: Path | str) -> str | None:
     return _hashlib.sha1("|".join(chunks).encode("utf-8"), usedforsecurity=False).hexdigest()
 
 
-
 def _pdf_page_count(pdf_path: Path | str) -> int | None:
     """Page count via pymupdf, or ``None`` when the PDF cannot be opened.
 
@@ -107,11 +103,9 @@ def _pdf_page_count(pdf_path: Path | str) -> int | None:
         return None
 
 
-
 def _figure_checkpoint_path(work_dir: _compat.Path | str, paper_id: str) -> _compat.Path:
     """Path of the per-paper per-figure checkpoint JSONL."""
     return _compat.Path(work_dir) / "_checkpoints" / f"{paper_id}.figures.jsonl"
-
 
 
 def _json_safe_payload(value: Any) -> Any:
@@ -144,7 +138,6 @@ def _json_safe_payload(value: Any) -> Any:
         except Exception:
             pass
     return str(value)
-
 
 
 def _load_figure_checkpoint(path: Path) -> dict[str, list[dict[str, Any]]]:
@@ -183,7 +176,6 @@ def _load_figure_checkpoint(path: Path) -> dict[str, list[dict[str, Any]]]:
             continue
         cached[str(fid)] = [r for r in rows if isinstance(r, dict)]
     return cached
-
 
 
 def _append_figure_checkpoint(path: Path, figure_id: str, rows: list[dict[str, Any]]) -> None:

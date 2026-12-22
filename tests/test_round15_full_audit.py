@@ -49,10 +49,11 @@ Bugs fixed (file:line):
 """
 
 from __future__ import annotations
-from tests._source_helpers import pipeline_module_source
 
 import sys
 from pathlib import Path
+
+from tests._source_helpers import pipeline_module_source
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -155,8 +156,7 @@ def test_gemma_fallback_uses_double_checked_lock():
     """pipeline.py: the lazy init of ``self._fallback_gemma_runtime``
     must be under ``self._gemma_lock`` so two concurrent LLM-
     fallback workers don't both build the multi-GB model."""
-    pipeline = Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py"
-    src = pipeline_module_source("semantic")
+    src = pipeline_module_source("semantic_stages")
     # Locate the gemma4 branch and verify the lock pattern.
     idx = src.find('action == "gemma4"')
     assert idx > 0, "Could not find gemma4 fallback branch"
@@ -188,8 +188,7 @@ def test_pipeline_checks_cv2_imwrite_return():
     ``imwrite_unicode`` wrapper (cv2.imwrite silently fails on
     non-ASCII Windows paths); the return-check contract is unchanged.
     """
-    pipeline = Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py"
-    src = pipeline_module_source("semantic")
+    src = pipeline_module_source("semantic_region")
     # Find the imwrite line and verify the return value is checked.
     idx = src.find("imwrite_unicode(panel_path, crop)")
     assert idx > 0, "imwrite_unicode line not found"
@@ -208,8 +207,9 @@ def test_pipeline_checks_cv2_imwrite_return():
 def test_association_uses_weights_only_true():
     """association.py: torch.load must use weights_only=True (PyTorch
     2.6+ default) to block pickle-based code execution."""
-    assoc = Path(__file__).resolve().parents[1] / "src" / "rlpe" / "association.py"
-    src = assoc.read_text(encoding="utf-8")
+    from tests._source_helpers import association_source
+
+    src = association_source()
     # Both torch.load calls (the safe one and the legacy fallback)
     # must reference weights_only=True. The fallback is a TypeError
     # catch for PyTorch <1.13; the primary path must use the secure

@@ -41,6 +41,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._source_helpers import geology_source
+
 _SRC = Path(__file__).resolve().parent.parent / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
@@ -210,14 +212,14 @@ class TestSourceGuard:
     """Source-guard checks: the fix must be visible in the source."""
 
     def test_widened_window_400(self):
-        src = (_SRC / "rlpe" / "geology_extraction.py").read_text(encoding="utf-8")
+        src = geology_source()
         assert "match_start - 400" in src, (
             "geology_extraction._classify_coordinate_age must use "
             "a 400-char window (audit 2026-08-01 Bug M4)"
         )
 
     def test_returns_none_on_ambiguous(self):
-        src = (_SRC / "rlpe" / "geology_extraction.py").read_text(encoding="utf-8")
+        src = geology_source()
         assert "return None" in src, (
             "geology_extraction._classify_coordinate_age must "
             "return None on ambiguous (no keyword) — the old "
@@ -225,7 +227,7 @@ class TestSourceGuard:
         )
 
     def test_word_boundary_regex_present(self):
-        src = (_SRC / "rlpe" / "geology_extraction.py").read_text(encoding="utf-8")
+        src = geology_source()
         assert "_PALEO_KEYWORDS_RE" in src, (
             "geology_extraction.py must use a pre-compiled "
             "_PALEO_KEYWORDS_RE word-boundary regex (Bug M5)"
@@ -242,11 +244,10 @@ class TestSourceGuard:
         """
         import re
 
-        for path, fname in (
-            (_SRC / "rlpe" / "geology_extraction.py", "geology_extraction"),
-            (_SRC / "rlpe" / "geo_coords.py", "geo_coords"),
+        for fname, src in (
+            ("geology_extraction", geology_source()),
+            ("geo_coords", (_SRC / "rlpe" / "geo_coords.py").read_text(encoding="utf-8")),
         ):
-            src = path.read_text(encoding="utf-8")
             # find references to old patterns (line-by-line scan)
             for i, line in enumerate(src.splitlines(), 1):
                 # Allow comments, but not real code.

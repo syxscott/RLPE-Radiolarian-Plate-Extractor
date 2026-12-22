@@ -13,6 +13,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from tests._source_helpers import cli_source
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
@@ -20,38 +22,28 @@ class TestCliFlags:
     """Source guard: the new CLI flags must exist and route into extra."""
 
     def test_use_geo_vision_flag_exists(self):
-        text = (Path(__file__).resolve().parents[1] / "src" / "rlpe" / "cli.py").read_text(
-            encoding="utf-8"
-        )
+        text = cli_source()
         assert "--use-geo-vision" in text, (
             "CLI must expose --use-geo-vision so users can enable "
             "Round-5 multi-modal geology vision from the command line"
         )
 
     def test_geo_vision_figure_types_flag_exists(self):
-        text = (Path(__file__).resolve().parents[1] / "src" / "rlpe" / "cli.py").read_text(
-            encoding="utf-8"
-        )
+        text = cli_source()
         assert "--geo-vision-figure-types" in text, (
             "CLI must expose --geo-vision-figure-types so users can "
             "restrict the geo-vision allowlist"
         )
 
     def test_use_llm_stage3_flag_exists(self):
-        text = (Path(__file__).resolve().parents[1] / "src" / "rlpe" / "cli.py").read_text(
-            encoding="utf-8"
-        )
+        text = cli_source()
         assert "--use-llm-stage3" in text, (
             "CLI must expose --use-llm-stage3 so users can enable Stage 3 bbox/crop enrichment"
         )
 
     def test_use_geo_vision_flag_is_store_true(self):
         """``--use-geo-vision`` must be a boolean flag, not a value-taking arg."""
-        from pathlib import Path as _Path
-
-        text = (_Path(__file__).resolve().parents[1] / "src" / "rlpe" / "cli.py").read_text(
-            encoding="utf-8"
-        )
+        text = cli_source()
         # Find the add_argument block for --use-geo-vision (it may
         # span multiple lines if it has a multi-line `help=` arg).
         idx = text.find('"--use-geo-vision"')
@@ -67,11 +59,7 @@ class TestCliFlags:
         """The new flag must land in the ``extra`` dict passed to
         PipelineConfig so the pipeline's geo_vision_enabled check
         actually triggers."""
-        from pathlib import Path as _Path
-
-        text = (_Path(__file__).resolve().parents[1] / "src" / "rlpe" / "cli.py").read_text(
-            encoding="utf-8"
-        )
+        text = cli_source()
         # Must appear as a key in the extra dict alongside other CLI flags
         assert '"use_geo_vision":' in text, (
             "CLI must route use_geo_vision into the PipelineConfig extra dict"

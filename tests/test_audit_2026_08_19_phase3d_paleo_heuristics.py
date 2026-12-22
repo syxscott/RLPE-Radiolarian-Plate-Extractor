@@ -52,6 +52,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._source_helpers import geology_source, paleo_reconstruction_source
+
 _SRC = Path(__file__).resolve().parent.parent / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
@@ -444,7 +446,7 @@ class TestM7InterpolateEulerFallback:
         unreachable-loop exit, not another ``return poles[0][1:]``."""
         import re
 
-        src = (_SRC / "rlpe" / "paleo_reconstruction.py").read_text(encoding="utf-8")
+        src = paleo_reconstruction_source()
         # Extract just the ``_interpolate_euler`` body so the
         # ``poles[0][1:]`` check at the single-entry branch
         # (lines earlier in the function) doesn't false-positive.
@@ -527,7 +529,7 @@ class TestSourceGuard:
     fixes by searching the source for the load-bearing lines."""
 
     def test_anatolia_bucket_present(self):
-        src = (_SRC / "rlpe" / "paleo_reconstruction.py").read_text(encoding="utf-8")
+        src = paleo_reconstruction_source()
         assert "Anatolia" in src, (
             "paleo_reconstruction.py must contain 'Anatolia' (the new bucket added by Phase 3D LLM)"
         )
@@ -543,7 +545,7 @@ class TestSourceGuard:
         )
 
     def test_classify_after_window_present(self):
-        src = (_SRC / "rlpe" / "geology_extraction.py").read_text(encoding="utf-8")
+        src = geology_source()
         # The function must read text AFTER the coord end. The
         # audit-3D implementation slices
         # ``text[match_end : min(len(text), match_end + 400)]``.

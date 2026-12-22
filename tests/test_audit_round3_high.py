@@ -121,17 +121,16 @@ class TestRangeChartConnectionCleanup:
     """
 
     def test_uses_with_block_for_post(self):
-        from pathlib import Path as _Path
+        from tests._source_helpers import range_chart_source
 
-        path = _Path(__file__).resolve().parents[1] / "src" / "rlpe" / "range_chart_extractor.py"
-        text = path.read_text(encoding="utf-8")
+        text = range_chart_source()
         # Locate the extract_range_chart function body.
         marker = "def extract_range_chart("
         i = text.find(marker)
         assert i > 0
         body = text[i : i + 3000]
         # The fix: ``with requests.post(...) as _resp:`` context manager.
-        assert "with requests.post(" in body, (
+        assert "with _compat.requests.post(" in body, (
             "extract_range_chart must use 'with requests.post(...) as resp:' "
             "(audit H4) to guarantee connection close on non-RequestException"
         )

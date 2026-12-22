@@ -28,6 +28,7 @@ from fastapi import APIRouter
 
 router = APIRouter()
 
+
 @router.get("/")
 def root():
     if _compat.WEB_DIR is not None:
@@ -168,4 +169,3 @@ def options_preflight(path: str) -> Response:  # noqa: ARG001  (path consumed by
             "Content-Security-Policy": _compat._CSP_POLICY,
         },
     )
-

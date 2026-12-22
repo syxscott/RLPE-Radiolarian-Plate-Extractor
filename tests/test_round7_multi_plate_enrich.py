@@ -9,10 +9,11 @@ Verify that:
 """
 
 from __future__ import annotations
-from tests._source_helpers import pipeline_source
 
 import sys
 from pathlib import Path
+
+from tests._source_helpers import cli_source, pipeline_source
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -21,9 +22,7 @@ class TestCliFlag:
     """Source guard: --llm-multi-plate-enrich must exist and route to extra."""
 
     def test_flag_exists(self):
-        text = (Path(__file__).resolve().parents[1] / "src" / "rlpe" / "cli.py").read_text(
-            encoding="utf-8"
-        )
+        text = cli_source()
         assert "--llm-multi-plate-enrich" in text, (
             "CLI must expose --llm-multi-plate-enrich so users can enable "
             "the Round 7 second-pass LLM plate enrichment from the command line"
@@ -40,9 +39,7 @@ class TestCliFlag:
         test accepts either the old extra-dict form OR the new typed
         attribute form so a future audit that renames the attribute
         again doesn't break this guard."""
-        text = (Path(__file__).resolve().parents[1] / "src" / "rlpe" / "cli.py").read_text(
-            encoding="utf-8"
-        )
+        text = cli_source()
         assert '"llm_multi_plate_enrich":' in text or "llm_multi_plate_enrich_enabled" in text, (
             "CLI must route llm_multi_plate_enrich into the "
             "PipelineConfig (either via extra dict or via the "

@@ -20,7 +20,6 @@ MAJOR-1 — ``_exit_od_grobid_guard`` default symmetry
 """
 
 from __future__ import annotations
-from tests._source_helpers import pipeline_source
 
 import sys
 from pathlib import Path
@@ -28,6 +27,8 @@ from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
+
+from tests._source_helpers import pipeline_source
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 

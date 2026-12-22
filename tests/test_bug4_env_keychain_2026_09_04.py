@@ -30,12 +30,13 @@ Root causes:
 """
 
 from __future__ import annotations
-from tests._source_helpers import pipeline_source
 
 import sys
 from pathlib import Path
 
 import pytest
+
+from tests._source_helpers import pipeline_source
 
 _SRC = Path(__file__).resolve().parent.parent / "src"
 if str(_SRC) not in sys.path:

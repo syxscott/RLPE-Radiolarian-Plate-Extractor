@@ -18,10 +18,11 @@ from pathlib import Path
 
 import pytest
 
+from tests._source_helpers import api_source
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 WEB_JS = REPO_ROOT / "web" / "js" / "app.js"
 WEB_HTML = REPO_ROOT / "web" / "index.html"
-API_PY = REPO_ROOT / "src" / "rlpe" / "api" / "routers" / "jobs.py"
 XLSX_PY = REPO_ROOT / "src" / "rlpe" / "exporters" / "xlsx.py"
 
 
@@ -41,7 +42,7 @@ def html() -> str:
 
 @pytest.fixture(scope="module")
 def api_src() -> str:
-    return API_PY.read_text(encoding="utf-8")
+    return api_source()
 
 
 @pytest.fixture(scope="module")

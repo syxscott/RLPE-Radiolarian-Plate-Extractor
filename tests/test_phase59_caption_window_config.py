@@ -20,13 +20,14 @@ This test asserts:
 """
 
 from __future__ import annotations
-from tests._source_helpers import pipeline_module_source
 
 import re
 import sys
 from pathlib import Path
 
 import pytest
+
+from tests._source_helpers import pipeline_module_source
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -38,7 +39,7 @@ def test_no_hardcoded_minus_2_neighbour_in_grobid_branch() -> None:
     expansion in ``_process_one_pdf_grobid`` must be replaced with
     ``self.config.od_caption_window`` / ``caption_window``.
     """
-    src = pipeline_module_source("ingestion")
+    src = pipeline_module_source("ingestion_grobid")
 
     # Locate the _process_one_pdf_grobid function body.
     fn_start = src.find("def _process_one_pdf_grobid_inner(")
@@ -67,7 +68,7 @@ def test_pipeline_uses_od_caption_window_for_neighbour_expansion() -> None:
     """Bug 2.8 source-guard: the candidate-pages expansion now references
     ``self.config.od_caption_window`` (or ``caption_window``).
     """
-    src = pipeline_module_source("ingestion")
+    src = pipeline_module_source("ingestion_grobid")
     # The expansion block is in _process_one_pdf_grobid (the OUTER
     # function that contains the per-caption loop). Search for the
     # candidate-pages expansion anchor and inspect the surrounding
@@ -96,7 +97,7 @@ def test_no_hardcoded_plus_3_minus_3_or_pm_20_in_pipeline() -> None:
     """Bug 2.8 source-guard: searches for other hardcoded page-window
     magic numbers in pipeline.py.
     """
-    src = pipeline_module_source("ingestion")
+    src = pipeline_module_source("ingestion_grobid")
     forbidden = [
         "page_index - 3",
         "page_index + 3",

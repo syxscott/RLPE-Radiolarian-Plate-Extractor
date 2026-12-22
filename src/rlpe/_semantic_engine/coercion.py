@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import importlib as _importlib
-
-_compat = _importlib.import_module("rlpe.semantic_engine")
-
 import re
 from typing import Any
+
+from . import _compat
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -13,7 +11,6 @@ from typing import Any
 
 
 _LABEL_RANGE_RE = re.compile(r"^\s*([A-Za-z0-9]+)\s*[-–~]\s*([A-Za-z0-9]+)\s*$")
-
 
 
 def _expand_label_range(s: str) -> list[str]:
@@ -45,7 +42,6 @@ def _expand_label_range(s: str) -> list[str]:
     return [s]
 
 
-
 def _safe_int(v: Any) -> int | None:
     if v is None:
         return None
@@ -53,7 +49,6 @@ def _safe_int(v: Any) -> int | None:
         return int(v)
     except Exception:
         return None
-
 
 
 def _safe_float(v: Any, default: float = 0.0) -> float:
@@ -69,7 +64,6 @@ def _safe_float(v: Any, default: float = 0.0) -> float:
         return float(str(v).strip())
     except (TypeError, ValueError):
         return default
-
 
 
 def _safe_conf(value: Any, default: float = 0.0, lo: float = 0.0, hi: float = 1.0) -> float:
@@ -92,7 +86,6 @@ def _safe_conf(value: Any, default: float = 0.0, lo: float = 0.0, hi: float = 1.
     return max(lo, min(hi, f))
 
 
-
 def _safe_bool(v: Any, default: bool = False) -> bool:
     """Parse a JSON boolean that the LLM may have emitted as a STRING.
 
@@ -111,7 +104,6 @@ def _safe_bool(v: Any, default: bool = False) -> bool:
     if s in {"false", "no", "0", "n", "f", ""}:
         return False
     return default
-
 
 
 def _coerce_label(value: Any) -> str | None:
@@ -135,7 +127,6 @@ def _coerce_label(value: Any) -> str | None:
     # Last resort: stringify but avoid the "['x', 'y']" repr trap.
     s = str(value).strip()
     return s or None
-
 
 
 def _coerce_bbox(v: Any, img_w: int, img_h: int) -> tuple[int, int, int, int] | None:

@@ -37,6 +37,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 
+from tests._source_helpers import gui_module_source
+
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QThread, QTimer  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
@@ -419,9 +421,7 @@ def test_main_window_wires_scan_finished_signal():
     """The signal wiring must be present in ``_wire_signals`` so a
     future refactor that drops the connect doesn't silently break the
     auto-open again."""
-    src = (
-        Path(__file__).resolve().parents[1] / "src" / "rlpe" / "gui" / "main_window.py"
-    ).read_text(encoding="utf-8")
+    src = gui_module_source("main_window.py")
     assert "scan_finished.connect(self._on_disk_scan_done)" in src, (
         "Phase F-1 (B-3): main_window must wire scan_finished → _on_disk_scan_done"
     )
@@ -433,9 +433,7 @@ def test_main_window_wires_scan_finished_signal():
 def test_main_window_close_event_calls_shutdown():
     """B-1 source-guard: ``closeEvent`` must call ``self._jobs_tab.shutdown()``
     before the pipeline worker shutdown."""
-    src = (
-        Path(__file__).resolve().parents[1] / "src" / "rlpe" / "gui" / "main_window.py"
-    ).read_text(encoding="utf-8")
+    src = gui_module_source("main_window.py")
     idx = src.find("def closeEvent")
     assert idx != -1, "closeEvent must exist"
     close_body = src[idx : src.find("def _remove_i18n_listeners", idx)]
@@ -453,9 +451,7 @@ def test_load_recent_jobs_no_longer_does_sync_auto_open():
     """B-3 source-guard: ``_load_recent_jobs`` must NOT contain the
     synchronous auto-open logic anymore (it would always read
     ``_jobs`` before the worker finished emitting)."""
-    src = (
-        Path(__file__).resolve().parents[1] / "src" / "rlpe" / "gui" / "main_window.py"
-    ).read_text(encoding="utf-8")
+    src = gui_module_source("main_window.py")
     idx = src.find("def _load_recent_jobs")
     assert idx != -1
     end = src.find("def _on_disk_scan_done", idx)

@@ -15,6 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest
 
+from tests._source_helpers import gui_module_source
+
 try:
     import PySide6  # noqa: F401
 
@@ -86,13 +88,13 @@ class TestVisualLinksSourceGuard:
     def test_results_tab_mentions_visual_section(self):
         if not _SRC_RESULTS_TAB.exists():
             pytest.skip("results_tab.py not found")
-        text = _SRC_RESULTS_TAB.read_text(encoding="utf-8")
+        text = gui_module_source("results_tab.py")
         assert "cross_figure_visual_links" in text
 
     def test_results_tab_visual_section_uses_i18n_key(self):
         if not _SRC_RESULTS_TAB.exists():
             pytest.skip("results_tab.py not found")
-        text = _SRC_RESULTS_TAB.read_text(encoding="utf-8")
+        text = gui_module_source("results_tab.py")
         # The visual-coordinates section should pull its label from the
         # i18n module so it shows in EN + ZH.
         assert "restab.detail.visual_links" in text

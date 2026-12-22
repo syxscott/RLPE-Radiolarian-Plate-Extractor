@@ -591,4 +591,3 @@ def delete_results_batch(
         _compat._persist_results_to_disk(job_id, snapshot_root, snapshot_result)
     not_found = sorted(row_ids - matched_ids)
     return {"removed": removed, "not_found": len(not_found)}
-

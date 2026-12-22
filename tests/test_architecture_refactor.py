@@ -7,6 +7,7 @@ rlpe.api.app and rlpe.pipeline compatibility facades.
 from __future__ import annotations
 
 import ast
+import importlib.util
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -144,6 +145,60 @@ def test_api_reload_recreates_import_time_bindings() -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_api_submodule_reimport_keeps_runtime_owner() -> None:
+    import os
+    import subprocess
+    import sys
+    import textwrap
+
+    script = textwrap.dedent(
+        """
+        import os
+        import sys
+        import tempfile
+
+        os.environ["RLPE_API_TEST_TMP"] = tempfile.mkdtemp()
+        import rlpe.api.app as first_app
+        import rlpe.api.state as first_state
+
+        for name in list(sys.modules):
+            if name == "rlpe.api.app" or name.startswith("rlpe.api."):
+                sys.modules.pop(name, None)
+
+        import rlpe.api.app as second_app
+        import rlpe.api.state as second_state
+
+        assert second_app._state is second_state
+        assert second_app.app.state.rlpe_runtime is second_state.RUNTIME_STATE
+        assert second_app.app.state.rlpe_runtime is not first_state.RUNTIME_STATE
+        """
+    )
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(ROOT / "src")
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_committed_openapi_snapshot_matches_app() -> None:
+    import json
+
+    import rlpe.api.app as app_module
+
+    snapshot = json.loads(
+        (ROOT / "docs" / "api" / "openapi-1.1.0.json").read_text(encoding="utf-8")
+    )
+    generated = app_module.app.openapi()
+    assert snapshot["paths"] == generated["paths"]
+    assert snapshot["components"] == generated["components"]
+
+
 def test_api_route_paths_snapshot() -> None:
     import rlpe.api.app as app
 
@@ -267,3 +322,275 @@ def test_semantic_engine_public_types_keep_facade_identity() -> None:
         SemanticEngine,
     ):
         assert public_type.__module__ == "rlpe.semantic_engine"
+
+
+def test_pipeline_implementation_modules_stay_focused() -> None:
+    pipeline_dir = ROOT / "src" / "rlpe" / "_pipeline"
+    oversized = []
+    for path in pipeline_dir.glob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        if len(text.splitlines()) > 1200 or len(text.encode("utf-8")) > 64 * 1024:
+            oversized.append((path.name, len(text.splitlines()), len(text.encode("utf-8"))))
+    assert oversized == []
+
+
+def test_all_refactored_facades_remain_thin() -> None:
+    facades = {
+        "src/rlpe/association.py": 500,
+        "src/rlpe/cli.py": 500,
+        "src/rlpe/converters.py": 500,
+        "src/rlpe/geology_extraction.py": 500,
+        "src/rlpe/llm_backends.py": 500,
+        "src/rlpe/ocr.py": 500,
+        "src/rlpe/opendataloader_extractor.py": 600,
+        "src/rlpe/paleo_reconstruction.py": 500,
+        "src/rlpe/range_chart_extractor.py": 500,
+        "src/rlpe/segmentation.py": 500,
+        "src/rlpe/stratigraphy.py": 500,
+        "src/rlpe/taxon.py": 500,
+        "src/rlpe/evaluation/metrics.py": 500,
+        "src/rlpe/gui/results_tab.py": 500,
+        "src/rlpe/gui/jobs_tab.py": 500,
+        "src/rlpe/gui/main_window.py": 500,
+        "src/rlpe/gui/settings_tab.py": 500,
+        "src/rlpe/gui/run_tab.py": 500,
+        "production/export/export_stage_format.py": 600,
+    }
+    oversized = []
+    for relative, limit in facades.items():
+        lines = (ROOT / relative).read_text(encoding="utf-8").splitlines()
+        if len(lines) > limit:
+            oversized.append((relative, len(lines), limit))
+    assert oversized == []
+
+
+def test_all_refactored_implementation_modules_stay_focused() -> None:
+    roots = [
+        ROOT / "src" / "rlpe" / "_association",
+        ROOT / "src" / "rlpe" / "_cli",
+        ROOT / "src" / "rlpe" / "_converters",
+        ROOT / "src" / "rlpe" / "_geology",
+        ROOT / "src" / "rlpe" / "_llm_backends",
+        ROOT / "src" / "rlpe" / "_ocr",
+        ROOT / "src" / "rlpe" / "_opendataloader",
+        ROOT / "src" / "rlpe" / "_paleo_reconstruction",
+        ROOT / "src" / "rlpe" / "_range_chart",
+        ROOT / "src" / "rlpe" / "_segmentation",
+        ROOT / "src" / "rlpe" / "_stratigraphy",
+        ROOT / "src" / "rlpe" / "_taxon",
+        ROOT / "src" / "rlpe" / "evaluation" / "_metrics",
+        ROOT / "src" / "rlpe" / "gui" / "_jobs",
+        ROOT / "src" / "rlpe" / "gui" / "_main_window",
+        ROOT / "src" / "rlpe" / "gui" / "_results",
+        ROOT / "src" / "rlpe" / "gui" / "_run",
+        ROOT / "src" / "rlpe" / "gui" / "_settings",
+        ROOT / "production" / "export" / "_stage_format",
+    ]
+    oversized = []
+    for root in roots:
+        assert root.is_dir(), f"missing implementation package: {root}"
+        for path in root.rglob("*.py"):
+            text = path.read_text(encoding="utf-8")
+            line_count = len(text.splitlines())
+            byte_count = len(text.encode("utf-8"))
+            # The ICS table is declarative data, not a behavioural module.
+            line_limit = 1300 if path.name == "ics_data.py" else 1200
+            if line_count > line_limit or byte_count > 64 * 1024:
+                oversized.append((str(path.relative_to(ROOT)), line_count, byte_count))
+    assert oversized == []
+
+
+def test_api_modules_stay_focused() -> None:
+    """Guard the API package so the 2026-12-21 split cannot silently regress.
+
+    ``api/jobs_service.py`` used to be 51 KB because it carried the whole
+    job runner. ``_run_job`` now lives in ``api/job_execution.py``; this
+    guard keeps every API module inside the same 1200-line / 64 KiB bar
+    that the other refactored packages are held to.
+    """
+    api_dir = ROOT / "src" / "rlpe" / "api"
+    oversized = []
+    for module_path in sorted(api_dir.rglob("*.py")):
+        text = module_path.read_text(encoding="utf-8")
+        line_count = len(text.splitlines())
+        byte_count = len(text.encode("utf-8"))
+        if line_count > 1200 or byte_count > 64 * 1024:
+            oversized.append((str(module_path.relative_to(ROOT)), line_count, byte_count))
+    assert oversized == []
+
+
+def test_refactored_public_facades_import() -> None:
+    import importlib
+
+    modules = [
+        "rlpe.association",
+        "rlpe.cli",
+        "rlpe.converters",
+        "rlpe.geology_extraction",
+        "rlpe.llm_backends",
+        "rlpe.ocr",
+        "rlpe.opendataloader_extractor",
+        "rlpe.paleo_reconstruction",
+        "rlpe.range_chart_extractor",
+        "rlpe.segmentation",
+        "rlpe.stratigraphy",
+        "rlpe.taxon",
+        "rlpe.evaluation.metrics",
+        "rlpe.gui.results_tab",
+        "rlpe.gui.jobs_tab",
+        "rlpe.gui.main_window",
+        "rlpe.gui.settings_tab",
+        "rlpe.gui.run_tab",
+    ]
+    for module in modules:
+        importlib.import_module(module)
+
+
+def test_api_runtime_state_has_one_explicit_owner() -> None:
+    import rlpe.api.app as app
+    import rlpe.api.state as state
+
+    runtime = app.app.state.rlpe_runtime
+    assert runtime is state.RUNTIME_STATE
+    assert runtime.result_cache is state.RESULT_CACHE is app.RESULT_CACHE
+    assert runtime.result_lock is state.RESULT_LOCK is app.RESULT_LOCK
+    assert runtime.fallback_pending is state.FALLBACK_PENDING is app.FALLBACK_PENDING
+
+
+def test_api_worker_count_env_is_tolerant(monkeypatch) -> None:
+    from rlpe.api.jobs_service import _configured_worker_count
+
+    monkeypatch.setenv("WEB_CONCURRENCY", "auto")
+    assert _configured_worker_count() == 1
+    monkeypatch.setenv("WEB_CONCURRENCY", "3")
+    assert _configured_worker_count() == 3
+
+
+# ---------------------------------------------------------------------------
+# Facade / implementation import-cycle guard
+# ---------------------------------------------------------------------------
+
+FACADE_PACKAGES: dict[str, str] = {
+    "rlpe.pipeline": "rlpe/_pipeline",
+    "rlpe.semantic_engine": "rlpe/_semantic_engine",
+    "rlpe.llm_backends": "rlpe/_llm_backends",
+    "rlpe.opendataloader_extractor": "rlpe/_opendataloader",
+    "rlpe.converters": "rlpe/_converters",
+    "rlpe.geology_extraction": "rlpe/_geology",
+    "rlpe.taxon": "rlpe/_taxon",
+    "rlpe.stratigraphy": "rlpe/_stratigraphy",
+    "rlpe.association": "rlpe/_association",
+    "rlpe.range_chart_extractor": "rlpe/_range_chart",
+    "rlpe.cli": "rlpe/_cli",
+    "rlpe.segmentation": "rlpe/_segmentation",
+    "rlpe.ocr": "rlpe/_ocr",
+    "rlpe.paleo_reconstruction": "rlpe/_paleo_reconstruction",
+    "rlpe.evaluation.metrics": "rlpe/evaluation/_metrics",
+    "rlpe.gui.results_tab": "rlpe/gui/_results",
+    "rlpe.gui.jobs_tab": "rlpe/gui/_jobs",
+    "rlpe.gui.main_window": "rlpe/gui/_main_window",
+    "rlpe.gui.settings_tab": "rlpe/gui/_settings",
+    "rlpe.gui.run_tab": "rlpe/gui/_run",
+    "rlpe.api.app": "rlpe/api",
+}
+
+
+def _module_name(path: Path) -> str:
+    rel = path.relative_to(ROOT / "src").with_suffix("")
+    name = ".".join(rel.parts)
+    return name[:-9] if name.endswith(".__init__") else name
+
+
+def _resolve_relative(importer: str, node: ast.ImportFrom) -> str:
+    if node.level == 0:
+        return node.module or ""
+    package = (
+        importer
+        if (ROOT / "src" / Path(*importer.split("."))).is_dir()
+        else importer.rsplit(".", 1)[0]
+    )
+    try:
+        return importlib.util.resolve_name("." * node.level + (node.module or ""), package)
+    except Exception:
+        return ""
+
+
+def _is_type_checking_block(node: ast.If) -> bool:
+    test = node.test
+    if isinstance(test, ast.Name):
+        return test.id == "TYPE_CHECKING"
+    if isinstance(test, ast.Attribute):
+        return test.attr == "TYPE_CHECKING"
+    return False
+
+
+def test_implementation_modules_do_not_cycle_with_their_own_facade() -> None:
+    """An implementation module must not import its own facade at import time.
+
+    ``from ..semantic_engine import CaptionPair`` at module level, or an
+    eager ``_compat = import_module("rlpe.pipeline")``, makes the
+    implementation package unimportable on its own: importing it first pulls
+    the facade in, the facade pulls the implementation back, and the partially
+    initialised module no longer exposes the requested name.
+
+    Facade symbols must be reached through the lazy ``_compat`` bridge, and
+    annotation-only references may use a ``TYPE_CHECKING`` import.
+    """
+    violations: list[str] = []
+    for facade, package_rel in FACADE_PACKAGES.items():
+        package_root = ROOT / "src" / Path(*package_rel.split("/"))
+        assert package_root.is_dir(), f"missing implementation package: {package_rel}"
+        facade_file = ROOT / "src" / Path(*facade.split(".")).with_suffix(".py")
+        for path in sorted(package_root.rglob("*.py")):
+            if path.name == "__init__.py" or path.resolve() == facade_file.resolve():
+                continue
+            importer = _module_name(path)
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in tree.body:
+                if isinstance(node, ast.If) and _is_type_checking_block(node):
+                    continue
+                if isinstance(node, ast.ImportFrom):
+                    if _resolve_relative(importer, node) == facade:
+                        violations.append(f"{path.name}: imports its own facade {facade}")
+                elif isinstance(node, ast.Import):
+                    for alias in node.names:
+                        if alias.name == facade:
+                            violations.append(f"{path.name}: imports its own facade {facade}")
+                elif isinstance(node, ast.Assign):
+                    for call in ast.walk(node.value):
+                        if (
+                            isinstance(call, ast.Call)
+                            and isinstance(call.func, ast.Name)
+                            and call.func.id == "import_module"
+                            and call.args
+                            and isinstance(call.args[0], ast.Constant)
+                            and call.args[0].value == facade
+                        ):
+                            violations.append(
+                                f"{path.name}: eagerly imports {facade} at module level"
+                            )
+    assert violations == [], "import-time cycles with the facade:\n" + "\n".join(violations)
+
+
+def test_implementation_modules_do_not_treat_compat_as_a_module() -> None:
+    """``_compat`` is a bridge, not the facade module itself.
+
+    The bridge forwards attribute access to the facade, so ``_compat.foo``
+    keeps working — but module dunders (``__file__``, ``__name__``,
+    ``__dict__``) belong to the bridge and would silently mean something
+    else: the bridge sits one directory deeper than the facade, and its
+    ``__name__`` is the bridge module rather than the facade. Code that
+    needs the facade module must fetch it explicitly.
+    """
+    offenders: list[str] = []
+    for facade, package_rel in FACADE_PACKAGES.items():
+        package_root = ROOT / "src" / Path(*package_rel.split("/"))
+        for path in sorted(package_root.rglob("*.py")):
+            text = path.read_text(encoding="utf-8")
+            for dunder in ("__file__", "__name__", "__dict__", "__spec__", "__loader__"):
+                if f"_compat.{dunder}" in text:
+                    offenders.append(f"{path.name}: _compat.{dunder}")
+    assert offenders == [], (
+        "the _compat bridge is not the facade module; fetch the facade explicitly:\n"
+        + "\n".join(offenders)
+    )

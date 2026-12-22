@@ -26,6 +26,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest
 
+from tests._source_helpers import gui_module_source
+
 try:
     import PySide6  # noqa: F401
 
@@ -36,11 +38,11 @@ except ImportError:
 
 _REPO = Path(__file__).resolve().parents[1]
 _SRC_PIPELINE_WORKER = _REPO / "src" / "rlpe" / "gui" / "pipeline_worker.py"
-_SRC_RESULTS_TAB = _REPO / "src" / "rlpe" / "gui" / "results_tab.py"
-_SRC_MAIN_WINDOW = _REPO / "src" / "rlpe" / "gui" / "main_window.py"
+_SRC_RESULTS_TAB = gui_module_source("results_tab.py")
+_SRC_MAIN_WINDOW = gui_module_source("main_window.py")
 _SRC_STRINGS_EN = _REPO / "src" / "rlpe" / "gui" / "strings_en.py"
 _SRC_STRINGS_ZH = _REPO / "src" / "rlpe" / "gui" / "strings_zh_CN.py"
-_SRC_JOBS_TAB = _REPO / "src" / "rlpe" / "gui" / "jobs_tab.py"
+_SRC_JOBS_TAB = gui_module_source("jobs_tab.py")
 
 
 # ---------------------------------------------------------------------
@@ -125,7 +127,7 @@ class TestSourceGuards:
 
     def test_no_resultstab_typo(self):
         """GUI-A2: 3 ``resultstab.*`` typo calls must be ``restab.*``."""
-        text = _SRC_RESULTS_TAB.read_text(encoding="utf-8")
+        text = _SRC_RESULTS_TAB
         # i18n._tr('resultstab.*') calls are the exact bug pattern.
         # Word-boundary the prefix so we don't false-match
         # ``resultstab.detail.foo`` inside a docstring.
@@ -143,7 +145,7 @@ class TestSourceGuards:
         the results tab must not have stale v1.0 column logic that
         silently drops it. We assert no instance of
         ``panel_id_source = row.get(...)`` with the legacy v1.0 shape."""
-        text = _SRC_RESULTS_TAB.read_text(encoding="utf-8")
+        text = _SRC_RESULTS_TAB
         # If the file references panel_id_source, it should be
         # forward-looking (e.g. forwarder/validator) — we just
         # assert no obvious legacy v1.0 logic like
@@ -154,7 +156,7 @@ class TestSourceGuards:
     def test_pdt_labels_use_i18n_keys(self):
         """GUI-A1: PBDB taxonomy labels must use i18n._tr keys, not
         literals like 'Kingdom' / 'Phylum'."""
-        text = _SRC_RESULTS_TAB.read_text(encoding="utf-8")
+        text = _SRC_RESULTS_TAB
         # Must contain at least one usage of restab.detail.kingdom
         # (the audit's canonical key).
         assert "restab.detail.kingdom" in text, (
@@ -193,14 +195,14 @@ class TestSourceGuards:
     def test_geo_links_keys_used(self):
         """GUI-A6: ``restab.detail.geo_links`` and ``..._more`` keys
         must be used (not just defined)."""
-        text = _SRC_RESULTS_TAB.read_text(encoding="utf-8")
+        text = _SRC_RESULTS_TAB
         assert "restab.detail.geo_links" in text
         assert "restab.detail.geo_links_more" in text
 
     def test_restab_live_and_done_used(self):
         """GUI-A7: ``restab.live`` and ``restab.done`` keys must be
         used (not just defined)."""
-        text = _SRC_RESULTS_TAB.read_text(encoding="utf-8")
+        text = _SRC_RESULTS_TAB
         assert "restab.live" in text
         assert "restab.done" in text
 
@@ -208,7 +210,7 @@ class TestSourceGuards:
         """GUI-D1: QFileDialog.getOpenFileName / getExistingDirectory
         titles must use i18n._tr, not hard-coded English string
         literals (comments don't count)."""
-        text = _SRC_MAIN_WINDOW.read_text(encoding="utf-8")
+        text = _SRC_MAIN_WINDOW
         import re
 
         # Strip docstrings + comments so we don't false-positive on
@@ -238,7 +240,7 @@ class TestSourceGuards:
         """GUI-D2: ``main.retry`` was an undefined key that fell
         back to ⟦main.retry⟧. The fix replaces it with
         ``common.retry.title`` + ``common.retry.body``."""
-        text = _SRC_MAIN_WINDOW.read_text(encoding="utf-8")
+        text = _SRC_MAIN_WINDOW
         assert '"main.retry"' not in text
         assert "'main.retry'" not in text
         # The fix wires ``common.retry.title`` (defined in both en
@@ -347,7 +349,7 @@ class TestJobsTabDiskScanHonesty:
     STATUS_FAILED so the operator knows to retry."""
 
     def test_jobs_tab_checks_complete_flag(self):
-        text = _SRC_JOBS_TAB.read_text(encoding="utf-8")
+        text = _SRC_JOBS_TAB
         assert "complete.flag" in text, (
             "jobs_tab.py must consult complete.flag before marking a disk-loaded job STATUS_DONE."
         )

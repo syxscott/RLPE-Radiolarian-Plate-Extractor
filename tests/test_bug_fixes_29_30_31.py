@@ -15,12 +15,13 @@ The audit at end-of-Phase-31 found several issues:
 """
 
 from __future__ import annotations
-from tests._source_helpers import pipeline_module_source
 
 import sys
 from pathlib import Path
 
 import pytest
+
+from tests._source_helpers import pipeline_module_source
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -77,7 +78,7 @@ def test_app_joboptions_has_disable_od_fallback():
 
 def test_app_joboptions_forwards_grobid_max_retries():
     """The web API must forward ``grobid_max_retries`` to PipelineConfig.extra."""
-    app = _read("src/rlpe/api/jobs_service.py")
+    app = _read("src/rlpe/api/jobs_service.py") + "\n" + _read("src/rlpe/api/job_execution.py")
     # Look for the wiring block: extra["grobid_max_retries"] = ...
     assert '"grobid_max_retries"' in app or "'grobid_max_retries'" in app
 
@@ -284,7 +285,7 @@ def test_pipeline_truncates_grobid_error_in_log():
     """The Phase 29 OD-fallback log must truncate the GROBID error
     string to keep log lines readable. We check the source for the
     ``[:200]`` slice."""
-    src = pipeline_module_source("ingestion")
+    src = pipeline_module_source("ingestion_grobid")
     # Find the "GROBID produced no captions" log call
     idx = src.find("GROBID produced no captions for %s")
     assert idx > 0

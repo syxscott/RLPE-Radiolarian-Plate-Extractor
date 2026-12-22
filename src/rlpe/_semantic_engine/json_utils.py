@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import importlib as _importlib
-
-_compat = _importlib.import_module("rlpe.semantic_engine")
-
 import re
 from typing import Any
+
+from . import _compat
 
 # ---------------------------------------------------------------------------
 # JSON parsing helpers (more lenient than the backend's default)
@@ -16,13 +14,11 @@ _JSON_OBJECT_RE = re.compile(r"\{.*\}", re.DOTALL)
 _JSON_ARRAY_RE = re.compile(r"\[.*\]", re.DOTALL)
 
 
-
 _TELEMETRY_KEYS = (
     "llm_request_id",
     "llm_model_version",
     "llm_usage",
 )
-
 
 
 def _safe_json_loads(text: str) -> Any:
@@ -109,7 +105,6 @@ def _safe_json_loads(text: str) -> Any:
     raise ValueError(f"No JSON object/array found in text: {text[:200]!r}")
 
 
-
 def _extract_balanced_objects(text: str) -> list[Any]:
     """Find every balanced ``{...}`` substring in ``text`` and parse each."""
     out: list[Any] = []
@@ -161,7 +156,6 @@ def _extract_balanced_objects(text: str) -> list[Any]:
             pass
         i = j + 1
     return out
-
 
 
 def _telemetry_subset(raw: dict[str, Any] | None) -> dict[str, Any]:

@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-import importlib as _importlib
-
-_compat = _importlib.import_module("rlpe.pipeline")
-
 from typing import Any
+
+from . import _compat
 
 
 def flag_review(md: dict[str, Any], reason: str, *, hard: bool = False) -> None:
@@ -28,7 +26,6 @@ def flag_review(md: dict[str, Any], reason: str, *, hard: bool = False) -> None:
     md["review_reasons"] = reasons
 
 
-
 def is_non_species_stub_row(row: dict[str, Any]) -> bool:
     """True when *row* came from a non-plate vision path.
 
@@ -42,7 +39,6 @@ def is_non_species_stub_row(row: dict[str, Any]) -> bool:
     if str(meta.get("extraction_source") or "") in _compat._NON_SPECIES_SOURCES:
         return True
     return str(row.get("panel_id") or "").startswith(_compat._NON_SPECIES_PANEL_PREFIXES)
-
 
 
 def _correction_basename(value: object) -> str:

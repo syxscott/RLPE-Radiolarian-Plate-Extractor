@@ -33,6 +33,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._source_helpers import api_source
+
 REPO = Path(__file__).resolve().parents[1]
 
 
@@ -205,7 +207,7 @@ def test_sweep_keeps_referenced_blob_and_removes_orphan(tmp_path):
 
 
 def test_api_does_not_hardcode_save_intermediate_true():
-    src = (REPO / "src/rlpe/api/jobs_service.py").read_text(encoding="utf-8")
+    src = api_source()
     assert '"save_intermediate": True' not in src
     assert 'bool(options.get("save_intermediate", False))' in src
 

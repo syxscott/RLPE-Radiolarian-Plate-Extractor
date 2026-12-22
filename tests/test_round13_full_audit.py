@@ -41,6 +41,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from tests._source_helpers import api_source
 
 # --- Bug A: API key redaction in _make_error_result -----------------------
 
@@ -290,8 +291,7 @@ def test_safe_storage_helpers_used():
 def test_api_app_usage_uses_isinstance():
     """``/api/LLM/test-connection`` must check usage is a dict, not
     rely on ``or {}`` which treats ``{"input_tokens": 0}`` as falsy."""
-    api_app = Path(__file__).resolve().parents[1] / "src" / "rlpe" / "api" / "routers" / "system.py"
-    src = api_app.read_text(encoding="utf-8")
+    src = api_source()
     # The bug pattern was ``result.get("usage") or {}`` on a single line —
     # multiline comments that mention the old pattern are allowed (they
     # document why the fix is correct).

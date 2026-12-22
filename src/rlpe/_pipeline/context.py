@@ -1,15 +1,12 @@
 from __future__ import annotations
 
-import importlib as _importlib
-
-_compat = _importlib.import_module("rlpe.pipeline")
-
-
 from collections.abc import Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from . import _compat
 
 
 @dataclass
@@ -29,7 +26,6 @@ class PaperContext:
 
 
 class ContextMixin:
-
     def _paper_context_stack(self) -> list[PaperContext]:
         state = getattr(self, "_paper_context_state", None)
         if state is None:
@@ -152,7 +148,6 @@ class ContextMixin:
         cache[paper_id] = "\n".join(parts)
         self._update_paper_context(paper_id=paper_id, support_text=cache[paper_id])
 
-
     def _support_context(self, paper_id: str, base_context: str) -> str:
         """Gate context = the immediate text (caption / page context) plus
         the cached paper support text when available."""
@@ -160,7 +155,6 @@ class ContextMixin:
         if not blob:
             return base_context
         return f"{base_context}\n{blob[:400_000]}"
-
 
     def _resolve_paper_unit_geology(
         self,
@@ -264,7 +258,9 @@ class ContextMixin:
                         if isinstance(v, (str, list))
                     }
             except Exception:
-                _compat.logger.debug("unit-geology LLM resolution failed for %s", paper_id, exc_info=True)
+                _compat.logger.debug(
+                    "unit-geology LLM resolution failed for %s", paper_id, exc_info=True
+                )
         if wanted_samples:
             try:
                 from ..geology_extraction import (

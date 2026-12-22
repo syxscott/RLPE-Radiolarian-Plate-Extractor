@@ -28,6 +28,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from tests._source_helpers import association_source
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
@@ -134,10 +136,7 @@ class TestPanelLabelShapeValidation:
         """The source-level regex change must be in place — this
         guards against accidental future relaxation that would
         re-introduce the OCR scale-bar leak."""
-        from pathlib import Path as _Path
-
-        path = _Path(__file__).resolve().parents[1] / "src" / "rlpe" / "association.py"
-        text = path.read_text(encoding="utf-8")
+        text = association_source()
         # Must have the {0,2} cap (1-3 digits).
         assert r"[1-9]\d{0,2}[a-z]?" in text, "_PANEL_LABEL_SHAPE must cap at 3 digits via \\d{0,2}"
         # Must NOT have the old unbounded \\d* pattern.

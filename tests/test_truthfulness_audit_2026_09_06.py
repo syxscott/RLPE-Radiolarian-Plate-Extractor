@@ -28,6 +28,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from tests._source_helpers import api_source
+
 _ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -66,8 +68,8 @@ class TestDeterministicWiring:
 
 class TestWebForwardingGuards:
     def test_extra_builder_forwards_dropped_fields(self):
-        src = (_ROOT / "src" / "rlpe" / "api" / "jobs_service.py").read_text(encoding="utf-8")
-        schema_src = (_ROOT / "src" / "rlpe" / "api" / "schemas.py").read_text(encoding="utf-8")
+        src = api_source()
+        schema_src = api_source()
         for key in (
             "gemma_conf_threshold",
             "llm_prompt_lang",
@@ -92,7 +94,7 @@ class TestWebForwardingGuards:
         assert "models/radiolarian_yolo_v1.pt" in src
 
     def test_web_yolo_default_fallback(self):
-        src = (_ROOT / "src" / "rlpe" / "api" / "jobs_service.py").read_text(encoding="utf-8")
+        src = api_source()
         assert 'options.get("yolo_model_path") or "models/radiolarian_yolo_v1.pt"' in src, (
             "web YOLO jobs with the default empty model path must fall back "
             "to the packaged radiolarian weights instead of failing config "

@@ -20,13 +20,14 @@ regress to the over-aggressive rate limit or strip the env-var hook.
 """
 
 from __future__ import annotations
-from tests._source_helpers import pipeline_module_source
 
 import sys
 import time as time_mod
 from pathlib import Path
 
 import pytest
+
+from tests._source_helpers import pipeline_module_source
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 

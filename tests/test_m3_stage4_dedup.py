@@ -13,10 +13,11 @@ The fix: dedup by (panel_id, bbox-tuple) before calling LLM.
 """
 
 from __future__ import annotations
-from tests._source_helpers import pipeline_module_source
 
 import sys
 from pathlib import Path
+
+from tests._source_helpers import pipeline_module_source
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -35,10 +36,7 @@ class TestApplyM3Stage4Dedup:
     """Static source guard — _apply_llm_stage4 must dedup by (panel_id, bbox)."""
 
     def test_source_has_dedup_loop(self):
-        from pathlib import Path as _Path
-
-        path = _Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py"
-        text = pipeline_module_source("semantic")
+        text = pipeline_module_source("semantic_stages")
         # Locate _apply_llm_stage4 function body.
         marker = "def _apply_llm_stage4("
         i = text.find(marker)

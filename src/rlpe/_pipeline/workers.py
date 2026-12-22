@@ -1,16 +1,13 @@
 from __future__ import annotations
 
-import importlib as _importlib
-
-_compat = _importlib.import_module("rlpe.pipeline")
-
 from pathlib import Path
 from typing import Any
+
+from . import _compat
 
 
 def _pending_futures(futures) -> int:
     return sum(1 for f in futures if not f.done())
-
 
 
 def _drain_pool_writers(futures, timeout: float) -> bool:
@@ -41,7 +38,6 @@ def _drain_pool_writers(futures, timeout: float) -> bool:
     return all(f.done() for f in futures)
 
 
-
 def _worker_timeout_for(pdf_path: Path | str, configured: int | None) -> int:
     """Resolve the per-paper worker subprocess timeout.
 
@@ -65,7 +61,6 @@ def _worker_timeout_for(pdf_path: Path | str, configured: int | None) -> int:
         _compat._WORKER_TIMEOUT_MAX_SEC,
         _compat._WORKER_TIMEOUT_BASE_SEC + _compat._WORKER_TIMEOUT_PER_PAGE_SEC * int(pages),
     )
-
 
 
 def _total_physical_memory_mb() -> int | None:
@@ -105,7 +100,6 @@ def _total_physical_memory_mb() -> int | None:
     return None
 
 
-
 def _memory_capped_workers(num_workers: int, total_mem_mb: int | None, per_worker_mb: int) -> int:
     """Cap the batch worker count to what physical RAM supports.
 
@@ -124,7 +118,6 @@ def _memory_capped_workers(num_workers: int, total_mem_mb: int | None, per_worke
     return max(1, min(num_workers, budget))
 
 
-
 def _effective_spawn_stagger(stagger_sec: float, isolation: str, pool_workers: int) -> float:
     """Resolve the worker spawn stagger (seconds) from config + defaults.
 
@@ -140,7 +133,6 @@ def _effective_spawn_stagger(stagger_sec: float, isolation: str, pool_workers: i
     if stagger_sec >= 0:
         return float(stagger_sec)
     return 15.0 if (isolation == "subprocess" and pool_workers >= 8) else 0.0
-
 
 
 def _run_worker_process(cmd: list[str], *, timeout: float, **kwargs) -> Any:

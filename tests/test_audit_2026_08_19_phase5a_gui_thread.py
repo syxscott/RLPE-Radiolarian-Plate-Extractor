@@ -40,6 +40,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._source_helpers import gui_module_source
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 try:
@@ -52,11 +54,15 @@ except ImportError:
 
 _REPO = Path(__file__).resolve().parents[1]
 _SRC_GUI_DIR = _REPO / "src" / "rlpe" / "gui"
-_SRC_RESULTS_TAB = _SRC_GUI_DIR / "results_tab.py"
-_SRC_JOBS_TAB = _SRC_GUI_DIR / "jobs_tab.py"
+_GUI_FACADES = {"jobs_tab.py", "main_window.py", "results_tab.py", "run_tab.py", "settings_tab.py"}
+_SRC_RESULTS_TAB = gui_module_source("results_tab.py")
+_SRC_JOBS_TAB = gui_module_source("jobs_tab.py")
 
 
 def _read(rel: str) -> str:
+    name = Path(rel).name
+    if name in _GUI_FACADES:
+        return gui_module_source(name)
     return (_REPO / rel).read_text(encoding="utf-8")
 
 
@@ -495,7 +501,7 @@ class TestNoSyncHttpCallsInGui:
         ``src/rlpe/gui/`` must be free of sync network calls outside
         a QThread worker. This is the broader M-16 contract."""
         offenders_total: list[tuple[str, int, str]] = []
-        for py in _SRC_GUI_DIR.glob("*.py"):
+        for py in _SRC_GUI_DIR.rglob("*.py"):
             src = py.read_text(encoding="utf-8")
             for lineno, line in self._find_network_calls(src):
                 offenders_total.append((py.name, lineno, line.strip()))
@@ -532,7 +538,10 @@ class TestGuiFilesAreParseable:
         path = _SRC_GUI_DIR / filename
         if not path.exists():
             pytest.skip(f"{filename} not found")
-        src = path.read_text(encoding="utf-8")
+        if filename in _GUI_FACADES:
+            src = gui_module_source(filename)
+        else:
+            src = path.read_text(encoding="utf-8")
         try:
             ast.parse(src)
         except SyntaxError as exc:
@@ -548,22 +557,22 @@ class TestPhase5ADiffIsApplied:
     """Make sure the Phase 5A changes are actually in the file."""
 
     def test_results_tab_has_export_worker_class(self):
-        assert "class _ExportWorker(QThread)" in _SRC_RESULTS_TAB.read_text(encoding="utf-8")
+        assert "class _ExportWorker(QThread)" in _SRC_RESULTS_TAB
 
     def test_results_tab_has_run_export_worker(self):
-        assert "def _run_export_worker(" in _SRC_RESULTS_TAB.read_text(encoding="utf-8")
+        assert "def _run_export_worker(" in _SRC_RESULTS_TAB
 
     def test_results_tab_has_re_enable_export_buttons(self):
-        assert "def _re_enable_export_buttons(self)" in _SRC_RESULTS_TAB.read_text(encoding="utf-8")
+        assert "def _re_enable_export_buttons(self)" in _SRC_RESULTS_TAB
 
     def test_results_tab_has_disable_export_buttons(self):
-        assert "def _disable_export_buttons(self)" in _SRC_RESULTS_TAB.read_text(encoding="utf-8")
+        assert "def _disable_export_buttons(self)" in _SRC_RESULTS_TAB
 
     def test_results_tab_has_re_enable_flip_buttons(self):
-        assert "def _re_enable_flip_buttons(self)" in _SRC_RESULTS_TAB.read_text(encoding="utf-8")
+        assert "def _re_enable_flip_buttons(self)" in _SRC_RESULTS_TAB
 
     def test_jobs_tab_has_disk_scan_worker_class(self):
-        assert "class _DiskScanWorker(QThread)" in _SRC_JOBS_TAB.read_text(encoding="utf-8")
+        assert "class _DiskScanWorker(QThread)" in _SRC_JOBS_TAB
 
     def test_jobs_tab_has_pending_disk_scan_class(self):
-        assert "class _PendingDiskScan:" in _SRC_JOBS_TAB.read_text(encoding="utf-8")
+        assert "class _PendingDiskScan:" in _SRC_JOBS_TAB

@@ -19,6 +19,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._source_helpers import gui_module_source
+
 _SRC = Path(__file__).resolve().parent.parent / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
@@ -162,7 +164,7 @@ class TestGuiSourceGuards:
         """P0 regression: plain ``_on_thread_done`` connection let batch
         mode kill the NEXT job's worker. The slot must be bound per
         worker via functools.partial and take a worker argument."""
-        src = (_GUI / "run_tab.py").read_text(encoding="utf-8")
+        src = gui_module_source("run_tab.py")
         assert "functools.partial(self._on_thread_done, self._worker)" in src
         tree = ast.parse(src)
         done_def = None

@@ -5,11 +5,6 @@ Every test cites the defect it pins, with the evidence that surfaced it
 """
 
 from __future__ import annotations
-from tests._source_helpers import (
-    pipeline_source,
-    semantic_engine_module_source,
-    semantic_engine_source,
-)
 
 import importlib
 import re
@@ -17,6 +12,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
+from tests._source_helpers import (
+    llm_backends_source,
+    pipeline_source,
+    semantic_engine_module_source,
+    semantic_engine_source,
+)
 
 # ---------------------------------------------------------------------------
 # P0-1: phantom biozone — the biozone regex must NOT match across
@@ -163,7 +165,9 @@ def test_stage4_source_guards():
     se = semantic_engine_source()
     assert "open_nomenclature_strength: str = " in se
     # the majority-vote construction must parse the field from `best`
-    assert 'best.get("open_nomenclature_strength")' in semantic_engine_module_source("engine_stages")
+    assert 'best.get("open_nomenclature_strength")' in semantic_engine_module_source(
+        "engine_stages"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -594,7 +598,7 @@ def test_engine_temperature_default_is_zero():
 
 
 def test_backend_temperature_defaults_are_zero():
-    src = Path("src/rlpe/llm_backends.py").read_text(encoding="utf-8")
+    src = llm_backends_source()
     assert "temperature: float = 0.1" not in src
 
 
@@ -625,7 +629,7 @@ def test_api_redacted_passes_labels_and_larger_image():
     assert labels == ["1", "A", "B"]
     assert caption == ""
 
-    big = Path("src/rlpe/llm_backends.py").read_text(encoding="utf-8")
+    big = llm_backends_source()
     assert "thumbnail((768, 768)" in big
     assert "thumbnail((256, 256)" not in big
 

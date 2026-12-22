@@ -125,9 +125,12 @@ class TestXlsxExporter:
             },
         }
         row = _row_for_panel(panel)
-        assert row[-3] == "sample_match"
-        assert row[-2] == 1.0
-        assert row[-1] == "strat1"
+        source_idx = _PANEL_HEADERS.index("Link Source")
+        confidence_idx = _PANEL_HEADERS.index("Link Confidence")
+        figure_idx = _PANEL_HEADERS.index("Link Figure")
+        assert row[source_idx] == "sample_match"
+        assert row[confidence_idx] == 1.0
+        assert row[figure_idx] == "strat1"
 
     def test_row_empty_link_data(self):
         panel = {
@@ -141,9 +144,12 @@ class TestXlsxExporter:
             "metadata": {},
         }
         row = _row_for_panel(panel)
-        assert row[-3] == ""
-        assert row[-2] == ""
-        assert row[-1] == ""
+        source_idx = _PANEL_HEADERS.index("Link Source")
+        confidence_idx = _PANEL_HEADERS.index("Link Confidence")
+        figure_idx = _PANEL_HEADERS.index("Link Figure")
+        assert row[source_idx] == ""
+        assert row[confidence_idx] == ""
+        assert row[figure_idx] == ""
 
 
 @pytest.mark.skipif(_HAS_OPENPYXL, reason="source-guard fallback only")

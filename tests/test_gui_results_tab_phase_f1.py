@@ -36,6 +36,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._source_helpers import gui_module_source, source_block
+
 # Mirror the convention used by other GUI tests: force the offscreen
 # Qt platform plugin so we don't need a display server.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -56,20 +58,19 @@ _SRC_RESULTS_TAB = _REPO / "src" / "rlpe" / "gui" / "results_tab.py"
 
 
 def _read(rel: str) -> str:
+    if rel == "src/rlpe/gui/results_tab.py":
+        return gui_module_source("results_tab.py")
     return (_REPO / rel).read_text(encoding="utf-8")
 
 
 def _body_before_next_def(src: str, signature: str) -> str:
-    """Return the slice of ``src`` from ``signature`` until the next
-    nested ``def `` (conservative — stops at the first indented method
-    or the next top-level class)."""
-    idx = src.find(signature)
-    assert idx != -1, f"signature {signature!r} not found"
-    after = src[idx + len(signature) :]
-    next_class = re.search(r"\nclass |\nif __name__", after)
-    if next_class is None:
-        return after
-    return after[: next_class.start()]
+    """Return the block that starts at ``signature``.
+
+    The block is scoped to the implementation module that owns the
+    signature, so a negative assertion (e.g. "terminate() must not
+    appear") cannot be satisfied or broken by a neighbouring module.
+    """
+    return source_block(src, signature)
 
 
 def _strip_comments(src: str) -> str:

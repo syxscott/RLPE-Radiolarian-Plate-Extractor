@@ -21,13 +21,14 @@ and asserts:
 """
 
 from __future__ import annotations
-from tests._source_helpers import pipeline_module_source
 
 import sys
 import threading
 from pathlib import Path
 
 import pytest
+
+from tests._source_helpers import pipeline_module_source
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -60,7 +61,7 @@ def test_grobid_in_progress_lock_attribute_exists() -> None:
     ``self._grobid_lock = threading.Lock()`` so concurrent workers
     share a single lock guarding ``_grobid_in_progress``.
     """
-    src = pipeline_module_source("runtime")
+    src = pipeline_module_source("runtime_init")
     assert "self._grobid_lock = _compat.threading.Lock()" in src, (
         "Pipeline.__init__ must declare self._grobid_lock = threading.Lock()"
     )

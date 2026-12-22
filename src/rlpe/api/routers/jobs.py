@@ -932,4 +932,3 @@ def post_llm_fallback(
         if job_id in _compat.RESULT_CACHE:
             _compat.RESULT_CACHE[job_id]["status"] = "running"
     return {"status": "ok", "job_id": job_id, "action": req.action}
-

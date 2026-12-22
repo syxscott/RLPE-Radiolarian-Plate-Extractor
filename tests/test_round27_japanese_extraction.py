@@ -20,15 +20,16 @@ source-guard assertions.
 """
 
 from __future__ import annotations
-from tests._source_helpers import (
-    pipeline_source,
-    semantic_engine_module_source,
-)
 
 import sys
 from pathlib import Path
 
 import pytest
+
+from tests._source_helpers import (
+    pipeline_source,
+    semantic_engine_module_source,
+)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -417,7 +418,11 @@ def test_phase27_anchored_in_opendataloader_extractor():
 
 
 def test_phase27_anchored_in_semantic_engine():
-    src = semantic_engine_module_source("prompts") + "\n" + semantic_engine_module_source("engine_stages")
+    src = (
+        semantic_engine_module_source("prompts")
+        + "\n"
+        + semantic_engine_module_source("engine_stages")
+    )
     assert "_PARSE_CAPTION_SYSTEM_JA" in src
     assert "_detect_caption_lang" in src
     # The parse_caption signature must accept lang=

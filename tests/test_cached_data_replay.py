@@ -340,10 +340,9 @@ class TestM7TotalCallsReplayOnV18Cached:
         This test reads the source file and asserts the line's
         position — independent of any runtime execution.
         """
-        from pathlib import Path as _Path
+        from tests._source_helpers import llm_backends_source
 
-        path = _Path(__file__).resolve().parents[1] / "src" / "rlpe" / "llm_backends.py"
-        text = path.read_text(encoding="utf-8")
+        text = llm_backends_source()
 
         # Find the body of _call_api.
         marker = "def _call_api("
@@ -357,17 +356,19 @@ class TestM7TotalCallsReplayOnV18Cached:
         # The post-fix pattern: a ``with self._lock:`` immediately
         # followed by ``self.total_calls += 1`` and then ``try:``.
         # We assert this 3-line sequence appears in order.
-        pattern = "with self._lock:\n                self.total_calls += 1\n            try:"
-        assert pattern in body, (
-            "The M7 fix requires:\n"
-            "    with self._lock:\n"
-            "        self.total_calls += 1\n"
-            "    try:\n"
-            "as the FIRST statements of the per-attempt loop in\n"
-            "_call_api. The current source has a different\n"
-            "structure, indicating the fix was reverted or never\n"
-            "landed correctly."
+        record_idx = body.find("self._record_attempt()")
+        try_idx = body.find("try:", record_idx + 1)
+        api_idx = body.find("self._client.messages.create", record_idx + 1)
+        assert 0 < record_idx < try_idx < api_idx, (
+            "The M7 fix requires the attempt counter to be recorded "
+            "before the try block and before the API call."
         )
+        record_start = text.find("def _record_attempt(")
+        record_end = text.find("def _call_api(", record_start + 1)
+        assert record_start >= 0 and record_end > record_start
+        record_body = text[record_start:record_end]
+        assert "with self._lock:" in record_body
+        assert "self._total_attempts" in record_body and "+= 1" in record_body
 
 
 # --------------------------------------------------------------------------- P1 source guard
@@ -386,10 +387,9 @@ class TestP1AssignPanelsSourceGuard:
     """
 
     def test_assign_panels_uses_is_valid_panel_label(self):
-        from pathlib import Path as _Path
+        from tests._source_helpers import association_source
 
-        path = _Path(__file__).resolve().parents[1] / "src" / "rlpe" / "association.py"
-        text = path.read_text(encoding="utf-8")
+        text = association_source()
 
         # Find the body of assign_panels_to_labels (use the next
         # top-level def as the end-marker; the function is small

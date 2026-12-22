@@ -1,11 +1,6 @@
 from __future__ import annotations
 
-import importlib as _importlib
-
-_compat = _importlib.import_module("rlpe.pipeline")
-
-
-
+from . import _compat
 
 # ---- module-level helpers -----------------------------------------------
 
@@ -49,7 +44,6 @@ def stage3_rescale_bbox(
         except (TypeError, ValueError):
             out.append(0)
     return (out[0], out[1], out[2], out[3])
-
 
 
 # 2026-09-28 (F4 / P0 traceability): LLM bbox 归一化。
@@ -108,7 +102,6 @@ def normalize_bbox(
     return [x1, y1, x2, y2]
 
 
-
 def _normalize_bbox_xywh(
     bbox: list[float | int] | tuple[float | int, ...] | None,
 ) -> list[int] | None:
@@ -142,7 +135,6 @@ def _normalize_bbox_xywh(
     return [x, y, w, h]
 
 
-
 def _bbox_read_window(
     bbox: list[float | int] | tuple[float | int, ...] | None,
     pad: float = 25.0,
@@ -173,7 +165,6 @@ def _bbox_read_window(
     return (x1 - pad, y1 - pad, x2 + pad, y2 + pad)
 
 
-
 def _page_from_filename(fname: str) -> int | None:
     """Best-effort page number extraction from an image filename.
 
@@ -198,7 +189,6 @@ def _page_from_filename(fname: str) -> int | None:
         return int(matches[-1])
     except (TypeError, ValueError):
         return None
-
 
 
 def _sort_od_images_numerically(files) -> list[str]:

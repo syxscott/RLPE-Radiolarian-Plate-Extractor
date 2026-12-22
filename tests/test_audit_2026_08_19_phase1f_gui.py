@@ -35,13 +35,14 @@ behind ``_HAS_PYSIDE6`` so they are skipped on a slim install.
 """
 
 from __future__ import annotations
-from tests._source_helpers import pipeline_module_source
 
 import re
 import sys
 from pathlib import Path
 
 import pytest
+
+from tests._source_helpers import gui_module_source, pipeline_module_source
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -60,6 +61,10 @@ _SRC_PIPELINE = _REPO / "src" / "rlpe" / "pipeline.py"
 
 
 def _read(rel: str) -> str:
+    if rel == "src/rlpe/gui/results_tab.py":
+        return gui_module_source("results_tab.py")
+    if rel == "src/rlpe/gui/jobs_tab.py":
+        return gui_module_source("jobs_tab.py")
     return (_REPO / rel).read_text(encoding="utf-8")
 
 
@@ -175,10 +180,15 @@ class TestFlipVerifiedWorkerExists:
 
     def test_qthread_signal_imported_in_results_tab(self):
         src = _read("src/rlpe/gui/results_tab.py")
-        # QThread + Signal must be imported from PySide6.QtCore near
-        # the top of the file (existing Qt import is on line 23).
+        # QThread + Signal must be imported from PySide6.QtCore by the
+        # module that defines the worker classes (the implementation
+        # package moved them out of the facade).
         assert re.search(
-            r"from PySide6\.QtCore\s+import\s+Qt\s*,\s*QThread\s*,\s*Signal",
+            r"from PySide6\.QtCore\s+import[^\n]*\bQThread\b",
+            src,
+        ), "B-14 fix: results_tab.py must import QThread + Signal from QtCore"
+        assert re.search(
+            r"from PySide6\.QtCore\s+import[^\n]*\bSignal\b",
             src,
         ), "B-14 fix: results_tab.py must import QThread + Signal from QtCore"
 
@@ -288,27 +298,27 @@ class TestOCRErrorLogging:
     """M-1: pipeline.py must log OCR backend failures, not swallow them."""
 
     def test_per_panel_ocr_failure_is_logged(self):
-        src = pipeline_module_source("semantic")
+        src = pipeline_module_source("semantic_region")
         # The fix turns "except Exception: pass" into a debug log.
         # Pin the new log message so a future refactor can't silently
         # strip it.
         assert "per-panel OCR failed" in src, "M-1 fix: pipeline.py must log per-panel OCR failures"
 
     def test_label_region_ocr_failure_is_logged(self):
-        src = pipeline_module_source("semantic")
+        src = pipeline_module_source("semantic_region")
         assert "label-region OCR failed" in src, (
             "M-1 fix: pipeline.py must log label-region OCR failures"
         )
 
     def test_minimax_concurrency_failure_is_logged(self):
-        src = pipeline_module_source("semantic")
+        src = pipeline_module_source("semantic_enrichment")
         assert "llm_max_concurrent read failed" in src, (
             "M-1 fix: pipeline.py must log llm_max_concurrent read failures"
         )
 
     def test_no_silent_pass_in_per_panel_ocr_block(self):
         """The 5322-5329 block must NO LONGER be ``except Exception: pass``."""
-        src = pipeline_module_source("semantic")
+        src = pipeline_module_source("semantic_region")
         idx = src.find('panel.metadata["panel_ocr_token_count"] = len(panel_tokens)')
         assert idx != -1, "could not locate per-panel OCR block"
         window = src[idx : idx + 800]
@@ -323,7 +333,7 @@ class TestOCRErrorLogging:
         )
 
     def test_no_silent_pass_in_label_region_ocr_block(self):
-        src = pipeline_module_source("semantic")
+        src = pipeline_module_source("semantic_region")
         idx = src.find('panel.metadata["label_region_picked"] = best.text')
         assert idx != -1, "could not locate label-region OCR block"
         window = src[idx : idx + 600]

@@ -40,10 +40,14 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from tests._source_helpers import converters_source
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 
 def _read(rel: str) -> str:
+    if rel == "src/rlpe/converters.py":
+        return converters_source()
     return (Path(__file__).resolve().parents[1] / rel).read_text(encoding="utf-8")
 
 

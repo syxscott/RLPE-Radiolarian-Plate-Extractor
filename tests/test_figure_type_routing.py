@@ -10,10 +10,11 @@ produced text-only stubs.
 """
 
 from __future__ import annotations
-from tests._source_helpers import pipeline_module_source
 
 import sys
 from pathlib import Path
+
+from tests._source_helpers import pipeline_module_source
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -157,20 +158,15 @@ class TestPipelineRoutingSource:
     """
 
     def test_pipeline_handles_strat_column(self):
-        from pathlib import Path as _Path
-
-        path = _Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py"
-        text = pipeline_module_source("geology")
+        text = pipeline_module_source("ingestion_od_work")
         # The routing block must mention all three new types.
         for fig_type in ("strat_column", "litholog_column", "paleogeographic_map"):
             assert f'"{fig_type}"' in text, f"pipeline.py must handle fig_type={fig_type!r}"
 
     def test_pipeline_calls_extract_geology_for_new_types(self):
         import re as _re
-        from pathlib import Path as _Path
 
-        path = _Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py"
-        text = pipeline_module_source("ingestion")
+        text = pipeline_module_source("ingestion_od_work")
         # The geo_vision block for new types must call
         # extract_geology with the figure_type forwarded. Allow the
         # call to be wrapped across lines (commit ac99b12 split the
@@ -183,10 +179,7 @@ class TestPipelineRoutingSource:
         assert "figure_type=fig_type," in text
 
     def test_pipeline_creates_stub_record_for_geo_vision(self):
-        from pathlib import Path as _Path
-
-        path = _Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py"
-        text = pipeline_module_source("ingestion")
+        text = pipeline_module_source("ingestion_od_work")
         # The new types produce a stub record so the eval/export
         # pipeline sees the geology links.
         assert '"GEO_VISION_' in text

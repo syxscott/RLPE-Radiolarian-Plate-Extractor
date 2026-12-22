@@ -64,7 +64,7 @@
         "type": "object"
       },
       "FallbackDecisionRequest": {
-        "description": "User response when MiniMax M3 API errors and the pipeline is paused.",
+        "description": "User response when the LLM API errors and the pipeline is paused.",
         "properties": {
           "action": {
             "title": "Action",
@@ -150,6 +150,11 @@
             "title": "Progress",
             "type": "integer"
           },
+          "retryable": {
+            "default": false,
+            "title": "Retryable",
+            "type": "boolean"
+          },
           "stage": {
             "anyOf": [
               {
@@ -171,6 +176,92 @@
           "status"
         ],
         "title": "JobStatus",
+        "type": "object"
+      },
+      "LLMConfigRequest": {
+        "additionalProperties": false,
+        "description": "Body for POST /system/llm-config (F17).\n\nAll fields optional:\n  - ``base_url`` / ``model``: ``None`` = leave unchanged; a string\n    (possibly empty) overwrites.\n  - ``api_key``: ``None`` = leave the saved key untouched (so the\n    frontend can edit the model without re-typing the key);\n    ``\"\"`` = explicitly clear the saved key; a non-empty string\n    replaces it.",
+        "properties": {
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key"
+          },
+          "base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          }
+        },
+        "title": "LLMConfigRequest",
+        "type": "object"
+      },
+      "LLMProviderRequest": {
+        "additionalProperties": false,
+        "description": "Body for POST /system/llm-providers (F18 multi-provider presets).\n\n- With ``id``: update that preset in place. Without: create one.\n- ``api_key``: ``None`` = keep the stored key on update (required on\n  create); ``\"\"`` = explicitly clear it; non-empty = replace.\n- ``name`` / ``base_url`` / ``model`` overwrite when provided.\n- audit 2026-10-22: a missing / empty ``api_key`` on CREATE is\n  refused with ``400`` (it used to raise an AttributeError and\n  surface as a bare ``500``).",
+        "properties": {
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key"
+          },
+          "base_url": {
+            "default": "",
+            "title": "Base Url",
+            "type": "string"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "model": {
+            "default": "",
+            "title": "Model",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "title": "LLMProviderRequest",
         "type": "object"
       },
       "ResultRecord": {
@@ -366,6 +457,17 @@
             ],
             "title": "Image Verified"
           },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
           "notes": {
             "anyOf": [
               {
@@ -376,6 +478,17 @@
               }
             ],
             "title": "Notes"
+          },
+          "panel_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Panel Id"
           },
           "panel_path": {
             "anyOf": [
@@ -594,6 +707,24 @@
       "get": {
         "description": "List all jobs with their current status.",
         "operationId": "list_jobs_jobs_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -608,6 +739,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "List Jobs"
@@ -792,130 +933,6 @@
         "summary": "Delete Job"
       }
     },
-    "/jobs/{job_id}/MiniMax-fallback": {
-      "get": {
-        "description": "Frontend polls this endpoint to detect when MiniMax API needs a user decision.",
-        "operationId": "get_MiniMax_fallback_jobs__job_id__MiniMax_fallback_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "job_id",
-            "required": true,
-            "schema": {
-              "title": "Job Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-API-Key",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Api-Key"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Minimax Fallback Jobs  Job Id  Minimax Fallback Get",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Minimax Fallback"
-      },
-      "post": {
-        "description": "Frontend posts the user's choice; releases the pipeline.",
-        "operationId": "post_MiniMax_fallback_jobs__job_id__MiniMax_fallback_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "job_id",
-            "required": true,
-            "schema": {
-              "title": "Job Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-API-Key",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Api-Key"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/FallbackDecisionRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Post Minimax Fallback Jobs  Job Id  Minimax Fallback Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Post Minimax Fallback"
-      }
-    },
     "/jobs/{job_id}/cancel": {
       "post": {
         "description": "Cancel a pending or running job.\n\nReturns ``was_running`` (True if the job was already past the \"queued\"\nstate when cancelled) and ``cancelled_at`` (ISO timestamp) so the UI\ncan distinguish \"user cancel\" from \"server auto-cancel\" and show a\nsensible toast.",
@@ -972,7 +989,7 @@
     },
     "/jobs/{job_id}/export.xlsx": {
       "get": {
-        "description": "Download a multi-sheet .xlsx for one job.\n\nRound 24: the user requested an Excel export that captures\nALL data (Round 23 CSV is one sheet; this endpoint produces\n5 sheets \u2014 panels, geology_contexts, localities,\npaleo_coordinates, legend). The endpoint streams the bytes\nvia ``StreamingResponse`` so a 10\u2075-row workbook doesn't\nblock the worker thread.\n\nSheets are produced by ``rlpe.exporters.xlsx.write_xlsx``\nwhich already sanitises formula-injection (CWE-1236) and\nuses ``openpyxl`` (transitive via the install env at\nversion 3.1.5).\n\naudit 2026-08-17 (WEB-B5): the optional ``paper_ids`` /\n``species`` / ``panel_ids`` / ``search`` query parameters\nrow-filter the panels sheet so the .xlsx download can mirror\nthe operator's UI filter (without these, the export always\nproduced the full job and silently disagreed with the\nvisible table). Each list param is comma-separated; values\nare matched case-insensitively. ``search`` does a substring\nmatch across paper_id, species, panel_id, figure_id and the\nfirst geology-link's formation/locality/country/age/lithology.",
+        "description": "Download a multi-sheet .xlsx for one job.\n\nRound 24: the user requested an Excel export that captures\nALL data (Round 23 CSV is one sheet; this endpoint produces\n5 sheets \u2014 panels, geology_contexts, localities,\npaleo_coordinates, legend). The endpoint streams the bytes\nvia ``StreamingResponse`` so a 10\u2075-row workbook doesn't\nblock the worker thread.\n\nSheets are produced by ``rlpe.exporters.xlsx.write_xlsx``\nwhich already sanitises formula-injection (CWE-1236) and\nuses ``openpyxl`` (transitive via the install env at\nversion 3.1.5).\n\naudit 2026-08-17 (WEB-B5): the optional ``paper_ids`` /\n``species`` / ``panel_ids`` / ``search`` query parameters\nrow-filter the panels sheet so the .xlsx download can mirror\nthe operator's UI filter (without these, the export always\nproduced the full job and silently disagreed with the\nvisible table). Each list param is comma-separated; values\nare matched case-insensitively. ``search`` does a substring\nmatch across paper_id, species, panel_id, figure_id, the\ncaption_snippet and the first geology-link's\nformation/locality/country/age/lithology.",
         "operationId": "export_job_xlsx_jobs__job_id__export_xlsx_get",
         "parameters": [
           {
@@ -1047,6 +1064,22 @@
               ],
               "title": "Search"
             }
+          },
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
           }
         ],
         "responses": {
@@ -1093,6 +1126,22 @@
               "title": "File Path",
               "type": "string"
             }
+          },
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
           }
         ],
         "responses": {
@@ -1118,6 +1167,130 @@
         "summary": "Job File"
       }
     },
+    "/jobs/{job_id}/llm-fallback": {
+      "get": {
+        "description": "Frontend polls this endpoint to detect when LLM API needs a user decision.",
+        "operationId": "get_llm_fallback_jobs__job_id__llm_fallback_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Llm Fallback Jobs  Job Id  Llm Fallback Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Llm Fallback"
+      },
+      "post": {
+        "description": "Frontend posts the user's choice; releases the pipeline.",
+        "operationId": "post_llm_fallback_jobs__job_id__llm_fallback_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FallbackDecisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Post Llm Fallback Jobs  Job Id  Llm Fallback Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Llm Fallback"
+      }
+    },
     "/jobs/{job_id}/result": {
       "get": {
         "operationId": "job_result_jobs__job_id__result_get",
@@ -1129,6 +1302,22 @@
             "schema": {
               "title": "Job Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
             }
           }
         ],
@@ -1166,6 +1355,22 @@
             "schema": {
               "title": "Job Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
             }
           }
         ],
@@ -1206,6 +1411,22 @@
             "schema": {
               "title": "Job Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
             }
           }
         ],
@@ -1320,7 +1541,7 @@
         "summary": "Delete All Results"
       },
       "get": {
-        "description": "Get all accumulated results from completed jobs.\n\nRound 23 audit: this endpoint previously returned the FULL\nresult set with no pagination. With 1000+ panels across many\njobs, the response could be huge (causing frontend lag or\ntimeouts). The new ``?limit=N&offset=M`` query params enable\npagination. ``limit`` is capped at 5000 to prevent abuse.\n\nThe response is ordered by ``(job_id, paper_id, figure_id,\npanel_id)`` so pagination is stable across requests. The\nresponse headers are NOT extended with a total-count link\nbecause computing it would require walking all rows anyway;\nthe frontend asks for the next page until an empty page is\nreturned (length 0) \u2014 implicit pagination.",
+        "description": "Get all accumulated results from completed jobs.\n\nRound 23 audit: this endpoint previously returned the FULL\nresult set with no pagination. With 1000+ panels across many\njobs, the response could be huge (causing frontend lag or\ntimeouts). The new ``?limit=N&offset=M`` query params enable\npagination. ``limit`` is capped at 5000 to prevent abuse.\n\n2026-10-24 (frontend audit F15): the rows are iterated in\nRESULT_CACHE INSERTION order (jobs in the order the cache learned\nthem; rows in the order the pipeline produced them). That order\nis stable within a request sequence as long as no job is added\nor deleted BETWEEN two page fetches \u2014 an interleaved job\ndeletion shifts later pages and can duplicate or skip rows at a\npage boundary. The previous docstring claimed a\n(job_id, paper_id, figure_id, panel_id) sort that the\nimplementation never performed; if global-sort stability ever\nbecomes a contract, sort the collected rows before paginating\n(materialising every row per request) \u2014 not done today because\nthe common case (frontend pulling pages back-to-back) is already\nconsistent. The response headers are NOT extended with a\ntotal-count link because computing it would require walking all\nrows anyway; the frontend asks for the next page until an empty\npage is returned (length 0) \u2014 implicit pagination.",
         "operationId": "get_results_results_get",
         "parameters": [
           {
@@ -1341,6 +1562,22 @@
               "default": 0,
               "title": "Offset",
               "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
             }
           }
         ],
@@ -1507,10 +1744,356 @@
         "summary": "System Info"
       }
     },
+    "/system/llm-config": {
+      "get": {
+        "description": "Return the persisted API configuration for the settings UI.\n\nThe raw API key is NEVER returned \u2014 only a masked preview and a\nboolean so the UI can show \"saved\" vs \"not set\".",
+        "operationId": "get_llm_config_system_llm_config_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Llm Config System Llm Config Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Llm Config"
+      },
+      "post": {
+        "description": "Persist the API configuration (base_url / api_key / model).\n\nWrites ``~/.rlpe/llm_api.json`` (mode 0600). Subsequent job runs\nfall back to these values when the per-run options omit them.",
+        "operationId": "post_llm_config_system_llm_config_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LLMConfigRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Post Llm Config System Llm Config Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Llm Config"
+      }
+    },
+    "/system/llm-providers": {
+      "get": {
+        "description": "List all saved provider presets with the active one flagged.",
+        "operationId": "list_llm_providers_system_llm_providers_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Llm Providers System Llm Providers Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Llm Providers"
+      },
+      "post": {
+        "description": "Create or update a provider preset (F18).\n\nUpdate semantics: fields overwrite; an absent (None) ``api_key``\nkeeps the stored key so the model/address can be edited without\nre-typing the secret. Creating the first preset auto-activates it.\n\naudit 2026-10-22: a missing / empty ``api_key`` on CREATE is\nrefused with ``400`` and an explicit message \u2014 the storage layer\ncannot store a ``None`` key (``rlpe.llm_settings`` calls\n``provider.api_key.strip()``) and the resulting AttributeError used\nto surface as an opaque ``500``.",
+        "operationId": "save_llm_provider_system_llm_providers_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LLMProviderRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Save Llm Provider System Llm Providers Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Llm Provider"
+      }
+    },
+    "/system/llm-providers/{provider_id}": {
+      "delete": {
+        "description": "Remove a preset; deleting the active one promotes the first\nremaining preset (or leaves the file empty).",
+        "operationId": "delete_llm_provider_system_llm_providers__provider_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider_id",
+            "required": true,
+            "schema": {
+              "title": "Provider Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Delete Llm Provider System Llm Providers  Provider Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Llm Provider"
+      }
+    },
+    "/system/llm-providers/{provider_id}/activate": {
+      "post": {
+        "description": "Switch the active provider preset (F18 \"\u968f\u65f6\u5207\u6362\").",
+        "operationId": "activate_llm_provider_system_llm_providers__provider_id__activate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider_id",
+            "required": true,
+            "schema": {
+              "title": "Provider Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Activate Llm Provider System Llm Providers  Provider Id  Activate Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Activate Llm Provider"
+      }
+    },
     "/system/llm-status": {
       "get": {
-        "description": "Report whether MiniMax / local LLM keys are configured.\n\nThe frontend's onboarding banner uses this to render either:\n    - \"\u2705 API Key \u5df2\u4ece .env \u8bfb\u53d6 (sk-...abc)\"  (key_configured=True)\n    - \"\u26a0\ufe0f \u672a\u914d\u7f6e API Key \u2014 [\u7acb\u5373\u8bbe\u7f6e]\"           (key_configured=False)\n\nNever returns the raw key. The masked preview helps operators\nconfirm WHICH key is loaded when they have multiple .env files.\nAlso returns aggregated MiniMax usage if any jobs have made calls.",
+        "description": "Report whether the Anthropic-compatible LLM API is configured.\n\nResolution order (F17): saved settings (``~/.rlpe/llm_api.json``,\neditable from the Web settings tab or the desktop GUI) first, then\nenvironment variables (``ANTHROPIC_API_KEY``, legacy vendor names\nstill honoured as read-only fallbacks).\n\nNever returns the raw key. The masked preview helps operators\nconfirm WHICH key is loaded. Returns aggregated call/token usage\nfor completed jobs (cost accounting was removed in F17).",
         "operationId": "llm_status_system_llm_status_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1523,6 +2106,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Llm Status"
@@ -1530,7 +2123,7 @@
     },
     "/system/test-llm": {
       "post": {
-        "description": "Send a minimal request to the MiniMax M3 endpoint to verify the key.\n\nThe response shape matches the frontend's expectations:\n    {\"ok\": true,  \"latency_ms\": 412, \"model\": \"MiniMax-M3\"}\n    {\"ok\": false, \"error\": \"401 Unauthorized: ...\"}\n\nThe test payload is intentionally tiny \u2014 a single \"Reply OK\" prompt\nwith a 64-token output cap \u2014 so a successful call costs <\u00a50.001.\nFailures return ok=false with the exception type so the frontend\ncan render a useful message (\"Key invalid\", \"Network error\", ...).",
+        "description": "Send a minimal request to the LLM endpoint to verify the key.\n\nThe response shape matches the frontend's expectations:\n    {\"ok\": true,  \"latency_ms\": 412, \"model\": \"<vendor model>\"}\n    {\"ok\": false, \"error\": \"401 Unauthorized: ...\"}\n\nThe test payload is intentionally tiny \u2014 a single \"Reply OK\" prompt\nwith a 64-token output cap \u2014 so a successful call costs <\u00a50.001.\nFailures return ok=false with the exception type so the frontend\ncan render a useful message (\"Key invalid\", \"Network error\", ...).",
         "operationId": "test_llm_system_test_llm_post",
         "parameters": [
           {

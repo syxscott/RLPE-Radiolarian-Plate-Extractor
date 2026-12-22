@@ -27,6 +27,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._source_helpers import gui_module_source
+
 _SRC = Path(__file__).resolve().parent.parent / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
@@ -165,7 +167,7 @@ class TestFlushSettingsCanonicalKeys:
         assert mw._qsettings.written == {}
 
     def test_source_guard_no_bulk_setvalue_loop(self):
-        src = (_SRC / "rlpe" / "gui" / "main_window.py").read_text(encoding="utf-8")
+        src = gui_module_source("main_window.py")
         assert "for key, value in self._settings.items():" not in src, (
             "_flush_settings must not bulk-write bare in-memory keys to QSettings"
         )

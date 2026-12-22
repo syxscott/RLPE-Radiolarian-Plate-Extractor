@@ -22,6 +22,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from tests._source_helpers import converters_source
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 
@@ -187,9 +189,7 @@ def test_pattern_list_has_round21_additions():
     # Resolve converters.py relative to this test file so the path
     # works in CI (where the runner cwd is the checkout root, not the
     # developer's /home/user/shenyaxuan/... absolute path).
-    src = (Path(__file__).resolve().parent.parent / "src" / "rlpe" / "converters.py").read_text(
-        encoding="utf-8"
-    )
+    src = converters_source()
     # Strip whitespace for substring search so multi-line strings
     # (Python implicit concatenation across lines) match.
     src_compact = re.sub(r"\s+", "", src)

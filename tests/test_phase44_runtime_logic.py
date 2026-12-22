@@ -33,6 +33,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 
+from tests._source_helpers import gui_module_source
+
 pytest.importorskip("PySide6")
 from PySide6.QtWidgets import (  # noqa: E402
     QApplication,
@@ -146,11 +148,7 @@ def test_main_window_close_event_stops_worker():
     inspects the full MainWindow source instead of just the closeEvent
     body. Without this scope expansion, the assertions would falsely
     fail on the refactored implementation."""
-    import inspect
-
-    from rlpe.gui.main_window import MainWindow
-
-    src = inspect.getsource(MainWindow)
+    src = gui_module_source("main_window.py")
     assert "request_cancel" in src, "MainWindow must call worker.request_cancel() somewhere"
     # audit 2026-10-22 (defect 2): the wait moved into the shared
     # ``wait_for_thread`` helper (sliced wait + event-loop pumping) and
@@ -224,9 +222,5 @@ def test_main_window_close_event_syncs_qsettings():
     Audit 2026-08-18: ``.sync()`` is invoked from the
     ``_flush_settings`` helper (Phase 55 B2 refactor), so inspect
     the full MainWindow source rather than just closeEvent."""
-    import inspect
-
-    from rlpe.gui.main_window import MainWindow
-
-    src = inspect.getsource(MainWindow)
+    src = gui_module_source("main_window.py")
     assert ".sync()" in src, "MainWindow must call .sync() to flush QSettings before exit"

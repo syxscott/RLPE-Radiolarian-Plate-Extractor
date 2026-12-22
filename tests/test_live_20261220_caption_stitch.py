@@ -6,32 +6,47 @@ from pathlib import Path
 _SRC = Path(__file__).resolve().parent.parent / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
-from rlpe.opendataloader_extractor import _stitch_caption_blocks, _normalize_od_caption_text
+from rlpe.opendataloader_extractor import _normalize_od_caption_text, _stitch_caption_blocks
 
 
 def test_stitches_truncated_caption_with_following_paragraph():
     kids = [
-        {"type": "caption", "page number": 4,
-         "content": "Fig.Fig.44 Triassic radiolarian and conodont fragment from the chert of the Omama Complex. (1–6) Pseudostylosphaera? sp. (7)"},
-        {"type": "paragraph", "page number": 4,
-         "content": "Triassocampe? sp. (8) Hozmadia? sp. (9–11) Conodont fragment."},
-        {"type": "paragraph", "page number": 4, "content": "Body prose that starts a new paragraph."},
+        {
+            "type": "caption",
+            "page number": 4,
+            "content": "Fig.Fig.44 Triassic radiolarian and conodont fragment from the chert of the Omama Complex. (1–6) Pseudostylosphaera? sp. (7)",
+        },
+        {
+            "type": "paragraph",
+            "page number": 4,
+            "content": "Triassocampe? sp. (8) Hozmadia? sp. (9–11) Conodont fragment.",
+        },
+        {
+            "type": "paragraph",
+            "page number": 4,
+            "content": "Body prose that starts a new paragraph.",
+        },
     ]
     out = _stitch_caption_blocks(kids)
     cap = [k for k in out if k["type"] == "caption"][0]
     assert "Triassocampe? sp. (8) Hozmadia? sp." in cap["content"]
     assert not any(
-        k.get("content", "").startswith("Triassocampe?") and k["type"] == "paragraph"
-        for k in out
+        k.get("content", "").startswith("Triassocampe?") and k["type"] == "paragraph" for k in out
     )
 
 
 def test_stitches_mid_enumeration_caption():
     kids = [
-        {"type": "caption", "page number": 6,
-         "content": "Fig.Fig.6 6 Middle Jurassic radiolarians from the Omama Complex. (1) Striatojaponocapsa sp. cf. S. plicarum (Yao). (2–20, 22, 23,"},
-        {"type": "paragraph", "page number": 6,
-         "content": "25–28) Closed nassellarian. (21, 29) Eucyritidiellum sp. (24, 30–35) Nassellaria gen. et sp. indet."},
+        {
+            "type": "caption",
+            "page number": 6,
+            "content": "Fig.Fig.6 6 Middle Jurassic radiolarians from the Omama Complex. (1) Striatojaponocapsa sp. cf. S. plicarum (Yao). (2–20, 22, 23,",
+        },
+        {
+            "type": "paragraph",
+            "page number": 6,
+            "content": "25–28) Closed nassellarian. (21, 29) Eucyritidiellum sp. (24, 30–35) Nassellaria gen. et sp. indet.",
+        },
     ]
     out = _stitch_caption_blocks(kids)
     cap = [k for k in out if k["type"] == "caption"][0]
@@ -40,8 +55,11 @@ def test_stitches_mid_enumeration_caption():
 
 def test_does_not_stitch_complete_caption():
     kids = [
-        {"type": "caption", "page number": 7,
-         "content": "Fig. 7 Middle Jurassic radiolarians from the Omama Complex. (1–17) Closed nassellarian. (18–26) Nassellaria gen. et sp. indet."},
+        {
+            "type": "caption",
+            "page number": 7,
+            "content": "Fig. 7 Middle Jurassic radiolarians from the Omama Complex. (1–17) Closed nassellarian. (18–26) Nassellaria gen. et sp. indet.",
+        },
         {"type": "paragraph", "page number": 7, "content": "Next section body text."},
     ]
     out = _stitch_caption_blocks(kids)
@@ -118,7 +136,4 @@ def test_normalize_strips_duplicated_figure_number_inside_title():
     out = _normalize_od_caption_text(
         "Fig. Fig.5 Middle5 Jurassic radiolarians from the Omama Complex. (1) Closed."
     )
-    assert out == (
-        "Fig. 5 Middle Jurassic radiolarians from the Omama Complex. (1) Closed."
-    )
-
+    assert out == ("Fig. 5 Middle Jurassic radiolarians from the Omama Complex. (1) Closed.")

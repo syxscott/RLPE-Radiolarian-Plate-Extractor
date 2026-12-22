@@ -20,12 +20,13 @@ not produce duplicate (paper_id, figure_id, panel_id) tuples.
 """
 
 from __future__ import annotations
-from tests._source_helpers import pipeline_module_source
 
 import sys
 from pathlib import Path
 
 import pytest
+
+from tests._source_helpers import pipeline_module_source
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -213,7 +214,7 @@ def test_pipeline_source_has_post_hybrid_dedup() -> None:
     """Bug 2.6 source-guard: pipeline.py contains the post-hybrid dedup
     pass that drops caption-derived duplicates.
     """
-    src = pipeline_module_source("semantic")
+    src = pipeline_module_source("semantic_llm_hybrid")
     assert "Post-hybrid dedup" in src, (
         "pipeline.py must contain the post-hybrid dedup pass (Bug 2.6 fix)."
     )

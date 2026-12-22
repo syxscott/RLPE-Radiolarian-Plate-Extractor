@@ -16,6 +16,7 @@ import pytest
 from PIL import Image
 
 from rlpe.config import PipelineConfig
+from tests._source_helpers import cli_source
 
 
 def _make_cfg(tmp_path: Path, **overrides) -> PipelineConfig:
@@ -677,7 +678,7 @@ def test_pipeline_main_loop_calls_stage4_5(tmp_path):
     had no effect."""
     from tests._source_helpers import pipeline_module_source
 
-    src = pipeline_module_source("ingestion")
+    src = pipeline_module_source("ingestion_od_tail")
     assert "_apply_llm_per_panel_species_id" in src
     # Must be called AFTER stage3 bbox crops, BEFORE multi-plate enrichment
     stage3_idx = src.find("_apply_stage3_bbox_crops")
@@ -701,11 +702,9 @@ def test_cli_argparse_accepts_llm_per_panel_flags(tmp_path):
     with ``--llm-per-panel`` (so the last flag on the command line wins),
     which means no ``no_llm_per_panel`` identifier exists to grep for.
     """
-    import inspect
-
     from rlpe import cli as cli_mod
 
-    src = inspect.getsource(cli_mod)
+    src = cli_source()
     for flag in [
         "--llm-per-panel",
         "--no-llm-per-panel",
@@ -906,11 +905,9 @@ def test_cli_no_longer_mirrors_llm_per_panel_into_extra(tmp_path):
     the pipeline gates read them -- the mirror is no longer required
     and removing it ensures we cannot reintroduce the silent split
     between typed attr and ``extra`` key."""
-    import inspect
-
     from rlpe import cli as cli_mod
 
-    src = inspect.getsource(cli_mod)
+    src = cli_source()
     # The four mirror lines that previously copied typed attrs into
     # extra. After the fix they must be gone -- if they come back, the
     # gate-vs-typed-attr split can return.

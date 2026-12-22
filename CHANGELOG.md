@@ -5,6 +5,50 @@ All notable changes to RLPE are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased 43] - 2026-12-21 — module boundaries and runtime-state ownership
+
+- Split the pipeline compatibility facade into focused ingestion, detection,
+  semantic orchestration, finalization, and runtime mixins; preserve public
+  imports, `_compat` monkeypatch behavior, and reload semantics.
+- Split semantic-engine stages/prompts/caption parsing, LLM provider adapters,
+  OpenDataLoader parsing, and output converters behind their existing facades.
+- Split the remaining large geology, taxon, stratigraphy, association, range-chart,
+  paleo-reconstruction, segmentation, OCR, CLI, GUI, evaluation, and production
+  export modules into focused implementation packages while retaining their public
+  import and monkeypatch surfaces.
+- Introduce `ApiRuntimeState` as the explicit owner of process-local API state
+  and expose it through `app.state.rlpe_runtime`. Multi-worker deployments now
+  emit an explicit warning; shared job storage remains future work.
+- Move the API job runner into `api/job_execution.py` and keep
+  `api/jobs_service.py` as the service/lifecycle compatibility surface.
+- Extend architecture guards to cover implementation-module size, runtime-state
+  identity, public facade contracts, and tolerant worker-count parsing.
+- Restore the facade monkeypatch contract in the GUI jobs package. The split had
+  turned `_PendingDiskScan`, `QMessageBox`, `MAX_JSONL_SIZE`, `MAX_LINE_SIZE` and
+  `wait_for_thread` into import-time copies inside `gui/_jobs/`, so
+  `monkeypatch.setattr(rlpe.gui.jobs_tab, ...)` silently stopped reaching the
+  moved implementation; they now resolve through the package `_compat` bridge.
+- Eliminate the import-time circular imports between each facade and its
+  implementation package. The `_compat` bridges now bind the facade lazily
+  (once, on first use) instead of at module import time, the eager
+  `_compat = import_module(facade)` pattern is gone from all 60 implementation
+  modules, and the implementation modules that imported shared types back from
+  their own facade use `TYPE_CHECKING` imports. Every implementation module is
+  now importable on its own.
+- Add architecture guards for the facade contract: no implementation module
+  may import its own facade at import time, and no implementation module may
+  treat the `_compat` bridge as a module object (its `__file__` / `__name__`
+  belong to the bridge, not the facade, so path and module lookups must fetch
+  the facade explicitly).
+- Guard the asynchronous disk scan against a torn-down widget: emitting
+  `scan_finished` / `scan_failed` on a deleted Qt object no longer raises
+  `RuntimeError` inside the Qt event loop.
+- Update README, Web architecture, documentation indexes, and the committed
+  OpenAPI snapshot. Regenerate `schemas/rlpe-v1.4.0.json` so the published schema
+  includes the review/confidence fields added on 2026-12-20. Historical source-text
+  guards now read the real implementation aggregates; behavior tests cover facade
+  monkeypatching and representative stage contracts alongside the remaining source guards.
+
 ## [Unreleased 42] - 2026-12-19 — backend extraction: prompt caching + batch caption parse
 
 P0/P1 pass over the LLM extraction path. Measured baseline on a real run:

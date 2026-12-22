@@ -44,10 +44,9 @@ from unittest.mock import patch
 
 import pytest
 
+from tests._source_helpers import cli_source
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-
-
-_CLI_PATH = Path(__file__).resolve().parents[1] / "src" / "rlpe" / "cli.py"
 
 
 def _sandbox_home(monkeypatch, home: Path) -> None:
@@ -238,7 +237,7 @@ class TestExpandUserPath:
     def test_source_guard_expanduser_factory(self):
         """Source guard: ``ExpandUserPath`` must be defined so a
         future refactor that drops it cannot silently regress NIT-1."""
-        text = _CLI_PATH.read_text(encoding="utf-8")
+        text = cli_source()
         assert "def ExpandUserPath" in text, "ExpandUserPath factory must be defined in cli.py"
         # And it must be used by --pdf-dir / --work-dir.
         assert "type=ExpandUserPath" in text, (
@@ -362,7 +361,7 @@ class TestDefaultConfigExample:
         """Source guard: the example config body / filename / dirname
         must be defined so a future refactor that drops them
         silently regresses NIT-2."""
-        text = _CLI_PATH.read_text(encoding="utf-8")
+        text = cli_source()
         for name in (
             "EXAMPLE_CONFIG_BODY",
             "EXAMPLE_CONFIG_FILENAME",
@@ -567,7 +566,7 @@ class TestFlushPrint:
         """Source guard: ``_flush_print`` must exist and be used by
         the user-facing print paths so a refactor that re-introduces
         raw ``print()`` fails this test."""
-        text = _CLI_PATH.read_text(encoding="utf-8")
+        text = cli_source()
         assert "def _flush_print" in text, "_flush_print helper must be defined in cli.py"
         # User-facing prints inside main() / _run_dry() must use it.
         assert "_flush_print" in text, "_flush_print must be used in cli.py"
@@ -754,28 +753,28 @@ class TestSourceGuardsAllNits:
     least one of these source-guard tests."""
 
     def test_expanduser_factory_in_source(self):
-        text = _CLI_PATH.read_text(encoding="utf-8")
+        text = cli_source()
         assert "def ExpandUserPath" in text
 
     def test_default_config_helpers_in_source(self):
-        text = _CLI_PATH.read_text(encoding="utf-8")
+        text = cli_source()
         assert "def ensure_default_config" in text
         assert "def default_config_path" in text
 
     def test_dry_run_in_source(self):
-        text = _CLI_PATH.read_text(encoding="utf-8")
+        text = cli_source()
         assert '"--dry-run"' in text
         assert "_run_dry" in text
         assert "def _run_dry" in text
 
     def test_quiet_verbose_in_source(self):
-        text = _CLI_PATH.read_text(encoding="utf-8")
+        text = cli_source()
         assert '"-q"' in text and '"--quiet"' in text
         assert '"-v"' in text and '"--verbose"' in text
         assert "def apply_log_level" in text
 
     def test_flush_print_in_source(self):
-        text = _CLI_PATH.read_text(encoding="utf-8")
+        text = cli_source()
         assert "def _flush_print" in text
         # kwargs.setdefault("flush", True) is the implementation hook.
         assert 'setdefault("flush", True)' in text or "setdefault('flush', True)" in text

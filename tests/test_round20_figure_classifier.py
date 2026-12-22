@@ -13,10 +13,11 @@ its expected type. They also guard the existing ``plate`` /
 """
 
 from __future__ import annotations
-from tests._source_helpers import pipeline_module_source
 
 import sys
 from pathlib import Path
+
+from tests._source_helpers import pipeline_module_source, range_chart_source
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -114,9 +115,7 @@ def test_paleogeographic_takes_priority_over_map():
 
 def test_keyword_list_extensions():
     """Source guard: the keyword dicts must contain the Round 20 additions."""
-    src = Path(
-        Path(__file__).resolve().parents[1] / "src" / "rlpe" / "range_chart_extractor.py"
-    ).read_text(encoding="utf-8")
+    src = range_chart_source()
 
     # The 6 new phrases that were missing before Round 20
     required_new = [
@@ -137,7 +136,7 @@ def test_pipeline_routes_map_to_geo_vision():
     """Source guard: pipeline.py:1110 must include 'map' in the
     geo_vision figure_type set. Without it, plain map captions route
     to plate segmentation and produce no geology records."""
-    src = pipeline_module_source("ingestion")
+    src = pipeline_module_source("ingestion_od_work")
     # Look for the geo_vision routing tuple
     assert '"map"' in src, (
         "pipeline.py geo_vision routing does not include 'map' as a "

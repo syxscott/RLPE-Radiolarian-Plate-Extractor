@@ -47,18 +47,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-
-_REPO_ROOT = Path(__file__).resolve().parents[1]
-_API_SOURCE_PATHS = (
-    _REPO_ROOT / "src" / "rlpe" / "api" / "jobs_service.py",
-    _REPO_ROOT / "src" / "rlpe" / "api" / "routers" / "jobs.py",
-    _REPO_ROOT / "src" / "rlpe" / "api" / "state.py",
-)
-
-
-def _api_source() -> str:
-    """Aggregate the real implementation modules behind the API facade."""
-    return "\n".join(path.read_text(encoding="utf-8") for path in _API_SOURCE_PATHS)
+from tests._source_helpers import api_source as _api_source
 
 
 class TestSweep7N2FallbackClosureRelease:

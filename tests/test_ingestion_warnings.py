@@ -12,10 +12,11 @@ The fix: when OD or GROBID fails, inject a stub row carrying
 """
 
 from __future__ import annotations
-from tests._source_helpers import pipeline_module_source
 
 import sys
 from pathlib import Path
+
+from tests._source_helpers import method_body, pipeline_module_source
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -35,17 +36,9 @@ class TestIngestionWarningSourceGuard:
     ingestion_failed warning row when OD fails."""
 
     def test_od_failure_injects_warning_stub(self):
-        from pathlib import Path as _Path
-
-        path = _Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py"
-        text = pipeline_module_source("ingestion")
+        text = pipeline_module_source("ingestion_od")
         # Locate _process_one_pdf_od
-        marker = "def _process_one_pdf_od_inner("
-        i = text.find(marker)
-        assert i > 0
-        next_def = text.find("\n    def ", i + 1)
-        assert next_def > 0
-        body = text[i:next_def]
+        body = method_body(text, "def _process_one_pdf_od_inner(")
         # After OD fails, the function must append a stub with
         # extraction_source="od_failed" so run_output.warnings picks
         # it up.
@@ -56,24 +49,13 @@ class TestIngestionWarningSourceGuard:
         )
 
     def test_grobid_failure_injects_warning_stub(self):
-        from pathlib import Path as _Path
-
-        path = _Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py"
-        text = pipeline_module_source("ingestion")
+        text = pipeline_module_source("ingestion_grobid")
         # Phase 29: the GROBID code path was split into
         # ``_process_one_pdf_grobid`` (cycle guard) + an inner helper
         # ``_process_one_pdf_grobid_inner`` (the original body). The
         # ``grobid_failed`` warning stub lives in the inner helper, so
         # the source guard must look there.
-        marker = "def _process_one_pdf_grobid_inner("
-        i = text.find(marker)
-        assert i > 0, (
-            "Phase 29 split should leave _process_one_pdf_grobid_inner "
-            "as the body that holds the grobid_failed warning stub."
-        )
-        next_def = text.find("\n    def ", i + 1)
-        assert next_def > 0
-        body = text[i:next_def]
+        body = method_body(text, "def _process_one_pdf_grobid_inner(")
         # GROBID failure must ALSO inject a warning stub so users see
         # the failure (not just OD failures).
         assert "grobid_failed" in body, "GROBID-failed path must inject a warning stub (Audit P1-5)"

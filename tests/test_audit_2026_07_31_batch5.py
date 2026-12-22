@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._source_helpers import gui_module_source
+
 _SRC = Path(__file__).resolve().parent.parent / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
@@ -133,27 +135,27 @@ class TestApiSandbox:
 
 class TestGuiSourceGuards:
     def test_batch_placeholder_promotion_wired(self):
-        src = (_GUI / "main_window.py").read_text(encoding="utf-8")
+        src = gui_module_source("main_window.py")
         assert "_batch_placeholder_by_stem" in src
         assert "remove_job(ph)" in src
 
     def test_failed_advances_batch(self):
-        src = (_GUI / "main_window.py").read_text(encoding="utf-8")
+        src = gui_module_source("main_window.py")
         # failure path must re-enter the queue when not stopping on error
         assert "not cancelled" in src
         assert "_start_next_batch_job()" in src
 
     def test_jobs_tab_remove_job_exists(self):
-        src = (_GUI / "jobs_tab.py").read_text(encoding="utf-8")
+        src = gui_module_source("jobs_tab.py")
         assert "def remove_job" in src
 
     def test_cancelled_not_a_failure_dialog(self):
-        src = (_GUI / "run_tab.py").read_text(encoding="utf-8")
+        src = gui_module_source("run_tab.py")
         assert "was_cancelled()" in src
         assert '"取消" in (error or "")' not in src
 
     def test_settings_validate_before_write(self):
-        src = (_GUI / "settings_tab.py").read_text(encoding="utf-8")
+        src = gui_module_source("settings_tab.py")
         # The YOLO validation must sit before the first setValue.
         #
         # audit 2026-10-22: the old assertion probed for one exact
@@ -172,7 +174,7 @@ class TestGuiSourceGuards:
         assert validator < first_write, "YOLO path validation must run before any settings write"
 
     def test_disk_scan_skips_bad_lines(self):
-        src = (_GUI / "jobs_tab.py").read_text(encoding="utf-8")
+        src = gui_module_source("jobs_tab.py")
         assert 'errors="replace"' in src
         assert "skipping bad line" in src
         assert "isinstance(row, dict)" in src

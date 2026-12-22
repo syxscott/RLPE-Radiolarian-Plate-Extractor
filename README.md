@@ -124,8 +124,8 @@ docker run --rm -p 8000:8000 rlpe:dev
 
 ## 提取哪些数据
 
-一次运行的规范产出（`run_output.json`，schema v1.3.0，
-`schemas/rlpe-v1.3.0.json`）：
+一次运行的规范产出（`run_output.json`，schema v1.4.0，
+`schemas/rlpe-v1.4.0.json`）：
 
 | 数据类 | 内容 | 可靠性 |
 |---|---|---|
@@ -166,8 +166,28 @@ PDF ──┬─ OpenDataLoader（默认推荐，进程内，含文本层图注�
 _finalize_rows：去重 → stub/非法行过滤 → canonical/sample 盖章
         → paleo 富化 → 人工修正回放
   ↓
-matches.jsonl + run_output.json（schema v1.3.0）→ 导出器族
+matches.jsonl + run_output.json（schema v1.4.0）→ 导出器族
 ```
+
+### 代码边界（2026-12-21）
+
+- `pipeline.py`、`semantic_engine.py`、`api/app.py` 是兼容 facade；稳定导入路径和
+  monkeypatch 入口保持不变，真实实现位于 `_pipeline/`、`_semantic_engine/` 与 `api/`。
+- `_pipeline/` 按 ingestion、detection、semantic orchestration、finalize、runtime 等职责拆分；
+  `semantic_*` 只编排 LLM/经典路径，caption 解析与模型调用归 `_semantic_engine/`。
+- `_semantic_engine/` 持有 prompt、caption regex、stage、enrichment 与公共类型；
+  `_llm_backends/` 按 provider 适配器拆分；OD 解析与格式转换分别位于 `_opendataloader/`、
+  `_converters/`。
+- 其余核心业务也按职责下沉：地质/分类/地层/关联位于 `_geology/`、`_taxon/`、
+  `_stratigraphy/`、`_association/`；古地理/延限图/图像处理位于 `_paleo_reconstruction/`、
+  `_range_chart/`、`_segmentation/`、`_ocr/`；CLI 与桌面 GUI 分别位于 `_cli/` 和
+  `gui/_results/`、`gui/_jobs/`、`gui/_settings/`、`gui/_run/`、`gui/_main_window/`。
+  对应的原模块仍保留为兼容 facade。
+- API 的进程内状态由 `api/state.py::ApiRuntimeState` 显式持有，并暴露为
+  `app.state.rlpe_runtime`。它仍是**单进程状态**，不是跨 worker 的共享作业存储。
+- 实现模块通过各自的 `_compat` 桥接解析 facade 符号。facade 在**首次使用时绑定一次**
+  （不是每次访问都重新 import），因此 `monkeypatch.setattr(<facade>, name, ...)` 依旧
+  能作用到被搬走的实现；同时实现模块可被单独 import，不与 facade 形成导入期循环。
 
 ---
 
@@ -342,7 +362,7 @@ sheet：绿色只给"本图板自己的文本里有这个取值"，浅绿底是"
 | `--taxon-model` 四个选项无实际差异 | TaxoNERD 1.5.x 忽略 model 参数 | 库限制 |
 | ~~死模块待清理~~ | **已清理（2026-10-14）**：`metrics.py`/`batch.py`/`matching.py`/`bootstrap.py` 经零引用验证（相对/绝对 import、动态导入、entry point、测试依赖四路排查）后删除。`io.py` 保留——`tests/test_audit_fixes.py` 直接调用其 `load_jsonl`（BL-34 原子写契约）。`preprocess.py`/`tei.py` 曾被误列入，实际分别被 pipeline/layout/ocr/segmentation 与 phase62 测试依赖，**勿删** | 已解决 |
 | knowledge_graphs / range_charts 明细 | 已进 run_output（v1.3.0），Web 结果视图未展示 | 可经文件端点获取 |
-| MCP/API 多 worker 部署 | FALLBACK_PENDING 进程内 | 单机部署无影响 |
+| MCP/API 多 worker 部署 | `RESULT_CACHE` / `FALLBACK_PENDING` / semaphore 均为进程内状态 | 当前仅支持单 worker；多 worker 会在启动时告警，需先引入外部作业存储 |
 | ~~物种列表表格回退~~ | Munasri 型：caption pairs 正确解析但 LLM-first 行 species=None 未回退到 pair 查找 | **已复核（2026-11-01）**：F12 修订门 `len(llm_results) < 2` 已覆盖 0-row（空 LLM 结果 + 非空 pair_lookup → 门触发且**新行循环迭代 pair_lookup 而非 llm_results**，行会创建）；行为由 `test_zero_row_llm_results_fire_and_create_rows` 钉住 |
 | **无人工 image-verified gold 集** | 0.075 事件证明 string F1 ≠ 真实准确率；无法给出可发表的准确率声明 | **部分解除（2026-11-01）**：`data/gold_manual/`（9 篇 721 panel）已接入评估（--gold-manual 双栏）；正式精度上界仍需扩大标定集 |
 | ~~eval-smoke CI 门红~~ | 实测 0.8871 ≥ 0.85 当前门槛，已连续多次绿（2026-10-28 复核） | **已解决**（2026-09-14 调阈后持续绿） |
@@ -351,7 +371,7 @@ sheet：绿色只给"本图板自己的文本里有这个取值"，浅绿底是"
 | 1 个 config 键无 CLI/GUI 生产者 | `grobid_no_probe`（2026-10-13 实测：`use_llm_first`/`resume`/`cross_figure_linker_enabled`/`fallback_llm_backend` 均已接入 CLI，旧记载已失实） | 仅 JSON config 可设 |
 | SSE/WS 无前端客户端 | 服务端实现完整且有测试，前端暂用轮询 | 功能无损 |
 | **自动放行尚未在真实批次上发生过** | 发布链与按主张计数的规则已就位（2026-11-24），但没有一个真实批次跑完过它，触发率与放行量未知；在第一个 enriched 批次上 `annotate` 测完之前，任何"已验证"的说法都不成立 | **待实测**（链条与规则由 136 个新测试钉住，含一次真实的 verify→canary→export 全链路） |
-| `pipeline.py` 仍是 12k 行的单体类 | `_process_region` 1,214 行、110 处宽泛 `except Exception`；多数是"记日志后带着部分数据继续" | 未拆分（重构风险大于收益；周边的 fail-closed 缺口已补：引擎构成统计、行级溯源、闸门接线） |
+| 部分核心模块仍偏大 | GUI、地质/分类、CLI/图像处理等按 2026-12-21 清单继续拆分 | 进行中；以模块级回归和公开导入契约作为验收 |
 | `matches_v1_final_gated.jsonl` 的生成步骤不在库内 | 旧上传包的输入来自生产机上的一步手工操作，含义无从查证 | 未解决；发布链直接吃 `matches.jsonl` |
 
 审计轨迹：本仓库采用"审计 → 修复 → 源码守卫测试"闭环，历次审计

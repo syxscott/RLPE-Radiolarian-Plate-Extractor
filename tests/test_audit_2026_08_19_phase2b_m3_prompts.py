@@ -26,16 +26,16 @@ removal of the Ma-range validation hook.
 
 from __future__ import annotations
 
-from tests._source_helpers import (
-    semantic_engine_module_source,
-)
-
 import json
 import logging
 import sys
 from pathlib import Path
 
 import pytest
+
+from tests._source_helpers import (
+    semantic_engine_module_source,
+)
 
 _SRC = Path(__file__).resolve().parent.parent / "src"
 if str(_SRC) not in sys.path:

@@ -19,10 +19,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from tests._source_helpers import api_source
 
-APP_SRC = (Path(__file__).resolve().parents[1] / "src" / "rlpe" / "api" / "jobs_service.py").read_text(
-    encoding="utf-8"
-)
+APP_SRC = api_source()
 
 
 def test_run_job_panel_path_url_encoded():

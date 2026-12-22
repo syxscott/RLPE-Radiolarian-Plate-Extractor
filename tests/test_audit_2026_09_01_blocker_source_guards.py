@@ -16,21 +16,35 @@ corresponding BL entry from the report.
 """
 
 from __future__ import annotations
-from tests._source_helpers import (
-    pipeline_source,
-    semantic_engine_module_source,
-)
 
 import ast
 import re
 import unittest
 from pathlib import Path
 
+from tests._source_helpers import (
+    association_source,
+    converters_source,
+    gui_module_source,
+    llm_backends_source,
+    opendataloader_source,
+    pipeline_source,
+    semantic_engine_module_source,
+)
+
 SRC = Path(__file__).resolve().parents[1] / "src" / "rlpe"
 
 
 def _read(rel_path: str) -> str:
-    """Read a source file under ``src/rlpe``."""
+    """Read a source file or its focused implementation aggregate."""
+    if rel_path == "association.py":
+        return association_source()
+    if rel_path == "llm_backends.py":
+        return llm_backends_source()
+    if rel_path == "opendataloader_extractor.py":
+        return opendataloader_source()
+    if rel_path == "converters.py":
+        return converters_source()
     return (SRC / rel_path).read_text(encoding="utf-8")
 
 
@@ -164,7 +178,8 @@ class TestGlobal422HandlerScoped(unittest.TestCase):
             (
                 node
                 for node in tree.body
-                if isinstance(node, ast.AsyncFunctionDef) and node.name == "_validation_error_handler"
+                if isinstance(node, ast.AsyncFunctionDef)
+                and node.name == "_validation_error_handler"
             ),
             None,
         )
@@ -221,7 +236,7 @@ class TestGUIOutputDirMatchesWorker(unittest.TestCase):
     directory" must point at the actual write location."""
 
     def test_run_tab_output_dir_is_work_subdir(self) -> None:
-        src = _read("gui/run_tab.py")
+        src = gui_module_source("run_tab.py")
         self.assertNotIn(
             'output_dir = str(out_path / "output")',
             src,
@@ -241,7 +256,7 @@ class TestGUIRetrySlotSignature(unittest.TestCase):
     crashed the Qt main window. The slot must take ONE argument."""
 
     def test_on_retry_single_argument(self) -> None:
-        src = _read("gui/main_window.py")
+        src = gui_module_source("main_window.py")
         # Find _on_retry definition; reject the old double-arg signature.
         self.assertNotRegex(
             src,
@@ -293,7 +308,13 @@ class TestSafeValueHasRecursionGuard(unittest.TestCase):
     the literal ``"<truncated>"``."""
 
     def test_safe_value_has_depth_param(self) -> None:
-        src = _read("api/jobs_service.py") + "\n" + _read("api/state.py")
+        src = (
+            _read("api/jobs_service.py")
+            + "\n"
+            + _read("api/job_execution.py")
+            + "\n"
+            + _read("api/state.py")
+        )
         # Both the helper signature and the constant must exist.
         self.assertIn(
             "_SAFE_VALUE_MAX_DEPTH",

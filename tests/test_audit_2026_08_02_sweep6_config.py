@@ -27,13 +27,14 @@ regress:
 """
 
 from __future__ import annotations
-from tests._source_helpers import pipeline_module_source
 
 import inspect
 import sys
 from pathlib import Path
 
 import pytest
+
+from tests._source_helpers import cli_source, pipeline_module_source, pipeline_source
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -54,7 +55,7 @@ class TestSweep6O1GetattrRemoved:
     """
 
     def test_no_getattr_for_yolo_device(self):
-        src = pipeline_module_source("ingestion")
+        src = pipeline_source()
         # The redundant getattr pattern must be gone.
         assert 'getattr(self.config, "yolo_device"' not in src, (
             "getattr(self.config, 'yolo_device', ...) is dead code now that "
@@ -64,7 +65,7 @@ class TestSweep6O1GetattrRemoved:
     def test_yolo_device_passed_directly(self):
         """Two ``detect_figure_regions`` call sites must both pass
         ``yolo_device=self.config.yolo_device``."""
-        src = pipeline_module_source("ingestion")
+        src = pipeline_source()
         # At least one direct-attribute access must exist (the Opendataloader
         # primary path at ~line 3850) — counting occurrences of the
         # literal pattern pins both sites being patched.
@@ -85,7 +86,7 @@ class TestSweep6N1GrobidFallbackForwardsDevice:
         use_yolo_figures else None`` + ``detect_figure_regions``) must
         forward ``yolo_device`` so operators don't silently lose their
         device choice on the fallback path."""
-        src = pipeline_module_source("ingestion")
+        src = pipeline_source()
         # There are three sites in the file:
         #   1. line ~1999 — internal YOLO helper (not a detect_figure_regions call)
         #   2. line ~3797 — OD-primary path (inside candidate-pages loop)
@@ -185,7 +186,7 @@ class TestSweep6CliUsesTypedAttribute:
     attr), not ``cfg.extra['llm_stage_6']``."""
 
     def test_cli_does_not_mirror_llm_stage_6_into_extra(self):
-        src = _SRC_CLI.read_text(encoding="utf-8")
+        src = cli_source()
         assert 'cfg.extra["llm_stage_6"]' not in src, (
             "CLI must write llm_stage_6 to the typed attribute "
             "(cfg.llm_stage_6), not cfg.extra. Mirror-into-extra hides "
@@ -194,7 +195,7 @@ class TestSweep6CliUsesTypedAttribute:
 
     def test_cli_writes_llm_stage_6_to_typed_attr(self):
         """Pin the fix: ``cfg.llm_stage_6 = bool(args.llm_stage_6)``."""
-        src = _SRC_CLI.read_text(encoding="utf-8")
+        src = cli_source()
         assert "cfg.llm_stage_6 = bool(args.llm_stage_6)" in src, (
             "CLI must assign llm_stage_6 to the typed attribute. "
             "Pattern: `cfg.llm_stage_6 = bool(args.llm_stage_6)`."

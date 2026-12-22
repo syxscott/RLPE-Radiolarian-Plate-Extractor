@@ -39,10 +39,9 @@ from unittest.mock import patch
 
 import pytest
 
+from tests._source_helpers import cli_source
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-
-
-_CLI_PATH = Path(__file__).resolve().parents[1] / "src" / "rlpe" / "cli.py"
 
 
 # ---------------------------------------------------------------------------
@@ -206,7 +205,7 @@ class TestUtf8Encoding:
         """Source guard: the UTF-8 wrap depends on ``io`` being
         imported. A future refactor that drops the import would
         silently break Windows users."""
-        text = _CLI_PATH.read_text(encoding="utf-8")
+        text = cli_source()
         assert "import io" in text, (
             "cli.py must import io for the Windows UTF-8 wrap; "
             "dropping the import silently regresses M-7."
@@ -214,7 +213,7 @@ class TestUtf8Encoding:
 
     def test_cli_module_wraps_stdout_on_win32_branch(self):
         """Source guard: the win32 branch must rewrap stdout."""
-        text = _CLI_PATH.read_text(encoding="utf-8")
+        text = cli_source()
         # Both branches must be present (no regression in either).
         assert 'sys.platform == "win32"' in text, (
             "cli.py must guard the stdout rewrap with sys.platform == 'win32'"
@@ -600,7 +599,7 @@ class TestSourceGuardAllFixes:
     fail at least one of these tests."""
 
     def test_user_error_class_defined(self):
-        text = _CLI_PATH.read_text(encoding="utf-8")
+        text = cli_source()
         assert "class UserError" in text, "UserError exception must be defined"
 
     def test_three_state_exit_in_main(self):
@@ -608,7 +607,7 @@ class TestSourceGuardAllFixes:
         (0 / 1 / 2). The success path may delegate to ``_run_pipeline``
         (which itself returns 0) — that's acceptable as long as the
         overall contract (exit 0 on success) is preserved."""
-        text = _CLI_PATH.read_text(encoding="utf-8")
+        text = cli_source()
         # Find the body of main()
         idx = text.find("def main() -> int:")
         assert idx > 0
@@ -632,24 +631,24 @@ class TestSourceGuardAllFixes:
         )
 
     def test_float_range_factory_defined(self):
-        text = _CLI_PATH.read_text(encoding="utf-8")
+        text = cli_source()
         assert "def FloatRange" in text, "FloatRange factory must be defined"
 
     def test_yolo_conf_uses_floatrange(self):
-        text = _CLI_PATH.read_text(encoding="utf-8")
+        text = cli_source()
         # The yolo-conf arg must reference FloatRange(0.0, 1.0).
         assert "yolo-conf" in text and "FloatRange(0.0, 1.0)" in text, (
             "--yolo-conf must be guarded by FloatRange(0.0, 1.0)"
         )
 
     def test_taxon_model_uses_choices(self):
-        text = _CLI_PATH.read_text(encoding="utf-8")
+        text = cli_source()
         assert "taxon-model" in text and '"en_eco"' in text and "choices=" in text, (
             "--taxon-model must declare a choices= allow-list containing en_eco"
         )
 
     def test_version_flag_present(self):
-        text = _CLI_PATH.read_text(encoding="utf-8")
+        text = cli_source()
         assert '"--version"' in text, "--version flag must be present"
         assert 'action="version"' in text or "action='version'" in text, (
             "--version must use action='version'"

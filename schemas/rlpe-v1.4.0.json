@@ -128,6 +128,18 @@
           "title": "Review Reasons",
           "type": "array"
         },
+        "review_tier": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Review Tier"
+        },
         "scale_bar": {
           "anyOf": [
             {
@@ -1731,6 +1743,18 @@
           "title": "Review Reasons",
           "type": "array"
         },
+        "review_tier": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Review Tier"
+        },
         "rlpe_version": {
           "anyOf": [
             {
@@ -1758,6 +1782,18 @@
           "default": 0,
           "title": "Taxon Count",
           "type": "integer"
+        },
+        "taxon_group": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Taxon Group"
         },
         "verification": {
           "anyOf": [
@@ -1810,6 +1846,20 @@
           "default": null,
           "title": "Canonical Panel Id"
         },
+        "caption_confidence": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Caption Confidence"
+        },
         "caption_panel_id": {
           "anyOf": [
             {
@@ -1837,6 +1887,33 @@
         "confidence": {
           "title": "Confidence",
           "type": "number"
+        },
+        "confidence_calibrated": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Confidence Calibrated"
+        },
+        "confidence_components": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Confidence Components"
         },
         "confidence_interval_high": {
           "anyOf": [
@@ -1867,6 +1944,20 @@
           "default": null,
           "description": "Lower bound of confidence interval (Wilson score, 95%)",
           "title": "Confidence Interval Low"
+        },
+        "confidence_raw": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Confidence Raw"
         },
         "extraction_method": {
           "default": "",
@@ -1938,6 +2029,20 @@
           ],
           "default": null,
           "title": "Ocr Text"
+        },
+        "panel_association_confidence": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Panel Association Confidence"
         },
         "panel_id": {
           "anyOf": [
@@ -2027,6 +2132,19 @@
           "title": "Review Reasons",
           "type": "array"
         },
+        "review_tier": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "trusted | association_pending | species_review | excluded",
+          "title": "Review Tier"
+        },
         "sample_id": {
           "anyOf": [
             {
@@ -2049,6 +2167,33 @@
             }
           ],
           "title": "Species"
+        },
+        "species_confidence": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Species Confidence"
+        },
+        "taxon_group": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Radiolaria (default) or companion group (Conodonta, Foraminifera, Ostracoda)",
+          "title": "Taxon Group"
         },
         "taxon_id": {
           "anyOf": [
@@ -2859,6 +3004,18 @@
           "default": null,
           "title": "Specific Epithet"
         },
+        "taxon_group": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Taxon Group"
+        },
         "taxon_id": {
           "title": "Taxon Id",
           "type": "string"
@@ -2965,6 +3122,14 @@
   "additionalProperties": false,
   "description": "Canonical export shape of a Radiolarian Literature Plate Extractor run. Each RunOutput carries a ProvenanceRecord and a list of PanelRecord entries. Downstream views (analysis/ML/archive) are projections of this shape.",
   "properties": {
+    "companion_taxa": {
+      "items": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "title": "Companion Taxa",
+      "type": "array"
+    },
     "engine_mix": {
       "additionalProperties": true,
       "title": "Engine Mix",

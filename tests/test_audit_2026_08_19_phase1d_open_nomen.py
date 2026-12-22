@@ -22,15 +22,16 @@ prompt drift and accidental removal of the discount helper.
 
 from __future__ import annotations
 
-from tests._source_helpers import (
-    semantic_engine_module_source,
-)
-
 import json
 import sys
 from pathlib import Path
 
 import pytest
+
+from tests._source_helpers import (
+    llm_backends_source,
+    semantic_engine_module_source,
+)
 
 _SRC = Path(__file__).resolve().parent.parent / "src"
 if str(_SRC) not in sys.path:
@@ -351,7 +352,7 @@ class TestSourceGuards:
         call site" regression."""
         from rlpe import llm_backends
 
-        src = Path(llm_backends.__file__).read_text(encoding="utf-8")
+        src = llm_backends_source()
         # The function definition must still call the helper
         # inside _normalize_panel_dict.
         norm_panel_idx = src.find("def _normalize_panel_dict")
