@@ -25,13 +25,14 @@ import csv
 import sys
 from pathlib import Path
 
+from tests._source_helpers import gui_module_source
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 
 def _read_results_tab_csv_writer():
     """Find the CSV-writing code path inside results_tab.py."""
-    src = Path(__file__).resolve().parents[1] / "src" / "rlpe" / "gui" / "results_tab.py"
-    return src.read_text(encoding="utf-8")
+    return gui_module_source("results_tab.py")
 
 
 def test_results_tab_csv_uses_analysis_sanitiser():

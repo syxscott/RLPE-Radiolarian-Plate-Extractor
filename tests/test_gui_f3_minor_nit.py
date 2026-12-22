@@ -24,6 +24,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._source_helpers import gui_module_file_source, method_body
+
 # Mirror the convention used by other GUI tests: force the offscreen
 # Qt platform plugin so we don't need a display server.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -45,7 +47,7 @@ class TestF3RunTab:
     """F-3 fixes: hardcoded English tooltips → i18n keys, magic 200 → constant."""
 
     def test_tooltips_use_i18n(self):
-        src = _read("src/rlpe/gui/run_tab.py")
+        src = gui_module_file_source("run_tab.py", "form")
         # The two fixed tooltip lines must go through i18n._tr.
         assert (
             'self._caption_window.setToolTip(\n            i18n._tr("runtab.label.caption_window.tooltip")\n        )'
@@ -62,17 +64,15 @@ class TestF3RunTab:
         )
 
     def test_status_label_constant_exists(self):
-        src = _read("src/rlpe/gui/run_tab.py")
-        assert "_STATUS_LABEL_MAX_LEN" in src
-        assert "_STATUS_LABEL_MAX_LEN = 200" in src
+        const_src = gui_module_file_source("run_tab.py", "helpers")
+        assert "_STATUS_LABEL_MAX_LEN" in const_src
+        assert "_STATUS_LABEL_MAX_LEN = 200" in const_src
         # The magic 200 in the log_to_statusbar method must reference
         # the constant, not the literal.
-        body = re.search(r"def _log_to_statusbar.*?(?=\n    def )", src, re.DOTALL)
-        assert body is not None
-        assert "[-200:]" not in body.group(0), (
-            "magic -200 must be replaced with [-_STATUS_LABEL_MAX_LEN:]"
-        )
-        assert "[-_STATUS_LABEL_MAX_LEN:]" in body.group(0)
+        runtime_src = gui_module_file_source("run_tab.py", "runtime")
+        body = method_body(runtime_src, "def _log_to_statusbar")
+        assert "[-200:]" not in body, "magic -200 must be replaced with [-_STATUS_LABEL_MAX_LEN:]"
+        assert "[-_STATUS_LABEL_MAX_LEN:]" in body
 
 
 # ============================================================
@@ -82,12 +82,12 @@ class TestF3ResultsTab:
     """F-3 fixes: caption magic 280 + badge CSS extract + heading colour."""
 
     def test_caption_snippet_constant_exists(self):
-        src = _read("src/rlpe/gui/results_tab.py")
+        src = gui_module_file_source("results_tab.py", "helpers")
         assert "_CAPTION_SNIPPET_MAX" in src
         assert "_CAPTION_SNIPPET_MAX = 280" in src
 
     def test_caption_snippet_uses_constant(self):
-        src = _read("src/rlpe/gui/results_tab.py")
+        src = gui_module_file_source("results_tab.py", "details")
         body = re.search(r"cap_snippet\[", src)
         assert body is not None, "cap_snippet slice must exist"
         # The literal 280 must no longer appear in the truncation line.
@@ -95,15 +95,14 @@ class TestF3ResultsTab:
         assert "cap_snippet[:_CAPTION_SNIPPET_MAX]" in src
 
     def test_badge_css_extracted(self):
-        src = _read("src/rlpe/gui/results_tab.py")
+        helpers_src = gui_module_file_source("results_tab.py", "helpers")
         # The CSS block must live in a module-level constant.
-        assert "_DETAIL_BADGE_CSS" in src
-        assert "_DETAIL_HEADING_COLOR" in src
+        assert "_DETAIL_BADGE_CSS" in helpers_src
+        assert "_DETAIL_HEADING_COLOR" in helpers_src
         # The inline ``background:#d6e4ff`` literal in the render
         # body must NOT exist anymore — it's now in the constant.
-        body = re.search(r"def _render_detail.*?(?=\n    def |\nclass )", src, re.DOTALL)
-        assert body is not None
-        body_text = body.group(0)
+        details_src = gui_module_file_source("results_tab.py", "details")
+        body_text = method_body(details_src, "def _render_detail")
         # The literal must not appear inside the function body (it
         # can still appear in the module-level constant definition).
         # We check: the render_detail method itself doesn't define
@@ -115,7 +114,7 @@ class TestF3ResultsTab:
     def test_format_bbox_kept_with_docstring(self):
         # Dead-code helper kept (with explicit docstring) per the
         # agent recommendation; flag if it disappears entirely.
-        src = _read("src/rlpe/gui/results_tab.py")
+        src = gui_module_file_source("results_tab.py", "helpers")
         assert "def _format_bbox(bbox) -> str:" in src
 
 
@@ -126,7 +125,7 @@ class TestF3JobsTab:
     """F-3 fixes: hardcoded QColor dict → module-level constant."""
 
     def test_status_bg_colors_constant(self):
-        src = _read("src/rlpe/gui/jobs_tab.py")
+        src = gui_module_file_source("jobs_tab.py", "models")
         assert "_STATUS_BG_COLORS" in src
         # All five statuses must be in the map.
         for status in (
@@ -141,15 +140,19 @@ class TestF3JobsTab:
             )
 
     def test_qcolor_import_at_module_level(self):
-        src = _read("src/rlpe/gui/jobs_tab.py")
+        src = gui_module_file_source("jobs_tab.py", "models")
         # QColor must be imported at module scope (not inside a method).
         # Read the first 60 lines (the import block + a small buffer)
         # — the test doesn't assume exact paragraph boundaries.
         head = "\n".join(src.splitlines()[:60])
         assert "from PySide6.QtGui import" in head
-        import_line = [l for l in head.splitlines() if "from PySide6.QtGui import" in l]
-        assert import_line, "QtGui import must be at module scope"
-        assert "QColor" in import_line[0]
+        # The import statement may be parenthesised across lines, so
+        # match the whole statement rather than a single source line.
+        import_stmt = re.search(
+            r"from PySide6\.QtGui import \([^)]*\)", head, re.DOTALL
+        ) or re.search(r"from PySide6\.QtGui import [^\n(]*", head)
+        assert import_stmt is not None, "QtGui import must be at module scope"
+        assert "QColor" in import_stmt.group(0)
 
 
 # ============================================================
@@ -159,7 +162,7 @@ class TestF3SettingsTab:
     """F-3 fixes: invalid-border hex + log path."""
 
     def test_invalid_border_color_constant(self):
-        src = _read("src/rlpe/gui/settings_tab.py")
+        src = gui_module_file_source("settings_tab.py", "tab")
         assert "_INVALID_BORDER_COLOR" in src
         # The QSS template must interpolate the constant (no raw
         # hex inside the template literal). The template is multi-line

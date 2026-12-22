@@ -30,7 +30,9 @@ class TestRegexParseCaptionGate:
         from rlpe.semantic_engine import _species_candidate_rejected
 
         reason = _species_candidate_rejected("Asselian and")
-        assert reason in {"stopword_token", "geologic_time_term"}
+        # The shared lexical gate may classify the conjunction before the
+        # older stopword/geologic-time guards get a chance to run.
+        assert reason in {"stopword_token", "geologic_time_term", "prose_fragment"}
 
     def test_geologic_genus_rejected_even_without_stopword(self):
         from rlpe.semantic_engine import _species_candidate_rejected

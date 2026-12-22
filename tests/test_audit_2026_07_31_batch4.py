@@ -19,6 +19,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._source_helpers import ocr_source
+
 _SRC = Path(__file__).resolve().parent.parent / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
@@ -319,5 +321,5 @@ class TestOcrLangMapping:
         import rlpe.ocr as ocr_mod
 
         # verify the mapping exists in the EasyOCR branch source
-        src = Path(ocr_mod.__file__).read_text(encoding="utf-8")
+        src = ocr_source()
         assert 'ch_sim" if l == "zh"' in src, "zh → ch_sim mapping missing"

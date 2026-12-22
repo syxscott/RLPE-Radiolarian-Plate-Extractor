@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-import importlib as _importlib
-
-_compat = _importlib.import_module("rlpe.semantic_engine")
-
 from typing import Any
+
+from . import _compat
 
 SECTION_TYPE_BY_FIGURE: dict[str, str] = {
     "plate": "plate_caption",
@@ -25,7 +23,6 @@ SECTION_TYPE_BY_FIGURE: dict[str, str] = {
     "reconstruction": "schematic_figure",
     "phylogenetic": "schematic_figure",
 }
-
 
 
 # Regex-based caption parser. Handles the convention used in most OA
@@ -68,7 +65,6 @@ _LIGATURE_MAP: dict[str, str] = {
     "…": "...",
     " ": " ",
 }
-
 
 
 def _redact_enrichment_caption(
@@ -155,7 +151,6 @@ def _redact_enrichment_caption(
     return f"{before_truncated}[…redacted…]{matched}[…redacted…]{after_truncated}"
 
 
-
 def _normalize_caption_text(text: str) -> str:
     """Normalise ligatures and curly punctuation in a caption to their ASCII
     equivalents before regex matching. Without this, the U+FB01 ligature in
@@ -164,7 +159,6 @@ def _normalize_caption_text(text: str) -> str:
     if not text:
         return text
     return "".join(_compat._LIGATURE_MAP.get(ch, ch) for ch in text)
-
 
 
 def _clean_llm_species(value: Any) -> str | None:

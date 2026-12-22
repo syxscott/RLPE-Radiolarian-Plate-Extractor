@@ -12,12 +12,13 @@ The scaffolding pattern follows ``tests/test_round27_japanese_extraction.py``
 """
 
 from __future__ import annotations
-from tests._source_helpers import pipeline_module_source
 
 import sys
 from pathlib import Path
 
 import pytest
+
+from tests._source_helpers import cli_source, opendataloader_source, pipeline_module_source
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -33,6 +34,10 @@ _REPO = Path(__file__).resolve().parents[1]
 
 
 def _read(rel: str) -> str:
+    if rel == "src/rlpe/cli.py":
+        return cli_source()
+    if rel == "src/rlpe/opendataloader_extractor.py":
+        return opendataloader_source()
     return (_REPO / rel).read_text(encoding="utf-8")
 
 
@@ -88,7 +93,7 @@ def test_app_joboptions_validators_present():
 
 def test_pipeline_threads_od_caption_window_to_extractor():
     """pipeline.py must forward ``od_caption_window`` to the OD extractor."""
-    pipe = pipeline_module_source("runtime")
+    pipe = pipeline_module_source("runtime_services")
     # Source guard: the literal ``caption_window=self.config.od_caption_window``
     # must appear in pipeline.py inside the OpenDataLoaderExtractor call.
     assert "caption_window=self.config.od_caption_window" in pipe, (
@@ -143,7 +148,7 @@ def test_hardcoded_twenty_cap_parametrized():
 def test_grobid_path_untouched():
     """GROBID ``choose_best_page`` must still consume ``caption_window``
     (not ``od_caption_window``). The two fields are independent."""
-    pipe = pipeline_module_source("ingestion")
+    pipe = pipeline_module_source("ingestion_grobid")
     # The GROBID path call site should reference self.config.caption_window
     assert "self.config.caption_window" in pipe
 

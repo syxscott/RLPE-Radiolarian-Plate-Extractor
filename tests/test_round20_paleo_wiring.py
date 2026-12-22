@@ -16,6 +16,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from tests._source_helpers import converters_source
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 
@@ -173,9 +175,7 @@ def test_paleo_coordinates_source_guard():
     """Source guard: converters.py must define
     ``paleo_coordinates_from_localities`` AND call it from
     ``run_output_from_provenance`` instead of returning ``[]``."""
-    src = Path(Path(__file__).resolve().parents[1] / "src" / "rlpe" / "converters.py").read_text(
-        encoding="utf-8"
-    )
+    src = converters_source()
     assert "def paleo_coordinates_from_localities" in src, (
         "converters.py is missing paleo_coordinates_from_localities."
     )

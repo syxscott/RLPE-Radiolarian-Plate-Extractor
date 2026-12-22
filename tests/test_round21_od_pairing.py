@@ -35,10 +35,14 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from tests._source_helpers import opendataloader_source
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 
 def _read(rel: str) -> str:
+    if rel == "src/rlpe/opendataloader_extractor.py":
+        return opendataloader_source()
     return (Path(__file__).resolve().parents[1] / rel).read_text(encoding="utf-8")
 
 

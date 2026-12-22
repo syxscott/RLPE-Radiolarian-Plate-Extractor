@@ -12,14 +12,13 @@ geology_links dict written by pipeline.py.
 
 from __future__ import annotations
 
-from tests._source_helpers import pipeline_module_source
-
 from src.rlpe import pipeline as pl
+from tests._source_helpers import pipeline_module_source
 
 
 def test_geology_links_dict_contains_figure_id_field() -> None:
     """The dict appended to geology_links must carry figure_id."""
-    src = pipeline_module_source("semantic")
+    src = pipeline_module_source("semantic_cross_figure")
     assert '"figure_id": lr.figure_id' in src, (
         "Expected `figure_id: lr.figure_id` to be propagated into the "
         "geology_links dict written by pipeline.cross_figure_linker "
@@ -30,7 +29,7 @@ def test_geology_links_dict_contains_figure_id_field() -> None:
 
 def test_geology_links_dict_contains_link_source() -> None:
     """The dict appended to geology_links must carry link_source."""
-    src = pipeline_module_source("semantic")
+    src = pipeline_module_source("semantic_cross_figure")
     assert '"link_source": lr.source' in src, (
         "Expected `link_source: lr.source` in geology_links dict."
     )

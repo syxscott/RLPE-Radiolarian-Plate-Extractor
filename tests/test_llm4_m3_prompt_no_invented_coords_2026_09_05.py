@@ -34,15 +34,15 @@ Fix contract:
 
 from __future__ import annotations
 
-from tests._source_helpers import (
-    semantic_engine_module_source,
-)
-
 import re
 import sys
 from pathlib import Path
 
 import pytest
+
+from tests._source_helpers import (
+    semantic_engine_module_source,
+)
 
 _ROOT = Path(__file__).resolve().parent.parent
 _SRC = _ROOT / "src"

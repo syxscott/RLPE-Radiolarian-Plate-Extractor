@@ -17,13 +17,10 @@ Three data-correctness defects, each reproduced before the fix:
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from rlpe.converters import taxon_records_from_matches
 from rlpe.evaluation.metrics import compare_before_after
 from rlpe.types import MatchResult
-
-ROOT = Path(__file__).resolve().parents[1]
+from tests._source_helpers import export_stage_format_source
 
 
 def _match(panel_id: str, species: str) -> MatchResult:
@@ -84,7 +81,7 @@ def test_one_species_gets_one_taxon_id_across_naming_styles() -> None:
 
 def test_delivered_workbook_is_published_atomically() -> None:
     """The delivery xlsx must be written to a .part file and os.replace'd."""
-    source = (ROOT / "production" / "export" / "export_stage_format.py").read_text(encoding="utf-8")
+    source = export_stage_format_source()
 
     assert '_part_path = OUT.with_name(OUT.name + ".part")' in source
     assert "xlsxwriter.Workbook(" in source

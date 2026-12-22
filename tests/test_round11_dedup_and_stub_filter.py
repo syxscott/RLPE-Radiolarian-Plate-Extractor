@@ -15,12 +15,13 @@ and (b) the runtime behaviour on small in-memory synthetic row lists.
 """
 
 from __future__ import annotations
-from tests._source_helpers import pipeline_module_source, pipeline_source
 
 import sys
 from pathlib import Path
 
 import pytest
+
+from tests._source_helpers import pipeline_module_source, pipeline_source
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -46,8 +47,7 @@ def test_hallucination_filter_present():
     caption set pollute eval — e.g. Pouille 2014 returns 35 panels
     with pid=2,4,7,9,10,11,13,14b all invented (caption only lists 6).
     """
-    src = Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py"
-    src_text = pipeline_module_source("semantic")
+    src_text = pipeline_module_source("semantic_llm_hybrid")
     # Find the hallucination filter block.
     assert "Hallucination filter" in src_text or "hallucination filter" in src_text, (
         "Missing hallucination filter block in pipeline.py"
@@ -79,7 +79,6 @@ def test_hallucination_filter_present():
 
 
 def test_finalize_rows_helper_exists():
-    src = Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py"
     src_text = pipeline_source()
     # Helper definition
     assert "def _finalize_rows(" in src_text, (

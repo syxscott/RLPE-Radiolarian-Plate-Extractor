@@ -488,4 +488,3 @@ _DEFAULT_CORS_ALLOWED_ORIGINS: tuple[str, ...] = (
 
 
 _WS_AUTH_PROTOCOL = "rlpe-api-key"
-

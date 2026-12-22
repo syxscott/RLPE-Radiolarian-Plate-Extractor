@@ -410,7 +410,7 @@ def test_llm(
     req: TestLLMRequest | None = None,
     _auth: None = Depends(require_api_key),
 ) -> dict[str, Any]:
-    """Send a minimal request to the LLM LLM endpoint to verify the key.
+    """Send a minimal request to the LLM endpoint to verify the key.
 
     The response shape matches the frontend's expectations:
         {"ok": true,  "latency_ms": 412, "model": "<vendor model>"}
@@ -548,4 +548,3 @@ def test_llm(
         if is_json_parse_only
         else None,
     }
-

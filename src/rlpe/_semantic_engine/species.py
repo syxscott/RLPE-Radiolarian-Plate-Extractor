@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import importlib as _importlib
+from typing import TYPE_CHECKING
 
-_compat = _importlib.import_module("rlpe.semantic_engine")
-
-from ..semantic_engine import CaptionPair
+if TYPE_CHECKING:
+    from ..semantic_engine import CaptionPair
 from ..taxon import HIGHER_RANK_NAMES
+from . import _compat
 
 # 2026-09-17 (v4 67-paper visual audit): subclass/order-level radiolarian
 # names. A candidate that is ONLY one of these (optionally + "gen"/"sp.")
@@ -15,7 +15,6 @@ from ..taxon import HIGHER_RANK_NAMES
 # 2026-09-26 (production audit P1): canonical set moved to taxon.py so
 # the finalize-stage sanitizer and this caption-stage gate cannot drift.
 _HIGHER_RANK_NAMES = HIGHER_RANK_NAMES
-
 
 
 def _normalize_species(species: str) -> str | None:
@@ -169,7 +168,6 @@ def _normalize_species(species: str) -> str | None:
     s = _compat.re.sub(r"\b(sp|spp|indet|nov)\b(?!\.)", r"\1.", s)
     s = _compat.re.sub(r"\s+", " ", s)
     return s or None
-
 
 
 def _species_candidate_rejected(species: str) -> str | None:
@@ -418,7 +416,6 @@ def _species_candidate_rejected(species: str) -> str | None:
     return None
 
 
-
 def _reject_non_taxon_pairs(pairs: list[CaptionPair]) -> list[CaptionPair]:
     """Filter regex-parsed caption pairs whose species candidate fails the
     plausibility gate (:func:`_species_candidate_rejected`). Rejections are
@@ -439,7 +436,6 @@ def _reject_non_taxon_pairs(pairs: list[CaptionPair]) -> list[CaptionPair]:
     return kept
 
 
-
 def _norm_for_support(text: str) -> str:
     """Normalise text for species-support lookups: fold PDF ligatures,
     lowercase, strip every non-alphanumeric char."""
@@ -447,7 +443,6 @@ def _norm_for_support(text: str) -> str:
     for lig, rep in (("ﬁ", "fi"), ("ﬂ", "fl"), ("ﬀ", "ff"), ("ﬃ", "ffi"), ("ﬄ", "ffl")):
         text = text.replace(lig, rep)
     return _compat.re.sub(r"[^a-z0-9]", "", text.lower())
-
 
 
 # 2026-09-17 (v4 audit): completion helper for truncated epithets.
@@ -482,13 +477,14 @@ def complete_truncated_epithet(species: str, context_text: str | None) -> str:
     # before the longer word. Otherwise "Haliomma aura" + "the auranticum
     # zone" rewrites a valid epithet from an unrelated chronozone name.
     genus_word = words[0].rstrip(".,;:()?")
-    pat = _compat.re.compile(rf"{_compat.re.escape(genus_word)}[^.|;]{{0,60}}?\b{_compat.re.escape(base)}([a-z]{{2,}})\b")
+    pat = _compat.re.compile(
+        rf"{_compat.re.escape(genus_word)}[^.|;]{{0,60}}?\b{_compat.re.escape(base)}([a-z]{{2,}})\b"
+    )
     for m in pat.finditer(context_text):
         full = base + m.group(1)
         words[-1] = words[-1].replace(epithet, full, 1)
         return " ".join(words)
     return species
-
 
 
 def species_supported_by_text(species: str | None, context_text: str | None) -> bool:
@@ -542,7 +538,6 @@ def species_supported_by_text(species: str | None, context_text: str | None) -> 
     return False
 
 
-
 def stamp_epithet_attestation(
     metadata: dict | None, species: str | None, context_text: str | None
 ) -> None:
@@ -571,7 +566,6 @@ def stamp_epithet_attestation(
         if "epithet_not_in_text" not in reasons:
             reasons.append("epithet_not_in_text")
         metadata["needs_review"] = True
-
 
 
 def epithet_supported_by_text(species: str | None, context_text: str | None) -> bool | None:

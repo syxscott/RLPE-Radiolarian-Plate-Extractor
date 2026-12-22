@@ -14,6 +14,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from tests._source_helpers import converters_source
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 
@@ -118,9 +120,7 @@ def test_short_codes_not_over_matching():
 def test_short_code_pattern_source_guard():
     """Source guard: converters.py must contain the Boughdiri short-code
     pattern with the locality prefixes (CH, MB, GA, ...)."""
-    src = Path(Path(__file__).resolve().parents[1] / "src" / "rlpe" / "converters.py").read_text(
-        encoding="utf-8"
-    )
+    src = converters_source()
     for needle in (
         "CH|MB|GA|RM|HK|JP",
         "specimen\\s+",
@@ -268,9 +268,7 @@ def test_sample_records_dedup_uses_span_overlap_not_value_compare():
     ... for ... in helper_spans)`` is the span-overlap check.
     ``raw_seen`` set is also kept as a value-based backstop, but it
     must NOT be the primary dedup mechanism."""
-    src = Path(Path(__file__).resolve().parents[1] / "src" / "rlpe" / "converters.py").read_text(
-        encoding="utf-8"
-    )
+    src = converters_source()
     # Span tracking set
     assert "helper_spans" in src, (
         "converters.py must track helper text spans for dedup. "

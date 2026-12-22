@@ -1,10 +1,6 @@
 from __future__ import annotations
 
-import importlib as _importlib
-
-_compat = _importlib.import_module("rlpe.semantic_engine")
-
-
+from . import _compat
 
 
 def _classify_llm_error(exc: BaseException) -> str:

@@ -75,6 +75,6 @@ class TestPipelineIntegration:
         not remove the guard."""
         from tests._source_helpers import pipeline_module_source
 
-        src = pipeline_module_source("semantic")
+        src = pipeline_module_source("semantic_llm_hybrid")
         assert "skipped_invalid" in src
         assert "_is_valid_species" in src

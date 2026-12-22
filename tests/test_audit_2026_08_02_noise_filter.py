@@ -1,12 +1,13 @@
 """Regression tests for audit 2026-08-02 - _finalize_rows heuristic noise filter."""
 
 from __future__ import annotations
-from tests._source_helpers import pipeline_module_source
 
 import sys
 from pathlib import Path
 
 import pytest
+
+from tests._source_helpers import pipeline_module_source
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -255,7 +256,7 @@ def test_heuristic_noise_filter_source_guard():
     with the documented comment markers. Prevents future refactors from
     silently removing the filter."""
     src = Path(__file__).resolve().parents[1] / "src" / "rlpe" / "pipeline.py"
-    text = pipeline_module_source("finalize")
+    text = pipeline_module_source("finalize_filter")
     # Comment marker from the audit
     assert "Phase 1.5" in text, (
         "Missing Phase 1.5 comment in pipeline.py — heuristic noise filter was removed"

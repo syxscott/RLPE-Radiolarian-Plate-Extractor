@@ -1,15 +1,11 @@
 from __future__ import annotations
 
-import importlib as _importlib
-
-_compat = _importlib.import_module("rlpe.pipeline")
-
 from typing import Any
+
+from . import _compat
 
 
 class MetadataMixin:
-
-
     def _attach_paleodb_metadata(self, matches: list) -> None:
         """Look up each unique species in PBDB and attach taxonomy + occurrences.
 
@@ -150,7 +146,6 @@ class MetadataMixin:
                 if _row_species(m).strip() == name:
                     _row_set_paleodb(m, payload)
 
-
     def _attach_gbdb_metadata(self, matches: list) -> None:
         """Attach offline GBDB reference data to each row's metadata.
 
@@ -245,7 +240,6 @@ class MetadataMixin:
                 gbdb_md = md.setdefault("gbdb", {})
                 gbdb_md.setdefault("formation", formation_by_name[fname])
 
-
     @staticmethod
     def _collect_fallback_error_info(
         matches: list, paper_id: str, figure_id: str
@@ -297,7 +291,6 @@ class MetadataMixin:
                 first_err, first_type
             ),
         }
-
 
     @staticmethod
     def _looks_like_non_specimen_error(err: str, err_type: str) -> bool:

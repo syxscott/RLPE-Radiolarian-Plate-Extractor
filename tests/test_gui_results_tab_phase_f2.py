@@ -56,6 +56,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._source_helpers import gui_module_source, source_block
+
 # Mirror the convention used by other GUI tests: force the offscreen
 # Qt platform plugin so we don't need a display server.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -81,31 +83,18 @@ def _read(rel: str) -> str:
 
 
 def _src() -> str:
-    return _read("src/rlpe/gui/results_tab.py")
+    return gui_module_source("results_tab.py")
 
 
 def _method_body(src: str, name: str) -> str:
-    """Extract method body by finding def line and reading until the next
-    top-level def or class at the same or higher indentation level."""
-    lines = src.splitlines()
-    target_indent = None
-    in_method = False
-    body_lines = []
-    for line in lines:
-        if line.strip().startswith(f"def {name}("):
-            in_method = True
-            continue
-        if in_method:
-            stripped = line.strip()
-            if stripped.startswith("def ") or stripped.startswith("class "):
-                # Check if we're still in the same method (same or lower indent)
-                indent = len(line) - len(line.lstrip())
-                if target_indent is None:
-                    target_indent = indent
-                if indent <= target_indent and stripped.startswith(("def ", "class ")):
-                    break
-            body_lines.append(line)
-    return "\n".join(body_lines)
+    """Extract a method body scoped to the module that owns it.
+
+    The implementation modules behind the results-tab facade each hold a
+    few mixin methods, so the body is taken from the owning module only
+    — a negative assertion (e.g. "must not call _do_refresh_view") must
+    not be able to reach into a neighbouring module.
+    """
+    return source_block(src, f"def {name}(")
 
 
 # ----------------------------------------------------------------------

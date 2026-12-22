@@ -19,13 +19,13 @@ working for trailing-fence / trailing-prose responses.
 
 from __future__ import annotations
 
-from tests._source_helpers import (
-    semantic_engine_module_source,
-)
-
 import json
 import sys
 from pathlib import Path
+
+from tests._source_helpers import (
+    semantic_engine_module_source,
+)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 

@@ -31,6 +31,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._source_helpers import ocr_source
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from rlpe.ocr import OCRBackend
@@ -104,7 +106,7 @@ class TestSweep8N6SilentBoxDrops:
         drop every subsequent text)."""
         from rlpe import ocr as ocr_mod
 
-        src = Path(ocr_mod.__file__).read_text(encoding="utf-8")
+        src = ocr_source()
         # The N6 fix changed ``break`` to ``continue`` inside the
         # rec_texts loop. The ``continue`` follows a multi-line
         # ``logger.warning(...)`` call so a 200-char window is too
@@ -205,7 +207,7 @@ class TestSweep8C3IterativeNormalize:
         ``_normalize_paddle_result`` recursively (the C3 fix)."""
         from rlpe import ocr as ocr_mod
 
-        src = Path(ocr_mod.__file__).read_text(encoding="utf-8")
+        src = ocr_source()
         # Find the list-of-dicts branch and assert it does NOT call
         # ``_normalize_paddle_result(d)`` for any element.
         list_branch = src.find("if isinstance(result, list):")

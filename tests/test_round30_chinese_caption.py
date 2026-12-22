@@ -26,6 +26,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._source_helpers import opendataloader_source
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from rlpe.opendataloader_extractor import (  # noqa: E402
@@ -39,6 +41,8 @@ _REPO = Path(__file__).resolve().parents[1]
 
 
 def _read(rel: str) -> str:
+    if rel == "src/rlpe/opendataloader_extractor.py":
+        return opendataloader_source()
     return (_REPO / rel).read_text(encoding="utf-8")
 
 

@@ -14,6 +14,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from tests._source_helpers import api_source
+
 
 def _read(path: str) -> str:
     return Path(__file__).resolve().parents[1].joinpath(path).read_text(encoding="utf-8")
@@ -24,7 +26,7 @@ def _read(path: str) -> str:
 
 def test_delete_all_results_endpoint_exists():
     """``DELETE /results`` must exist and clear every done job's result list."""
-    api_src = _read("src/rlpe/api/routers/results.py")
+    api_src = api_source()
     assert '@router.delete("/results")' in api_src, (
         "src/rlpe/api/app.py is missing @router.delete('/results') — the 一键删除 button would 404."
     )
@@ -39,7 +41,7 @@ def test_delete_all_results_endpoint_exists():
 
 def test_delete_results_batch_endpoint_exists():
     """``DELETE /results/batch`` must exist with a ``row_ids`` payload."""
-    api_src = _read("src/rlpe/api/routers/results.py")
+    api_src = api_source()
     assert '@router.delete("/results/batch")' in api_src, (
         "src/rlpe/api/app.py is missing @router.delete('/results/batch') — "
         "the 批量删除 button would 404."
@@ -52,7 +54,7 @@ def test_delete_results_batch_endpoint_exists():
 
 def test_row_id_field_in_result_record():
     """ResultRecord must declare ``row_id`` so the frontend can address rows."""
-    api_src = _read("src/rlpe/api/schemas.py")
+    api_src = api_source()
     # Find the ResultRecord class body
     idx = api_src.find("class ResultRecord")
     assert idx > 0
@@ -66,7 +68,7 @@ def test_row_id_field_in_result_record():
 
 def test_row_id_synthesised_in_get_results():
     """get_results() must inject ``row_id`` into each returned row."""
-    api_src = _read("src/rlpe/api/routers/results.py")
+    api_src = api_source()
     # The get_results function must call _row_id or set filtered["row_id"].
     assert 'filtered["row_id"]' in api_src, (
         "get_results() must synthesise row_id per row. Frontend receives "

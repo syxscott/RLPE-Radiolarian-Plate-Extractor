@@ -26,6 +26,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._source_helpers import cli_source, llm_backends_source
+
 # ---------------------------------------------------------------------------
 # 1) data_outbound_policy default is api_redacted (BLOCKER-#2)
 # ---------------------------------------------------------------------------
@@ -51,9 +53,7 @@ def test_data_outbound_policy_default_in_dataclass_definition() -> None:
     ``api_redacted``. If a future commit flips it back to ``api_full``
     this test fails loudly — that is the BLOCKER-#2 regression we
     want to prevent."""
-    src = (Path(__file__).resolve().parents[1] / "src" / "rlpe" / "llm_backends.py").read_text(
-        encoding="utf-8"
-    )
+    src = llm_backends_source()
     # Match the dataclass default; allow optional inline comment.
     import re
 
@@ -73,9 +73,7 @@ def test_cli_default_is_api_redacted() -> None:
     """Source-guard: ``--data-outbound-policy`` CLI default must be
     ``api_redacted``. If a future commit changes it back to ``api_full``
     this test fails."""
-    src = (Path(__file__).resolve().parents[1] / "src" / "rlpe" / "cli.py").read_text(
-        encoding="utf-8"
-    )
+    src = cli_source()
     import re
 
     # The argument is registered in build_parser() with default=...

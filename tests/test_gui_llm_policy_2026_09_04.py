@@ -29,6 +29,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._source_helpers import gui_module_source
+
 _SRC = Path(__file__).resolve().parent.parent / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
@@ -277,7 +279,7 @@ class TestCollectSettingsDoesNotForwardAuth:
 # ----------------------------------------------------------------------
 # Settings tab controls + persistence (source guards — no QApplication)
 # ----------------------------------------------------------------------
-_SETTINGS_TAB_SRC = (_SRC / "rlpe" / "gui" / "settings_tab.py").read_text(encoding="utf-8")
+_SETTINGS_TAB_SRC = gui_module_source("settings_tab.py")
 _API_TAB_SRC = (_SRC / "rlpe" / "gui" / "api_tab.py").read_text(encoding="utf-8")
 
 

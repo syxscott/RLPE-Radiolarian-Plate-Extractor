@@ -27,10 +27,11 @@ the safety improvements (cost / privacy / opt-in).
 """
 
 from __future__ import annotations
-from tests._source_helpers import pipeline_module_source
 
 import sys
 from pathlib import Path
+
+from tests._source_helpers import pipeline_module_source
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -233,7 +234,7 @@ def test_dataclass_enable_thinking_defaults_off():
 def test_m3engine_is_symmetric_opt_in():
     """pipeline.py: SemanticEngine must require explicit opt-in (``llm_enhanced_mode=True``)
     for ALL backends. The previous code auto-enabled for LLM only."""
-    src = pipeline_module_source("runtime")
+    src = pipeline_module_source("runtime_init")
     # Skip past the docstring/class-header occurrences of
     # ``llm_enhanced_mode`` to find the actual code that decides
     # whether to build SemanticEngine. The first occurrence in the
@@ -265,7 +266,7 @@ def test_pipeline_resolves_key_through_shared_chain():
     legacy vendor names as read-only fallbacks). The old heuristic
     checked a vendor-branded env var directly, which silently missed
     keys stored in the settings file."""
-    src = pipeline_module_source("runtime")
+    src = pipeline_module_source("runtime_init")
     assert "resolve_llm_api_key(self.config.extra) is not None" in src, (
         "pipeline.py heuristic no longer uses resolve_llm_api_key — "
         "key resolution must stay centralised in the shared chain."

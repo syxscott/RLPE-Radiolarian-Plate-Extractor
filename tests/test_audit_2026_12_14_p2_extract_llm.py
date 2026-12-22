@@ -17,6 +17,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._source_helpers import llm_backends_source
+
 _SRC = Path(__file__).resolve().parent.parent / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
@@ -53,7 +55,7 @@ class TestAttemptCounterAlias:
         assert backend.total_attempts == 8
 
     def test_single_increment_statement_in_source(self) -> None:
-        src = (_SRC / "rlpe" / "llm_backends.py").read_text(encoding="utf-8")
+        src = llm_backends_source()
         statements = [line.strip() for line in src.splitlines()]
         assert statements.count("self.total_calls += 1") == 1
         assert "self.total_attempts += 1" not in statements, (

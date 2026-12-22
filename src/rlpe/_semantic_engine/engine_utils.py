@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-import importlib as _importlib
-
-_compat = _importlib.import_module("rlpe.semantic_engine")
-
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
+
+from . import _compat
 
 # ---------------------------------------------------------------------------
 # Engine
@@ -93,7 +91,6 @@ class _ThinkingFlagGate:
                 self._cond.notify_all()
 
 
-
 def _validate_ma_range(record: dict[str, Any]) -> dict[str, Any]:
     """Validate that ``ma_top < ma_base`` (younger = smaller Ma).
 
@@ -130,7 +127,6 @@ def _validate_ma_range(record: dict[str, Any]) -> dict[str, Any]:
         # too so callers don't carry a phantom midpoint.
         record.pop("ma_mid", None)
     return record
-
 
 
 def _normalize_ma_pair(record: dict[str, Any]) -> dict[str, Any]:

@@ -79,8 +79,32 @@ web/
 ### 后端代码 (API 服务)
 
 ```
-src/rlpe/api/
-└── app.py                 FastAPI 应用 (+150 行新增)
+src/rlpe/
+├── pipeline.py / semantic_engine.py   兼容 facade
+├── llm_backends.py / opendataloader_extractor.py / converters.py
+├── _pipeline/             ingestion / detection / semantic / finalize / runtime
+├── _semantic_engine/      prompts / caption regex / stages / enrichment
+├── _llm_backends/         provider 适配器与公共协议
+├── _opendataloader/       OD 解析、OCR、caption 配对与 rescue
+├── _converters/           输出 schema 与格式转换
+├── _geology/ _taxon/ _stratigraphy/ _association/
+├── _range_chart/ _paleo_reconstruction/ _segmentation/ _ocr/
+├── cli.py + _cli/        CLI 兼容入口与命令实现
+├── gui/                  桌面页面与 _results/ _jobs/ _settings/ _run/ _main_window/
+├── evaluation/metrics.py + evaluation/_metrics/
+└── api/
+    ├── app.py             FastAPI 组装与兼容导出
+    ├── state.py           ApiRuntimeState（进程内状态属主）
+    ├── jobs_service.py    任务服务与生命周期
+    ├── job_execution.py   任务执行主体
+    ├── routers/           HTTP/WS 路由
+    ├── schemas.py         请求/响应模型
+    ├── security.py        安全边界
+    └── streaming.py       SSE/WS 流式响应
+
+production/export/
+├── export_stage_format.py  兼容 facade
+└── _stage_format/          校验、字段映射、序列化与原子写出
 ```
 
 **改进**:
@@ -167,7 +191,7 @@ bin/
 **关键信息**:
 - API 端点: [WEB_ARCHITECTURE.md](guides/WEB_ARCHITECTURE.md#api-端点详解)
 - 前端代码: `web/` 文件夹
-- 后端代码: `src/rlpe/api/app.py`
+- 后端入口: `src/rlpe/api/app.py`；实现边界见 `src/rlpe/_pipeline/` 与 `src/rlpe/api/`
 
 ### 🏢 项目管理员
 **推荐阅读顺序**:
@@ -266,9 +290,9 @@ bin/
 
 ### 代码统计
 - 前端代码: ~2150 行
-- 后端增强: ~150 行
+- 后端: 兼容 facade + 聚焦实现包；facade 均低于 600 行
 - 启动脚本: ~70 行
-- **总计**: ~2370 行
+- 统计口径: 以实现模块为准，不再把兼容 facade 行数当作业务规模
 
 ### 文档统计
 - 文档文件: 9 份
@@ -341,6 +365,7 @@ python bin/run_web_server.py
 
 ---
 
-**最后更新**: 2024 年  
-**版本**: 1.0  
+**最后更新**: 2026-12-21
+
+**版本**: 1.1.0
 **状态**: ✅ 完整

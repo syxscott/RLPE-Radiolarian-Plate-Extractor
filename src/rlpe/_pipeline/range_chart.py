@@ -1,15 +1,11 @@
 from __future__ import annotations
 
-import importlib as _importlib
-
-_compat = _importlib.import_module("rlpe.pipeline")
-
 from typing import Any
+
+from . import _compat
 
 
 class RangeChartMixin:
-
-
     # -----------------------------------------------------------------------
     # OpenDataLoader-based processing
     # -----------------------------------------------------------------------
@@ -164,7 +160,6 @@ class RangeChartMixin:
                 md.setdefault("matched_location", []).extend(deduped)
         return results
 
-
     def _process_range_chart(
         self,
         *,
@@ -306,7 +301,6 @@ class RangeChartMixin:
             }
             out.append(stub)
         return out
-
 
     @staticmethod
     def _find_orphan_image_for_range_chart(
@@ -497,7 +491,6 @@ class RangeChartMixin:
             len(unpaired),
         )
         return chosen
-
 
     def _try_range_chart_bridge(
         self,

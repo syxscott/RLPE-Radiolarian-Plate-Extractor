@@ -6,16 +6,18 @@ the PBDB/GBDB fixes live in their own test modules.
 """
 
 from __future__ import annotations
-from tests._source_helpers import (
-    pipeline_source,
-    semantic_engine_module_source,
-)
 
 import math
 import sys
 from pathlib import Path
 
 import pytest
+
+from tests._source_helpers import (
+    llm_backends_source,
+    pipeline_source,
+    semantic_engine_module_source,
+)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -428,9 +430,7 @@ class TestCrossPlateOccurrenceNotMerged:
 
 class TestTransformersDoSampleFollowsTemperature:
     def test_do_sample_derives_from_temperature(self):
-        src = (Path(__file__).resolve().parents[1] / "src/rlpe/llm_backends.py").read_text(
-            encoding="utf-8"
-        )
+        src = llm_backends_source()
         # The 2026-10-24 "deterministic by default" change set
         # temperature=0.0 but left ``do_sample=True`` hard-coded —
         # transformers >= 4.45 raises for do_sample with a non-positive

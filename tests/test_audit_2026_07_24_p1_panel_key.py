@@ -12,14 +12,13 @@ This test pins the composite key.
 
 from __future__ import annotations
 
-from tests._source_helpers import pipeline_module_source
-
 from src.rlpe import pipeline as pl
+from tests._source_helpers import pipeline_module_source
 
 
 def test_by_panel_id_uses_composite_key() -> None:
     """The lookup dict must key on (figure_id, panel_id) tuple."""
-    src = pipeline_module_source("semantic")
+    src = pipeline_module_source("semantic_cross_figure")
     assert "by_panel_id[(fid, pid)] = lr" in src, (
         "Expected `by_panel_id[(fid, pid)] = lr` composite key. "
         "Single-key `by_panel_id[pid] = lr` was the source of "

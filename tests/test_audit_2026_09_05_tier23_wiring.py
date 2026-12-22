@@ -32,7 +32,6 @@ exercise without a full pipeline run.
 """
 
 from __future__ import annotations
-from tests._source_helpers import pipeline_source
 
 import sys
 from pathlib import Path
@@ -40,6 +39,8 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+
+from tests._source_helpers import cli_source, pipeline_source
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -435,7 +436,7 @@ class TestRunOutputPaperLevelViews:
 
 class TestImplicitEnhancedMode:
     def test_cli_auto_enable_includes_stage6_and_geo_vision(self):
-        src = _read("cli.py")
+        src = cli_source()
         assert "or args.llm_stage_6" in src, (
             "CLI must implicitly enable llm_enhanced_mode for --llm-stage-6."
         )
@@ -444,7 +445,7 @@ class TestImplicitEnhancedMode:
         )
 
     def test_web_extra_builder_auto_enables(self):
-        src = _read("api/jobs_service.py")
+        src = _read("api/jobs_service.py") + "\n" + _read("api/job_execution.py")
         assert 'extra.setdefault("llm_enhanced_mode", True)' in src, (
             "The web extra builder must mirror the CLI's implicit llm_enhanced_mode opt-in."
         )

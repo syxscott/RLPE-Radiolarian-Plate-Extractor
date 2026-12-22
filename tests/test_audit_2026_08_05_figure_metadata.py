@@ -22,12 +22,13 @@ patches add.
 """
 
 from __future__ import annotations
-from tests._source_helpers import pipeline_module_source
 
 import sys
 from pathlib import Path
 
 import pytest
+
+from tests._source_helpers import pipeline_module_source, pipeline_source
 
 _SRC = Path(__file__).resolve().parent.parent / "src"
 if str(_SRC) not in sys.path:
@@ -200,7 +201,7 @@ class TestFigureTypeSourceGuard:
     """
 
     def test_plate_path_stamps_figure_type(self):
-        text = pipeline_module_source("ingestion")
+        text = pipeline_source()
         # The plate-path loop (added in audit 2026-08-05 Fix 3) must
         # contain a line that stamps figure_type onto match.metadata.
         assert 'meta["figure_type"]' in text
@@ -210,7 +211,7 @@ class TestFigureTypeSourceGuard:
         assert 'meta["extraction_method"]' in text
 
     def test_grobid_path_stamps_figure_type(self):
-        text = pipeline_module_source("ingestion")
+        text = pipeline_source()
         # The GROBID-region dedup loop (audit 2026-08-05 Fix 3) must
         # stamp figure_type via the new ``_grobid_fig_type`` variable.
         assert "_grobid_fig_type" in text

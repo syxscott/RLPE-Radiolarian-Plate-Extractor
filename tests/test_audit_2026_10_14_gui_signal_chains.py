@@ -42,12 +42,11 @@ from __future__ import annotations
 
 import sys
 import types
-from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 
-_GUI = Path(__file__).resolve().parents[1] / "src" / "rlpe" / "gui"
+from tests._source_helpers import gui_module_source
 
 pytestmark = pytest.mark.skipif(
     sys.platform != "win32",
@@ -95,7 +94,7 @@ def test_source_guard_on_failed_emits_job_failed():
     """Source guard: ``_on_failed`` must contain a ``job_failed.emit``
     call — a refactor that drops the emit silently re-breaks the
     Jobs-tab failure path (stuck "running" rows, batch queue stall)."""
-    text = (_GUI / "run_tab.py").read_text(encoding="utf-8")
+    text = gui_module_source("run_tab.py")
     idx = text.find("def _on_failed(")
     assert idx > 0, "_on_failed must exist in run_tab.py"
     body = text[idx : text.find("def _on_thread_done(", idx)]
@@ -152,7 +151,7 @@ def test_source_guard_on_retry_uses_job_settings_and_starts():
     settings (directly or via getattr) and must hand control to the
     Run tab's start path — otherwise "Retry" is a no-op that merely
     re-selects the PDF."""
-    text = (_GUI / "main_window.py").read_text(encoding="utf-8")
+    text = gui_module_source("main_window.py")
     idx = text.find("def _on_retry(")
     assert idx > 0, "_on_retry must exist in main_window.py"
     body = text[idx : text.find("def _on_batch_started(", idx)]
@@ -178,7 +177,7 @@ def test_source_guard_bbox_clicked_connected_in_results_tab():
     """Source guard: ResultsTab must connect ``_preview.bbox_clicked``
     to a handler — clicking a bbox overlay used to be a silent no-op
     (signal emitted, zero receivers)."""
-    text = (_GUI / "results_tab.py").read_text(encoding="utf-8")
+    text = gui_module_source("results_tab.py")
     assert "bbox_clicked.connect(" in text, (
         "ResultsTab must connect _preview.bbox_clicked to a row-selection "
         "handler (audit 2026-10-14 GUI-F3)"

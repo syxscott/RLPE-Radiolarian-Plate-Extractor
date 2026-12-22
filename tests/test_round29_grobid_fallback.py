@@ -19,12 +19,13 @@ and ``test_round28_caption_page_distance.py``.
 """
 
 from __future__ import annotations
-from tests._source_helpers import pipeline_source
 
 import sys
 from pathlib import Path
 
 import pytest
+
+from tests._source_helpers import cli_source, pipeline_source
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -35,6 +36,8 @@ _REPO = Path(__file__).resolve().parents[1]
 
 
 def _read(rel: str) -> str:
+    if rel == "src/rlpe/cli.py":
+        return cli_source()
     return (_REPO / rel).read_text(encoding="utf-8")
 
 

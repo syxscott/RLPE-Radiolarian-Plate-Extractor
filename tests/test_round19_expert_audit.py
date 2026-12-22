@@ -28,15 +28,20 @@ causes, each of which produced fabricated per-panel data:
 """
 
 from __future__ import annotations
-from tests._source_helpers import pipeline_source
 
 import sys
 from pathlib import Path
+
+from tests._source_helpers import converters_source, geology_source, pipeline_source
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 
 def _read(path: str) -> str:
+    if path == "src/rlpe/converters.py":
+        return converters_source()
+    if path == "src/rlpe/geology_extraction.py":
+        return geology_source()
     return Path(__file__).resolve().parents[1].joinpath(path).read_text(encoding="utf-8")
 
 

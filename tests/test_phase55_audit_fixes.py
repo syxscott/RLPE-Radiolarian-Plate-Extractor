@@ -28,6 +28,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from tests._source_helpers import gui_module_source
+
 # ---------------------------------------------------------------------------
 # B1 — primary button styling
 # ---------------------------------------------------------------------------
@@ -111,9 +113,7 @@ def test_m6_settings_tab_qint_helper(monkeypatch) -> None:
     """
     import textwrap
 
-    src = (
-        Path(__file__).resolve().parents[1] / "src" / "rlpe" / "gui" / "settings_tab.py"
-    ).read_text(encoding="utf-8")
+    src = gui_module_source("settings_tab.py")
     # The helper is a nested ``def _qint(key, default)`` inside _load.
     assert "def _qint" in src, (
         "settings_tab.py is missing the _qint fallback helper — "
@@ -215,9 +215,7 @@ def test_m1_results_tab_detail_reads_metadata_page_index() -> None:
     ``row.get("page_index")`` (always None) instead of
     ``metadata.page_index``. Verify the fix landed.
     """
-    src = (
-        Path(__file__).resolve().parents[1] / "src" / "rlpe" / "gui" / "results_tab.py"
-    ).read_text(encoding="utf-8")
+    src = gui_module_source("results_tab.py")
     # The detail HTML rendering must reference md.get("page_index"), not
     # row.get("page_index"), so the page number comes from panel metadata.
     import re

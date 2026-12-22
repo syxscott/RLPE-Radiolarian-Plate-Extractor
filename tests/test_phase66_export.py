@@ -24,7 +24,7 @@ def _make_match(metadata: dict[str, Any]):
     ``panel_metadata_from_match`` reads."""
     from types import SimpleNamespace
 
-    return SimpleNamespace(metadata=metadata)
+    return SimpleNamespace(metadata=metadata, species=None)
 
 
 # ---------------------------------------------------------------------------

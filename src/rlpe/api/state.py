@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import threading
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,7 @@ from ..review_match import correction_basename, job_id_from_files_url
 from ..utils import ensure_dir
 
 _compat = _importlib.import_module("rlpe.api._compat")
+
 
 def _env_int(name: str, default: int) -> int:
     """Read an int from an env var, falling back to ``default`` on
@@ -455,6 +457,29 @@ APP_ROOT = PROJECT_ROOT
 import contextvars as _contextvars
 
 
+@dataclass
+class ApiRuntimeState:
+    """Explicit owner of the API's process-local runtime state.
+
+    Uppercase module attributes remain compatibility aliases for the historical
+    ``rlpe.api.app`` patch surface. New code should depend on this container or
+    ``app.state.rlpe_runtime`` instead of reconstructing state from imports.
+    """
+
+    work_dir: Path
+    upload_dir: Path
+    pdf_blob_dir: Path
+    result_cache: dict[str, Any]
+    result_lock: Any
+    fallback_pending: dict[str, Any]
+    stream_request_ref: Any
+    job_concurrency: Any
+    max_jobs: int
+    job_queue_timeout: float
+    grobid_url: str
+    web_dir: Path | None
+
+
 def _refresh_runtime_bindings() -> None:
     """Recreate import-time bindings when the compatibility facade reloads.
 
@@ -466,7 +491,7 @@ def _refresh_runtime_bindings() -> None:
     global _RLPE_API_TEST_TMP, UPLOAD_DIR, WORK_DIR, PDF_BLOB_DIR
     global RESULT_CACHE, RESULT_LOCK, FALLBACK_PENDING, _stream_request_ref
     global _RLPE_MAX_JOBS, JOB_CONCURRENCY, _JOB_QUEUE_TIMEOUT, GROBID_URL, WEB_DIR
-    global _JOB_ID_RE, _DELETED_JOB_ID_RE, _candidate
+    global RUNTIME_STATE, _JOB_ID_RE, _DELETED_JOB_ID_RE, _candidate
 
     ensure_dir(APP_ROOT / "static")
 
@@ -498,6 +523,20 @@ def _refresh_runtime_bindings() -> None:
     _stream_request_ref = _contextvars.ContextVar("rlpe_stream_request", default=None)
     _JOB_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
     _DELETED_JOB_ID_RE = re.compile(r'"([^"\\\r\n]{1,128})"')
+    RUNTIME_STATE = ApiRuntimeState(
+        work_dir=WORK_DIR,
+        upload_dir=UPLOAD_DIR,
+        pdf_blob_dir=PDF_BLOB_DIR,
+        result_cache=RESULT_CACHE,
+        result_lock=RESULT_LOCK,
+        fallback_pending=FALLBACK_PENDING,
+        stream_request_ref=_stream_request_ref,
+        job_concurrency=JOB_CONCURRENCY,
+        max_jobs=_RLPE_MAX_JOBS,
+        job_queue_timeout=_JOB_QUEUE_TIMEOUT,
+        grobid_url=GROBID_URL,
+        web_dir=WEB_DIR,
+    )
 
 
 _refresh_runtime_bindings()
@@ -524,4 +563,3 @@ _SAFE_VALUE_MAX_DEPTH: int = 64
 FALLBACK_PENDING_TTL_SEC: int = (
     3600  # 1 hour — popup's max wait is 5 min, so stale by 1h means orphaned
 )
-

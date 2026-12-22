@@ -24,6 +24,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from tests._source_helpers import converters_source
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 
@@ -226,9 +228,7 @@ def test_cleanup_paper_metadata_source_guard():
     """Source guard: converters.py must call cleanup_paper_metadata
     inside paper_records_from_matches. Without this wiring, the
     fixes above are dead code."""
-    src = Path(Path(__file__).resolve().parents[1] / "src" / "rlpe" / "converters.py").read_text(
-        encoding="utf-8"
-    )
+    src = converters_source()
     assert "cleanup_paper_metadata" in src, (
         "converters.py does not import or call cleanup_paper_metadata. "
         "Round 20 paper-metadata fixes are not wired."

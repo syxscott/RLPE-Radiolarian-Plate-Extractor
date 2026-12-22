@@ -16,12 +16,13 @@ Covers the fixes from the 40-paper coverage run:
 """
 
 from __future__ import annotations
-from tests._source_helpers import pipeline_source
 
 import sys
 from pathlib import Path
 
 import pytest
+
+from tests._source_helpers import cli_source, llm_backends_source, pipeline_source
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -163,7 +164,7 @@ class TestYoloPanelDetectorWiring:
         assert "od_panel_detector" in _KNOWN_EXTRA_KEYS
 
     def test_cli_source_guard(self):
-        src = (_ROOT / "src" / "rlpe" / "cli.py").read_text(encoding="utf-8")
+        src = cli_source()
         assert '"--od-panel-detector"' in src
         assert 'cfg.extra["od_panel_detector"]' in src
 
@@ -190,7 +191,7 @@ class TestMinimax5xxResilience:
         """The spurious 'NoneType: None' tail came from logger.exception
         running outside an except block; the fix passes exc_info
         explicitly."""
-        src = (_ROOT / "src" / "rlpe" / "llm_backends.py").read_text(encoding="utf-8")
+        src = llm_backends_source()
         assert "LLM API call failed after" in src
         # the fixed call uses logger.error with exc_info=last_exc
         assert "exc_info=last_exc" in src

@@ -527,7 +527,7 @@ def test_delete_all_results_leaves_running_job_rows(monkeypatch) -> None:
 
 
 def test_upload_forwards_expert_options_to_the_pipeline() -> None:
-    src = _text("src/rlpe/api/jobs_service.py")
+    src = _text("src/rlpe/api/jobs_service.py") + "\n" + _text("src/rlpe/api/job_execution.py")
 
     # Scope the assertions to the kwargs-construction block. A plain
     # substring search over the whole file would still pass if the
@@ -588,7 +588,7 @@ def test_upload_forwards_expert_options_to_the_pipeline() -> None:
 
 
 def test_run_job_tolerates_a_purged_cache_entry() -> None:
-    src = _text("src/rlpe/api/jobs_service.py")
+    src = _text("src/rlpe/api/jobs_service.py") + "\n" + _text("src/rlpe/api/job_execution.py")
 
     assert 'entry is not None and entry.get("status") not in {"cancelled"}' in src, (
         "deleting a job while its worker finishes raised AttributeError on the missing cache entry"

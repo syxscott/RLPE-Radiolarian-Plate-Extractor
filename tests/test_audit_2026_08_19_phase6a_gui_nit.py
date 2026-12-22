@@ -44,6 +44,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._source_helpers import gui_module_source
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -65,13 +67,25 @@ _SRC_STRINGS_ZH = _SRC_GUI / "strings_zh_CN.py"
 
 
 def _read(rel: Path) -> str:
+    if rel.name in {"main_window.py", "jobs_tab.py"}:
+        return gui_module_source(rel.name)
     return rel.read_text(encoding="utf-8")
 
 
 def _find_method(tree: ast.Module, class_name: str, method_name: str) -> ast.FunctionDef:
-    """Locate a method's FunctionDef node by class + method name."""
+    """Locate a method's FunctionDef node by class + method name.
+
+    The GUI pages are composed from mixins, so the method may live in a
+    ``_*Mixin`` class rather than in the public class itself. The lookup
+    therefore falls back to any class that defines the method.
+    """
     for node in tree.body:
         if isinstance(node, ast.ClassDef) and node.name == class_name:
+            for item in node.body:
+                if isinstance(item, ast.FunctionDef) and item.name == method_name:
+                    return item
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
             for item in node.body:
                 if isinstance(item, ast.FunctionDef) and item.name == method_name:
                     return item

@@ -15,6 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest
 
+from tests._source_helpers import gui_module_source
+
 try:
     import PySide6  # noqa: F401
 
@@ -24,7 +26,7 @@ except ImportError:
 
 # Source-guard fallback so the contract is also pinned in envs without
 # PySide6 installed.
-_SRC_RESULTS_TAB = Path(__file__).resolve().parents[1] / "src" / "rlpe" / "gui" / "results_tab.py"
+_SRC_RESULTS_TAB = gui_module_source("results_tab.py")
 _SRC_STRINGS_EN = Path(__file__).resolve().parents[1] / "src" / "rlpe" / "gui" / "strings_en.py"
 _SRC_STRINGS_ZH = Path(__file__).resolve().parents[1] / "src" / "rlpe" / "gui" / "strings_zh_CN.py"
 
@@ -170,7 +172,7 @@ class TestSourceGuard:
     """Source-level assertions for when PySide6 isn't installed."""
 
     def test_results_tab_uses_link_helpers(self):
-        src = _SRC_RESULTS_TAB.read_text(encoding="utf-8")
+        src = _SRC_RESULTS_TAB
         assert "_emit_link_source_badge" in src
         assert "_emit_link_summary_badge" in src
         assert "Cross-figure link" in src

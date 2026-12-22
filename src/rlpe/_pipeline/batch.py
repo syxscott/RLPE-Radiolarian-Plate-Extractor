@@ -1,16 +1,19 @@
 from __future__ import annotations
 
-import importlib as _importlib
-
-_compat = _importlib.import_module("rlpe.pipeline")
-
 from pathlib import Path
 from typing import Any
 
+from . import _compat
+
+# The batch worker runs as a child process. It needs the directory that
+# contains the ``rlpe`` package on PYTHONPATH (so the child can import it
+# from a source checkout) and the repository root as its working directory.
+# This module lives at ``<root>/src/rlpe/_pipeline/batch.py``.
+_RLPE_PARENT_DIR = str(Path(__file__).resolve().parents[2])
+_REPO_ROOT_DIR = str(Path(__file__).resolve().parents[3])
+
 
 class BatchMixin:
-
-
     def _process_one_pdf(self, pdf_path: _compat.Path) -> list[dict[str, Any]]:
         paper_id = _compat.stable_id(pdf_path)
         context = self._new_paper_context(paper_id, pdf_path, self.config.work_dir)
@@ -264,7 +267,9 @@ class BatchMixin:
             # its per-figure checkpoint is obsolete. Removing it here means
             # deleting the .done marker to force a re-run starts clean.
             try:
-                _compat._figure_checkpoint_path(self.config.work_dir, paper_id).unlink(missing_ok=True)
+                _compat._figure_checkpoint_path(self.config.work_dir, paper_id).unlink(
+                    missing_ok=True
+                )
             except OSError:
                 _compat.logger.debug("figure checkpoint cleanup failed", exc_info=True)
         except Exception:
@@ -274,7 +279,6 @@ class BatchMixin:
                 exc_info=True,
             )
         return rows
-
 
     # ----- F19: job timing metadata -----------------------------------------
 
@@ -302,7 +306,6 @@ class BatchMixin:
             )
         except Exception:
             _compat.logger.debug("job_meta.json write failed", exc_info=True)
-
 
     # ----- F19: batch subprocess isolation ---------------------------------
 
@@ -373,7 +376,6 @@ class BatchMixin:
             raise
         return path
 
-
     def _process_one_pdf_in_subprocess(
         self, pdf_path: _compat.Path, worker_config_path: _compat.Path
     ) -> list[dict[str, Any]]:
@@ -411,7 +413,7 @@ class BatchMixin:
         env = _compat.os.environ.copy()
         # Make the CURRENT rlpe importable in the child (dev checkouts
         # run from src/ without an installed package).
-        rlpe_parent = str(_compat.Path(_compat.__file__).resolve().parents[1])
+        rlpe_parent = _RLPE_PARENT_DIR
         env["PYTHONPATH"] = rlpe_parent + _compat.os.pathsep + env.get("PYTHONPATH", "")
         # 2026-09-15 (v4 rerun diagnosis): the default timeout adapts to
         # the paper's page count (see _worker_timeout_for); an explicit
@@ -451,7 +453,7 @@ class BatchMixin:
                 errors="replace",
                 timeout=timeout,
                 env=env,
-                cwd=str(_compat.Path(_compat.__file__).resolve().parents[2]),
+                cwd=_REPO_ROOT_DIR,
             )
         except _subprocess.TimeoutExpired:
             _compat.logger.error(
@@ -500,7 +502,7 @@ class BatchMixin:
                         errors="replace",
                         timeout=timeout,
                         env=env,
-                        cwd=str(_compat.Path(_compat.__file__).resolve().parents[2]),
+                        cwd=_REPO_ROOT_DIR,
                     )
                 except _subprocess.TimeoutExpired:
                     break  # timeout → fall through to the stub below
@@ -579,7 +581,6 @@ class BatchMixin:
         _compat.logger.info("worker subprocess OK for %s (%s rows)", pdf_path.name, len(rows))
         return rows
 
-
     @staticmethod
     def _worker_crash_stub(pdf_path: Path, stem: str, reason: str) -> list[dict[str, Any]]:
         """Ingestion-style stub so a subprocess-crashed paper stays
@@ -604,7 +605,6 @@ class BatchMixin:
                 },
             }
         ]
-
 
     def _load_prior_rows(self, manifest_path: Path) -> list[dict[str, Any]]:
         """Load rows from a previous run's matches.jsonl (resume merge).
@@ -644,7 +644,9 @@ class BatchMixin:
                     if isinstance(obj, dict):
                         prior.append(obj)
         except OSError:
-            _compat.logger.warning("run: could not read prior %s for resume merge", manifest_path.name)
+            _compat.logger.warning(
+                "run: could not read prior %s for resume merge", manifest_path.name
+            )
             return []
         if bad_lines:
             first_line, first_detail = bad_lines[0]
@@ -658,7 +660,6 @@ class BatchMixin:
             )
         return prior
 
-
     @staticmethod
     def _is_stub_row(r: dict[str, Any]) -> bool:
         """True for ingestion-stub rows (crash/grobid/od/zero-rows
@@ -670,7 +671,6 @@ class BatchMixin:
             return True
         md = r.get("metadata")
         return isinstance(md, dict) and bool(md.get("ingestion_warning"))
-
 
     def _merge_resume_rows(
         self, manifest_path: _compat.Path, rows: list[dict[str, Any]]
@@ -759,7 +759,11 @@ class BatchMixin:
             pid
             for pid in current_pids
             if pid in prior_pids
-            and all(_compat.RadiolarianPipeline._is_stub_row(r) for r in rows if r.get("paper_id") == pid)
+            and all(
+                _compat.RadiolarianPipeline._is_stub_row(r)
+                for r in rows
+                if r.get("paper_id") == pid
+            )
         }
         carried = [
             r

@@ -15,16 +15,13 @@ and use the right kwarg names for the installed library versions.
 """
 
 from __future__ import annotations
-from tests._source_helpers import pipeline_module_source
 
 import sys
 from pathlib import Path
 
+from tests._source_helpers import ocr_source, pipeline_module_source, taxon_source
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-
-
-def _read(path: str) -> str:
-    return Path(__file__).resolve().parents[1].joinpath(path).read_text(encoding="utf-8")
 
 
 # --- 1) PaddleOCR init must use the device= kwarg, not use_gpu ---------
@@ -34,7 +31,7 @@ def test_paddleocr_uses_device_kwarg():
     """PaddleOCR 3.x replaced ``use_gpu`` with ``device``. The init
     code must try ``device`` first (3.x) and fall back to ``use_gpu``
     on TypeError for 2.x users."""
-    src = _read("src/rlpe/ocr.py")
+    src = ocr_source()
     assert "device=device_kw" in src or 'device="cpu"' in src or 'device="gpu"' in src, (
         "ocr.py is not using PaddleOCR 3.x's device= kwarg. The "
         "previous use_gpu=True kwarg raises ValueError on 3.x and "
@@ -47,7 +44,7 @@ def test_paddleocr_failure_includes_exception_details():
     + message so the operator can see WHY it failed (missing
     paddlepaddle? Wrong API?). The previous 'PaddleOCR init failed'
     one-liner masked the actual error."""
-    src = _read("src/rlpe/ocr.py")
+    src = ocr_source()
     # Find the paddleocr exception handler and verify it includes
     # type+message in the log call.
     idx = src.find("PaddleOCR init failed")
@@ -69,7 +66,7 @@ def test_taxonerd_does_not_pass_model_kwarg():
     previous ``TaxoNERD(model=self.model)`` raised TypeError on
     every init and silently fell back to regex-based species
     extraction."""
-    src = _read("src/rlpe/taxon.py")
+    src = taxon_source()
     # Walk the source line-by-line, tracking docstring state, and
     # only count TaxoNERD() calls on lines that are live code.
     import re
@@ -125,7 +122,7 @@ def test_pipeline_accepts_anthropic_api_key_as_fallback():
     user-facing key (Claude-Code-compatible name). The pipeline
     must inject this into llm_api_key when no vendor-specific
     key is set, so web-UI jobs don't silently lose their key."""
-    src = pipeline_module_source("runtime")
+    src = pipeline_module_source("runtime_init")
     # The injection happens in __init__ before _try_init_gemma.
     # Look for the pattern: 'if not self.config.extra.get(...) and
     # ANTHROPIC_API_KEY: ... self.config.extra["llm_api_key"] ='

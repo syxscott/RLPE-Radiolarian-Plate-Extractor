@@ -1,15 +1,11 @@
 from __future__ import annotations
 
-import importlib as _importlib
-
-_compat = _importlib.import_module("rlpe.pipeline")
-
 from typing import Any
+
+from . import _compat
 
 
 class GeologyMixin:
-
-
     def _attach_caption_unit_geology(
         self,
         results: list[dict[str, Any]],
@@ -180,7 +176,6 @@ class GeologyMixin:
             r["metadata"] = md
         return results
 
-
     def _attach_paper_geology_anchor(
         self,
         results: list[dict[str, Any]],
@@ -263,7 +258,6 @@ class GeologyMixin:
             len(empty_rows),
         )
         return results
-
 
     def _apply_multi_plate_enrichment(
         self,
@@ -553,7 +547,6 @@ class GeologyMixin:
             )
         return results
 
-
     def _link_range_chart_geology(self, results: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Attach range-chart geology context to matching panel records.
 
@@ -666,7 +659,6 @@ class GeologyMixin:
                     md["geology_links"] = existing_links + new_links
                     existing_links = md["geology_links"]
         return results
-
 
     def _apply_geo_vision(
         self,
@@ -784,7 +776,6 @@ class GeologyMixin:
             md["geo_vision_figure_type"] = figure_type
             r["metadata"] = md
         return results
-
 
     def _enrich_geology_and_summaries(self, rows: list[dict[str, Any]]) -> None:
         """Paleogeographic enrichment + flat geology_summary / join-id stamping."""

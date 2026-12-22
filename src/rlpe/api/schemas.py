@@ -476,7 +476,7 @@ class JobOptions(BaseModel):
 
 
 class FallbackDecisionRequest(BaseModel):
-    """User response when LLM LLM API errors and the pipeline is paused."""
+    """User response when the LLM API errors and the pipeline is paused."""
 
     job_id: str
     action: str  # "gemma4" | "rules" | "stop" | "retry"
@@ -578,4 +578,3 @@ class TestLLMRequest(BaseModel):
     api_key: str | None = None
     endpoint: str | None = None
     model: str | None = None
-

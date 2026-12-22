@@ -22,13 +22,20 @@ per-panel rows.
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
+
+from tests._source_helpers import converters_source, geology_source
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 
 def _read(rel: str) -> str:
+    if rel == "src/rlpe/converters.py":
+        return converters_source()
+    if rel == "src/rlpe/geology_extraction.py":
+        return geology_source()
     return (Path(__file__).resolve().parents[1] / rel).read_text(encoding="utf-8")
 
 
@@ -188,6 +195,9 @@ def test_warnings_summary_uses_counter():
     """The summary is built from a Counter of code occurrences so
     we report correct counts."""
     src = _read("src/rlpe/converters.py")
-    assert "code_counts: Counter[str] = Counter()" in src, (
-        "converters.py missing the Counter for warning code aggregation."
-    )
+    # The implementation resolves ``Counter`` through the package's dynamic
+    # ``_compat`` shim, so the literal may carry a ``_compat.`` prefix.
+    assert re.search(
+        r"code_counts:\s+(?:_compat\.)?Counter\[str\]\s*=\s*(?:_compat\.)?Counter\(\)",
+        src,
+    ), "converters.py missing the Counter for warning code aggregation."

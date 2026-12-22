@@ -1,13 +1,10 @@
 from __future__ import annotations
 
-import importlib as _importlib
-
-_compat = _importlib.import_module("rlpe.pipeline")
-
 from typing import Any
 
 from ..semantic_engine import PanelBox
 from ..types import PanelCandidate
+from . import _compat
 
 
 def _classify_paper_scope(paper_metadata: dict | None) -> str:
@@ -28,7 +25,6 @@ def _classify_paper_scope(paper_metadata: dict | None) -> str:
         return "paleo"
     has_paleo = any(sig in text for sig in _compat._PAPER_PALEO_SIGNALS)
     return "non_paleo" if not has_paleo else "paleo"
-
 
 
 def _rescued_caption_is_plate_like(caption: str | None) -> bool:
@@ -58,7 +54,6 @@ def _rescued_caption_is_plate_like(caption: str | None) -> bool:
         if non_taxon_reason(m.group(0)) is None:
             return True
     return False
-
 
 
 def _panel_level_captions(caption_text: str, labels: list[str]) -> tuple[dict[str, str], bool]:
@@ -131,14 +126,12 @@ def _panel_level_captions(caption_text: str, labels: list[str]) -> tuple[dict[st
     return out, True
 
 
-
 def _norm_plate_no(raw: str) -> int | None:
     v = raw.strip().lower()
     try:
         return int(v) if v.isdigit() else _compat._ROMAN_MAP.get(v)
     except Exception:
         return None
-
 
 
 def _dedup_plate_figures(figures):
@@ -216,7 +209,6 @@ def _dedup_plate_figures(figures):
     return out
 
 
-
 def _text_has_taxon_captions(sections: list[dict[str, str]] | None) -> bool:
     """True when the paper text carries numbered taxon captions.
 
@@ -230,7 +222,6 @@ def _text_has_taxon_captions(sections: list[dict[str, str]] | None) -> bool:
         return False
     blob = "\n".join(str(s.get("text") or "") for s in sections)
     return len(set(_compat._TAXON_CAPTION_SHAPE_RE.findall(blob))) >= 3
-
 
 
 def _resolve_llm_prompt_lang(value: Any) -> str | None:
@@ -252,7 +243,6 @@ def _resolve_llm_prompt_lang(value: Any) -> str | None:
     if not s or s == "auto":
         return None
     return s
-
 
 
 def _merge_panel_hints(
@@ -293,7 +283,6 @@ def _merge_panel_hints(
             cp.metadata = new_md
         out.append(cp)
     return out
-
 
 
 def _add_unmatched_llm_panels(
@@ -345,7 +334,6 @@ def _add_unmatched_llm_panels(
         )
         added += 1
     return added
-
 
 
 def _extract_taxon_entities_from_text(text: str) -> list[_compat.CaptionEntity]:

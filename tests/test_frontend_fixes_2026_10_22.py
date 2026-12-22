@@ -26,12 +26,12 @@ from pathlib import Path
 
 import pytest
 
+from tests._source_helpers import api_source, gui_module_source
+
 REPO = Path(__file__).resolve().parents[1]
 WEB_HTML = REPO / "web" / "index.html"
 WEB_JS = REPO / "web" / "js" / "app.js"
 WEB_CSS = REPO / "web" / "css" / "style.css"
-API_JOBS = REPO / "src" / "rlpe" / "api" / "routers" / "jobs.py"
-API_SECURITY = REPO / "src" / "rlpe" / "api" / "security.py"
 GUI = REPO / "src" / "rlpe" / "gui"
 
 
@@ -325,7 +325,7 @@ class TestExportSearchMatchesFrontend:
     """导出必须与前端 filterRows 搜同一套字段（否则「看得见却导不出」）。"""
 
     def test_export_filter_includes_caption_snippet_source_guard(self) -> None:
-        src = API_JOBS.read_text(encoding="utf-8")
+        src = api_source()
         m = re.search(r"def export_job_xlsx\(.*?(?=\n    @router\.|\ndef |\n@router\.)", src, re.S)
         assert m, "找不到 export_job_xlsx 定义"
         body = m.group(0)
@@ -610,7 +610,7 @@ class TestWebUploadLimit:
         m = re.search(r"MAX_FILE_SIZE\s*=\s*(\d+)\s*\*\s*1024\s*\*\s*1024", js)
         assert m, "找不到 MAX_FILE_SIZE 定义"
         mb = int(m.group(1))
-        api_src = API_SECURITY.read_text(encoding="utf-8")
+        api_src = api_source()
         # 服务端可能写成 `MAX_UPLOAD_SIZE_MB = 100` 或
         # `MAX_UPLOAD_SIZE_MB = _env_int("RLPE_MAX_UPLOAD_MB", 100)`，
         # 两种形式都要能取到默认值。
@@ -697,7 +697,7 @@ class TestGuiSourceGuards:
 
     def test_species_filter_sets_user_data_source_guard(self) -> None:
         """下拉项必须带 userData，否则 currentData() 恒为 None、筛选永不生效。"""
-        src = (GUI / "results_tab.py").read_text(encoding="utf-8")
+        src = gui_module_source("results_tab.py")
         m = re.search(r"def _refresh_filter_options\(.*?\n    def ", src, re.S)
         assert m, "找不到 _refresh_filter_options"
         body = m.group(0)
@@ -714,7 +714,7 @@ class TestGuiSourceGuards:
 
     def test_remove_job_removes_table_row_source_guard(self) -> None:
         """remove_job 必须同时删表格行，否则批处理后残留 2N 行幽灵。"""
-        src = (GUI / "jobs_tab.py").read_text(encoding="utf-8")
+        src = gui_module_source("jobs_tab.py")
         m = re.search(r"def remove_job\(.*?\n    def ", src, re.S)
         assert m, "找不到 remove_job"
         assert "removeRow" in m.group(0), (
@@ -733,7 +733,7 @@ class TestGuiSourceGuards:
 
     def test_settings_yolo_path_validated_only_when_enabled_source_guard(self) -> None:
         """默认 yolo11x.pt 在仓库里不存在；未启用 YOLO 时不得因此拒绝保存。"""
-        src = (GUI / "settings_tab.py").read_text(encoding="utf-8")
+        src = gui_module_source("settings_tab.py")
         m = re.search(r"def _save\(.*?\n    def ", src, re.S)
         assert m, "找不到 _save"
         body = m.group(0)
@@ -747,7 +747,7 @@ class TestGuiSourceGuards:
 
     def test_main_window_closes_results_tab_source_guard(self) -> None:
         """closeEvent 必须调用 ResultsTab.shutdown()（Qt 不向子控件派发 closeEvent）。"""
-        src = (GUI / "main_window.py").read_text(encoding="utf-8")
+        src = gui_module_source("main_window.py")
         m = re.search(r"def closeEvent\(.*?\n    def ", src, re.S)
         assert m, "找不到 closeEvent"
         assert "_results_tab" in m.group(0) and "shutdown" in m.group(0), (
@@ -757,7 +757,7 @@ class TestGuiSourceGuards:
 
     def test_batch_pdfs_cleared_at_batch_end_source_guard(self) -> None:
         """批处理收尾必须清空 _batch_pdfs，否则单次任务不再自动跳「结果」页。"""
-        src = (GUI / "main_window.py").read_text(encoding="utf-8")
+        src = gui_module_source("main_window.py")
         m = re.search(r"def _start_next_batch_job\(.*?\n    def ", src, re.S)
         assert m, "找不到 _start_next_batch_job"
         body = m.group(0)
@@ -770,7 +770,7 @@ class TestGuiSourceGuards:
 
     def test_collect_settings_includes_paleodb_endpoint_source_guard(self) -> None:
         """设置页保存的 PBDB 端点必须真的传给流水线。"""
-        src = (GUI / "run_tab.py").read_text(encoding="utf-8")
+        src = gui_module_source("run_tab.py")
         m = re.search(r"def collect_settings\(.*?\n    def ", src, re.S)
         assert m, "找不到 collect_settings"
         assert "paleodb_endpoint" in m.group(0), (
@@ -779,7 +779,7 @@ class TestGuiSourceGuards:
 
     def test_ocr_lang_combo_preserves_custom_value_source_guard(self) -> None:
         """可编辑下拉的 currentData() 在 Qt6 不可靠，不能只信它。"""
-        src = (GUI / "run_tab.py").read_text(encoding="utf-8")
+        src = gui_module_source("run_tab.py")
         m = re.search(r"def collect_settings\(.*?\n    def ", src, re.S)
         assert m
         body = m.group(0)
@@ -820,7 +820,7 @@ class TestThreadLifecycle:
     def test_no_terminate_anywhere_in_gui_package_source_guard(self) -> None:
         """整个 GUI 包都不得出现 .terminate()（D20）。"""
         offenders: list[str] = []
-        for path in sorted(GUI.glob("*.py")):
+        for path in sorted(GUI.rglob("*.py")):
             src = path.read_text(encoding="utf-8")
             # 去掉注释与文档字符串，只看真正的可执行代码。
             src = re.sub(r'"""[\s\S]*?"""', "", src)
@@ -850,20 +850,20 @@ class TestThreadLifecycle:
     def test_shutdown_paths_detach_instead_of_terminating_source_guard(self) -> None:
         """每条关闭路径在超时后都必须 detach，而不是任其被析构。"""
         targets = [
-            (GUI / "run_tab.py", r"def shutdown\(.*?\n    def "),
-            (GUI / "run_tab.py", r"def _on_thread_done\(.*?(?=\n    def |\Z)"),
-            (GUI / "main_window.py", r"def _stop_pipeline_worker\(.*?\n    def "),
-            (GUI / "main_window.py", r"def _stop_batch_export_worker\(.*?\n    def "),
-            (GUI / "jobs_tab.py", r"def _shutdown_disk_scan_worker\(.*?\n    def "),
-            (GUI / "jobs_tab.py", r"def _shutdown_export_worker\(.*?\n    def "),
-            (GUI / "results_tab.py", r"def shutdown\(.*?\n    def "),
+            ("run_tab.py", r"def shutdown\(.*?(?=\n    def |\Z)"),
+            ("run_tab.py", r"def _on_thread_done\(.*?(?=\n    def |\Z)"),
+            ("main_window.py", r"def _stop_pipeline_worker\(.*?(?=\n    def |\Z)"),
+            ("main_window.py", r"def _stop_batch_export_worker\(.*?(?=\n    def |\Z)"),
+            ("jobs_tab.py", r"def _shutdown_disk_scan_worker\(.*?(?=\n    def |\Z)"),
+            ("jobs_tab.py", r"def _shutdown_export_worker\(.*?(?=\n    def |\Z)"),
+            ("results_tab.py", r"def shutdown\(.*?(?=\n    def |\Z)"),
         ]
-        for path, pattern in targets:
-            src = path.read_text(encoding="utf-8")
+        for facade_name, pattern in targets:
+            src = gui_module_source(facade_name)
             m = re.search(pattern, src, re.S)
-            assert m, f"{path.name}: 找不到 {pattern}"
+            assert m, f"{facade_name}: 找不到 {pattern}"
             assert "detach_thread(" in m.group(0), (
-                f"{path.name}: 关闭路径在等待超时后必须 detach_thread() —— "
+                f"{facade_name}: 关闭路径在等待超时后必须 detach_thread() —— "
                 "只保留引用不够（引用挂在正在被销毁的控件上），"
                 "而 terminate() 被 D20 禁止"
             )
@@ -925,8 +925,8 @@ class TestThreadLifecycle:
         停止**——它一直跑到进程结束才被强杀。短路存在的唯一理由是「不要再等
         30 秒」，不是「不用再喊停」。
         """
-        src = (GUI / "main_window.py").read_text(encoding="utf-8")
-        m = re.search(r"def _stop_pipeline_worker\(.*?\n    def ", src, re.S)
+        src = gui_module_source("main_window.py")
+        m = re.search(r"def _stop_pipeline_worker\(.*?(?=\n    def |\Z)", src, re.S)
         assert m, "main_window.py: 找不到 _stop_pipeline_worker"
         body = m.group(0)
         cancel_at = body.find("request_cancel()")

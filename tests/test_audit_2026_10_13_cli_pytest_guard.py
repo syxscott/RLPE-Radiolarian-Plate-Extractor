@@ -21,7 +21,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-_CLI_PATH = Path(__file__).resolve().parents[1] / "src" / "rlpe" / "cli.py"
+from tests._source_helpers import cli_source
 
 # Capture the stream objects as they are at THIS module's import time
 # (i.e. after pytest's capture manager installed them, before anything
@@ -93,7 +93,7 @@ def test_source_guard_pytest_guard_present():
     """Source guard: the win32 branch must be conditioned on pytest
     absence so a refactor cannot silently reintroduce the import
     side effect."""
-    text = _CLI_PATH.read_text(encoding="utf-8")
+    text = cli_source()
     assert '"pytest" not in sys.modules' in text, (
         "cli.py must skip the win32 stream rewrap when 'pytest' is in "
         "sys.modules (audit 2026-10-13 test-infra fix)"

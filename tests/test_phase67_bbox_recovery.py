@@ -14,7 +14,6 @@ These tests lock down the four expected behaviours + a source guard.
 """
 
 from __future__ import annotations
-from tests._source_helpers import pipeline_module_source
 
 import sys
 from pathlib import Path
@@ -22,6 +21,8 @@ from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
+
+from tests._source_helpers import method_body, pipeline_module_source
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -334,7 +335,7 @@ class TestPhase67SourceGuard:
         relationship between ``_recover_bboxes_via_segmentation`` and
         ``self.segmenter._segment_with_opencv``.
         """
-        src = pipeline_module_source("detection")
+        src = pipeline_module_source("detection_recovery")
         # Both pieces of the design must be present.
         assert "def _recover_bboxes_via_segmentation" in src, (
             "_recover_bboxes_via_segmentation removed — Phase 67 fix reverted"
@@ -374,13 +375,8 @@ class TestRecoverBboxesIoUPairing:
         The two-pass design (hinted panels first, then Hungarian on
         the rest) is the BLOCKER-#4 fix.
         """
-        src = pipeline_module_source("detection")
-        marker_start = src.find("def _recover_bboxes_via_segmentation")
-        assert marker_start >= 0
-        marker_end = src.find("\n    def ", marker_start + 1)
-        if marker_end < 0:
-            marker_end = marker_start + 4000
-        body = src[marker_start:marker_end]
+        src = pipeline_module_source("detection_recovery")
+        body = method_body(src, "def _recover_bboxes_via_segmentation")
         # Both markers must be present in the helper body.
         assert "linear_sum_assignment" in body, (
             "Hungarian (linear_sum_assignment) not used in "

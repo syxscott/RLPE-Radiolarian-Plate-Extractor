@@ -38,6 +38,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._source_helpers import gui_module_source
+
 REPO = Path(__file__).resolve().parents[1]
 WEB_HTML = REPO / "web" / "index.html"
 WEB_JS = REPO / "web" / "js" / "app.js"
@@ -50,6 +52,8 @@ GUI_MAIN = REPO / "src" / "rlpe" / "gui" / "main_window.py"
 
 
 def _read(path: Path) -> str:
+    if path.name in {"results_tab.py", "jobs_tab.py", "run_tab.py", "main_window.py"}:
+        return gui_module_source(path.name)
     return path.read_text(encoding="utf-8")
 
 

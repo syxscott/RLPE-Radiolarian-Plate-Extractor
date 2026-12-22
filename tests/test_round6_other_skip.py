@@ -10,10 +10,11 @@ geo_vision for non-classical content.
 """
 
 from __future__ import annotations
-from tests._source_helpers import pipeline_module_source
 
 import sys
 from pathlib import Path
+
+from tests._source_helpers import method_body, pipeline_module_source
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -22,18 +23,11 @@ class TestOtherFigTypeSkipSourceGuard:
     """Source guard: fig_type='other' must skip classical CV."""
 
     def test_other_branch_in_process_one_pdf_od(self):
-        from pathlib import Path as _Path
-
-        text = pipeline_module_source("ingestion")
+        text = pipeline_module_source("ingestion_od_work")
         # audit 2026-07-31: the per-PDF body moved to
         # ``_process_one_pdf_od_inner`` (the public entry now only
         # applies the GROBID↔OD cycle guard).
-        marker = "def _od_collect_figure_work("
-        i = text.find(marker)
-        assert i > 0
-        next_def = text.find("\n    def ", i + 1)
-        assert next_def > 0
-        body = text[i:next_def]
+        body = method_body(text, "def _od_collect_figure_work(")
         # The other branch must come BEFORE the map / strat_column /
         # litholog_column / paleogeographic_map branches so it
         # gets first crack at non-specimen figures.
