@@ -1,12 +1,23 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..semantic_engine import CaptionPair, PanelMatch
 from . import _compat
 
 
 class SemanticStagesMixin:
+    if TYPE_CHECKING:
+        _bump_batch_telemetry: Any
+        _collect_fallback_error_info: Any
+        _gemma_lock: Any
+        _support_context: Any
+        config: Any
+        gemma_fallback_handler: Any
+        semantic_engine: Any
+        _fallback_gemma_runtime: Any
+        _services: Any
+
     def _switch_to_fallback_backend(self) -> bool:
         """Build the configured local fallback backend and swap it in.
 
@@ -37,7 +48,7 @@ class SemanticStagesMixin:
                     "giving up on LLM for this call"
                 )
                 return False
-            self.gemma_runtime = new_runtime
+            self._services().gemma_runtime = new_runtime
             if self.semantic_engine is not None:
                 # SemanticEngine.backend setter replays sampling config.
                 self.semantic_engine.backend = new_runtime.backend
@@ -547,7 +558,7 @@ class SemanticStagesMixin:
             )
 
         # First attempt with the primary runtime.
-        result = _call_once(self.gemma_runtime)
+        result = _call_once(self._services().gemma_runtime)
         if not self._matches_have_fallback_error(result):
             return result
 
@@ -625,7 +636,7 @@ class SemanticStagesMixin:
 
         if action == "retry":
             _compat.logger.warning("[LLM] API error, retrying once for %s/%s", paper_id, figure_id)
-            retried = _call_once(self.gemma_runtime)
+            retried = _call_once(self._services().gemma_runtime)
             for m in retried:
                 m.metadata["llm_fallback_action"] = "retry"
             return retried

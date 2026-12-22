@@ -53,10 +53,10 @@ def _expand_panel_range(start: str, end: str) -> list[str] | None:
             return None
         return [chr(code) for code in range(ord(s), ord(e) + 1)]
     if start.isdigit() and end.isdigit():
-        s, e = int(start), int(end)
-        if s < 1 or e < s or e - s > 200:
+        start_ix, end_ix = int(start), int(end)
+        if start_ix < 1 or end_ix < start_ix or end_ix - start_ix > 200:
             return None
-        return [str(n) for n in range(s, e + 1)]
+        return [str(n) for n in range(start_ix, end_ix + 1)]
     return None
 
 

@@ -20,6 +20,12 @@ class EngineStagesMixin(
     CritiqueStageMixin,
 ):
     # ------------------------------------------------------------------ stage 1
+
+    if TYPE_CHECKING:
+        _infer_text: Any
+        _infer_vision: Any
+        config: Any
+
     def parse_caption(
         self,
         caption_text: str,

@@ -6,6 +6,7 @@ import datetime as _dt
 import functools
 import re
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from PySide6.QtWidgets import (
     QMessageBox,
@@ -18,6 +19,29 @@ from .helpers import _STATUS_LABEL_MAX_LEN
 
 
 class _RunRuntimeMixin:
+    if TYPE_CHECKING:
+        _cancel_btn: Any
+        _grobid_edit: Any
+        _hint_label: Any
+        _log: Any
+        _out_edit: Any
+        _path_edit: Any
+        _progress: Any
+        _progress_msg: Any
+        _set_inputs_locked: Any
+        _settings: Any
+        _start_btn: Any
+        _status_label: Any
+        _validate_pdf_path: Any
+        collect_settings: Any
+        job_cancelled: Any
+        job_failed: Any
+        job_finished: Any
+        job_progress: Any
+        job_started: Any
+        _worker: Any
+        _current_job_id: str | None
+
     def _on_start(self) -> bool:
         # Start. Without this guard, two _compat.PipelineWorker threads could
         # be created, the second overwriting self._worker and leaking

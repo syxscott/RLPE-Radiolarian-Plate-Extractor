@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -22,6 +22,21 @@ from .helpers import (
 
 
 class _ResultsTableMixin:
+    if TYPE_CHECKING:
+        _all_rows: Any
+        _count_label: Any
+        _family_filter: Any
+        _has_pbdb: Any
+        _log: Any
+        _preview: Any
+        _render_detail: Any
+        _reset_detail_pane: Any
+        _row_lookup: Any
+        _search_edit: Any
+        _species_filter: Any
+        _table: Any
+        _view_rebuild_timer: Any
+
     def _refresh_filter_options(self) -> None:
         # Rebuild species + family dropdowns from current rows
         species = sorted({r.get("species", "") for r in self._all_rows if r.get("species")})

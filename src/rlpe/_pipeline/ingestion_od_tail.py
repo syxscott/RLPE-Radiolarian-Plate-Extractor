@@ -1,12 +1,33 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import _compat
 
 
 class IngestionOdTailMixin:
+    if TYPE_CHECKING:
+        _apply_cross_figure_linker: Any
+        _apply_geo_vision: Any
+        _apply_llm_per_panel_species_id: Any
+        _apply_morphology_enrichment: Any
+        _apply_multi_plate_enrichment: Any
+        _apply_stage3_bbox_crops: Any
+        _attach_caption_unit_geology: Any
+        _attach_paper_geology_anchor: Any
+        _cross_figure_reassign: Any
+        _cross_link_map_and_range_chart: Any
+        _finalize_rows: Any
+        _link_range_chart_geology: Any
+        _od_grobid_depth: Any
+        _process_one_pdf_grobid: Any
+        _record_od_zero_results_warning: Any
+        _verify_panel_pairings: Any
+        config: Any
+        gemma_runtime: Any
+        semantic_engine: Any
+
     def _od_fallback_if_needed(
         self,
         paper_id: str,

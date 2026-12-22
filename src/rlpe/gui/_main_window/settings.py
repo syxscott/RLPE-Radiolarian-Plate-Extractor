@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import (
     QSettings,
@@ -16,6 +16,10 @@ from ..constants import (
 
 
 class _MainWindowSettingsMixin:
+    if TYPE_CHECKING:
+        _qsettings: Any
+        _settings: Any
+
     def _qint(self, qsettings: QSettings, key: str, default: int) -> int:
         """audit 2026-07-31: safe int read — a corrupted QSettings
         value ("abc", a float "3.0") used to crash the whole GUI at

@@ -1,11 +1,14 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import _compat
 
 
 class MetadataMixin:
+    if TYPE_CHECKING:
+        config: Any
+
     def _attach_paleodb_metadata(self, matches: list) -> None:
         """Look up each unique species in PBDB and attach taxonomy + occurrences.
 

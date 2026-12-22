@@ -1,11 +1,15 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import _compat
 
 
 class FinalizeEnrichMixin:
+    if TYPE_CHECKING:
+        _paper_short_name: Any
+        _plausible_name_token: Any
+
     def _stamp_finalize_sample_ids(self, kept: list[dict[str, Any]]) -> None:
         """Stamp canonical panel ids and specimen/sample identifiers."""
         # Audit 2026-09-05 (tier3-A4/A5): stamp per-panel identifiers

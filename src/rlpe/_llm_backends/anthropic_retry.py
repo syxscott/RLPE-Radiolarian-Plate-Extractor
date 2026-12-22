@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import random
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import _compat
 from .anthropic_payload import _looks_like_cache_control_error, _strip_cache_control
@@ -17,7 +17,20 @@ logger = logging.getLogger("rlpe.llm_backends")
 class AnthropicRetryMixin:
     """Execute Anthropic SDK calls with the historical retry policy."""
 
-    __slots__ = ()
+    if TYPE_CHECKING:
+        _anthropic: Any
+        _build_request_kwargs: Any
+        _client: Any
+        _lock: Any
+        _response_has_text: Any
+        _sem: Any
+        backend_name: Any
+        fallback_4xx_hints: Any
+        max_retries: Any
+        total_errors: Any
+        total_input_tokens: Any
+        total_output_tokens: Any
+        total_successful_calls: Any
 
     @staticmethod
     def _parse_retry_after(exc: BaseException) -> float | None:

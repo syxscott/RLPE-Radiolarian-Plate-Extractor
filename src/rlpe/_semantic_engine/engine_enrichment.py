@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from PIL import Image
 
@@ -9,6 +9,11 @@ from . import _compat
 
 class EngineEnrichmentMixin:
     # ------------------------------------------------------------- stage 6 (geo)
+
+    if TYPE_CHECKING:
+        _infer_text: Any
+        _infer_vision: Any
+        backend: Any
 
     def extract_geology(
         self,

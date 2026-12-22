@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +13,7 @@ def _load_json(path: Path) -> dict[str, Any]:
         return json.load(f)
 
 
-def _iter_all_elements(kids: list[dict[str, Any]]):
+def _iter_all_elements(kids: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
     """Recursively yield every element in the content tree."""
     for kid in kids:
         yield kid

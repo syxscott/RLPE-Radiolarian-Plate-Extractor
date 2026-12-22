@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import _compat
 
@@ -9,6 +9,10 @@ class RangeChartMixin:
     # -----------------------------------------------------------------------
     # OpenDataLoader-based processing
     # -----------------------------------------------------------------------
+
+    if TYPE_CHECKING:
+        _paper_range_charts: Any
+        config: Any
 
     def _cross_link_map_and_range_chart(
         self, results: list[dict[str, Any]]
@@ -153,9 +157,9 @@ class RangeChartMixin:
                 seen = set()
                 deduped = []
                 for m in matched:
-                    key = (m["section"], m["location"], m["match_type"])
-                    if key not in seen:
-                        seen.add(key)
+                    dedup_key = (m["section"], m["location"], m["match_type"])
+                    if dedup_key not in seen:
+                        seen.add(dedup_key)
                         deduped.append(m)
                 md.setdefault("matched_location", []).extend(deduped)
         return results

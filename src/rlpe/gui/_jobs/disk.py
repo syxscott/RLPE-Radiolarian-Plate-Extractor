@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .. import i18n
 from . import _compat
@@ -13,6 +13,15 @@ from .models import (
 
 
 class _JobsDiskMixin:
+    if TYPE_CHECKING:
+        _ctx_actions: Any
+        _jobs: Any
+        _log: Any
+        _qsettings: Any
+        _table: Any
+        _update_summary: Any
+        add_or_update_job: Any
+
     def load_recent_jobs_from_disk(self) -> int:
         """Scan disk for completed jobs and populate ``_jobs``.
 

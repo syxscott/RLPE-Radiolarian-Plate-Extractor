@@ -5,7 +5,7 @@ from __future__ import annotations
 import collections
 import time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import (
@@ -48,8 +48,17 @@ from .models import (
 
 
 class _JobsTableMixin:
+    if TYPE_CHECKING:
+        _clear_all: Any
+        _clear_finished: Any
+        _delete_permanently: Any
+        _load_hidden_jids: Any
+        _on_row_double_clicked: Any
+        _on_show_hidden_toggled: Any
+        _show_context_menu: Any
+
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
+        super().__init__(parent)  # type: ignore[call-arg]
         self._log = get_gui_logger()
         # Phase F-2 (M-12): OrderedDict so _trim_old_jobs can pop the
         # oldest (first) entry deterministically and keep dict ordering

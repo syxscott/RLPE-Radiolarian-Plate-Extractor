@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..semantic_engine import CaptionPair, PanelBox
 from ..types import CaptionRecord, FigureRegion, PaperMetadata
@@ -8,6 +8,24 @@ from . import _compat
 
 
 class SemanticRegionMixin:
+    if TYPE_CHECKING:
+        _apply_gemma_with_fallback: Any
+        _apply_llm_stage4: Any
+        _apply_llm_stage5: Any
+        _attach_stage4_5_context: Any
+        _filter_classical_hallucinations: Any
+        _gemma_lock_if_needed: Any
+        _llm_call_with_fallback: Any
+        _seg_lock: Any
+        _try_llm_first_region: Any
+        _try_range_chart_bridge: Any
+        config: Any
+        gemma_runtime: Any
+        ocr: Any
+        segmenter: Any
+        semantic_engine: Any
+        taxon: Any
+
     def _process_region(
         self,
         *,

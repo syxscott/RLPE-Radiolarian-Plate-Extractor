@@ -65,8 +65,15 @@ def fetch_pbdb_intervals(
                 age = _compat._PBDB_CACHE_TTL_SECONDS
             if age < _compat._PBDB_CACHE_TTL_SECONDS:
                 try:
-                    _compat._facade._PBDB_INTERVALS_CACHE = _compat.json.loads(
-                        cache_path.read_text(encoding="utf-8")
+                    # NOTE: setattr (not ``facade._NAME = ...``) — the cache
+                    # lives as a module attribute on the facade, and mypy
+                    # cannot type a dynamic module attribute. noqa: B010 keeps
+                    # ruff from rewriting this back into an attribute
+                    # assignment, which mypy rejects.
+                    setattr(  # noqa: B010
+                        _compat._get_facade(),
+                        "_PBDB_INTERVALS_CACHE",
+                        _compat.json.loads(cache_path.read_text(encoding="utf-8")),
                     )
                     return _compat._PBDB_INTERVALS_CACHE
                 except (OSError, _compat.json.JSONDecodeError) as exc:
@@ -109,8 +116,8 @@ def fetch_pbdb_intervals(
                     pass
                 raise
             _compat.os.replace(tmp_path, cache_path)
-            _compat._facade._PBDB_INTERVALS_CACHE = data
-            _compat._facade._PBDB_LAST_FETCH = _compat.time.time()
+            setattr(_compat._get_facade(), "_PBDB_INTERVALS_CACHE", data)  # noqa: B010
+            setattr(_compat._get_facade(), "_PBDB_LAST_FETCH", _compat.time.time())  # noqa: B010
             # Clear any stale negative cache on success.
             _compat._PBDB_INTERVALS_NEG_CACHE.pop(_compat._PBDB_ENDPOINT_URL, None)
             return data

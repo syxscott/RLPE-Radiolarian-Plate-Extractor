@@ -1,14 +1,19 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Self
 
 from . import _compat
 
 if TYPE_CHECKING:
-    from ..pipeline import RadiolarianPipeline
+    pass
 
 
 class RuntimeLifecycleMixin:
+    if TYPE_CHECKING:
+        _last_run_rows: Any
+        run_streaming: Any
+        _services: Any
+
     def run(self) -> list[dict[str, Any]]:
         """Return the run's merged aggregate as a list (unchanged contract).
 
@@ -83,7 +88,7 @@ class RuntimeLifecycleMixin:
                         backend.unload()
                     except Exception:
                         _compat.logger.debug("LLM backend unload raised", exc_info=True)
-                self.semantic_engine = None
+                self._services().semantic_engine = None
             # YOLO model cache (module-level function attribute).
             try:
                 from ..layout import detect_figure_regions_yolo as _yolo_fn
@@ -115,7 +120,7 @@ class RuntimeLifecycleMixin:
             except Exception:
                 pass
 
-    def __enter__(self) -> RadiolarianPipeline:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:

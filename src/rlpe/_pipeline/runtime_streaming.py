@@ -11,6 +11,21 @@ if TYPE_CHECKING:
 
 
 class RuntimeStreamingMixin:
+    if TYPE_CHECKING:
+        _cancel_event: Any
+        _collect_llm_usage: Any
+        _dump_worker_config: Any
+        _emit_progress: Any
+        _merge_resume_rows: Any
+        _paper_knowledge_graphs: Any
+        _paper_morphologies: Any
+        _paper_range_charts: Any
+        _process_one_pdf: Any
+        _process_one_pdf_in_subprocess: Any
+        _write_job_meta: Any
+        config: Any
+        prepare_dirs: Any
+
     def run_streaming(self) -> Iterator[dict[str, Any]]:
         """Yield the pipeline result rows one at a time.
 

@@ -188,6 +188,10 @@ matches.jsonl + run_output.json（schema v1.4.0）→ 导出器族
 - 实现模块通过各自的 `_compat` 桥接解析 facade 符号。facade 在**首次使用时绑定一次**
   （不是每次访问都重新 import），因此 `monkeypatch.setattr(<facade>, name, ...)` 依旧
   能作用到被搬走的实现；同时实现模块可被单独 import，不与 facade 形成导入期循环。
+- mixin 之间共享的成员（`config`、`_emit_progress`、`_services` 等属性，以及由兄弟
+  mixin 提供的同名方法）在各 mixin 自己的 `if TYPE_CHECKING:` 块里显式声明，类型检查
+  因此仍然可见；运行时不创建任何类属性，组合顺序与 MRO 不变。CI 的 `mypy src/rlpe/`
+  门在同等环境下 0 错误。
 
 ---
 

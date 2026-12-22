@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import (
@@ -28,6 +28,20 @@ from .models import (
 
 
 class _JobsActionsMixin:
+    if TYPE_CHECKING:
+        _ctx_actions: Any
+        _export_workers: Any
+        _find_row: Any
+        _hidden_jids: Any
+        _jobs: Any
+        _log: Any
+        _save_hidden_jids: Any
+        _selected_job: Any
+        _table: Any
+        _update_summary: Any
+        open_results_requested: Any
+        retry_requested: Any
+
     def _show_context_menu(self, pos) -> None:
         job = self._selected_job()
         if job is None:

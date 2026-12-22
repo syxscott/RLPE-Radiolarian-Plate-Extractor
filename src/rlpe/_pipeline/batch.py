@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import _compat
 
@@ -14,6 +14,24 @@ _REPO_ROOT_DIR = str(Path(__file__).resolve().parents[3])
 
 
 class BatchMixin:
+    if TYPE_CHECKING:
+        _attach_gbdb_metadata: Any
+        _attach_paleodb_metadata: Any
+        _cancel_event: Any
+        _emit_progress: Any
+        _new_paper_context: Any
+        _od_abandoned_papers: Any
+        _od_grobid_depth: Any
+        _paper_content_flags: Any
+        _paper_context_scope: Any
+        _paper_knowledge_graphs: Any
+        _paper_range_charts: Any
+        _process_one_pdf_grobid: Any
+        _process_one_pdf_od: Any
+        _seen_range_chart_captions: Any
+        config: Any
+        _worker_llm_usages: list[Any]
+
     def _process_one_pdf(self, pdf_path: _compat.Path) -> list[dict[str, Any]]:
         paper_id = _compat.stable_id(pdf_path)
         context = self._new_paper_context(paper_id, pdf_path, self.config.work_dir)
@@ -536,7 +554,8 @@ class BatchMixin:
                     usage = _json.loads(usage_path.read_text(encoding="utf-8"))
                     usages = getattr(self, "_worker_llm_usages", None)
                     if usages is None:
-                        usages = self._worker_llm_usages = []
+                        self._worker_llm_usages = []
+                        usages = self._worker_llm_usages
                     if isinstance(usage, dict):
                         usages.append(usage)
                     usage_path.unlink(missing_ok=True)

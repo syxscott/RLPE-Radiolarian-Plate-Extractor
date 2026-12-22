@@ -1,12 +1,18 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..types import CaptionRecord, FigureRegion, PaperMetadata
 from . import _compat
 
 
 class SemanticLlmExtractMixin:
+    if TYPE_CHECKING:
+        _LLM_FIRST_SINGLE_PANEL_MIN_CONF: Any
+        _LLM_FIRST_SYSTEM_PROMPT: Any
+        _support_context: Any
+        gemma_runtime: Any
+
     def _llm_first_extract(
         self,
         *,

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import (
     QTimer,
@@ -27,6 +27,22 @@ from .helpers import _retry_export_root
 
 
 class _MainWindowJobsMixin:
+    if TYPE_CHECKING:
+        _batch_index: Any
+        _batch_job_ids: Any
+        _batch_settings: Any
+        _jobs_tab: Any
+        _log: Any
+        _mini_progress: Any
+        _results_tab: Any
+        _run_tab: Any
+        _set_status: Any
+        _settings: Any
+        _start_next_batch_job: Any
+        _tabs: Any
+        statusBar: Any
+        _batch_pdfs: list[Path]
+
     def _load_recent_jobs(self) -> None:
         """Phase 49: kick off the async disk scan for completed jobs.
 
@@ -141,8 +157,9 @@ class _MainWindowJobsMixin:
         self._mini_progress.setVisible(True)
         # audit 2026-07-31: cancel any pending hide timer from the
         # previous job so it can't hide THIS job's progress bar.
-        if getattr(self, "_mini_progress_timer", None) is not None:
-            self._mini_progress_timer.stop()
+        prev_timer = getattr(self, "_mini_progress_timer", None)
+        if prev_timer is not None:
+            prev_timer.stop()
             self._mini_progress_timer = None
         # Auto-switch to Jobs tab
         self._tabs.setCurrentIndex(TAB_JOBS)
@@ -183,12 +200,14 @@ class _MainWindowJobsMixin:
         # job started since; also stop auto-switching to the Results
         # tab during a batch (the tab-jacking interrupted the operator
         # 10× on a 10-paper batch).
-        if getattr(self, "_mini_progress_timer", None) is not None:
-            self._mini_progress_timer.stop()
-        self._mini_progress_timer = QTimer(self)
-        self._mini_progress_timer.setSingleShot(True)
-        self._mini_progress_timer.timeout.connect(lambda: self._mini_progress.setVisible(False))
-        self._mini_progress_timer.start(2000)
+        prev_timer = getattr(self, "_mini_progress_timer", None)
+        if prev_timer is not None:
+            prev_timer.stop()
+        new_timer = QTimer(self)
+        new_timer.setSingleShot(True)
+        new_timer.timeout.connect(lambda: self._mini_progress.setVisible(False))
+        new_timer.start(2000)
+        self._mini_progress_timer = new_timer
         if not getattr(self, "_batch_pdfs", None):
             # Auto-switch to results tab (single-job mode only)
             self._tabs.setCurrentIndex(TAB_RESULTS)

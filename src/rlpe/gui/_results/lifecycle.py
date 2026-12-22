@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
@@ -35,8 +35,20 @@ from .helpers import (
 
 
 class _ResultsLifecycleMixin:
+    if TYPE_CHECKING:
+        _do_refresh_view: Any
+        _export_csv: Any
+        _export_dwca: Any
+        _export_json: Any
+        _export_xlsx: Any
+        _flip_image_verified: Any
+        _on_preview_bbox_clicked: Any
+        _on_row_selected: Any
+        _refresh_filter_options: Any
+        _refresh_view: Any
+
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
+        super().__init__(parent)  # type: ignore[call-arg]
         self._log = get_gui_logger()
         self._all_rows: list[dict[str, Any]] = []
         self._filtered_rows: list[dict[str, Any]] = []
@@ -447,7 +459,7 @@ class _ResultsLifecycleMixin:
         self.shutdown()
         self._remove_i18n_listener()
         self._disconnect_app_signal()
-        super().closeEvent(event)
+        super().closeEvent(event)  # type: ignore[misc]
 
     def _disconnect_app_signal(self) -> None:
         """Disconnect the ``aboutToQuit`` → ``shutdown`` connection."""

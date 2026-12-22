@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import _compat
 
@@ -13,7 +13,13 @@ logger = logging.getLogger("rlpe.llm_backends")
 class AnthropicResponseMixin:
     """Parse provider responses and maintain counters/diagnostics."""
 
-    __slots__ = ()
+    if TYPE_CHECKING:
+        _lock: Any
+        failed_with_thinking: Any
+        model: Any
+        total_errors: Any
+        errors_by_type: dict[str, Any]
+        errors_by_stage: dict[str, Any]
 
     # --- 2026-12-14 (P2 metering): attempt counters as properties -----
     # ``total_calls`` is the historical (DEPRECATED) name for "HTTP

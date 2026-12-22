@@ -10,6 +10,12 @@ from . import _compat
 
 
 class PanelBatchStageMixin:
+    if TYPE_CHECKING:
+        _infer_vision_multi: Any
+        _mark_llm_stage: Any
+        backend: Any
+        match_panel: Any
+
     def match_panels_batch(
         self,
         panel_images: list[Image.Image],

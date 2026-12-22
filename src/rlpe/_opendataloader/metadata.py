@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ._compat import compat
+
+if TYPE_CHECKING:
+    from ..opendataloader_extractor import PaperMetadata
 
 
 def _extract_fulltext_sections(data: dict[str, Any]) -> list[dict[str, str]]:
@@ -240,7 +243,7 @@ def _paragraphs_in_order(data: dict[str, Any]) -> list[str]:
 
 def _extract_paper_metadata_from_json(
     data: dict[str, Any], sections: list[dict[str, str]]
-) -> compat.PaperMetadata:
+) -> PaperMetadata:
     """Best-effort scrape of paper metadata from the OpenDataLoader JSON tree.
 
     OpenDataLoader exposes top-level keys: ``title``, ``author``, ``creation date``,

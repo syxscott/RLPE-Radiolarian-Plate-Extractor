@@ -1,11 +1,14 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import _compat
 
 
 class DetectionStage3Mixin:
+    if TYPE_CHECKING:
+        config: Any
+
     def _apply_stage3_bbox_crops(
         self,
         results: list[dict[str, Any]],

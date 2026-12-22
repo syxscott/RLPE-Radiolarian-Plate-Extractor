@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
+
 from . import _compat
 
 
 class _JobsLifecycleMixin:
+    if TYPE_CHECKING:
+        _log: Any
+        _remove_i18n_listener: Any
+
     def shutdown(self) -> None:
         """Interrupt and wait for the background workers (if any).
 
@@ -150,7 +156,7 @@ class _JobsLifecycleMixin:
                     "process exit"
                 )
                 _compat.detach_thread(worker, log=self._log, label="_compat._JobsExportWorker")
-        self._export_workers = []
+        self._export_workers: list[Any] = []
         self._export_worker = None
 
     def closeEvent(self, event) -> None:  # noqa: N802
@@ -161,4 +167,4 @@ class _JobsLifecycleMixin:
         """
         self._remove_i18n_listener()
         self.shutdown()
-        super().closeEvent(event)
+        super().closeEvent(event)  # type: ignore[misc]

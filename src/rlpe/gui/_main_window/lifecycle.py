@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
+
 from PySide6.QtCore import (
     QThread,
 )
@@ -18,6 +20,15 @@ from ..thread_lifecycle import (
 
 
 class _MainWindowLifecycleMixin:
+    if TYPE_CHECKING:
+        _flush_settings: Any
+        _jobs_tab: Any
+        _log: Any
+        _results_tab: Any
+        _run_tab: Any
+        _save_window_state: Any
+        _set_status: Any
+
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
         self._remove_i18n_listeners()
         self._save_window_state()
@@ -73,7 +84,7 @@ class _MainWindowLifecycleMixin:
         self._stop_pipeline_worker()
         self._flush_settings()
         event.accept()
-        super().closeEvent(event)
+        super().closeEvent(event)  # type: ignore[misc]
 
     def _stop_batch_export_worker(self) -> None:
         """audit 2026-10-22 (defect 2): wait for the batch-export workers.
@@ -105,7 +116,7 @@ class _MainWindowLifecycleMixin:
                         detach_thread(worker, log=self._log, label="BatchExportWorker")
             except Exception as exc:  # pragma: no cover — defensive
                 self._log.warning("audit 2026-10-22: batch export worker stop failed: %s", exc)
-        self._batch_export_workers = []
+        self._batch_export_workers: list[Any] = []
         if hasattr(self, "_batch_export_worker"):
             del self._batch_export_worker
 

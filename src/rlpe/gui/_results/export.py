@@ -10,7 +10,7 @@ below and ``_run_export_worker`` for the async path.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -22,6 +22,14 @@ from . import _compat
 
 
 class _ResultsExportMixin:
+    if TYPE_CHECKING:
+        _current_job_dir: Any
+        _current_job_id: Any
+        _extract_column: Any
+        _filtered_rows: Any
+        _log: Any
+        _set_status: Any
+
     def _export_xlsx(self) -> None:
         if not self._filtered_rows:
             QMessageBox.information(

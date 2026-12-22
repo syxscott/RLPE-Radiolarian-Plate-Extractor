@@ -1,12 +1,22 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..types import CaptionRecord, FigureRegion, PaperMetadata
 from . import _compat
 
 
 class SemanticLlmHybridMixin:
+    if TYPE_CHECKING:
+        _attach_stage4_5_context: Any
+        _enrich_llm_first_results: Any
+        _llm_call_with_fallback: Any
+        _llm_first_extract: Any
+        _recover_bboxes_via_segmentation: Any
+        config: Any
+        gemma_runtime: Any
+        semantic_engine: Any
+
     def _try_llm_first_region(
         self,
         *,

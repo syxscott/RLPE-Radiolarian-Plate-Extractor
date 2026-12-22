@@ -1,11 +1,20 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import _compat
 
 
 class IngestionOdWorkMixin:
+    if TYPE_CHECKING:
+        _emit_progress: Any
+        _find_orphan_image_for_range_chart: Any
+        _llm_call_with_fallback: Any
+        _paper_content_flags: Any
+        _process_range_chart: Any
+        _seen_range_chart_captions: Any
+        semantic_engine: Any
+
     def _od_collect_figure_work(
         self, paper_id: str, figures: list[Any], od_result: Any
     ) -> tuple[list[dict[str, Any]], dict[str, int], list[dict[str, Any]]]:

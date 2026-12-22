@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import _compat
 
@@ -26,6 +26,13 @@ class PaperContext:
 
 
 class ContextMixin:
+    if TYPE_CHECKING:
+        config: Any
+        gemma_runtime: Any
+        _paper_support_text: dict[str, Any]
+        _paper_unit_geology: dict[str, Any]
+        _paper_sample_unit_geology: dict[str, Any]
+
     def _paper_context_stack(self) -> list[PaperContext]:
         state = getattr(self, "_paper_context_state", None)
         if state is None:
@@ -131,7 +138,8 @@ class ContextMixin:
         """
         cache = getattr(self, "_paper_support_text", None)
         if cache is None:
-            cache = self._paper_support_text = {}
+            self._paper_support_text = {}
+            cache = self._paper_support_text
         parts: list[str] = []
         total = 0
         for sec in sections or []:
@@ -189,10 +197,12 @@ class ContextMixin:
         """
         cached = getattr(self, "_paper_unit_geology", None)
         if cached is None:
-            cached = self._paper_unit_geology = {}
+            self._paper_unit_geology = {}
+            cached = self._paper_unit_geology
         sample_cached = getattr(self, "_paper_sample_unit_geology", None)
         if sample_cached is None:
-            sample_cached = self._paper_sample_unit_geology = {}
+            self._paper_sample_unit_geology = {}
+            sample_cached = self._paper_sample_unit_geology
         if getattr(self, "_paper_sections_cache", None) is None:
             self._paper_sections_cache = {}
         if getattr(self, "_paper_unit_geology_sections", None) is None:

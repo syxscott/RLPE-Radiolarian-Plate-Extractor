@@ -2,11 +2,23 @@ from __future__ import annotations
 
 import threading
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from ._compat import compat
 
+if TYPE_CHECKING:
+    from ..opendataloader_extractor import OpenDataLoaderResult
+
 
 class ExtractorCoreMixin:
+    if TYPE_CHECKING:
+        _extract_figures: Any
+        _extract_unpaired_captions: Any
+        _find_json: Any
+        _ocr_missing_captions: Any
+        _rescue_orphan_plate_pages: Any
+        _run_opendataloader: Any
+
     def __init__(
         self,
         use_ocr: bool = False,
@@ -88,7 +100,7 @@ class ExtractorCoreMixin:
 
     # -- public API ---------------------------------------------------------
 
-    def extract(self, pdf_path: Path, output_dir: Path) -> compat.OpenDataLoaderResult:
+    def extract(self, pdf_path: Path, output_dir: Path) -> OpenDataLoaderResult:
         paper_id = compat.stable_id(pdf_path)
         out = compat.ensure_dir(output_dir / "od_output" / paper_id)
 

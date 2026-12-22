@@ -5,12 +5,15 @@ import os
 import sys
 import threading
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ._compat import compat
 
 
 class OpenDataLoaderRunnerMixin:
+    if TYPE_CHECKING:
+        image_format: Any
+
     def _run_opendataloader(
         self,
         pdf_path: Path,

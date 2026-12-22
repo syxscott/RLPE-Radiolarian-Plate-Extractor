@@ -1,11 +1,16 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import _compat
 
 
 class DetectionRecoveryMixin:
+    if TYPE_CHECKING:
+        _ocr_printed_panel_assignments: Any
+        config: Any
+        segmenter: Any
+
     def _recover_bboxes_via_segmentation(
         self,
         results: list[dict[str, Any]],
