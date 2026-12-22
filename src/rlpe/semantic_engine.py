@@ -73,7 +73,6 @@ class LLMSchemaError(Exception):
     """
 
 
-
 @dataclass(slots=True)
 class CaptionPair:
     """A parsed (label-set -> species) clause from a caption."""
@@ -87,7 +86,6 @@ class CaptionPair:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
-
 
 
 @dataclass(slots=True)
@@ -108,7 +106,6 @@ class PlateClassification:
         return asdict(self)
 
 
-
 @dataclass(slots=True)
 class PanelBox:
     """LLM's view of an individual panel within the plate."""
@@ -123,7 +120,6 @@ class PanelBox:
         d = asdict(self)
         d["bbox"] = list(self.bbox)
         return d
-
 
 
 @dataclass(slots=True)
@@ -147,7 +143,6 @@ class PanelMatch:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
-
 
 
 @dataclass(slots=True)
@@ -254,4 +249,4 @@ from ._semantic_engine.species import (
 
 
 class SemanticEngine(EngineCoreMixin, EngineStagesMixin, EngineEnrichmentMixin):
-    'LLM-Centric 5-stage engine.\n\n    Usage\n    -----\n    >>> engine = SemanticEngine(backend, config={"llm_stage_1": True, ...})\n    >>> pairs = engine.parse_caption(caption_text)\n    >>> cls = engine.classify_plate(plate_image)\n    >>> if not cls.is_radiolarian_plate:\n    ...     return []\n    >>> panels = engine.segment_panels(plate_image)\n    >>> matches = [engine.match_panel(p.image, pairs, p.visible_label) for p in panels]\n    >>> critiques = engine.critique_matches(plate_image, matches, caption_text)\n    >>> final = engine.apply_critiques(matches, critiques)\n    '
+    'LLM-Centric 5-stage engine.\n\n    Usage\n    -----\n    >>> engine = SemanticEngine(backend, config={"llm_stage_1": True, ...})\n    >>> pairs = engine.parse_caption(caption_text)\n    >>> cls = engine.classify_plate(plate_image)\n    >>> if not cls.is_radiolarian_plate:\n    ...     return []\n    >>> panels = engine.segment_panels(plate_image)\n    >>> matches = [engine.match_panel(p.image, pairs, p.visible_label) for p in panels]\n    >>> critiques = engine.critique_matches(plate_image, matches, caption_text)\n    >>> final = engine.apply_critiques(matches, critiques)\n'

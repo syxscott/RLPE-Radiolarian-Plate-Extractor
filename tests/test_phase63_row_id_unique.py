@@ -23,9 +23,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 
-APP_SRC = (Path(__file__).resolve().parents[1] / "src" / "rlpe" / "api" / "routers" / "results.py").read_text(
-    encoding="utf-8"
-)
+APP_SRC = (
+    Path(__file__).resolve().parents[1] / "src" / "rlpe" / "api" / "routers" / "results.py"
+).read_text(encoding="utf-8")
 
 
 def test_row_id_uses_bbox_fallback():

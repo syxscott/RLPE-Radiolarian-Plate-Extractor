@@ -30,5 +30,8 @@ def test_bare_parenthesized_panel_numbers_are_not_samples():
 
 
 def test_explicit_sample_keyword_still_extracted():
-    sids = {s["sample_id"] for s in sample_records_from_matches([_match("Sample 100A from the Omama Complex.")])}
+    sids = {
+        s["sample_id"]
+        for s in sample_records_from_matches([_match("Sample 100A from the Omama Complex.")])
+    }
     assert any("100A" in s for s in sids), sids

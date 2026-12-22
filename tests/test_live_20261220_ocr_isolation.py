@@ -5,6 +5,7 @@ violation (exit 3221225477) taking the whole pipeline worker down. The
 fix runs each OCR call in a disposable ``rlpe.ocr_worker`` child so a
 crash/timeout only drops that one image.
 """
+
 from __future__ import annotations
 
 import json
@@ -41,7 +42,13 @@ def test_isolated_recognize_passes_array_and_parses_tokens(monkeypatch):
     seen = {}
 
     payload = [
-        {"text": "1", "confidence": 0.91, "bbox": [10, 20, 30, 40], "metadata": None, "token_type": "other"},
+        {
+            "text": "1",
+            "confidence": 0.91,
+            "bbox": [10, 20, 30, 40],
+            "metadata": None,
+            "token_type": "other",
+        },
         {
             "text": "Fig. 4",
             "confidence": 0.7,
@@ -157,7 +164,7 @@ def test_worker_main_emits_marker_json(monkeypatch, tmp_path, capsys):
     captured = capsys.readouterr().out
     lines = [ln for ln in captured.splitlines() if ln.startswith(OCR_WORKER_RESULT_MARKER)]
     assert len(lines) == 1
-    payload = json.loads(lines[0][len(OCR_WORKER_RESULT_MARKER):])
+    payload = json.loads(lines[0][len(OCR_WORKER_RESULT_MARKER) :])
     assert payload == [
         {
             "text": "Fig. 4",

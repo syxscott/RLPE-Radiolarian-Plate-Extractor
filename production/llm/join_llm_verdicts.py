@@ -11,6 +11,7 @@ key = paper_id|figure_id|panel_id|species(侧车生成时的行键)。
     文件再原子替换 —— 跑崩时下游拿不到"看起来是当次结果"的旧 v3,
     跑成功时 v3 一定是本次完整结果。
 """
+
 import json
 import os
 import sys
@@ -90,11 +91,16 @@ def main():
         if tmp.exists():
             tmp.unlink()
 
-    print(json.dumps({
-        "n_rows": n,
-        "n_verdict_joined": hit,
-        "n_sidecar_rows_skipped": n_skipped,
-    }, ensure_ascii=False))
+    print(
+        json.dumps(
+            {
+                "n_rows": n,
+                "n_verdict_joined": hit,
+                "n_sidecar_rows_skipped": n_skipped,
+            },
+            ensure_ascii=False,
+        )
+    )
 
 
 if __name__ == "__main__":

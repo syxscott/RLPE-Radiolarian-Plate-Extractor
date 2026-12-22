@@ -72,7 +72,8 @@ def main():
 
     # 双名:属名 exact/authority 才有资格谈种级;纠错需双源确认
     pbdb_genus_ok = {
-        g for g, m in mapping.items()
+        g
+        for g, m in mapping.items()
         if m["verdict"] in ("exact", "authority") and m.get("accepted")
     }
     for b in inv["binomens"]:
@@ -89,8 +90,18 @@ def main():
             if acc and acc.strip().lower() == b_lower:
                 exact = exact or acc
         if exact:
-            mapping[b] = {"kind": "binomen", "verdict": "species_verified", "accepted": exact,
-                          "source": "pbdb" if (pb and (pb.get("accepted") or pb.get("match")) and (pb.get("accepted") or pb.get("match")).lower() == b_lower) else "gbif"}
+            mapping[b] = {
+                "kind": "binomen",
+                "verdict": "species_verified",
+                "accepted": exact,
+                "source": "pbdb"
+                if (
+                    pb
+                    and (pb.get("accepted") or pb.get("match"))
+                    and (pb.get("accepted") or pb.get("match")).lower() == b_lower
+                )
+                else "gbif",
+            }
             stats["binom_verified"] += 1
             continue
         # 纠错候选:GBIF 严格 EXACT + 物种阶 + 非 DOUBTFUL + 高置信,且属名可解
@@ -98,7 +109,9 @@ def main():
         gb_acc = gb.get("accepted") or gb.get("canonical")
         corr = None
         if (
-            gb_acc and gb_acc.strip().lower() != b_lower and genus in pbdb_genus_ok
+            gb_acc
+            and gb_acc.strip().lower() != b_lower
+            and genus in pbdb_genus_ok
             and gb.get("matchType") == "EXACT"
             and gb.get("rank") == "SPECIES"
             and gb.get("status") != "DOUBTFUL"
@@ -108,8 +121,15 @@ def main():
             if conf >= 90:
                 corr = gb_acc
         if corr:
-            queue["correction"].append({"query": b, "candidate": corr, "confidence": gb.get("confidence")})
-            mapping[b] = {"kind": "binomen", "verdict": "corrected_candidate", "accepted": corr, "source": "gbif_fuzzy"}
+            queue["correction"].append(
+                {"query": b, "candidate": corr, "confidence": gb.get("confidence")}
+            )
+            mapping[b] = {
+                "kind": "binomen",
+                "verdict": "corrected_candidate",
+                "accepted": corr,
+                "source": "gbif_fuzzy",
+            }
             stats["binom_corrected_candidate"] += 1
         else:
             mapping[b] = {"kind": "binomen", "verdict": "species_unverified", "accepted": None}
@@ -123,7 +143,9 @@ def main():
         json.dumps(queue, ensure_ascii=False, indent=1), encoding="utf-8"
     )
     print("判定统计:", dict(stats.most_common()))
-    print(f"LLM 队列: 属 conflict/unresolved {len(queue['genus'])} | 纠错候选 {len(queue['correction'])}")
+    print(
+        f"LLM 队列: 属 conflict/unresolved {len(queue['genus'])} | 纠错候选 {len(queue['correction'])}"
+    )
 
 
 if __name__ == "__main__":

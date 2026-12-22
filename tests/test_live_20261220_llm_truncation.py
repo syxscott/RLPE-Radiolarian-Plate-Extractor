@@ -52,6 +52,7 @@ def test_call_api_escalates_max_tokens_once_on_thinking_truncation():
     be._client = SimpleNamespace(messages=_Msgs())
     if be._anthropic is None:
         import types
+
         be._anthropic = types.SimpleNamespace(
             RateLimitError=type("RateLimitError", (Exception,), {}),
             APIStatusError=type("APIStatusError", (Exception,), {}),

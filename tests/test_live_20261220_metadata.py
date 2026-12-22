@@ -27,6 +27,7 @@ def test_real_title_and_journal_survive():
     assert cleanup_title("Occurrence report of Triassic and Jurassic radiolarians")[1] is None
     assert cleanup_title("Late Triassic radiolarians from Japan (2021)")[1] is None
     assert cleanup_journal("Bulletin of the Geological Survey of Japan") == (
-        "Bulletin of the Geological Survey of Japan", None
+        "Bulletin of the Geological Survey of Japan",
+        None,
     )
     assert cleanup_journal(None) == (None, None)

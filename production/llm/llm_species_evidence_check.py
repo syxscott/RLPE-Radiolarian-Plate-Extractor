@@ -14,6 +14,7 @@
 
 并发 8,~35k 行预计 3-4 小时。
 """
+
 import json
 import re
 import sys
@@ -47,8 +48,8 @@ PROMPT = (
     "- 'contradicted': evidence explicitly indicates this is not a taxon page "
     "(e.g. caption is a journal header, or text says 'not a radiolarian')\n"
     "- 'uncertain': evidence too short/garbled to judge\n"
-    "Respond with strict JSON only: {\"verdict\": \"supported|not_found|contradicted|uncertain\", "
-    "\"reason\": \"<one short sentence>\"}"
+    'Respond with strict JSON only: {"verdict": "supported|not_found|contradicted|uncertain", '
+    '"reason": "<one short sentence>"}'
 )
 
 
@@ -68,10 +69,7 @@ def make_backend():
 def judge_one(backend, item):
     evidence = (item["caption"] or "")[:1200]
     ocr = (item["ocr"] or "")[:800]
-    user = (
-        f"EVIDENCE:\n{evidence}\n\nOCR TEXT:\n{ocr}\n\n"
-        f"SPECIES: {item['species']}"
-    )
+    user = f"EVIDENCE:\n{evidence}\n\nOCR TEXT:\n{ocr}\n\nSPECIES: {item['species']}"
     try:
         result = backend.infer_text(system_prompt=PROMPT, user_prompt=user)
         raw = result.get("raw_text") or ""
@@ -117,12 +115,14 @@ def main() -> None:
             key = f"{r.get('paper_id')}|{r.get('figure_id')}|{r.get('panel_id')}|{sp}"
             if key in done:
                 continue
-            items.append({
-                "key": key,
-                "species": sp,
-                "caption": r.get("caption_snippet") or "",
-                "ocr": r.get("ocr_text") or "",
-            })
+            items.append(
+                {
+                    "key": key,
+                    "species": sp,
+                    "caption": r.get("caption_snippet") or "",
+                    "ocr": r.get("ocr_text") or "",
+                }
+            )
     if LIMIT:
         items = items[:LIMIT]
     print(f"species 行 {n_species}, 已判定 {len(done)}, 待判定 {len(items)}", flush=True)
@@ -142,17 +142,33 @@ def main() -> None:
                 key, v, reason = fut.result()
                 verdicts[key] = v
                 n_done += 1
-                out.write(json.dumps(
-                    {"key": key, "verdict": v, "reason": reason},
-                    ensure_ascii=False,
-                ) + "\n")
+                out.write(
+                    json.dumps(
+                        {"key": key, "verdict": v, "reason": reason},
+                        ensure_ascii=False,
+                    )
+                    + "\n"
+                )
                 if n_done % 500 == 0:
                     out.flush()
                     rate = n_done / (time.time() - t0)
                     eta = (len(items) - n_done) / max(rate, 0.1) / 60
-                    dist = {k: list(verdicts.values()).count(k) for k in ("supported", "not_found", "contradicted", "uncertain")}
-                    print(f"{n_done}/{len(items)}  {rate:.1f}/s  ETA {eta:.0f}min  {dist}", flush=True)
-    print(json.dumps({k: list(verdicts.values()).count(k) for k in ("supported", "not_found", "contradicted", "uncertain")}, indent=2))
+                    dist = {
+                        k: list(verdicts.values()).count(k)
+                        for k in ("supported", "not_found", "contradicted", "uncertain")
+                    }
+                    print(
+                        f"{n_done}/{len(items)}  {rate:.1f}/s  ETA {eta:.0f}min  {dist}", flush=True
+                    )
+    print(
+        json.dumps(
+            {
+                k: list(verdicts.values()).count(k)
+                for k in ("supported", "not_found", "contradicted", "uncertain")
+            },
+            indent=2,
+        )
+    )
 
 
 if __name__ == "__main__":

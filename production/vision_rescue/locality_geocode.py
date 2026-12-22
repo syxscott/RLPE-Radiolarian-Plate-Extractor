@@ -8,6 +8,7 @@
                       resolved_name}}
 同 paper_geocode 的抽取式契约:坐标仅在文本可推断时给出;三档置信度。
 """
+
 import json
 import re
 import sys
@@ -31,17 +32,22 @@ PROMPT = (
     "confidence: 'exact' if it names a precise site/section; 'approximate' if a "
     "town/island/formation; 'region' if only country/sea/basin; 'none' if "
     "unresolvable (not a place, or too vague).\n"
-    "Output ONLY JSON: {\"confidence\": \"...\", \"lat\": 43.17, \"lon\": 135.0, "
-    "\"resolved_name\": \"<canonical place name>\"}\n\n"
-    "LOCALITY: ")
+    'Output ONLY JSON: {"confidence": "...", "lat": 43.17, "lon": 135.0, '
+    '"resolved_name": "<canonical place name>"}\n\n'
+    "LOCALITY: "
+)
 
 
 def make_backend():
     s = load_llm_settings()
     return AnthropicCompatBackend(
-        api_key=s.api_key, base_url=s.base_url, model=s.model,
+        api_key=s.api_key,
+        base_url=s.base_url,
+        model=s.model,
         max_output_tokens=8000,
-        max_concurrent=MAX_CONCURRENT, timeout_sec=240, max_retries=3,
+        max_concurrent=MAX_CONCURRENT,
+        timeout_sec=240,
+        max_retries=3,
         data_outbound_policy="api_redacted",
     )
 
@@ -100,8 +106,8 @@ def main():
 
     def work(loc):
         res = backend.infer_text(
-            system_prompt="You output ONLY a JSON object.",
-            user_prompt=PROMPT + loc[:300])
+            system_prompt="You output ONLY a JSON object.", user_prompt=PROMPT + loc[:300]
+        )
         j = loose_json(res)
         if not j:
             return loc, {"confidence": "none", "error": "no-json"}
@@ -117,7 +123,9 @@ def main():
         if lat is not None and (abs(lat) > 90 or abs(lon or 0) > 180):
             lat = lon = None
         return loc, {
-            "confidence": conf, "lat": lat, "lon": lon,
+            "confidence": conf,
+            "lat": lat,
+            "lon": lon,
             "resolved_name": str(j.get("resolved_name") or "")[:120],
         }
 
@@ -130,10 +138,13 @@ def main():
             if n_done % 200 == 0:
                 OUT.write_text(json.dumps(done, ensure_ascii=False), encoding="utf-8")
                 rate = n_done / (time.time() - t0) * 60
-                print(f"[{n_done}/{len(todo)}] {rate:.0f}/min ETA {(len(todo)-n_done)/max(rate,0.1):.0f}min",
-                      flush=True)
+                print(
+                    f"[{n_done}/{len(todo)}] {rate:.0f}/min ETA {(len(todo) - n_done) / max(rate, 0.1):.0f}min",
+                    flush=True,
+                )
     OUT.write_text(json.dumps(done, ensure_ascii=False), encoding="utf-8")
     from collections import Counter
+
     dist = Counter(v.get("confidence") for v in done.values())
     print("DONE", dict(dist), flush=True)
 

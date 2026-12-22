@@ -20,6 +20,7 @@ when the native engine prints banners to stdout first. Exit code 0 means
 "the OCR call completed" (an empty token list is a normal outcome);
 anything else means the caller should treat the image as dropped.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -78,14 +79,10 @@ def main(argv: list[str] | None = None) -> int:
     elif ns.method == "recognize_panel":
         tokens = backend.recognize_panel(image, _parse_bbox(ns.bbox))
     else:
-        tokens = backend.recognize_panel_label(
-            image, _parse_bbox(ns.bbox), label_corner=ns.corner
-        )
+        tokens = backend.recognize_panel_label(image, _parse_bbox(ns.bbox), label_corner=ns.corner)
     payload = [tok.to_dict() if hasattr(tok, "to_dict") else dict(tok) for tok in tokens]
     sys.stdout.write(
-        OCR_WORKER_RESULT_MARKER
-        + json.dumps(payload, ensure_ascii=True, default=str)
-        + "\n"
+        OCR_WORKER_RESULT_MARKER + json.dumps(payload, ensure_ascii=True, default=str) + "\n"
     )
     sys.stdout.flush()
     return 0

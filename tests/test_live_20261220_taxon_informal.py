@@ -50,4 +50,3 @@ def test_sanitize_keeps_real_binomial():
     res = sanitize_species_value("Japonocapsa japonica")
     assert res.action == "keep"
     assert res.species == "Japonocapsa japonica"
-

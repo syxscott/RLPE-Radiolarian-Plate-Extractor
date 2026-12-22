@@ -24,12 +24,40 @@ DB = PREP / "authority_cache.db"
 MATCH = "https://api.gbif.org/v1/species/match?name={}&strict=false"
 PARENTS = "https://api.gbif.org/v1/species/{key}/parents"
 
-RADIO_NAMES = {"Radiolaria", "Radiozoa", "Polycystinea", "Nassellaria", "Spumellaria",
-               "Albaillellaria", "Entactinaria", "Collodaria", "Retaria"}
-NONRADIO_PHYLA = {"Chordata", "Mollusca", "Annelida", "Arthropoda", "Bryozoa", "Brachiopoda",
-                  "Cnidaria", "Porifera", "Ciliophora", "Foraminifera", "Echinodermata",
-                  "Hemichordata", "Nematoda", "Platyhelminthes", "Chlorophyta", "Bacillariophyta",
-                  "Ochrophyta", "Haptophyta", "Cryptophyta", "Euglenozoa", "Amoebozoa"}
+RADIO_NAMES = {
+    "Radiolaria",
+    "Radiozoa",
+    "Polycystinea",
+    "Nassellaria",
+    "Spumellaria",
+    "Albaillellaria",
+    "Entactinaria",
+    "Collodaria",
+    "Retaria",
+}
+NONRADIO_PHYLA = {
+    "Chordata",
+    "Mollusca",
+    "Annelida",
+    "Arthropoda",
+    "Bryozoa",
+    "Brachiopoda",
+    "Cnidaria",
+    "Porifera",
+    "Ciliophora",
+    "Foraminifera",
+    "Echinodermata",
+    "Hemichordata",
+    "Nematoda",
+    "Platyhelminthes",
+    "Chlorophyta",
+    "Bacillariophyta",
+    "Ochrophyta",
+    "Haptophyta",
+    "Cryptophyta",
+    "Euglenozoa",
+    "Amoebozoa",
+}
 
 
 def session():
@@ -53,7 +81,10 @@ def get_json(url):
 
 
 def lineage_from_parents(parents):
-    names = [(p.get("rank") or "", p.get("canonicalName") or p.get("scientificName") or "") for p in parents or []]
+    names = [
+        (p.get("rank") or "", p.get("canonicalName") or p.get("scientificName") or "")
+        for p in parents or []
+    ]
     allnames = {n.lower() for _, n in names}
     if allnames & {r.lower() for r in RADIO_NAMES}:
         return {"lineage": "radiolarian", "chain": " > ".join(n for _, n in names)}
@@ -77,12 +108,16 @@ def work(name):
 def main():
     draft = json.loads((PREP / "mapping_draft.json").read_text(encoding="utf-8"))["mapping"]
     targets = [
-        g for g, m in draft.items()
-        if m.get("kind") == "genus" and m.get("verdict") in ("exact", "authority", "conflict")
+        g
+        for g, m in draft.items()
+        if m.get("kind") == "genus"
+        and m.get("verdict") in ("exact", "authority", "conflict")
         and m.get("source") == "gbif"  # 精确匹配:仅 GBIF 单源(PBDB 源已有谱系)
     ]
     con = sqlite3.connect(DB)
-    con.execute("CREATE TABLE IF NOT EXISTS lineage (name TEXT PRIMARY KEY, result TEXT, fetched_at TEXT)")
+    con.execute(
+        "CREATE TABLE IF NOT EXISTS lineage (name TEXT PRIMARY KEY, result TEXT, fetched_at TEXT)"
+    )
     done = {r[0] for r in con.execute("SELECT name FROM lineage")}
     todo = [g for g in targets if g not in done]
     print(f"GBIF-only 属待查谱系 {len(todo)} / 目标 {len(targets)}", flush=True)
@@ -93,8 +128,10 @@ def main():
             name, res = fut.result()
             if "_error" in res:
                 continue
-            con.execute("INSERT OR REPLACE INTO lineage VALUES (?,?,?)",
-                        (name, json.dumps(res, ensure_ascii=False), time.strftime("%F %T")))
+            con.execute(
+                "INSERT OR REPLACE INTO lineage VALUES (?,?,?)",
+                (name, json.dumps(res, ensure_ascii=False), time.strftime("%F %T")),
+            )
             n += 1
             if n % 200 == 0:
                 con.commit()

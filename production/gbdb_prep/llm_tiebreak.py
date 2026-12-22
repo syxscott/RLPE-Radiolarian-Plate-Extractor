@@ -33,9 +33,13 @@ SYS = (
 def make_backend():
     s = load_llm_settings()
     return AnthropicCompatBackend(
-        api_key=s.api_key, base_url=s.base_url, model=s.model,
+        api_key=s.api_key,
+        base_url=s.base_url,
+        model=s.model,
         max_output_tokens=8000,  # thinking 模式吃预算
-        max_concurrent=4, timeout_sec=240, max_retries=3,
+        max_concurrent=4,
+        timeout_sec=240,
+        max_retries=3,
         data_outbound_policy="api_redacted",
     )
 
@@ -62,11 +66,10 @@ def main():
         verdicts = json.loads(OUTF.read_text(encoding="utf-8"))
 
     genus_todo = [g for g in queue["genus"] if f"genus:{g}" not in verdicts]
-    corr_todo = [
-        c for c in queue["correction"]
-        if f"corr:{c['query']}" not in verdicts
-    ]
-    print(f"待仲裁: 属 {len(genus_todo)} | 纠错 {len(corr_todo)}(已缓存 {len(verdicts)})", flush=True)
+    corr_todo = [c for c in queue["correction"] if f"corr:{c['query']}" not in verdicts]
+    print(
+        f"待仲裁: 属 {len(genus_todo)} | 纠错 {len(corr_todo)}(已缓存 {len(verdicts)})", flush=True
+    )
     bk = make_backend()
 
     def call(user_prompt: str):
@@ -77,7 +80,7 @@ def main():
     n_call = 0
     for i in range(0, len(genus_todo), BATCH):
         batch = genus_todo[i : i + BATCH]
-        listing = "\n".join(f"{k+1}. {g}" for k, g in enumerate(batch))
+        listing = "\n".join(f"{k + 1}. {g}" for k, g in enumerate(batch))
         user = (
             "For each candidate genus name below, decide whether it is a valid "
             "radiolarian (polycystine) genus name.\n"
@@ -91,11 +94,13 @@ def main():
         n_call += 1
         if n_call % 10 == 0:
             OUTF.write_text(json.dumps(verdicts, ensure_ascii=False, indent=1), encoding="utf-8")
-            print(f"  genus {i + len(batch)}/{len(genus_todo)} {time.time()-t0:.0f}s", flush=True)
+            print(f"  genus {i + len(batch)}/{len(genus_todo)} {time.time() - t0:.0f}s", flush=True)
 
     for i in range(0, len(corr_todo), BATCH):
         batch = corr_todo[i : i + BATCH]
-        listing = "\n".join(f"{k+1}. '{c['query']}' -> '{c['candidate']}'" for k, c in enumerate(batch))
+        listing = "\n".join(
+            f"{k + 1}. '{c['query']}' -> '{c['candidate']}'" for k, c in enumerate(batch)
+        )
         user = (
             "Each line is a possibly misspelled radiolarian species name and a "
             "candidate corrected spelling. Decide whether the candidate is an "
@@ -110,12 +115,15 @@ def main():
         n_call += 1
         if n_call % 10 == 0:
             OUTF.write_text(json.dumps(verdicts, ensure_ascii=False, indent=1), encoding="utf-8")
-            print(f"  corr {i + len(batch)}/{len(corr_todo)} {time.time()-t0:.0f}s", flush=True)
+            print(f"  corr {i + len(batch)}/{len(corr_todo)} {time.time() - t0:.0f}s", flush=True)
 
     OUTF.write_text(json.dumps(verdicts, ensure_ascii=False, indent=1), encoding="utf-8")
     n_yes = sum(1 for k, v in verdicts.items() if v == "yes")
     n_no = sum(1 for k, v in verdicts.items() if v == "no")
-    print(f"完成: 调用 {n_call} 次,yes={n_yes} no={n_no} uncertain={sum(1 for v in verdicts.values() if v=='uncertain')}", flush=True)
+    print(
+        f"完成: 调用 {n_call} 次,yes={n_yes} no={n_no} uncertain={sum(1 for v in verdicts.values() if v == 'uncertain')}",
+        flush=True,
+    )
 
 
 if __name__ == "__main__":

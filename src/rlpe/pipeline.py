@@ -23,24 +23,24 @@ from PIL import Image
 
 from ._pipeline.batch import BatchMixin
 from ._pipeline.bbox import (
-        _bbox_read_window,
-        _normalize_bbox_xywh,
-        _page_from_filename,
-        _sort_od_images_numerically,
-        normalize_bbox,
-        stage3_rescale_bbox,
+    _bbox_read_window,
+    _normalize_bbox_xywh,
+    _page_from_filename,
+    _sort_od_images_numerically,
+    normalize_bbox,
+    stage3_rescale_bbox,
 )
 from ._pipeline.caption import (
-        _add_unmatched_llm_panels,
-        _classify_paper_scope,
-        _dedup_plate_figures,
-        _extract_taxon_entities_from_text,
-        _merge_panel_hints,
-        _norm_plate_no,
-        _panel_level_captions,
-        _rescued_caption_is_plate_like,
-        _resolve_llm_prompt_lang,
-        _text_has_taxon_captions,
+    _add_unmatched_llm_panels,
+    _classify_paper_scope,
+    _dedup_plate_figures,
+    _extract_taxon_entities_from_text,
+    _merge_panel_hints,
+    _norm_plate_no,
+    _panel_level_captions,
+    _rescued_caption_is_plate_like,
+    _resolve_llm_prompt_lang,
+    _text_has_taxon_captions,
 )
 from ._pipeline.context import ContextMixin, PaperContext
 from ._pipeline.detection import DetectionMixin
@@ -48,33 +48,33 @@ from ._pipeline.finalize import FinalizeMixin
 from ._pipeline.geology import GeologyMixin
 from ._pipeline.ingestion import IngestionMixin
 from ._pipeline.io import (
-        _append_figure_checkpoint,
-        _figure_checkpoint_path,
-        _json_safe_payload,
-        _load_figure_checkpoint,
-        _pdf_page_count,
-        _pdf_title_fingerprint,
-        _safe_write_json,
-        _short_sha256_file,
+    _append_figure_checkpoint,
+    _figure_checkpoint_path,
+    _json_safe_payload,
+    _load_figure_checkpoint,
+    _pdf_page_count,
+    _pdf_title_fingerprint,
+    _safe_write_json,
+    _short_sha256_file,
 )
 from ._pipeline.metadata import MetadataMixin
 from ._pipeline.range_chart import RangeChartMixin
 from ._pipeline.review import (
-        _correction_basename,
-        flag_review,
-        is_non_species_stub_row,
+    _correction_basename,
+    flag_review,
+    is_non_species_stub_row,
 )
 from ._pipeline.runtime import RuntimeMixin
 from ._pipeline.semantic import SemanticMixin
 from ._pipeline.services import PipelineServices
 from ._pipeline.workers import (
-        _drain_pool_writers,
-        _effective_spawn_stagger,
-        _memory_capped_workers,
-        _pending_futures,
-        _run_worker_process,
-        _total_physical_memory_mb,
-        _worker_timeout_for,
+    _drain_pool_writers,
+    _effective_spawn_stagger,
+    _memory_capped_workers,
+    _pending_futures,
+    _run_worker_process,
+    _total_physical_memory_mb,
+    _worker_timeout_for,
 )
 
 # --- Pre-filters for non-specimen content ----------------------------------
@@ -82,96 +82,95 @@ from ._pipeline.workers import (
 # evaluation harness and unit tests can import it without dragging in
 # the torch/gemma/paddleocr chain pulled by the full pipeline.
 from .association import (
-        _TAXON_STOP_WORDS,
-        _iou,
-        _label_in_pair_lookup,
-        _normalize_panel_label,
-        is_valid_panel_label,
-        match_panels,
+    _TAXON_STOP_WORDS,
+    _iou,
+    _label_in_pair_lookup,
+    _normalize_panel_label,
+    is_valid_panel_label,
+    match_panels,
 )
 from .config import PipelineConfig, data_outbound_policy_of
 from .converters import match_result_from_dict
 from .engine_mix import engine_mix
 from .gemma_postprocess import apply_gemma_to_matches, build_gemma_backend_from_config
 from .geology_extraction import (
-        ages_consistent,
-        build_knowledge_graph,
-        extract_geology_from_sections,
-        filter_links_consistent_with_anchor,
-        link_species_to_geology,
+    ages_consistent,
+    build_knowledge_graph,
+    extract_geology_from_sections,
+    filter_links_consistent_with_anchor,
+    link_species_to_geology,
 )
 from .grobid import GrobidClient, PipelineCancelledError, parse_paper_metadata_from_tei
 from .layout import (
-        choose_best_page,
-        detect_figure_regions,
-        detect_figure_regions_yolo,
-        extract_figure_number,
-        find_plate_pages,
-        render_pdf_pages,
+    choose_best_page,
+    detect_figure_regions,
+    detect_figure_regions_yolo,
+    extract_figure_number,
+    find_plate_pages,
+    render_pdf_pages,
 )
 from .llm_backends import (
-        _normalize_panel_dict,
-        resolve_llm_api_key,
-        resolve_llm_base_url,
-        resolve_llm_model,
+    _normalize_panel_dict,
+    resolve_llm_api_key,
+    resolve_llm_base_url,
+    resolve_llm_model,
 )
 from .ocr import OCRBackend, normalize_ocr_tokens
 from .paper_metadata_cleanup import looks_like_garbage_title
 from .preprocess import imread_unicode, imwrite_unicode, set_decode_cache_limit_mb
 from .provenance.stamp import build_provenance, config_hash, stamp_row
 from .range_chart_extractor import (
-        build_geology_links_for_panels,
-        classify_figure_type,
-        extract_range_chart,
+    build_geology_links_for_panels,
+    classify_figure_type,
+    extract_range_chart,
 )
 from .review import compute_confidence_profile, compute_review_tier
 from .review_match import correction_basename, row_matches_correction
 from .scale_bar import (
-        detect_scale_bar_length_px,
-        extract_scale_from_caption,
-        extract_scale_from_ocr_text,
-        merge_scale_info,
+    detect_scale_bar_length_px,
+    extract_scale_from_caption,
+    extract_scale_from_ocr_text,
+    merge_scale_info,
 )
 from .schema_models import ProvenanceRecord
 from .segmentation import (
-        PanelSegmenter,
-        SegmentationConfig,
-        count_expected_panels_from_caption,
+    PanelSegmenter,
+    SegmentationConfig,
+    count_expected_panels_from_caption,
 )
 from .semantic_engine import (
-        _MATCH_PANEL_SYSTEM,
-        CaptionPair,
-        PanelBox,
-        PanelMatch,
-        SemanticEngine,
-        get_prompt_registry_version,
-        species_supported_by_text,
+    _MATCH_PANEL_SYSTEM,
+    CaptionPair,
+    PanelBox,
+    PanelMatch,
+    SemanticEngine,
+    get_prompt_registry_version,
+    species_supported_by_text,
 )
 from .taxon import TaxonRecognizer, sanitize_species_for_writer, sanitize_species_value
 from .taxon_groups import NON_RADIOLARIAN_GENERA, taxon_group_for_species
 from .text_filters import (
-        looks_like_placeholder_caption as _looks_like_placeholder_caption,
+    looks_like_placeholder_caption as _looks_like_placeholder_caption,
 )
 from .types import (
-        CaptionEntity,
-        CaptionRecord,
-        FigureRegion,
-        MatchResult,
-        PanelCandidate,
-        PaperMetadata,
+    CaptionEntity,
+    CaptionRecord,
+    FigureRegion,
+    MatchResult,
+    PanelCandidate,
+    PaperMetadata,
 )
 from .utils import (
-        _append_jsonl,
-        _exclusive_file_lock,  # noqa: F401  (re-export: tests import from here)
-        ensure_dir,
-        slugify,
-        stable_id,
-        write_json,
-        write_jsonl,
+    _append_jsonl,
+    _exclusive_file_lock,  # noqa: F401  (re-export: tests import from here)
+    ensure_dir,
+    slugify,
+    stable_id,
+    write_json,
+    write_jsonl,
 )
 
 logger = logging.getLogger(__name__)
-
 
 
 # audit 2026-08-01 (D2): module-level lock serialising the
@@ -186,13 +185,11 @@ logger = logging.getLogger(__name__)
 _BACKEND_SWITCH_LOCK = threading.Lock()
 
 
-
 # Backward-compat alias. The previous name was imported by callers
 # outside this module (e.g. the audit log code), so keep it as an
 # explicit alias with a deprecation note rather than renaming
 # silently. New callers should use ``_short_sha256_file`` directly.
 _sha256_file = _short_sha256_file  # noqa: F811  (legacy alias for backward compat)
-
 
 
 # 2026-09-17 (2019-corpus false dedup): ResearchGate / publisher cover
@@ -212,13 +209,11 @@ _PDF_COVER_BOILERPLATE = (
 )
 
 
-
 _WORKER_TIMEOUT_BASE_SEC = 3600
 
 _WORKER_TIMEOUT_PER_PAGE_SEC = 120
 
 _WORKER_TIMEOUT_MAX_SEC = 14400
-
 
 
 # 2026-09-17 (W2.1, v4 67-paper visual audit): ~20 of 67 audited papers
@@ -285,7 +280,6 @@ _PAPER_STRONG_NON_PALEO = (
 )
 
 
-
 _ROMAN_MAP = {
     "i": 1,
     "ii": 2,
@@ -304,13 +298,11 @@ _ROMAN_MAP = {
 _PANEL_LABEL_SPAN_RE = re.compile(r"\(\s*([0-9]{1,3})\s*\)|\b([0-9]{1,3})\s*[.)]\s")
 
 
-
 # 2026-12-14 (audit pipeline_a P1-1): after a Cancel we still want to write
 # matches.jsonl/manifest/run_output.json so the returned rows and the file
 # agree, but only once no worker can append to matches.jsonl anymore. This
 # is how long we are willing to wait for in-flight LLM calls to unwind.
 _CANCEL_DRAIN_TIMEOUT = 5.0
-
 
 
 _PLATE_NO_RE = re.compile(r"_pl([IVXivx0-9]+)")
@@ -335,12 +327,10 @@ _PLATE_HEAD_RE = re.compile(
 )
 
 
-
 _TAXON_CAPTION_SHAPE_RE = re.compile(
     r"(?:\(\s*\d{1,3}(?:\s*[,–—-]\s*\d{1,3})*\s*\)|\b\d{1,3}\s*[).–-])\s+"
     r"[A-Z][a-z]{3,}\s+[a-z]{4,}"
 )
-
 
 
 # ``metadata.extraction_source`` values produced by the non-plate vision paths.
@@ -357,7 +347,6 @@ _NON_SPECIES_PANEL_PREFIXES = (
 )
 
 
-
 # ---------------------------------------------------------------------------
 # 2026-12-20 (live-test fix Task 11): per-figure checkpoint
 # ---------------------------------------------------------------------------
@@ -371,72 +360,78 @@ _NON_SPECIES_PANEL_PREFIXES = (
 # deliberate re-run starts clean.
 _FIGURE_CHECKPOINT_WRITE_LOCK = threading.Lock()
 
-class RadiolarianPipeline(RuntimeMixin, BatchMixin, IngestionMixin, RangeChartMixin, DetectionMixin, ContextMixin, GeologyMixin, SemanticMixin, FinalizeMixin, MetadataMixin):
 
-        # 2026-09-17 (speed fix D): guards the lazy-created plate-OCR token
-        # cache; class-level so bare instances (tests) still serialize.
-        _PLATE_OCR_CACHE_LOCK = threading.Lock()
+class RadiolarianPipeline(
+    RuntimeMixin,
+    BatchMixin,
+    IngestionMixin,
+    RangeChartMixin,
+    DetectionMixin,
+    ContextMixin,
+    GeologyMixin,
+    SemanticMixin,
+    FinalizeMixin,
+    MetadataMixin,
+):
+    # 2026-09-17 (speed fix D): guards the lazy-created plate-OCR token
+    # cache; class-level so bare instances (tests) still serialize.
+    _PLATE_OCR_CACHE_LOCK = threading.Lock()
 
+    # ----- Round 11 post-processing -------------------------------------------------
+    # ----- Round 12 post-processing -------------------------------------------------
+    # Stub panel_ids that are NOT real panels — they're container rows
+    # carrying paper-level context (location coordinates for maps,
+    # stratigraphic ranges for range charts, ingestion errors). They
+    # have done their job by the time we reach the end of
+    # ``_process_one_pdf`` (cross-link / range-chart linking pass has
+    # already copied their content to other rows), so we strip them.
+    _STUB_PANEL_IDS = frozenset(
+        {
+            "MAP_CONTEXT",
+            "RANGE_CHART",
+            "_ingestion_od_failed",
+            "_ingestion_grobid_failed",
+            # 2026-09-17 (v4 audit): worker-crash stub rows must never
+            # survive finalize into matches.jsonl — they previously leaked
+            # into the aggregate journal as paper "rows".
+            "_WORKER_CRASH",
+        }
+    )
 
-        # ----- Round 11 post-processing -------------------------------------------------
-        # ----- Round 12 post-processing -------------------------------------------------
-        # Stub panel_ids that are NOT real panels — they're container rows
-        # carrying paper-level context (location coordinates for maps,
-        # stratigraphic ranges for range charts, ingestion errors). They
-        # have done their job by the time we reach the end of
-        # ``_process_one_pdf`` (cross-link / range-chart linking pass has
-        # already copied their content to other rows), so we strip them.
-        _STUB_PANEL_IDS = frozenset(
-            {
-                "MAP_CONTEXT",
-                "RANGE_CHART",
-                "_ingestion_od_failed",
-                "_ingestion_grobid_failed",
-                # 2026-09-17 (v4 audit): worker-crash stub rows must never
-                # survive finalize into matches.jsonl — they previously leaked
-                # into the aggregate journal as paper "rows".
-                "_WORKER_CRASH",
-            }
-        )
+    # Higher-rank / non-radiolarian genera observed shipping as species in
+    # the v4 run (67-paper visual audit, 2026-09-16). Keyed by genus →
+    # taxon_group label. Deliberately a SMALL curated list: classic,
+    # unambiguous non-radiolarian taxa; anything ambiguous stays unmarked.
+    # 2026-12-20 (D): curated companion-genus table shared with converters
+    # and exporters via rlpe.taxon_groups.
+    _NON_RADIOLARIAN_GENERA: dict[str, str] = dict(NON_RADIOLARIAN_GENERA)
 
+    # ---- LLM-first extraction (new architecture) --------------------------------
+    # When an LLM backend is available, try to extract ALL panel→species mappings
+    # from the full figure image in a single LLM call. If this succeeds with
+    # sufficient confidence, skip the classical segmentation→OCR→matching pipeline
+    # entirely. This produces much higher accuracy because:
+    #   - The LLM sees the full plate and understands spatial relationships
+    #   - No error amplification from segmentation→OCR→matching cascade
+    #   - One call per figure instead of per-panel calls for stage 4
 
-        # Higher-rank / non-radiolarian genera observed shipping as species in
-        # the v4 run (67-paper visual audit, 2026-09-16). Keyed by genus →
-        # taxon_group label. Deliberately a SMALL curated list: classic,
-        # unambiguous non-radiolarian taxa; anything ambiguous stays unmarked.
-        # 2026-12-20 (D): curated companion-genus table shared with converters
-        # and exporters via rlpe.taxon_groups.
-        _NON_RADIOLARIAN_GENERA: dict[str, str] = dict(NON_RADIOLARIAN_GENERA)
+    # A lone panel from the LLM is accepted only at/above this confidence.
+    # Below it, the classical CV path may segment better (the LLM may have
+    # collapsed a multi-specimen plate into one). Tuned conservatively so a
+    # high-confidence single-panel micrograph is kept without retrying.
+    _LLM_FIRST_SINGLE_PANEL_MIN_CONF: float = 0.75
 
+    # Phase 61 Plan 4 (Bug 4.1): token budget for the LLM-first caption
+    # prompt. The historical hard-truncate at 2000 chars dropped the
+    # tail of long captions (Bandini 2011 pl09 = ~3500 chars). The
+    # runtime helper ``_truncate_caption_for_llm`` honours this cap
+    # when the active backend exposes a tokenizer; otherwise it falls
+    # back to ``DEFAULT_MAX_CHARS`` (4000). Kept on the class so
+    # tests can verify the budget is in a sensible range without
+    # instantiating the pipeline.
+    _LLM_FIRST_MAX_TOKENS: int = 4000
 
-        # ---- LLM-first extraction (new architecture) --------------------------------
-        # When an LLM backend is available, try to extract ALL panel→species mappings
-        # from the full figure image in a single LLM call. If this succeeds with
-        # sufficient confidence, skip the classical segmentation→OCR→matching pipeline
-        # entirely. This produces much higher accuracy because:
-        #   - The LLM sees the full plate and understands spatial relationships
-        #   - No error amplification from segmentation→OCR→matching cascade
-        #   - One call per figure instead of per-panel calls for stage 4
-
-        # A lone panel from the LLM is accepted only at/above this confidence.
-        # Below it, the classical CV path may segment better (the LLM may have
-        # collapsed a multi-specimen plate into one). Tuned conservatively so a
-        # high-confidence single-panel micrograph is kept without retrying.
-        _LLM_FIRST_SINGLE_PANEL_MIN_CONF: float = 0.75
-
-
-        # Phase 61 Plan 4 (Bug 4.1): token budget for the LLM-first caption
-        # prompt. The historical hard-truncate at 2000 chars dropped the
-        # tail of long captions (Bandini 2011 pl09 = ~3500 chars). The
-        # runtime helper ``_truncate_caption_for_llm`` honours this cap
-        # when the active backend exposes a tokenizer; otherwise it falls
-        # back to ``DEFAULT_MAX_CHARS`` (4000). Kept on the class so
-        # tests can verify the budget is in a sensible range without
-        # instantiating the pipeline.
-        _LLM_FIRST_MAX_TOKENS: int = 4000
-
-
-        _LLM_FIRST_SYSTEM_PROMPT = """You are an expert paleontologist specializing in radiolarian microfossils. You will see an image of a radiolarian plate (figure) from a scientific publication, along with its caption text.
+    _LLM_FIRST_SYSTEM_PROMPT = """You are an expert paleontologist specializing in radiolarian microfossils. You will see an image of a radiolarian plate (figure) from a scientific publication, along with its caption text.
 
     Your task: identify every distinct specimen panel (sub-figure) in this plate and determine its label (A, B, C... or 1, 2, 3... as printed on the image) and the Latin binomial species name.
 

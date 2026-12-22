@@ -19,14 +19,20 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-SRC = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(
-    "/home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches_v1_final_gated.jsonl"
+SRC = (
+    Path(sys.argv[1])
+    if len(sys.argv) > 1
+    else Path(
+        "/home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches_v1_final_gated.jsonl"
+    )
 )
 OUT = Path("/home/user/shenyaxuan/Radiolaria_Production/work/gbdb_prep")
 OUT.mkdir(parents=True, exist_ok=True)
 
 QUAL = re.compile(r"\b(cf|aff|s\.?\sl?|s\.?\ss?|sp|spp|indet|gen|nov|ex)\b\.?|\?", re.I)
-AUTHOR = re.compile(r"[,\s]+(?:\(?[A-Z][A-Za-zü-]+(?:\s+(?:von|de|van|del|della))?\s*,?\s*\(?\.?\s*\d{3,4}\)?|\(?[A-Z][A-Za-zü-]+(?:\s*&\s*[A-Z][A-Za-zü-]+)?,?\s*\d{3,4}\)?)\s*$")
+AUTHOR = re.compile(
+    r"[,\s]+(?:\(?[A-Z][A-Za-zü-]+(?:\s+(?:von|de|van|del|della))?\s*,?\s*\(?\.?\s*\d{3,4}\)?|\(?[A-Z][A-Za-zü-]+(?:\s*&\s*[A-Z][A-Za-zü-]+)?,?\s*\d{3,4}\)?)\s*$"
+)
 GENUS_RE = re.compile(r"^[A-Z][a-z]+(?:-u[mns]?|[a-z]*)$")  # 首词:首字母大写+拉丁小写(容连字符)
 SEP = re.compile(r"\s*(?:/|;|\bor\b|或)\s*")
 
@@ -38,7 +44,14 @@ def parse_name(raw: str):
         return None
     multi = bool(SEP.search(s)) and len(SEP.split(s)) > 1
     parts = SEP.split(s) if multi else [s]
-    out = {"genus": "", "epithet": "", "qualifier": "", "authority": "", "multi": multi, "ok": False}
+    out = {
+        "genus": "",
+        "epithet": "",
+        "qualifier": "",
+        "authority": "",
+        "multi": multi,
+        "ok": False,
+    }
     if multi:
         return out | {"genus": s}  # 整串暂存,后续拆行处理
     m = AUTHOR.search(s)
@@ -50,7 +63,9 @@ def parse_name(raw: str):
     toks = s.split(" ")
     keep = []
     for t in toks:
-        if re.fullmatch(r"\?+", t) or re.fullmatch(r"(cf|aff|s\.l|s\.s|s\.l|s\.s|sp|spp|indet|gen\.nov|nov)\.?", t, re.I):
+        if re.fullmatch(r"\?+", t) or re.fullmatch(
+            r"(cf|aff|s\.l|s\.s|s\.l|s\.s|sp|spp|indet|gen\.nov|nov)\.?", t, re.I
+        ):
             qtokens.append(t)
         else:
             keep.append(t)
@@ -74,13 +89,13 @@ def parse_name(raw: str):
 
 
 def main():
-    genera_rows = Counter()          # 属名 → 行数
-    genera_with_ep = Counter()       # 属名 → 带种名行数(=该属双名行数)
-    binom_counter = Counter()        # "属 种" → 行数
+    genera_rows = Counter()  # 属名 → 行数
+    genera_with_ep = Counter()  # 属名 → 带种名行数(=该属双名行数)
+    binom_counter = Counter()  # "属 种" → 行数
     binom_qual = defaultdict(Counter)
     binom_auth = defaultdict(Counter)
     others = Counter()
-    plain_genus = Counter()          # 纯属名(无种名)串 → 行数
+    plain_genus = Counter()  # 纯属名(无种名)串 → 行数
     stats = Counter()
 
     with SRC.open(encoding="utf-8") as f:
@@ -127,7 +142,9 @@ def main():
                 stats["bad_epithet"] += 1
 
     inv = {
-        "genera": {g: {"n": n, "binom_n": genera_with_ep.get(g, 0)} for g, n in genera_rows.items()},
+        "genera": {
+            g: {"n": n, "binom_n": genera_with_ep.get(g, 0)} for g, n in genera_rows.items()
+        },
         "binomens": {
             k: {"n": n, "qual": dict(binom_qual[k]), "auth": dict(binom_auth[k])}
             for k, n in binom_counter.items()
@@ -139,9 +156,11 @@ def main():
     (OUT / "name_inventory.json").write_text(
         json.dumps(inv, ensure_ascii=False, indent=1), encoding="utf-8"
     )
-    print(f"属(首词唯一): {len(genera_rows)} | 双名唯一: {len(binom_counter)} | 纯属名串: {len(plain_genus)} | 可疑/多名: {len(others)}")
+    print(
+        f"属(首词唯一): {len(genera_rows)} | 双名唯一: {len(binom_counter)} | 纯属名串: {len(plain_genus)} | 可疑/多名: {len(others)}"
+    )
     print("stats:", dict(stats))
-    print(f"输出: {OUT/'name_inventory.json'}")
+    print(f"输出: {OUT / 'name_inventory.json'}")
 
 
 if __name__ == "__main__":

@@ -73,8 +73,12 @@ def phylo_for(taxon_id: str):
     r0 = recs[0]
     return {
         "lineage": radiolarian_of(r0),
-        "phl": r0.get("phl"), "cll": r0.get("cll"), "odl": r0.get("odl"), "fml": r0.get("fml"),
-        "rank": r0.get("rnk"), "name": r0.get("nam"),
+        "phl": r0.get("phl"),
+        "cll": r0.get("cll"),
+        "odl": r0.get("odl"),
+        "fml": r0.get("fml"),
+        "rank": r0.get("rnk"),
+        "name": r0.get("nam"),
     }
 
 

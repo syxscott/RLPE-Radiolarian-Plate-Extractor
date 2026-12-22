@@ -26,6 +26,7 @@ tests/test_bbox_normalize_2026_09_28.py 的 25 夹具同语义;species 判定
 
 回滚:删 matches_final.jsonl + final_dataset_report.json。
 """
+
 import json
 import math
 import os
@@ -101,9 +102,12 @@ def normalize_bbox_inplace(bbox, panel_size=None):
         if panel_size:
             W, H = panel_size
             w, h = x2, y2
-            if (0 < w <= W + 5 and 0 < h <= H + 5
-                    and abs(w - W) <= max(10, W * 0.25)
-                    and abs(h - H) <= max(10, H * 0.25)):
+            if (
+                0 < w <= W + 5
+                and 0 < h <= H + 5
+                and abs(w - W) <= max(10, W * 0.25)
+                and abs(h - H) <= max(10, H * 0.25)
+            ):
                 return [x1, y1, x1 + w, y1 + h]
         # 倒置角点:整体取 min/max 对角(分别 swap 会再产生倒置)
         return [min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)]
@@ -193,7 +197,9 @@ def main() -> None:
 
             md = winner.setdefault("metadata", {})
             v = md.get("needs_review")
-            stats["needs_review_before"]["True" if v is True else "False" if v is False else "missing"] += 1
+            stats["needs_review_before"][
+                "True" if v is True else "False" if v is False else "missing"
+            ] += 1
 
             # Step2 bbox 归一化(在 tristate 判定之前 —— Bug N2 修复点)
             bb = winner.get("bbox")
@@ -203,6 +209,7 @@ def main() -> None:
                 if pp and os.path.exists(pp):
                     try:
                         from PIL import Image
+
                         with Image.open(pp) as _im:
                             panel_size = _im.size
                     except Exception:
@@ -259,7 +266,9 @@ def main() -> None:
                 stats["n_species_present_after"] += 1
 
             v2 = md.get("needs_review")
-            stats["needs_review_after"]["True" if v2 is True else "False" if v2 is False else "missing"] += 1
+            stats["needs_review_after"][
+                "True" if v2 is True else "False" if v2 is False else "missing"
+            ] += 1
             if v2 is False:
                 stats["n_false_final"] += 1
             else:

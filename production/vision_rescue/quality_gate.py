@@ -15,6 +15,7 @@
 
 全部只标(needs_review=True + reason + image_trusted=False)不删行。
 """
+
 import json
 import re
 import sys
@@ -25,8 +26,16 @@ sys.path.insert(0, "/home/user/shenyaxuan/RLPE-Radiolarian-Plate-Extractor/src")
 from PIL import Image
 
 ROOT = Path("/home/user/shenyaxuan/Radiolaria_Production")
-SRC = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "work" / "manifests" / "matches_final_enriched_v3.jsonl"
-OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / "work" / "manifests" / "matches_final_enriched_v4.jsonl"
+SRC = (
+    Path(sys.argv[1])
+    if len(sys.argv) > 1
+    else ROOT / "work" / "manifests" / "matches_final_enriched_v3.jsonl"
+)
+OUT = (
+    Path(sys.argv[2])
+    if len(sys.argv) > 2
+    else ROOT / "work" / "manifests" / "matches_final_enriched_v4.jsonl"
+)
 REPORT = ROOT / "work" / "manifests" / "quality_gate_report.json"
 # 2026-10-21 (B2 fix): 资产文件缺失时不让 import 崩(门禁逻辑可被单测
 # 导入;生产机上文件存在,行为不变)。
@@ -125,9 +134,16 @@ def main():
                     md["review_reasons"] = reasons
                     stats["non_radiolarian_taxon"] += 1
                 else:
-                    merged = " ".join(filter(None, [
-                        r.get("caption_snippet"), r.get("ocr_text"),
-                        (r.get("metadata") or {}).get("panel_ocr_text")]))
+                    merged = " ".join(
+                        filter(
+                            None,
+                            [
+                                r.get("caption_snippet"),
+                                r.get("ocr_text"),
+                                (r.get("metadata") or {}).get("panel_ocr_text"),
+                            ],
+                        )
+                    )
                     if genus and genus not in CANON_SET and not RADI_RE.search(merged):
                         mark_needs_review(md)
                         reasons = list(md.get("review_reasons") or [])
@@ -138,8 +154,9 @@ def main():
                     else:
                         stats["genus_ok"] += 1
             out.write(json.dumps(r, ensure_ascii=False) + "\n")
-    REPORT.write_text(json.dumps({"n_rows": n, **dict(stats)}, ensure_ascii=False, indent=1),
-                      encoding="utf-8")
+    REPORT.write_text(
+        json.dumps({"n_rows": n, **dict(stats)}, ensure_ascii=False, indent=1), encoding="utf-8"
+    )
     print(json.dumps({"n_rows": n, **dict(stats)}, ensure_ascii=False, indent=2))
 
 

@@ -15,6 +15,7 @@
 断点续跑:work/vision_rescue/<pid>.json 存在即跳过。
 用法: python rescue_extract.py [--limit N] [--pids file]
 """
+
 import glob
 import json
 import os
@@ -39,19 +40,28 @@ MAX_OUTPUT_TOKENS = 8000  # GLM thinking 吃预算,2048 会截空(冒烟实证)
 
 PLATE_HEAD_RE = re.compile(
     r"(图版\s*\d+\s*说明|图版说明|explanation\s+of\s+plates?|plates?\s+\d+)"
-    r"|^(?:固版|圄版|图版)\s*\d+", re.IGNORECASE)
+    r"|^(?:固版|圄版|图版)\s*\d+",
+    re.IGNORECASE,
+)
 FIGHEAD_RE = re.compile(
-    r"^(?:fig|fig\.|figs|plate|pl\.|taf\.|abb|text-?fig|图版|图\s*\d)", re.IGNORECASE)
+    r"^(?:fig|fig\.|figs|plate|pl\.|taf\.|abb|text-?fig|图版|图\s*\d)", re.IGNORECASE
+)
 SELF_REF_RE = re.compile(r"(图版|plate)\s*([0-9]+|[IVXLCDM]+)", re.IGNORECASE)
-AUTHOR_YEAR_RE = re.compile(r"[A-Z][a-zA-Z\-\u00C0-\u017F]+(?:\s+(?:et|and|&)\s+[A-Z][a-zA-Z\-]+)*\s*,\s*(?:19|20)\d{2}")
+AUTHOR_YEAR_RE = re.compile(
+    r"[A-Z][a-zA-Z\-\u00C0-\u017F]+(?:\s+(?:et|and|&)\s+[A-Z][a-zA-Z\-]+)*\s*,\s*(?:19|20)\d{2}"
+)
 
 
 def make_backend():
     s = load_llm_settings()
     return AnthropicCompatBackend(
-        api_key=s.api_key, base_url=s.base_url, model=s.model,
+        api_key=s.api_key,
+        base_url=s.base_url,
+        model=s.model,
         max_output_tokens=MAX_OUTPUT_TOKENS,
-        max_concurrent=MAX_CONCURRENT, timeout_sec=300, max_retries=4,
+        max_concurrent=MAX_CONCURRENT,
+        timeout_sec=300,
+        max_retries=4,
         data_outbound_policy="api_redacted",
     )
 
@@ -103,10 +113,12 @@ def load_od(pid):
             if isinstance(o, dict):
                 src = o.get("source")
                 if src and "imageFile" in str(src):
-                    imgs.append({
-                        "path": os.path.join(img_dir, os.path.basename(str(src))),
-                        "page": o.get("page number"),
-                    })
+                    imgs.append(
+                        {
+                            "path": os.path.join(img_dir, os.path.basename(str(src))),
+                            "page": o.get("page number"),
+                        }
+                    )
                 for v in o.values():
                     collect(v)
             elif isinstance(o, list):
@@ -126,13 +138,14 @@ def load_od(pid):
 
 # ---------------- 通道② 文本:图注说明节定位 + 引用重建 ----------------
 
+
 def locate_caption_section(backend, paras):
     """定位本书图注说明节:heading 锚点优先,否则 LLM 判段落群。返回 (start_idx, end_idx) 或 None。"""
     for i, (p, _) in enumerate(paras):
         if PLATE_HEAD_RE.search(p[:40]):
             return i, len(paras)
     # LLM 兜底:取文本后 40% 段落判是否含说明节
-    tail = paras[max(0, int(len(paras) * 0.6)):]
+    tail = paras[max(0, int(len(paras) * 0.6)) :]
     sample = "\n".join(p[:200] for p, _ in tail)[:3000]
     if len(sample) < 100:
         return None
@@ -143,7 +156,8 @@ def locate_caption_section(backend, paras):
             "section (per-plate caption lists mapping figure numbers to species, e.g. "
             "'Plate 12: 1-8. Genus species ...')? Answer ONLY JSON: "
             '{"has_section": true/false, "starts_with_excerpt": "<first 60 chars of the '
-            'section, copied exactly from the text>"}\n\nTEXT:\n' + sample),
+            'section, copied exactly from the text>"}\n\nTEXT:\n' + sample
+        ),
     )
     j = loose_json(res)
     if not j or not j.get("has_section"):
@@ -169,14 +183,15 @@ def rebuild_citations(backend, text_block, raw_for_anchor):
             "species-figure associations, output an empty list. Output ONLY JSON: "
             '{"citations": [{"species": "Genus species", "plate": "11", "figs": "44"}]} '
             "(plate may be empty string when the monograph numbers figures continuously)\n\n"
-            f"TEXT:\n{text_block[:3500]}"),
+            f"TEXT:\n{text_block[:3500]}"
+        ),
     )
     j = loose_json(res)
     if not j:
         return [], 0, 0
     kept, hallucinated, total = [], 0, 0
     compact_raw = re.sub(r"\s+", "", raw_for_anchor)
-    for c in (j.get("citations") or []):
+    for c in j.get("citations") or []:
         total += 1
         sp = str(c.get("species") or "").strip()
         if not sp:
@@ -185,8 +200,7 @@ def rebuild_citations(backend, text_block, raw_for_anchor):
         if re.sub(r"\s+", "", sp).lower() not in compact_raw.lower():
             hallucinated += 1
             continue
-        kept.append((sp, str(c.get("plate") or "").strip(),
-                     str(c.get("figs") or "").strip()))
+        kept.append((sp, str(c.get("plate") or "").strip(), str(c.get("figs") or "").strip()))
     return kept, hallucinated, total
 
 
@@ -209,9 +223,15 @@ def text_channel(backend, paras, pid=None):
     cache = OUTDIR / f"{pid}_textcit.json" if pid else None
     if cache and cache.exists():
         try:
-            return {(k[0], k[1]): set(v) for k, v in
-                    json.loads(cache.read_text(encoding="utf-8")).items()}, \
-                   {"cached": True}, 0, 0
+            return (
+                {
+                    (k[0], k[1]): set(v)
+                    for k, v in json.loads(cache.read_text(encoding="utf-8")).items()
+                },
+                {"cached": True},
+                0,
+                0,
+            )
         except (ValueError, KeyError):
             pass
     sec = locate_caption_section(backend, paras)
@@ -261,9 +281,10 @@ def text_channel(backend, paras, pid=None):
                     key = (int(pn) if pn else None, f)
                     cit_map.setdefault(key, set()).add(sp)
     if cache:
-        cache.write_text(json.dumps(
-            {json.dumps(k): sorted(v) for k, v in cit_map.items()},
-            ensure_ascii=False), encoding="utf-8")
+        cache.write_text(
+            json.dumps({json.dumps(k): sorted(v) for k, v in cit_map.items()}, ensure_ascii=False),
+            encoding="utf-8",
+        )
     return cit_map, stats, hallucinated, total
 
 
@@ -276,7 +297,8 @@ VIS_PROMPT = (
     '{"is_plate": true, "plate_no": "11", "fig_nos": ["44", "45"], '
     '"printed_species": ["Genus species"]}.\n'
     "If it is body text / references / chart / cover, output ONLY: "
-    '{"is_plate": false}')
+    '{"is_plate": false}'
+)
 
 
 def vision_channel(backend, imgs, pid=None):
@@ -296,15 +318,19 @@ def vision_channel(backend, imgs, pid=None):
         except Exception:
             return None
         res = backend.infer_panel(
-            panel_image=pil, caption_text="", ocr_labels=[],
+            panel_image=pil,
+            caption_text="",
+            ocr_labels=[],
             system_prompt="You output ONLY a JSON object.",
-            user_prompt=VIS_PROMPT)
+            user_prompt=VIS_PROMPT,
+        )
         j = loose_json(res)
         if not j or not j.get("is_plate"):
             return None
         figs = [str(x) for x in (j.get("fig_nos") or []) if str(x).strip().isdigit()]
         return {
-            "path": im["path"], "page": im.get("page"),
+            "path": im["path"],
+            "page": im.get("page"),
             "plate_no": str(j.get("plate_no") or "").strip(),
             "figs": figs,
             "printed_species": [str(x) for x in (j.get("printed_species") or []) if x],
@@ -322,6 +348,7 @@ def vision_channel(backend, imgs, pid=None):
 
 # ---------------- join + 落行 ----------------
 
+
 def build_rows(pid, cit_map, plates):
     rows = []
     plate_no_by_path = {}
@@ -337,8 +364,7 @@ def build_rows(pid, cit_map, plates):
             species_set = cit_map.get(key)
             if species_set is None and pn is None:
                 # plate 号缺失:尝试任意 plate 的同 fig(仅当唯一)
-                cands = {sp for (p, f), sps in cit_map.items()
-                         if f == fig for sp in sps}
+                cands = {sp for (p, f), sps in cit_map.items() if f == fig for sp in sps}
                 if len(cands) == 1:
                     species_set = cands
             if not species_set:
@@ -352,49 +378,50 @@ def build_rows(pid, cit_map, plates):
                     "extraction_method": "vision_rescue",
                     "extraction_source": "vision_rescue",
                     "needs_review": True,
-                    "review_reasons": ["vision_read_from_image",
-                                       "caption_reconstructed"],
+                    "review_reasons": ["vision_read_from_image", "caption_reconstructed"],
                     "page_index": pl.get("page"),
                 }
-                rows.append({
-                    "paper_id": pid,
-                    "figure_id": f"vr_{pid[:12]}_p{pl.get('page')}",
-                    "panel_id": f"fig{fig}",
-                    "species": sp,
-                    "label_text": f"fig.{fig}",
-                    "panel_path": pl["path"],
-                    "bbox": None,
-                    "confidence": 0.45,
-                    "caption_snippet": None,
-                    "ocr_text": None,
-                    "metadata": md,
-                })
+                rows.append(
+                    {
+                        "paper_id": pid,
+                        "figure_id": f"vr_{pid[:12]}_p{pl.get('page')}",
+                        "panel_id": f"fig{fig}",
+                        "species": sp,
+                        "label_text": f"fig.{fig}",
+                        "panel_path": pl["path"],
+                        "bbox": None,
+                        "confidence": 0.45,
+                        "caption_snippet": None,
+                        "ocr_text": None,
+                        "metadata": md,
+                    }
+                )
     # 病型 B 兜底:图版页印刷标签但图注无引用
     for pl in plates:
         pn = plate_no_by_path[pl["path"]]
         for sp in pl.get("printed_species", []):
-            if not any(r["species"] == sp and r["panel_path"] == pl["path"]
-                       for r in rows):
-                rows.append({
-                    "paper_id": pid,
-                    "figure_id": f"vr_{pid[:12]}_p{pl.get('page')}",
-                    "panel_id": None,
-                    "species": sp,
-                    "label_text": None,
-                    "panel_path": pl["path"],
-                    "bbox": None,
-                    "confidence": 0.35,
-                    "caption_snippet": None,
-                    "ocr_text": None,
-                    "metadata": {
-                        "extraction_method": "vision_rescue",
-                        "extraction_source": "vision_rescue",
-                        "needs_review": True,
-                        "review_reasons": ["vision_read_from_image",
-                                           "plate_label_no_caption"],
-                        "page_index": pl.get("page"),
-                    },
-                })
+            if not any(r["species"] == sp and r["panel_path"] == pl["path"] for r in rows):
+                rows.append(
+                    {
+                        "paper_id": pid,
+                        "figure_id": f"vr_{pid[:12]}_p{pl.get('page')}",
+                        "panel_id": None,
+                        "species": sp,
+                        "label_text": None,
+                        "panel_path": pl["path"],
+                        "bbox": None,
+                        "confidence": 0.35,
+                        "caption_snippet": None,
+                        "ocr_text": None,
+                        "metadata": {
+                            "extraction_method": "vision_rescue",
+                            "extraction_source": "vision_rescue",
+                            "needs_review": True,
+                            "review_reasons": ["vision_read_from_image", "plate_label_no_caption"],
+                            "page_index": pl.get("page"),
+                        },
+                    }
+                )
     return rows
 
 
@@ -404,8 +431,10 @@ def process_one(backend, pid):
         return pid, "cached"
     d, paras, imgs = load_od(pid)
     if not imgs:
-        out_path.write_text(json.dumps({"pid": pid, "rows": [], "note": "no images"},
-                                       ensure_ascii=False), encoding="utf-8")
+        out_path.write_text(
+            json.dumps({"pid": pid, "rows": [], "note": "no images"}, ensure_ascii=False),
+            encoding="utf-8",
+        )
         return pid, "no-images"
     cit_map, tstats, hallucinated, total = {}, {}, 0, 0
     try:
@@ -421,19 +450,33 @@ def process_one(backend, pid):
     # sanitize 把关(12 类封闭域规则;drop 即丢弃)
     kept = []
     for r in rows:
-        res = sanitize_species_value(str(r["species"]),
-                                     caption=r.get("caption_snippet") or "")
+        res = sanitize_species_value(str(r["species"]), caption=r.get("caption_snippet") or "")
         if res.action == "drop":
             continue
         r["species"] = res.species or r["species"]
         kept.append(r)
-    out_path.write_text(json.dumps({
-        "pid": pid, "n_rows": len(kept), "rows": kept,
-        "stats": {"citations": len(cit_map), "plates": len(plates),
-                  "hallucinated": hallucinated, "citations_total": total,
-                  **tstats},
-    }, ensure_ascii=False), encoding="utf-8")
-    return pid, f"{len(kept)} rows (cite={len(cit_map)} halluc={hallucinated}/{total} plates={len(plates)})"
+    out_path.write_text(
+        json.dumps(
+            {
+                "pid": pid,
+                "n_rows": len(kept),
+                "rows": kept,
+                "stats": {
+                    "citations": len(cit_map),
+                    "plates": len(plates),
+                    "hallucinated": hallucinated,
+                    "citations_total": total,
+                    **tstats,
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    return (
+        pid,
+        f"{len(kept)} rows (cite={len(cit_map)} halluc={hallucinated}/{total} plates={len(plates)})",
+    )
 
 
 def main():
@@ -464,8 +507,10 @@ def main():
             if n_done % 10 == 0 or "rows" in str(msg):
                 rate = n_done / (time.time() - t0) * 60
                 eta = (len(pids) - n_done) / max(rate, 0.1)
-                print(f"[{n_done}/{len(pids)}] {pid[:10]}: {msg} | {rate:.1f}篇/分 ETA {eta:.0f}分",
-                      flush=True)
+                print(
+                    f"[{n_done}/{len(pids)}] {pid[:10]}: {msg} | {rate:.1f}篇/分 ETA {eta:.0f}分",
+                    flush=True,
+                )
     print("DONE", flush=True)
 
 
