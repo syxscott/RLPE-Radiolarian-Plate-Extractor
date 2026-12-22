@@ -1,12 +1,38 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import _compat
 
 
 class IngestionGrobidMixin:
+    if TYPE_CHECKING:
+        _apply_cross_figure_linker: Any
+        _apply_geo_vision: Any
+        _apply_morphology_enrichment: Any
+        _apply_stage3_bbox_crops: Any
+        _cancel_event: Any
+        _cross_figure_reassign: Any
+        _cross_link_map_and_range_chart: Any
+        _emit_progress: Any
+        _enter_od_grobid_guard: Any
+        _exit_od_grobid_guard: Any
+        _fallback_process_without_captions: Any
+        _finalize_rows: Any
+        _grobid_in_progress: Any
+        _grobid_lock: Any
+        _link_range_chart_geology: Any
+        _paper_knowledge_graphs: Any
+        _process_one_pdf_od: Any
+        _process_region: Any
+        _set_paper_support_text: Any
+        _update_paper_context: Any
+        config: Any
+        gemma_runtime: Any
+        grobid: Any
+        semantic_engine: Any
+
     def _process_one_pdf_grobid(self, paper_id: str, pdf_path: Path) -> list[dict[str, Any]]:
         # audit 2026-07-31: depth-guard the GROBID entry too. The
         # OD "success but zero results" branches re-enter this

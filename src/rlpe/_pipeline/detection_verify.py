@@ -1,11 +1,17 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import _compat
 
 
 class DetectionVerifyMixin:
+    if TYPE_CHECKING:
+        _plate_ocr_image_hash: Any
+        _plate_ocr_tokens_cache_get_entry: Any
+        _plate_ocr_tokens_cache_put: Any
+        config: Any
+
     def _verify_panel_pairings(
         self, results: list[dict[str, Any]], paper_id: str
     ) -> list[dict[str, Any]]:
@@ -174,7 +180,7 @@ class DetectionVerifyMixin:
                 continue  # plate carries no readable printed numbers
 
             # per-row: digits whose centre falls inside the row's bbox
-            reads: dict[int, tuple[str, list[str]]] = {}
+            reads: dict[int, tuple[str, list[str], list[str]]] = {}
             frag_rows: set[int] = set()
             for r in rows:
                 bbox = r.get("bbox")

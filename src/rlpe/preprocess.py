@@ -21,6 +21,8 @@ import numpy as np
 # ``PipelineConfig.image_decode_cache_mb`` (default 256 MB); ``0``
 # disables caching. Retune at runtime with ``set_decode_cache_limit_mb``.
 _DEFAULT_DECODE_CACHE_MB = 256
+
+
 _MISS = object()
 
 
@@ -63,9 +65,9 @@ class _BoundedDecodeCache:
             limit_bytes = self.limit_bytes
             if limit_bytes <= 0 or nbytes > limit_bytes:
                 return
-            previous = self._store.pop(key, _MISS)
-            if previous is not _MISS:
-                self._bytes -= 0 if previous is None else int(previous.nbytes)
+            previous = self._store.pop(key, None)
+            if previous is not None:
+                self._bytes -= int(previous.nbytes)
             self._store[key] = value
             self._bytes += nbytes
             while self._bytes > limit_bytes and self._store:

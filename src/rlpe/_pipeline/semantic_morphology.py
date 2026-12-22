@@ -1,11 +1,16 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import _compat
 
 
 class SemanticMorphologyMixin:
+    if TYPE_CHECKING:
+        _paper_morphologies: Any
+        config: Any
+        semantic_engine: Any
+
     def _apply_morphology_enrichment(
         self,
         rows: list[dict[str, Any]],

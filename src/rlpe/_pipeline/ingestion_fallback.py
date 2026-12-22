@@ -1,12 +1,20 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..types import PaperMetadata
 from . import _compat
 
 
 class IngestionFallbackMixin:
+    if TYPE_CHECKING:
+        _emit_progress: Any
+        _paper_knowledge_graphs: Any
+        _process_region: Any
+        config: Any
+        gemma_runtime: Any
+        taxon: Any
+
     def _fallback_process_without_captions(
         self,
         paper_id: str,

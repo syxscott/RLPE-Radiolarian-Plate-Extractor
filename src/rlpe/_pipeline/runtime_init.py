@@ -3,7 +3,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from ..config import PipelineConfig
-from ..semantic_engine import SemanticEngine
 from . import _compat
 from .services import PipelineServices
 
@@ -12,6 +11,9 @@ if TYPE_CHECKING:
 
 
 class RuntimeInitMixin:
+    if TYPE_CHECKING:
+        _services: Any
+
     def __init__(
         self,
         config: PipelineConfig,
@@ -151,14 +153,14 @@ class RuntimeInitMixin:
             checkpoint=config.extra.get("sam2_checkpoint"),
             model_cfg=config.extra.get("sam2_model_cfg"),
         )
-        self._od_extractor = None
+        self._services().od_extractor = None
         self._od_lock = _compat.threading.Lock()
-        self.gemma_runtime = None
+        self._services().gemma_runtime = None
         # SemanticEngine: 5-stage semantic engine. Initialized only when LLM backend
         # is available AND the user explicitly opts in via
         # ``llm_enhanced_mode = True`` (Round 16 audit: was asymmetric — ON
         # by default for LLM, opt-in for others; now opt-in for all).
-        self.semantic_engine: SemanticEngine | None = None
+        self._services().semantic_engine = None
         # BLOCKER BL-1 (audit 2026-09-01): must be RLock, not Lock.
         # The Gemma4 fallback path acquires _gemma_lock inside
         # ``_apply_gemma_with_fallback`` *while already holding* the same
@@ -356,16 +358,20 @@ class RuntimeInitMixin:
             if use_cloud_llm and backend_name not in anthropic_backends:
                 self.config.extra["llm_backend"] = "anthropic"
                 backend_name = "anthropic"  # sync local for FallbackHandler gate below
-            self.gemma_runtime = _compat.build_gemma_backend_from_config(self.config.extra)
-            self.gemma_runtime.cancel_event = getattr(self, "_cancel_event", None)
+            self._services().gemma_runtime = _compat.build_gemma_backend_from_config(
+                self.config.extra
+            )
+            self._services().gemma_runtime.cancel_event = getattr(self, "_cancel_event", None)
             # audit 2026-07-31: wire the configured fallback backend
             # name into the backend so a 4xx error can raise
             # FallbackRecommendedError with the name attached. Without
             # this the fallback feature was dead code (nothing ever
             # called set_fallback_backend).
             fb_name = self.config.extra.get("fallback_llm_backend")
-            if fb_name and hasattr(self.gemma_runtime, "backend"):
-                setter = getattr(self.gemma_runtime.backend, "set_fallback_backend", None)
+            if fb_name and hasattr(self._services().gemma_runtime, "backend"):
+                setter = getattr(
+                    self._services().gemma_runtime.backend, "set_fallback_backend", None
+                )
                 if setter is not None:
                     try:
                         setter(fb_name)
@@ -394,7 +400,7 @@ class RuntimeInitMixin:
                 # (ANTHROPIC_MODEL=MiniMax-M2.7-highspeed overriding the
                 # intended model) ran for hours before anyone noticed.
                 # Print the resolved identity + call knobs on every init.
-                _b = getattr(self.gemma_runtime, "backend", None)
+                _b = getattr(self._services().gemma_runtime, "backend", None)
                 _compat.logger.info(
                     "Anthropic-compatible LLM backend ready "
                     "(model=%s base_url=%s thinking=%s budget=%s max_concurrent=%s "
@@ -408,7 +414,7 @@ class RuntimeInitMixin:
                     bool(self.config.extra.get("llm_interactive", False)),
                 )
         except Exception as exc:
-            self.gemma_runtime = None
+            self._services().gemma_runtime = None
             self.config.extra["gemma_init_error"] = str(exc)
             _compat.logger.warning("Gemma4 backend init failed: %s", exc)
             # Audit 2026-09-07: surface in run_output.warnings (was a
@@ -427,7 +433,7 @@ class RuntimeInitMixin:
         # ``llm_enhanced_mode = True`` so no vendor gets a privileged
         # default. Users who previously relied on the LLM auto-
         # enable must set llm_enhanced_mode=True in their config.
-        if self.gemma_runtime is not None:
+        if self._services().gemma_runtime is not None:
             want_m3 = self.config.extra.get("llm_enhanced_mode", False)
             if want_m3:
                 llm_cfg = {k: v for k, v in self.config.extra.items() if k.startswith("llm_")}
@@ -443,8 +449,8 @@ class RuntimeInitMixin:
                 diag = _os.environ.get("RLPE_M3_DIAG_DIR")
                 if diag:
                     llm_cfg.setdefault("llm_diagnostic_dir", diag)
-                self.semantic_engine = _compat.SemanticEngine(
-                    backend=self.gemma_runtime.backend,
+                self._services().semantic_engine = _compat.SemanticEngine(
+                    backend=self._services().gemma_runtime.backend,
                     config=llm_cfg,
                     # audit 2026-08-01 (M16): forward the pipeline's
                     # cancel_event so the engine's retry-loop back-off

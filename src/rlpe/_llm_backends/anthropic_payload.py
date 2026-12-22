@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .errors import ImageRedactionError
 from .images import _encode_image_anthropic_block
@@ -76,6 +76,15 @@ def _strip_cache_control(messages: list[dict[str, Any]]) -> list[dict[str, Any]]
 class AnthropicPayloadMixin:
     """Build Anthropic messages and apply outbound data policy."""
 
+    if TYPE_CHECKING:
+        _thread_local: Any
+        data_outbound_policy: Any
+        enable_thinking: Any
+        max_output_tokens: Any
+        model: Any
+        temperature: Any
+        thinking_budget_tokens: Any
+        top_p: Any
     __slots__ = ()
 
     def _build_user_content(

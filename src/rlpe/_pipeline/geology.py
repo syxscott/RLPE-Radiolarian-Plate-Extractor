@@ -1,11 +1,17 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import _compat
 
 
 class GeologyMixin:
+    if TYPE_CHECKING:
+        _llm_call_with_fallback: Any
+        _resolve_paper_unit_geology: Any
+        config: Any
+        semantic_engine: Any
+
     def _attach_caption_unit_geology(
         self,
         results: list[dict[str, Any]],
@@ -28,7 +34,7 @@ class GeologyMixin:
 
         wanted_units: set[str] = set()
         wanted_samples: set[str] = set()
-        contexts: dict[int, dict[str, str | None]] = {}
+        contexts: dict[int, dict[str, Any]] = {}
         for i, r in enumerate(results):
             cap = figure_captions.get(r.get("figure_id") or "")
             if not cap:

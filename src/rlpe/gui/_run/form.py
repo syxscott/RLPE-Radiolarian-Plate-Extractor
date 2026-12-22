@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QRegularExpression, QUrl
 from PySide6.QtGui import (
@@ -66,16 +66,20 @@ from ..i18n_widgets import (
 )
 from ..styles import SPACE_L, SPACE_M, SPACE_S
 from ..utils import get_gui_logger
-from . import _compat
 from .helpers import _URL_RX
 
 
 class _RunFormMixin:
+    if TYPE_CHECKING:
+        _on_cancel: Any
+        _on_start: Any
+        setStyleSheet: Any
+
     def __init__(self, settings: dict[str, Any], parent: QWidget | None = None) -> None:
-        super().__init__(parent)
+        super().__init__(parent)  # type: ignore[call-arg]
         self._settings = settings
         self._log = get_gui_logger()
-        self._worker: _compat.PipelineWorker | None = None
+        self._worker: Any = None
         self._current_job_id: str | None = None
         # M-21: saved widget references for run-time input locking
         self._browse_pdf_btn: QWidget | None = None
@@ -513,7 +517,7 @@ class _RunFormMixin:
             # to 2 s.  _on_thread_done (connected to finished) handles the
             # synchronous wait when the thread actually exits.
         self._remove_i18n_listener()
-        super().closeEvent(event)
+        super().closeEvent(event)  # type: ignore[misc]
 
     def _on_path_changed(self, text: str) -> None:
         has = bool(text and Path(text).exists())

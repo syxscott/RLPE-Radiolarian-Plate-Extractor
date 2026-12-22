@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
+
 from PIL import Image
 
 from . import _compat
@@ -7,6 +9,11 @@ from . import _compat
 
 class PlateStageMixin:
     # ------------------------------------------------------------------ stage 2
+
+    if TYPE_CHECKING:
+        _infer_vision: Any
+        _stage_enabled: Any
+
     def classify_plate(self, plate_image: Image.Image) -> _compat.PlateClassification:
         """Stage 2: plate image -> semantic classification (filter non-plate)."""
         if not self._stage_enabled(2) or plate_image is None:

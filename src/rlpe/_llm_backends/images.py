@@ -35,7 +35,7 @@ def _encode_image_anthropic_block(image) -> dict[str, Any]:
         else:
             new_h = max_long_edge
             new_w = int(w * max_long_edge / h)
-        image = image.resize((new_w, new_h), Image.LANCZOS)
+        image = image.resize((new_w, new_h), Image.Resampling.LANCZOS)
     buf = io.BytesIO()
     image.save(buf, format="PNG", optimize=True)
     b64 = base64.b64encode(buf.getvalue()).decode("utf-8")

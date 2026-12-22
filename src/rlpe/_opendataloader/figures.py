@@ -2,19 +2,27 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ._compat import compat
 
+if TYPE_CHECKING:
+    from ..opendataloader_extractor import FigureCaptionPair
+
 
 class FigureExtractionMixin:
+    if TYPE_CHECKING:
+        caption_window: Any
+        cross_page_captions: Any
+        merge_gap_pt: Any
+
     def _extract_unpaired_captions(
         self,
         data: dict[str, Any],
-        existing_figures: list[compat.FigureCaptionPair],
+        existing_figures: list[FigureCaptionPair],
         output_dir: Path,
         paper_id: str,
-    ) -> list[compat.FigureCaptionPair]:
+    ) -> list[FigureCaptionPair]:
         """Rescue Fig. N captions that ``_extract_figures`` dropped.
 
         OD's caption-image pairing is fragile for figures that aren't
@@ -157,7 +165,7 @@ class FigureExtractionMixin:
             key = _img_key(el)
             return bool(key) and key not in claimed_basenames and key not in used_basenames
 
-        rescued: list[compat.FigureCaptionPair] = []
+        rescued: list[FigureCaptionPair] = []
         for cap in all_captions:
             text = (cap.get("content") or "").strip()
             if not text:
@@ -275,7 +283,7 @@ class FigureExtractionMixin:
 
     def _extract_figures(
         self, data: dict[str, Any], output_dir: Path, paper_id: str
-    ) -> list[compat.FigureCaptionPair]:
+    ) -> list[FigureCaptionPair]:
         kids: list[dict[str, Any]] = data.get("kids") or []
         if not kids:
             return []
@@ -372,7 +380,7 @@ class FigureExtractionMixin:
         # linked-content caption association.
         else:
             plates = compat._merge_nearby_images(images, gap_pt=self.merge_gap_pt)
-            pairs: list[compat.FigureCaptionPair] = []
+            pairs: list[FigureCaptionPair] = []
             for plate_idx, plate_images in enumerate(plates, start=1):
                 # Build a caption lookup keyed by linked_content_id.
                 # Round 21: keys are strings (not ints) so non-
@@ -529,7 +537,7 @@ def _build_figures_from_plate_captions(
     output_dir: Path,
     paper_id: str,
     caption_window: int = 5,
-) -> tuple[list[compat.FigureCaptionPair], set[int]]:
+) -> tuple[list[FigureCaptionPair], set[int]]:
     """Build FigureCaptionPair list by linking each plate caption to nearby images.
 
     The convention we use for linking:
@@ -559,7 +567,7 @@ def _build_figures_from_plate_captions(
     ``kind`` key (legacy fixtures / reconstructed plates) are treated as
     plate-kind, which keeps their behaviour identical to the old pass.
     """
-    pairs: list[compat.FigureCaptionPair] = []
+    pairs: list[FigureCaptionPair] = []
     claimed_image_ids: set[int] = set()
 
     def _unclaimed_in_range(page_lo: int, page_hi: int) -> list[dict[str, Any]]:

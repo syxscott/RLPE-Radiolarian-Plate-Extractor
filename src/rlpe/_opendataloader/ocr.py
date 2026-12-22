@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ._compat import compat
+
+if TYPE_CHECKING:
+    from ..opendataloader_extractor import FigureCaptionPair
 
 
 def _normalise_ocr_lang(lang: Any) -> list[str]:
@@ -192,6 +195,13 @@ def _ocr_caption_band(
 
 
 class OCRCcaptionMixin:
+    if TYPE_CHECKING:
+        _ocr_engine_lock: Any
+        ocr_lang: Any
+        ocr_zoom: Any
+        rescue_ocr_inprocess: Any
+        _ocr_engine: Any
+
     def _get_or_init_ocr_engine(self) -> Any:
         """Return the cached EasyOCR reader, initialising it on first call.
 
@@ -233,10 +243,10 @@ class OCRCcaptionMixin:
 
     def _ocr_missing_captions(
         self,
-        figures: list[compat.FigureCaptionPair],
+        figures: list[FigureCaptionPair],
         pdf_path: Path,
         output_dir: Path | None = None,
-    ) -> list[compat.FigureCaptionPair]:
+    ) -> list[FigureCaptionPair]:
         """For any figure with an empty ``caption_text``, render the page
         area below the figure and OCR it to recover the caption.
 
@@ -289,7 +299,7 @@ class OCRCcaptionMixin:
             )
             return figures
 
-        out: list[compat.FigureCaptionPair] = []
+        out: list[FigureCaptionPair] = []
         # Cache the OCR result by (page_index, bbox_key) so we don't
         # re-render and re-OCR the same page band multiple times.
         ocr_cache: dict[tuple[int, str], str | None] = {}
@@ -300,7 +310,7 @@ class OCRCcaptionMixin:
         # a worker THREAD is the native-crash hotspot (Arrow Lake).
         jobs: list[dict[str, Any]] = []
         job_idx_by_cache: dict[tuple[int, str], int] = {}
-        pending: list[tuple[compat.FigureCaptionPair, tuple[int, str]]] = []
+        pending: list[tuple[FigureCaptionPair, tuple[int, str]]] = []
         for fig in figures:
             if fig.caption_text and fig.caption_text.strip():
                 out.append(fig)

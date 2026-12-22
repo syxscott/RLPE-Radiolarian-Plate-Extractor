@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -8,6 +8,10 @@ from . import _compat
 
 
 class DetectionOcrMixin:
+    if TYPE_CHECKING:
+        _pass0_diag_by_fig: Any
+        config: Any
+
     @staticmethod
     def _plate_ocr_image_hash(image: _compat.np.ndarray) -> str:
         """Content fingerprint used to reject stale plate-OCR cache hits."""

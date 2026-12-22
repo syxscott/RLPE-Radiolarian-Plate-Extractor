@@ -62,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
     # Windows consoles may default to a legacy codepage; make sure the
     # marker line + JSON (ASCII-escaped) always round-trip cleanly.
     try:
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
     except Exception:
         pass
     ns = _build_parser().parse_args(argv)
@@ -80,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
         tokens = backend.recognize_panel(image, _parse_bbox(ns.bbox))
     else:
         tokens = backend.recognize_panel_label(image, _parse_bbox(ns.bbox), label_corner=ns.corner)
-    payload = [tok.to_dict() if hasattr(tok, "to_dict") else dict(tok) for tok in tokens]
+    payload = [tok.to_dict() for tok in tokens]
     sys.stdout.write(
         OCR_WORKER_RESULT_MARKER + json.dumps(payload, ensure_ascii=True, default=str) + "\n"
     )

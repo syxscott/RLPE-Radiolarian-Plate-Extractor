@@ -680,10 +680,14 @@ def test_pipeline_main_loop_calls_stage4_5(tmp_path):
 
     src = pipeline_module_source("ingestion_od_tail")
     assert "_apply_llm_per_panel_species_id" in src
-    # Must be called AFTER stage3 bbox crops, BEFORE multi-plate enrichment
-    stage3_idx = src.find("_apply_stage3_bbox_crops")
-    per_panel_idx = src.find("_apply_llm_per_panel_species_id")
-    enrich_idx = src.find("_apply_multi_plate_enrichment")
+    # Must be called AFTER stage3 bbox crops, BEFORE multi-plate enrichment.
+    # Anchor on the CALL sites ("self.<method>(") rather than the bare
+    # names: the implementation modules declare the sibling members they
+    # use in a "TYPE_CHECKING" block at the top of the file, and those
+    # declarations would otherwise be matched first.
+    stage3_idx = src.find("self._apply_stage3_bbox_crops(")
+    per_panel_idx = src.find("self._apply_llm_per_panel_species_id(")
+    enrich_idx = src.find("self._apply_multi_plate_enrichment(")
     assert stage3_idx != -1 and per_panel_idx != -1 and enrich_idx != -1, (
         "all three methods must exist on the pipeline"
     )

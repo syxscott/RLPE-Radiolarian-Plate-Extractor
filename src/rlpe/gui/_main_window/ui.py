@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import (
     QSettings,
@@ -48,8 +48,34 @@ from .helpers import _make_app_icon
 
 
 class _MainWindowUiMixin:
+    if TYPE_CHECKING:
+        _load_recent_jobs: Any
+        _load_settings_cache: Any
+        _on_batch_started: Any
+        _on_disk_scan_done: Any
+        _on_disk_scan_failed: Any
+        _on_job_cancelled: Any
+        _on_job_failed: Any
+        _on_job_finished: Any
+        _on_job_progress: Any
+        _on_job_started: Any
+        _on_retry: Any
+        addToolBar: Any
+        close: Any
+        menuBar: Any
+        resize: Any
+        restoreGeometry: Any
+        restoreState: Any
+        saveGeometry: Any
+        saveState: Any
+        setCentralWidget: Any
+        setMinimumSize: Any
+        setStatusBar: Any
+        setWindowIcon: Any
+        setWindowTitle: Any
+
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
+        super().__init__(parent)  # type: ignore[call-arg]
         # Type-annotated initialisations (mypy: prevents dynamic-attr
         # errors when these attrs are read before assignment).
         self._mini_progress_timer: QTimer | None = None

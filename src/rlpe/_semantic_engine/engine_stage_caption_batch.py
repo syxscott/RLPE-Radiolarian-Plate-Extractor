@@ -1,10 +1,17 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
+
 from . import _compat
 
 
 class CaptionBatchStageMixin:
     # ------------------------------------------------------------------ stage 1b
+
+    if TYPE_CHECKING:
+        _infer_text: Any
+        parse_caption: Any
+
     def parse_captions_batch(
         self, captions: dict[str, str]
     ) -> dict[str, list[_compat.CaptionPair]]:

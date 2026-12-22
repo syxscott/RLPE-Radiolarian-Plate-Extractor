@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from .services import PipelineServices
 
@@ -53,7 +53,7 @@ class RuntimeServicesMixin:
         self._services().panel_segmenter = value
 
     @property
-    def _od_extractor(self):
+    def _od_extractor(self) -> Any:
         return self._services().od_extractor
 
     @_od_extractor.setter
@@ -61,7 +61,7 @@ class RuntimeServicesMixin:
         self._services().od_extractor = value
 
     @property
-    def gemma_runtime(self):
+    def gemma_runtime(self) -> Any:
         return self._services().gemma_runtime
 
     @gemma_runtime.setter
@@ -69,7 +69,7 @@ class RuntimeServicesMixin:
         self._services().gemma_runtime = value
 
     @property
-    def semantic_engine(self):
+    def semantic_engine(self) -> Any:
         return self._services().semantic_engine
 
     @semantic_engine.setter

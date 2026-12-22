@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from PIL import Image
 
@@ -11,6 +11,11 @@ from . import _compat
 
 class CritiqueStageMixin:
     # ------------------------------------------------------------------ stage 5
+
+    if TYPE_CHECKING:
+        _infer_vision: Any
+        _stage_enabled: Any
+
     def critique_matches(
         self,
         plate_image: Image.Image,

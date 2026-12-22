@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import (
@@ -77,8 +77,17 @@ from .validators import (
 
 
 class _SettingsFormMixin:
+    if TYPE_CHECKING:
+        _INVALID_BORDER_QSS: Any
+        _VALID_BORDER_QSS: Any
+        _load: Any
+        _reset_defaults: Any
+        _save: Any
+        findChildren: Any
+        window: Any
+
     def __init__(self, settings: dict[str, Any], parent: QWidget | None = None) -> None:
-        super().__init__(parent)
+        super().__init__(parent)  # type: ignore[call-arg]
         self._qsettings = QSettings(APP_AUTHOR, APP_NAME)
         self._settings = settings  # in-memory cache (Run tab reads/writes this)
         self._log = get_gui_logger()

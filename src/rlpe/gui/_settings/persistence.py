@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
+
 from PySide6.QtWidgets import (
     QMessageBox,
 )
@@ -41,6 +43,41 @@ from .validators import (
 
 
 class _SettingsPersistenceMixin:
+    if TYPE_CHECKING:
+        _OWNED_QSETTINGS_KEYS: Any
+        _caption_window: Any
+        _data_outbound: Any
+        _dpi: Any
+        _grobid_retries: Any
+        _grobid_timeout: Any
+        _grobid_url: Any
+        _lang_combo: Any
+        _llm_backend: Any
+        _llm_budget: Any
+        _llm_max_retries: Any
+        _llm_output: Any
+        _llm_prompt_lang: Any
+        _llm_timeout: Any
+        _log: Any
+        _ocr_backend: Any
+        _ocr_lang: Any
+        _od_caption_window: Any
+        _out_dir_edit: Any
+        _pbdb_endpoint: Any
+        _pbdb_max_occ: Any
+        _pdf_dir_edit: Any
+        _qsettings: Any
+        _save_intermediate: Any
+        _settings: Any
+        _sync_yolo_children_enabled: Any
+        _theme_combo: Any
+        _use_pbdb: Any
+        _yolo_conf: Any
+        _yolo_enable: Any
+        _yolo_iou: Any
+        _yolo_model_path: Any
+        settings_changed: Any
+
     def _load(self) -> None:
         """Load settings from QSettings + in-memory cache."""
         # Theme — Phase 47: the combo stores friendly names as text

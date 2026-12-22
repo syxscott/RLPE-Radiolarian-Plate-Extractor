@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import _compat
 
 
 class IngestionGuardsMixin:
+    if TYPE_CHECKING:
+        _od_grobid_depth: Any
+        config: Any
+
     def _enter_od_grobid_guard(self, paper_id: str, path_name: str) -> bool:
         """Enter the OD↔GROBID fallback chain; False means the chain is
         already too deep and the caller must NOT recurse further.

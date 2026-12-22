@@ -449,7 +449,7 @@ def _normalize_panel_dict(obj: dict[str, Any]) -> dict[str, Any]:
     # a species. Coerce None to None BEFORE stringifying (label too).
     _raw_species = obj.get("species")
     _raw_label = obj.get("label")
-    out = {
+    out: dict[str, Any] = {
         "label": (str(_raw_label).strip() or None) if _raw_label is not None else None,
         "species": (str(_raw_species).strip() or None) if _raw_species is not None else None,
         "confidence": conf_value,

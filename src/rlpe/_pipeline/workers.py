@@ -89,7 +89,8 @@ def _total_physical_memory_mb() -> int | None:
 
             stat = _MEMORYSTATUSEX()
             stat.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
-            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+            windll = getattr(ctypes, "windll", None)
+            if windll is not None and windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
                 return int(stat.ullTotalPhys // (1024 * 1024))
         else:
             pages = _compat.os.sysconf("SC_PHYS_PAGES")

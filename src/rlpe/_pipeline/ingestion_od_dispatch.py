@@ -1,11 +1,16 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import _compat
 
 
 class IngestionOdDispatchMixin:
+    if TYPE_CHECKING:
+        _cancel_event: Any
+        _process_region: Any
+        config: Any
+
     def _od_dispatch_plate_work(
         self,
         paper_id: str,

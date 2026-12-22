@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QMessageBox,
@@ -18,6 +20,14 @@ from .helpers import (
 
 
 class _ResultsVerificationMixin:
+    if TYPE_CHECKING:
+        _all_rows: Any
+        _filtered_rows: Any
+        _log: Any
+        _render_detail: Any
+        _set_status: Any
+        _table: Any
+
     def _set_api_url(self, url: str) -> bool:
         """Validate ``url`` and persist to QSettings on success.
 

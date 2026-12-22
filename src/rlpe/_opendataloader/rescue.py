@@ -3,9 +3,12 @@ from __future__ import annotations
 import difflib
 import re
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ._compat import compat
+
+if TYPE_CHECKING:
+    from ..opendataloader_extractor import FigureCaptionPair
 
 _RESCUE_CAPTION_MARKER_RE = re.compile(
     r"(?:Plate|Figs?|Figure|図版|図|图版|图)\s*\.?\s*[^\d]{0,3}\d",
@@ -47,11 +50,11 @@ def _rescue_orphan_plate_pages_marker_check(recovered: str) -> tuple[bool, str]:
 
 
 def _rescue_unmatched_captions(
-    pairs: list[compat.FigureCaptionPair],
+    pairs: list[FigureCaptionPair],
     kids: list[dict[str, Any]],
     output_dir: Path,
     paper_id: str,
-) -> list[compat.FigureCaptionPair]:
+) -> list[FigureCaptionPair]:
     """Create stub FigureCaptionPair entries for Fig. captions that
     the main ``_extract_figures`` paths dropped.
 
@@ -88,10 +91,10 @@ def _rescue_unmatched_captions(
         if cap:
             existing_snippets.add(cap[:60])
     # Walk captions.
-    rescued: list[compat.FigureCaptionPair] = []
+    rescued: list[FigureCaptionPair] = []
     all_caps = [el for el in compat._iter_all_elements(kids) if el.get("type") == "caption"]
-    for cap in all_caps:
-        text = compat._normalize_od_caption_text((cap.get("content") or "").strip())
+    for cap_el in all_caps:
+        text = compat._normalize_od_caption_text((cap_el.get("content") or "").strip())
         low = text.lower()
         # Phase 27: shared predicate — JA 図 markers now pass this
         # filter alongside English Fig./Figure prefixes. See
@@ -106,7 +109,7 @@ def _rescue_unmatched_captions(
         # collisions and over-matches on empty strings.
         if text[:60] in existing_snippets:
             continue
-        page = int(cap.get("page number", 0))
+        page = int(cap_el.get("page number", 0))
         existing_snippets.add(text[:60])
         rescued.append(
             compat.FigureCaptionPair(
@@ -129,12 +132,12 @@ def _rescue_unmatched_captions(
 
 
 def _rescue_missing_images(
-    pairs: list[compat.FigureCaptionPair],
+    pairs: list[FigureCaptionPair],
     kids: list[dict[str, Any]],
     output_dir: Path,
     paper_id: str,
     caption_window: int = 5,
-) -> list[compat.FigureCaptionPair]:
+) -> list[FigureCaptionPair]:
     """Pair caption-only figures with the nearest cross-page image.
 
     The main ``_extract_figures`` path pairs captions with images on
@@ -227,7 +230,7 @@ def _rescue_missing_images(
         h = int(bb[3] or 0) - int(bb[1] or 0)
         return max(0, w) * max(0, h)
 
-    out_pairs: list[compat.FigureCaptionPair] = []
+    out_pairs: list[FigureCaptionPair] = []
     for p in pairs:
         if p.image_paths:
             out_pairs.append(p)
@@ -303,14 +306,22 @@ def _rescue_missing_images(
 
 
 class OrphanPlateRescueMixin:
+    if TYPE_CHECKING:
+        _get_or_init_ocr_engine: Any
+        merge_gap_pt: Any
+        ocr_lang: Any
+        ocr_zoom: Any
+        rescue_ocr: Any
+        rescue_ocr_inprocess: Any
+
     def _rescue_orphan_plate_pages(
         self,
         pdf_path: Path,
-        figures: list[compat.FigureCaptionPair],
+        figures: list[FigureCaptionPair],
         data: dict[str, Any],
         output_dir: Path,
         paper_id: str,
-    ) -> list[compat.FigureCaptionPair]:
+    ) -> list[FigureCaptionPair]:
         """Promote image-bearing pages that NO figure pair covers into
         figures, using OCR on the page's caption band.
 
@@ -392,7 +403,7 @@ class OrphanPlateRescueMixin:
             return figures
 
         existing_ids = {fig.figure_id for fig in figures}
-        rescued: list[compat.FigureCaptionPair] = []
+        rescued: list[FigureCaptionPair] = []
         try:
             doc = compat.fitz.open(str(pdf_path))
         except Exception:

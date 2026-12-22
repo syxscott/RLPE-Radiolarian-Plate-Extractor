@@ -1,11 +1,17 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import _compat
 
 
 class SemanticEnrichmentMixin:
+    if TYPE_CHECKING:
+        _bump_batch_telemetry: Any
+        _cancel_event: Any
+        config: Any
+        semantic_engine: Any
+
     def _apply_llm_per_panel_species_id(
         self,
         results: list[dict[str, Any]],

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..constants import (
     DEFAULT_OCR_LANG,
@@ -10,6 +10,33 @@ from ..constants import (
 
 
 class _RunSettingsMixin:
+    if TYPE_CHECKING:
+        _caption_window: Any
+        _dpi: Any
+        _geo_vision: Any
+        _gpu_check: Any
+        _grobid_edit: Any
+        _grobid_retries: Any
+        _grobid_timeout: Any
+        _llm_budget: Any
+        _llm_combo: Any
+        _llm_lang: Any
+        _llm_max_retries: Any
+        _llm_multi_plate: Any
+        _llm_output: Any
+        _llm_stage3: Any
+        _llm_timeout: Any
+        _ocr_combo: Any
+        _ocr_lang_edit: Any
+        _od_caption_window: Any
+        _od_fallback: Any
+        _paleodb_check: Any
+        _paleodb_occ: Any
+        _panel_score: Any
+        _save_intermediate: Any
+        _settings: Any
+        _workers: Any
+
     def collect_settings(self) -> dict[str, Any]:
         """Return the current settings as a flat dict (worker-ready)."""
         # audit 2026-10-22 (defect 5): Qt6's editable

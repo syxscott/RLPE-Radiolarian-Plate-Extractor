@@ -1,12 +1,25 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import _compat
 
 
 class FinalizeFilterMixin:
+    if TYPE_CHECKING:
+        _STUB_PANEL_IDS: Any
+        _apply_review_corrections: Any
+        _apply_scope_and_taxon_flags: Any
+        _cleanup_orphan_panel_dirs: Any
+        _dedup_species_panels: Any
+        _enrich_geology_and_summaries: Any
+        _recalculate_finalize_confidence: Any
+        _rename_panel_images_to_species: Any
+        _stamp_finalize_sample_ids: Any
+        _stamp_review_and_confidence: Any
+        config: Any
+
     @staticmethod
     def _filter_classical_hallucinations(
         matches: list,

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .. import i18n
 from ..utils import html_escape
@@ -21,6 +21,9 @@ from .helpers import (
 
 
 class _ResultsDetailsMixin:
+    if TYPE_CHECKING:
+        _detail_browser: Any
+
     def _render_detail(self, row: dict[str, Any]) -> None:
         """Render the right-side detail panel as HTML.
 

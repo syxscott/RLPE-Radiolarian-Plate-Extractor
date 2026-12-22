@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from PySide6.QtWidgets import (
     QMessageBox,
@@ -17,6 +18,14 @@ from . import _compat
 
 
 class _MainWindowBatchMixin:
+    if TYPE_CHECKING:
+        _batch_export_workers: Any
+        _jobs_tab: Any
+        _log: Any
+        _run_tab: Any
+        _set_status: Any
+        sender: Any
+
     def _on_batch_started(self, pdfs: list[Path], batch_settings: dict) -> None:
         # Build a list of job_id placeholders
         from ..jobs_tab import JobRecord
@@ -30,7 +39,7 @@ class _MainWindowBatchMixin:
         # audit 2026-10-22 (defect 9): a new batch starts with an
         # empty job-id list — the consolidated .xlsx must only contain
         # the jobs of THIS batch, never the historical ones.
-        self._batch_job_ids = []
+        self._batch_job_ids: list[str] = []
         for i, p in enumerate(pdfs):
             jid = f"batch-{i:02d}-{p.stem}"
             self._batch_placeholder_by_stem[p.stem] = jid
@@ -59,7 +68,7 @@ class _MainWindowBatchMixin:
         """
         if not pdfs:
             return
-        self._batch_pdfs = list(pdfs)
+        self._batch_pdfs: list[Path] = list(pdfs)
         self._batch_settings = batch_settings
         self._batch_index = 0
         self._start_next_batch_job()

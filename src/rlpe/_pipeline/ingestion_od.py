@@ -1,12 +1,33 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import _compat
 
 
 class IngestionOdMixin:
+    if TYPE_CHECKING:
+        _cancel_event: Any
+        _enter_od_grobid_guard: Any
+        _exit_od_grobid_guard: Any
+        _grobid_in_progress: Any
+        _grobid_lock: Any
+        _od_abandoned_papers: Any
+        _od_collect_figure_work: Any
+        _od_dispatch_plate_work: Any
+        _od_fallback_if_needed: Any
+        _od_postprocess_results: Any
+        _paper_content_flags: Any
+        _paper_knowledge_graphs: Any
+        _process_one_pdf_grobid: Any
+        _set_paper_support_text: Any
+        _update_paper_context: Any
+        config: Any
+        gemma_runtime: Any
+        od_extractor: Any
+        semantic_engine: Any
+
     def _process_one_pdf_od(self, paper_id: str, pdf_path: Path) -> list[dict[str, Any]]:
         if not self._enter_od_grobid_guard(paper_id, "OD"):
             # 2026-09-17 (Nakae probe): return EMPTY, not a stub — the

@@ -48,6 +48,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   includes the review/confidence fields added on 2026-12-20. Historical source-text
   guards now read the real implementation aggregates; behavior tests cover facade
   monkeypatching and representative stage contracts alongside the remaining source guards.
+- Restore the `mypy` type-check gate. The mixin decomposition left every
+  implementation module unable to see the attributes it inherits from its
+  siblings, so `mypy src/rlpe/` reported 1,258 errors in a CI-equivalent
+  environment (mypy 1.14.1, Linux platform, no PySide6); 412 of them were
+  already visible on CI before the second phase. Every mixin now declares
+  the cross-mixin attributes it relies on under `TYPE_CHECKING`, the
+  `_compat` bridges expose the facade types used in annotations, and the
+  pipeline service container became the single writer for `gemma_runtime`,
+  `semantic_engine` and `_od_extractor` so the service property and the
+  instance attribute no longer define the same name twice. The gate now
+  reports `Success: no issues found in 322 source files`.
+- Restore the `ruff format` gate. 35 pre-existing files under `production/`
+  and `src/rlpe/` had never been formatted, so the lint job stayed red
+  independently of the refactor; they are formatted in a separate mechanical
+  commit.
+- Use `Image.Resampling.LANCZOS` instead of the removed `Image.LANCZOS`
+  alias when downscaling images for the Anthropic API, and drop the
+  unreachable `dict(token)` fallback in the OCR worker (every `OCRToken`
+  exposes `to_dict()`).
 
 ## [Unreleased 42] - 2026-12-19 — backend extraction: prompt caching + batch caption parse
 
