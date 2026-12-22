@@ -13,6 +13,7 @@
   新字段:metadata.geo_lat / geo_lon / geo_confidence / geo_source
          metadata.paleo_lat_rec / paleo_lon_rec(古坐标重建,via reconstruct_paleo_position)
 """
+
 import json
 import sys
 from pathlib import Path
@@ -21,8 +22,16 @@ sys.path.insert(0, "/home/user/shenyaxuan/RLPE-Radiolarian-Plate-Extractor/src")
 from rlpe.paleo_reconstruction import reconstruct_paleo_position
 
 ROOT = Path("/home/user/shenyaxuan/Radiolaria_Production")
-SRC = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "work" / "manifests" / "matches_final_enriched_v4.jsonl"
-OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / "work" / "manifests" / "matches_v1_final.jsonl"
+SRC = (
+    Path(sys.argv[1])
+    if len(sys.argv) > 1
+    else ROOT / "work" / "manifests" / "matches_final_enriched_v4.jsonl"
+)
+OUT = (
+    Path(sys.argv[2])
+    if len(sys.argv) > 2
+    else ROOT / "work" / "manifests" / "matches_v1_final.jsonl"
+)
 PG = json.load(open(ROOT / "work/manifests/paper_geocode.json", encoding="utf-8"))
 LG = json.load(open(ROOT / "work/manifests/locality_geocode.json", encoding="utf-8"))
 RESCUE_DIR = ROOT / "work" / "vision_rescue"
@@ -106,7 +115,8 @@ def main():
             if md.get("geo_lat") is not None and age:
                 try:
                     plat, plon = reconstruct_paleo_position(
-                        float(md["geo_lat"]), float(md["geo_lon"]), age)
+                        float(md["geo_lat"]), float(md["geo_lon"]), age
+                    )
                     if plat is not None:
                         md["paleo_lat_rec"] = round(plat, 4)
                         md["paleo_lon_rec"] = round(plon, 4) if plon is not None else None
@@ -122,15 +132,21 @@ def main():
             r.setdefault("metadata", {})["needs_review"] = True
             out.write(json.dumps(r, ensure_ascii=False) + "\n")
 
-    print(json.dumps({
-        "n_input_rows": n,
-        "n_rescue_rows_appended": len(rescue_rows),
-        "n_output_rows": n + len(rescue_rows),
-        "geo_from_locality": hit_l,
-        "geo_from_paper": hit_p,
-        "paleo_reconstructed": paleo_n,
-        "out": str(OUT),
-    }, ensure_ascii=False, indent=1))
+    print(
+        json.dumps(
+            {
+                "n_input_rows": n,
+                "n_rescue_rows_appended": len(rescue_rows),
+                "n_output_rows": n + len(rescue_rows),
+                "geo_from_locality": hit_l,
+                "geo_from_paper": hit_p,
+                "paleo_reconstructed": paleo_n,
+                "out": str(OUT),
+            },
+            ensure_ascii=False,
+            indent=1,
+        )
+    )
 
 
 if __name__ == "__main__":

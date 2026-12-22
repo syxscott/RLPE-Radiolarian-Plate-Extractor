@@ -6,6 +6,7 @@
   2. 能否读出面板下方印刷的物种标签
   3. 返回质量(与文本层模糊对照)
 """
+
 import glob
 import json
 import os
@@ -53,12 +54,20 @@ def pick_images(n):
     if big:
         files = sorted(os.listdir(big[0]))
         # 取文件名数字间隔较大的 3 张(不同图版页)
-        picks += [("dcbf0123ee99(病型A大部头)", os.path.join(big[0], f)) for f in
-                  [files[0], files[len(files)//3], files[2*len(files)//3]]]
+        picks += [
+            ("dcbf0123ee99(病型A大部头)", os.path.join(big[0], f))
+            for f in [files[0], files[len(files) // 3], files[2 * len(files) // 3]]
+        ]
     # 随机 2 篇(1-10 图的中位档次)
-    done = {os.path.basename(p)[:-5] for p in glob.glob("/home/user/shenyaxuan/Radiolaria_Production/work/_checkpoints/*.done")}
+    done = {
+        os.path.basename(p)[:-5]
+        for p in glob.glob("/home/user/shenyaxuan/Radiolaria_Production/work/_checkpoints/*.done")
+    }
     old = set()
-    with open("/home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches_final.jsonl", encoding="utf-8") as f:
+    with open(
+        "/home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches_final.jsonl",
+        encoding="utf-8",
+    ) as f:
         for line in f:
             try:
                 r = json.loads(line)
@@ -66,7 +75,9 @@ def pick_images(n):
                 continue
             old.add(r.get("paper_id"))
     cur = set()
-    with open("/home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches.jsonl", encoding="utf-8") as f:
+    with open(
+        "/home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches.jsonl", encoding="utf-8"
+    ) as f:
         for line in f:
             try:
                 r = json.loads(line)
@@ -113,7 +124,9 @@ def main():
             print(f"\n=== {tag} :: {os.path.basename(path)}")
             print(json.dumps(parsed, ensure_ascii=False, indent=1)[:900])
         except Exception as e:
-            print(f"\n=== {tag} :: {os.path.basename(path)} ERROR {type(e).__name__}: {str(e)[:150]}")
+            print(
+                f"\n=== {tag} :: {os.path.basename(path)} ERROR {type(e).__name__}: {str(e)[:150]}"
+            )
 
 
 if __name__ == "__main__":

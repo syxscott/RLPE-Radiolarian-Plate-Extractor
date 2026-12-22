@@ -11,8 +11,10 @@ pytest.importorskip("cv2")
 
 from rlpe.semantic_engine import caption_nomenclature_strength_for_label
 
-CAP = ("Fig. 6 Middle Jurassic radiolarians from the Omama Complex. "
-       "(1) Striatojaponocapsa sp. cf. S. plicarum (Yao). (2–20, 22, 23, 25–28) Closed nassellarian.")
+CAP = (
+    "Fig. 6 Middle Jurassic radiolarians from the Omama Complex. "
+    "(1) Striatojaponocapsa sp. cf. S. plicarum (Yao). (2–20, 22, 23, 25–28) Closed nassellarian."
+)
 
 
 def test_caption_strength_cf_detected_for_label():
@@ -22,7 +24,9 @@ def test_caption_strength_cf_detected_for_label():
 
 
 def test_caption_strength_none_for_plain_species():
-    _, strength = caption_nomenclature_strength_for_label("Fig. 8 (1) Yaocapsa mastoidea (Yao).", "1")
+    _, strength = caption_nomenclature_strength_for_label(
+        "Fig. 8 (1) Yaocapsa mastoidea (Yao).", "1"
+    )
     assert strength == "none"
 
 
@@ -51,17 +55,23 @@ def test_llm_first_preserves_cf_from_caption(tmp_path):
     runtime = MagicMock()
     runtime.backend = backend
     pipe.gemma_runtime = runtime
-    cap = CaptionRecord(paper_id="test", figure_id="fig6", caption=CAP, entities=[],
-                        figure_number="6", page_index=6)
-    region = FigureRegion(page_index=6, bbox=(0, 0, 100, 100), crop_path="x.png",
-                          score=0.9, region_id="r1")
+    cap = CaptionRecord(
+        paper_id="test", figure_id="fig6", caption=CAP, entities=[], figure_number="6", page_index=6
+    )
+    region = FigureRegion(
+        page_index=6, bbox=(0, 0, 100, 100), crop_path="x.png", score=0.9, region_id="r1"
+    )
     mock_img = MagicMock()
     with patch("rlpe.pipeline.cv2") as mock_cv2, patch("PIL.Image") as mock_pil:
         mock_cv2.cvtColor.return_value = MagicMock()
         mock_pil.fromarray.return_value = mock_img
         rows = pipe._llm_first_extract(
-            paper_id="p", figure_id="f6", caption=cap,
-            region_img=MagicMock(shape=(100, 100, 3)), region=region, figure_index=1,
+            paper_id="p",
+            figure_id="f6",
+            caption=cap,
+            region_img=MagicMock(shape=(100, 100, 3)),
+            region=region,
+            figure_index=1,
         )
     assert rows, "expected at least one row"
     row = rows[0]

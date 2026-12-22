@@ -5,6 +5,7 @@ whose rows were already checkpointed instead of re-running their LLM
 chains. The .done marker path invalidates a stale checkpoint on a
 deliberate re-run.
 """
+
 from __future__ import annotations
 
 import json
@@ -152,9 +153,7 @@ def test_retry_replays_first_figure_and_only_processes_the_second(pipe, tmp_path
     state["run"] = 2
     rows = pipe._process_one_pdf_od_inner("p1", pdf)
     assert calls == ["figB"], f"expected figA to be replayed, got calls={calls}"
-    sentinels = {
-        r["figure_id"]: (r.get("metadata") or {}).get("sentinel") for r in rows
-    }
+    sentinels = {r["figure_id"]: (r.get("metadata") or {}).get("sentinel") for r in rows}
     assert sentinels.get("figA") == "run1-figA"
     assert sentinels.get("figB") == "run2-figB"
     cached2 = _load_figure_checkpoint(ckpt_path)

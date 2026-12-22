@@ -11,6 +11,7 @@ confidence 三档语义:exact=文中给出数值坐标;approximate=给出具体�
 (城镇/钻孔编号);region=仅大区域(国家/海盆)。下游按需取用。
 断点续跑:已判定的 paper_id 跳过。
 """
+
 import json
 import re
 import sys
@@ -48,9 +49,13 @@ PROMPT = (
 def make_backend():
     s = load_llm_settings()
     return AnthropicCompatBackend(
-        api_key=s.api_key, base_url=s.base_url, model=s.model,
+        api_key=s.api_key,
+        base_url=s.base_url,
+        model=s.model,
         max_output_tokens=8000,  # GLM thinking 吃预算(冒烟实证)
-        max_concurrent=MAX_CONCURRENT, timeout_sec=240, max_retries=3,
+        max_concurrent=MAX_CONCURRENT,
+        timeout_sec=240,
+        max_retries=3,
         data_outbound_policy="api_redacted",
     )
 
@@ -114,7 +119,8 @@ def main():
     def work(p):
         res = backend.infer_text(
             system_prompt="You output ONLY a JSON object.",
-            user_prompt=f"TITLE: {p['title']}\n\nABSTRACT:\n{p['abstract']}\n\n{PROMPT}")
+            user_prompt=f"TITLE: {p['title']}\n\nABSTRACT:\n{p['abstract']}\n\n{PROMPT}",
+        )
         j = loose_json(res)
         if not j:
             return p["pid"], {"confidence": "none", "error": "no-json"}
@@ -132,7 +138,8 @@ def main():
                 pass  # 地名级条目允许无坐标(下游 geocoder 兜底)
         return p["pid"], {
             "confidence": conf,
-            "lat": lat, "lon": lon,
+            "lat": lat,
+            "lon": lon,
             "location_names": [str(x) for x in (j.get("location_names") or [])][:5],
             "description": str(j.get("description") or "")[:200],
             "source": "abstract",
@@ -147,10 +154,13 @@ def main():
             if n_done % 200 == 0:
                 OUT.write_text(json.dumps(done, ensure_ascii=False), encoding="utf-8")
                 rate = n_done / (time.time() - t0) * 60
-                print(f"[{n_done}/{len(todo)}] {rate:.0f}/min ETA {(len(todo)-n_done)/max(rate,0.1):.0f}min",
-                      flush=True)
+                print(
+                    f"[{n_done}/{len(todo)}] {rate:.0f}/min ETA {(len(todo) - n_done) / max(rate, 0.1):.0f}min",
+                    flush=True,
+                )
     OUT.write_text(json.dumps(done, ensure_ascii=False), encoding="utf-8")
     from collections import Counter
+
     dist = Counter(v.get("confidence") for v in done.values())
     print("DONE", dict(dist), flush=True)
 

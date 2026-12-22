@@ -229,7 +229,9 @@ IMG_COL = next(i for i, (h, _) in enumerate(COLUMNS) if h == "图像文件(image
 SRC = (
     Path(sys.argv[1])
     if len(sys.argv) > 1
-    else Path("/home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches_v1_final_gated.jsonl")
+    else Path(
+        "/home/user/shenyaxuan/Radiolaria_Production/work/manifests/matches_v1_final_gated.jsonl"
+    )
 )
 OUT = (
     Path(sys.argv[2])
@@ -288,7 +290,9 @@ def main():
             if n_main % 20000 == 0:
                 print(f"  ... {n_main} 行, {time.time() - t0:.0f}s", flush=True)
 
-    print(f"完成: 主表 {n_main} 行 × {len(COLUMNS)} 列, 新补链 {n_linked} 图, 缺失 {n_missing}, 用时 {time.time() - t0:.1f}s")
+    print(
+        f"完成: 主表 {n_main} 行 × {len(COLUMNS)} 列, 新补链 {n_linked} 图, 缺失 {n_missing}, 用时 {time.time() - t0:.1f}s"
+    )
     print(f"输出: {CSVP}")
 
 

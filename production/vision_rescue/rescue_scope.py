@@ -9,6 +9,7 @@
       {pids_by_type: {"typeA_text_recoverable": [...], "typeB_visual_only": [...],
                       "excluded": {reason: [pid...]}}}
 """
+
 import glob
 import json
 import os
@@ -22,9 +23,13 @@ OUT = ROOT / "work" / "manifests" / "rescue_scope.json"
 RADI_RE = re.compile(r"radiolar(?:ia|ian|s)\b", re.IGNORECASE)
 DIATOM_RE = re.compile(
     r"(?:diatom|bacillariophy|nitzschia|chaetoceros|thalassiosira|"
-    r"actinoptychus|asterionellopsis|coscinodiscus)", re.IGNORECASE)
+    r"actinoptychus|asterionellopsis|coscinodiscus)",
+    re.IGNORECASE,
+)
 FORAM_RE = re.compile(r"(?:foraminif|globigerin|orbulina)", re.IGNORECASE)
-FIGHEAD_RE = re.compile(r"^(?:fig|fig\.|figs|plate|pl\.|taf\.|abb|text-?fig|图版|图\s*\d)", re.IGNORECASE)
+FIGHEAD_RE = re.compile(
+    r"^(?:fig|fig\.|figs|plate|pl\.|taf\.|abb|text-?fig|图版|图\s*\d)", re.IGNORECASE
+)
 
 
 def od_text_and_images(pid):
@@ -53,14 +58,12 @@ def od_text_and_images(pid):
     imgs = []
     if img_dirs and os.listdir(img_dirs[0]):
         img_dir = img_dirs[0]
-        imgs = [(f, os.path.getsize(os.path.join(img_dir, f)))
-                for f in os.listdir(img_dir)]
+        imgs = [(f, os.path.getsize(os.path.join(img_dir, f))) for f in os.listdir(img_dir)]
     return "\n".join(paras), len(imgs), imgs
 
 
 def main():
-    done = {os.path.basename(p)[:-5] for p in
-            glob.glob(str(ROOT / "work/_checkpoints/*.done"))}
+    done = {os.path.basename(p)[:-5] for p in glob.glob(str(ROOT / "work/_checkpoints/*.done"))}
     old_papers = set()
     with (ROOT / "work/manifests/matches_final.jsonl").open(encoding="utf-8") as f:
         for line in f:
@@ -84,8 +87,9 @@ def main():
             if md.get("extraction_source") in ("zero_rows", "od_failed", "stub"):
                 continue
             cur.add(r.get("paper_id"))
-    od_pids = {d.rstrip("/").rsplit("/", 1)[1]
-               for d in glob.glob(str(ROOT / "output/od_output/*/"))}
+    od_pids = {
+        d.rstrip("/").rsplit("/", 1)[1] for d in glob.glob(str(ROOT / "output/od_output/*/"))
+    }
     still_zero = sorted((od_pids - old_papers) & done - cur)
 
     types = {"typeA_text_recoverable": [], "typeB_visual_only": []}
@@ -128,9 +132,14 @@ def main():
         "excluded": dict(excluded),
         "note": "typeA=双通道(视觉+图注重建); typeB=仅视觉兜底; excluded=正确拒绝不救",
     }
-    OUT.write_text(json.dumps(
-        {"report": report, "types": types, "excluded_pids": excluded_pids},
-        ensure_ascii=False, indent=1), encoding="utf-8")
+    OUT.write_text(
+        json.dumps(
+            {"report": report, "types": types, "excluded_pids": excluded_pids},
+            ensure_ascii=False,
+            indent=1,
+        ),
+        encoding="utf-8",
+    )
     print(json.dumps(report, ensure_ascii=False, indent=2))
 
 

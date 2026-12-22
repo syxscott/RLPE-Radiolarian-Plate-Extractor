@@ -27,9 +27,7 @@ T2C_LL = PROD_ROOT / "production" / "t2c_caption_verdicts.json"
 # 2026-12-14 (scripts P2-7): /tmp is a machine-specific scratch path (on Windows
 # it lands at the drive root) and the constant ignored every override. Read it
 # from the environment, default inside the production tree.
-VOCAB_PATH = Path(
-    os.environ.get("RLPE_GENUS_VOCAB", str(PROD_ROOT / "work" / "genus_vocab.json"))
-)
+VOCAB_PATH = Path(os.environ.get("RLPE_GENUS_VOCAB", str(PROD_ROOT / "work" / "genus_vocab.json")))
 
 GENUS_RE = r"[A-Z][a-z]{2,}"
 SUBGENUS_RE = r"\([A-Z][a-z]{2,}\)"

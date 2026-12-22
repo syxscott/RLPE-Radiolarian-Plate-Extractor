@@ -105,10 +105,7 @@ def main():
     names = list(inv["genera"].keys()) + list(inv["binomens"].keys())
     names = sorted(set(names))
     con = init_db()
-    done = {
-        (r[0], r[1])
-        for r in con.execute("SELECT name, source FROM lookups")
-    }
+    done = {(r[0], r[1]) for r in con.execute("SELECT name, source FROM lookups")}
     todo = [(n, s) for n in names for s in ("pbdb", "gbif") if (n, s) not in done]
     print(f"唯一名 {len(names)},待查 {len(todo)}(已缓存 {len(done)})", flush=True)
 
@@ -130,8 +127,7 @@ def main():
             if (n_ok + n_err) % 500 == 0:
                 con.commit()
                 print(
-                    f"  {n_ok + n_err}/{len(todo)} ok={n_ok} err={n_err} "
-                    f"{time.time() - t0:.0f}s",
+                    f"  {n_ok + n_err}/{len(todo)} ok={n_ok} err={n_err} {time.time() - t0:.0f}s",
                     flush=True,
                 )
     con.commit()

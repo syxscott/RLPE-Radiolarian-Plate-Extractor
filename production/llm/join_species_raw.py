@@ -16,6 +16,7 @@ None,原始行 species 也为 None → raw 为空是真实状态,非 join 失败
 
 反过拟合:纯键值 join,零规则。
 """
+
 import json
 import sys
 from pathlib import Path
@@ -72,16 +73,22 @@ def main() -> None:
                 n_final_species += 1
             out.write(json.dumps(r, ensure_ascii=False) + "\n")
 
-    print(json.dumps({
-        "n_orig_lines": n_orig,
-        "n_final_rows": n,
-        "n_species_raw_found": n_hit,
-        "n_final_species_nonnull": n_final_species,
-        "raw_coverage_of_final_species": round(
-            sum(1 for _ in [1]) and n_hit / max(n, 1), 4
-        ),
-        "out": str(OUT),
-    }, ensure_ascii=False, indent=2))
+    print(
+        json.dumps(
+            {
+                "n_orig_lines": n_orig,
+                "n_final_rows": n,
+                "n_species_raw_found": n_hit,
+                "n_final_species_nonnull": n_final_species,
+                "raw_coverage_of_final_species": round(
+                    sum(1 for _ in [1]) and n_hit / max(n, 1), 4
+                ),
+                "out": str(OUT),
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
 
 
 if __name__ == "__main__":

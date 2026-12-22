@@ -19,6 +19,7 @@
 回滚:
   删 matches_deduped.jsonl + dedup_report.json 即可,原 matches.jsonl 不动。
 """
+
 import json
 import os
 from collections import Counter, defaultdict
@@ -130,7 +131,9 @@ def main() -> None:
                     if pp and pp not in seen:
                         additional.append(pp)
                         seen.add(pp)
-                        by_method_merged[(r.get("metadata") or {}).get("extraction_method") or "unknown"] += 1
+                        by_method_merged[
+                            (r.get("metadata") or {}).get("extraction_method") or "unknown"
+                        ] += 1
                 additional_total += len(additional)
                 if additional:
                     md = winner.setdefault("metadata", {})
@@ -139,7 +142,9 @@ def main() -> None:
                 md_w = winner.setdefault("metadata", {})
                 md_w["dedup_merged_versions"] = len(losers)
 
-            by_method_kept[(winner.get("metadata") or {}).get("extraction_method") or "unknown"] += 1
+            by_method_kept[
+                (winner.get("metadata") or {}).get("extraction_method") or "unknown"
+            ] += 1
             n_kept += 1
             out_fh.write(json.dumps(winner, ensure_ascii=False) + "\n")
 
