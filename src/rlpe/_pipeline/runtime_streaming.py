@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import json
+import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -68,7 +71,7 @@ class RuntimeStreamingMixin:
         completed = 0
         # F19: wall-clock timing for job_meta.json (the GUI / web job
         # lists read this to show the real duration of historical runs).
-        run_started_at = _compat.time.time()
+        run_started_at = time.time()
         # Fire one initial tick so the UI can show "started" before the first
         # PDF actually finishes.
         self._emit_progress(0, total, f"Starting pipeline ({total} PDF(s))")
@@ -111,7 +114,7 @@ class RuntimeStreamingMixin:
                     per_worker_mb,
                 )
                 pool_workers = capped
-        pool = _compat.ThreadPoolExecutor(max_workers=pool_workers)
+        pool = ThreadPoolExecutor(max_workers=pool_workers)
         try:
             # Audit 2026-09-01 (architectural P0 #4): per-paper
             # checkpoint + --resume. Read each ``_checkpoints/<stem>.done``
@@ -141,7 +144,7 @@ class RuntimeStreamingMixin:
             _title_fps: dict[str, str] = {}
             try:
                 if _fp_store_path.exists():
-                    _title_fps = _compat.json.loads(_fp_store_path.read_text(encoding="utf-8"))
+                    _title_fps = json.loads(_fp_store_path.read_text(encoding="utf-8"))
             except Exception:
                 _title_fps = {}
             _fps_dirty = False
@@ -179,7 +182,7 @@ class RuntimeStreamingMixin:
                                         f"{p.name} is a duplicate upload of paper {_prior} "
                                         "(same title fingerprint); skipped"
                                     ),
-                                    "timestamp": _compat.time.time(),
+                                    "timestamp": time.time(),
                                 }
                             )
                         # Mark done so --resume doesn't retry it.
@@ -197,7 +200,7 @@ class RuntimeStreamingMixin:
                 try:
                     _fp_store_path.parent.mkdir(parents=True, exist_ok=True)
                     _fp_store_path.write_text(
-                        _compat.json.dumps(_title_fps, ensure_ascii=False, indent=1),
+                        json.dumps(_title_fps, ensure_ascii=False, indent=1),
                         encoding="utf-8",
                     )
                 except Exception:
@@ -250,7 +253,7 @@ class RuntimeStreamingMixin:
                     # cancel responsiveness) by stagger × (pending-pool)
                     # for large batches — ~22 min at 88 papers / N=16.
                     if 0 < i < pool_workers:
-                        _compat.time.sleep(stagger)
+                        time.sleep(stagger)
                     futures[pool.submit(submit_fn, p)] = p
             else:
                 futures = {pool.submit(submit_fn, p): p for p in pending_pdfs}
@@ -258,7 +261,7 @@ class RuntimeStreamingMixin:
                 # Phase 42: also check cancel_event at the top of the
                 # loop so a Cancel that arrives BEFORE any PDF
                 # completes still short-circuits the run.
-                for fut in _compat.as_completed(futures):
+                for fut in as_completed(futures):
                     if cancel_event is not None and cancel_event.is_set():
                         # Phase 59 (Bug 2.3): fast shutdown. Cancel
                         # any futures that haven't started yet and

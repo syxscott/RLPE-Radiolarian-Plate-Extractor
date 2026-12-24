@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from . import _compat
+import re
 
 
 def _regex_expand_label_list(s: str) -> list[str]:
@@ -14,7 +14,7 @@ def _regex_expand_label_list(s: str) -> list[str]:
     version that handles both for caption parsing.
     """
     out: list[str] = []
-    for chunk in _compat.re.split(r"[,;]", s):
+    for chunk in re.split(r"[,;]", s):
         chunk = chunk.strip().strip(".").strip()
         if not chunk:
             continue
@@ -23,7 +23,7 @@ def _regex_expand_label_list(s: str) -> list[str]:
         # audit 2026-07-31: also "1a-b" — the lower bound carries the
         # number+suffix and the upper bound is a BARE letter that
         # inherits the number ("1a-b" → ["1a","1b"]).
-        m_letter = _compat.re.match(r"(\d+)([a-z])\s*[–\-—]\s*([a-z])$", chunk)
+        m_letter = re.match(r"(\d+)([a-z])\s*[–\-—]\s*([a-z])$", chunk)
         if m_letter:
             lo_num, lo_suf, hi_suf = m_letter.groups()
             if ord(hi_suf) >= ord(lo_suf):
@@ -31,7 +31,7 @@ def _regex_expand_label_list(s: str) -> list[str]:
             else:
                 out.extend(f"{lo_num}{chr(c)}" for c in range(ord(hi_suf), ord(lo_suf) + 1))
             continue
-        m = _compat.re.match(r"(\d+)([a-z]?)\s*[–\-—]\s*(\d+)([a-z]?)$", chunk)
+        m = re.match(r"(\d+)([a-z]?)\s*[–\-—]\s*(\d+)([a-z]?)$", chunk)
         if m:
             try:
                 lo, hi = int(m.group(1)), int(m.group(3))
@@ -71,7 +71,7 @@ def _regex_expand_label_list(s: str) -> list[str]:
                 out.append(chunk)
         else:
             # Single number, possibly with a letter suffix ("5a", "14b").
-            m2 = _compat.re.match(r"(\d+)([a-z]?)$", chunk)
+            m2 = re.match(r"(\d+)([a-z]?)$", chunk)
             if m2:
                 out.append(m2.group(1) + m2.group(2))
             else:
@@ -91,7 +91,7 @@ def _expand_letter_labels(s: str) -> list[str]:
     dash form is a RANGE and expands alphabetically ("D-G" -> D..G),
     mirroring the numeric "1-3" semantics."""
     out: list[str] = []
-    chunks = [c.strip() for c in _compat.re.split(r"[,–—-]", s)]
+    chunks = [c.strip() for c in re.split(r"[,–—-]", s)]
     if len(chunks) == 2 and all(len(c) == 1 and c.isalpha() for c in chunks):
         lo, hi = chunks
         lo_o, hi_o = ord(lo), ord(hi)

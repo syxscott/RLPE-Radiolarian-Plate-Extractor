@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from typing import Any
+
 from . import _compat
 
 
@@ -42,7 +45,7 @@ def _extract_balanced_json_object(text: str) -> str | None:
     return None
 
 
-def _safe_json_loads(text: str) -> dict[str, _compat.Any]:
+def _safe_json_loads(text: str) -> dict[str, Any]:
     """Lenient JSON object extraction. Same contract as ``semantic_engine._safe_json_loads``
     but exposed locally to keep this module self-contained.
 
@@ -61,7 +64,7 @@ def _safe_json_loads(text: str) -> dict[str, _compat.Any]:
     text = _compat.re.sub(r"^```(?:json)?\s*", "", text, flags=_compat.re.MULTILINE)
     text = _compat.re.sub(r"\s*```$", "", text, flags=_compat.re.MULTILINE)
     try:
-        parsed = _compat.json.loads(text)
+        parsed = json.loads(text)
         if isinstance(parsed, dict):
             return parsed
         # Audit 2026-09-01 BL-19: LLM sometimes wraps the whole response
@@ -79,5 +82,5 @@ def _safe_json_loads(text: str) -> dict[str, _compat.Any]:
         pass
     candidate = _compat._extract_balanced_json_object(text)
     if candidate is not None:
-        return _compat.json.loads(candidate)
+        return json.loads(candidate)
     raise ValueError(f"no JSON object found in {text[:120]!r}")

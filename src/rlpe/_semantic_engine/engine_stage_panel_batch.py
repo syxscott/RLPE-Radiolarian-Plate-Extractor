@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Any
 
 from PIL import Image
@@ -133,7 +134,7 @@ class PanelBatchStageMixin:
             if _verdict_missing:
                 _raw["is_radiolarian_verdict_missing"] = True
             try:
-                _raw["llm_response_text"] = _compat.json.dumps(item, ensure_ascii=False)[:2000]
+                _raw["llm_response_text"] = json.dumps(item, ensure_ascii=False)[:2000]
             except Exception:
                 pass
             _raw.update(_compat._telemetry_subset(raw))

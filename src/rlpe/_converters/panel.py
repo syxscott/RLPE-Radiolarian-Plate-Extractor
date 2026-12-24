@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from . import _compat
 
 
-def _scale_bar_from_meta(meta: dict[str, _compat.Any]) -> _compat.ScaleBarRecord | None:
+def _scale_bar_from_meta(meta: dict[str, Any]) -> _compat.ScaleBarRecord | None:
     sb = meta.get("scale_bar")
     if not isinstance(sb, dict):
         return None
@@ -170,7 +172,7 @@ def panel_metadata_from_match(match: _compat.MatchResult) -> _compat.PanelMetada
     # / confidence / source). We filter to dicts only so a corrupted
     # list doesn't break the export.
     raw_visual_links = meta.get("cross_figure_visual_links")
-    visual_links: list[dict[str, _compat.Any]] = []
+    visual_links: list[dict[str, Any]] = []
     if isinstance(raw_visual_links, list):
         for entry in raw_visual_links:
             if isinstance(entry, dict):
@@ -179,7 +181,7 @@ def panel_metadata_from_match(match: _compat.MatchResult) -> _compat.PanelMetada
     # bridge result (section ↔ location matches). Filter to dicts only
     # so a corrupted list doesn't break the export.
     raw_matched_location = meta.get("matched_location")
-    matched_location: list[dict[str, _compat.Any]] = []
+    matched_location: list[dict[str, Any]] = []
     if isinstance(raw_matched_location, list):
         for entry in raw_matched_location:
             if isinstance(entry, dict):
@@ -195,7 +197,7 @@ def panel_metadata_from_match(match: _compat.MatchResult) -> _compat.PanelMetada
     if not isinstance(pbdb_tax, dict):
         pbdb_tax = None
 
-    def _opt_dict(key: str) -> dict[str, _compat.Any] | None:
+    def _opt_dict(key: str) -> dict[str, Any] | None:
         value = meta.get(key)
         return dict(value) if isinstance(value, dict) and value else None
 

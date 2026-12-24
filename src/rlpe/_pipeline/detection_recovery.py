@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+import numpy as np
 
 from . import _compat
 
@@ -14,7 +17,7 @@ class DetectionRecoveryMixin:
     def _recover_bboxes_via_segmentation(
         self,
         results: list[dict[str, Any]],
-        region_img: _compat.np.ndarray | None,
+        region_img: np.ndarray | None,
         paper_id: str,
         figure_id: str,
     ) -> list[dict[str, Any]]:
@@ -146,9 +149,9 @@ class DetectionRecoveryMixin:
             )
 
         panels_dir = self.config.panels_dir() if hasattr(self.config, "panels_dir") else None
-        crop_dir: _compat.Path | None = None
+        crop_dir: Path | None = None
         if panels_dir is not None:
-            crop_dir = _compat.Path(panels_dir) / paper_id / figure_id
+            crop_dir = Path(panels_dir) / paper_id / figure_id
 
         # Read region_img once for crop writes.
         try:
@@ -268,9 +271,9 @@ class DetectionRecoveryMixin:
                 from scipy.optimize import linear_sum_assignment  # type: ignore
 
                 # Rank distance only — no hint, no centroid.
-                cost2 = _compat.np.zeros(
+                cost2 = np.zeros(
                     (len(remaining_panels), len(remaining_segs)),
-                    dtype=_compat.np.float64,
+                    dtype=np.float64,
                 )
                 # Pre-compute rank order of remaining panels by their
                 # original (sorted) index so a panel ranked 5th in
@@ -283,7 +286,7 @@ class DetectionRecoveryMixin:
                 n_s2 = len(remaining_segs)
                 if n_p2 != n_s2:
                     side = max(n_p2, n_s2)
-                    pad = _compat.np.full((side, side), 1e9, dtype=_compat.np.float64)
+                    pad = np.full((side, side), 1e9, dtype=np.float64)
                     pad[:n_p2, :n_s2] = cost2
                     rows_idx, cols_idx = linear_sum_assignment(pad)
                     for r_idx, c_idx in zip(rows_idx, cols_idx):

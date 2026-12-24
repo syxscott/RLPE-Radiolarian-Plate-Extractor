@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import math
+import time
+from typing import Any
+
 from . import _compat
 
 _RANGE_CHART_SYSTEM_PROMPT = """You are an expert in radiolarian biostratigraphy reading a stratigraphic range chart (also called a species distribution chart).
@@ -150,7 +154,7 @@ def extract_range_chart(
         "anthropic-version": "2023-06-01",
         "content-type": "application/json",
     }
-    payload: dict[str, _compat.Any] | None = None
+    payload: dict[str, Any] | None = None
     raw_text = ""
 
     while True:
@@ -214,7 +218,7 @@ def extract_range_chart(
                     exc,
                     _rt_wait,
                 )
-                _compat.time.sleep(_rt_wait)
+                time.sleep(_rt_wait)
                 continue
             _compat.logger.warning(
                 "range_chart API call failed for %s/%s: %s", paper_id, figure_id, exc
@@ -240,7 +244,7 @@ def extract_range_chart(
                     figure_id,
                     _rt_wait,
                 )
-                _compat.time.sleep(_rt_wait)
+                time.sleep(_rt_wait)
                 continue
             _compat.logger.warning(
                 "range_chart API returned %s for %s/%s: %s",
@@ -313,7 +317,7 @@ def extract_range_chart(
     )
 
 
-def _coerce_formation_list(value: _compat.Any) -> list[str]:
+def _coerce_formation_list(value: Any) -> list[str]:
     """Coerce the LLM's ``formations`` field into a list of unit names.
 
     2026-10-21 (B9): the field is documented as an array of strings
@@ -347,7 +351,7 @@ def _coerce_formation_list(value: _compat.Any) -> list[str]:
 
 def _parse_extraction_response(
     *,
-    parsed: dict[str, _compat.Any],
+    parsed: dict[str, Any],
     paper_id: str,
     figure_id: str,
     base_result: _compat.RangeChartResult | None = None,
@@ -405,7 +409,7 @@ def _parse_extraction_response(
     # Inf, or out-of-range floats (e.g. 1.5 or -0.1); downstream sort/display
     # code then does the wrong thing (NaN sort order is undefined, 1.5 breaks
     # colour-bar binning). Non-finite values become 0.0, the rest are clipped.
-    if not _compat.math.isfinite(result.confidence):
+    if not math.isfinite(result.confidence):
         result.confidence = 0.0
     result.confidence = max(0.0, min(1.0, result.confidence))
     for sp in parsed.get("species_ranges") or []:
@@ -423,7 +427,7 @@ def _parse_extraction_response(
             except (TypeError, ValueError):
                 raw_sp_conf = result.confidence
             else:
-                if not _compat.math.isfinite(raw_sp_conf):
+                if not math.isfinite(raw_sp_conf):
                     raw_sp_conf = 0.0
                 raw_sp_conf = max(0.0, min(1.0, raw_sp_conf))
         # Phase 3E audit 2026-08-19 (Bug M-11): numeric Ma bounds
@@ -437,14 +441,14 @@ def _parse_extraction_response(
         try:
             raw_top_ma = sp.get("range_top_ma")
             raw_top_ma = float(raw_top_ma) if raw_top_ma is not None else None
-            if raw_top_ma is not None and not _compat.math.isfinite(raw_top_ma):
+            if raw_top_ma is not None and not math.isfinite(raw_top_ma):
                 raw_top_ma = None
         except (TypeError, ValueError):
             raw_top_ma = None
         try:
             raw_base_ma = sp.get("range_base_ma")
             raw_base_ma = float(raw_base_ma) if raw_base_ma is not None else None
-            if raw_base_ma is not None and not _compat.math.isfinite(raw_base_ma):
+            if raw_base_ma is not None and not math.isfinite(raw_base_ma):
                 raw_base_ma = None
         except (TypeError, ValueError):
             raw_base_ma = None

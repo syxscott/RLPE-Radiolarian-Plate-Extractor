@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import numpy as np
+
 try:
     import torch
     import torch.nn as nn
@@ -160,13 +162,13 @@ class NeuralGraphMatcher:
                 )
                 logits_pl, _ = self.model(panel_feats, label_feats, zero_species)
                 probs_pl = logits_pl.softmax(dim=-1).detach().cpu().numpy()
-                probs_ps = _compat.np.zeros((len(panels), 0), dtype=_compat.np.float32)
+                probs_ps = np.zeros((len(panels), 0), dtype=np.float32)
             elif has_taxa and not has_labels:
                 zero_labels = _compat.torch.zeros(
                     (1, feat_dim), dtype=_compat.torch.float32, device=self.device
                 )
                 _, logits_ps = self.model(panel_feats, zero_labels, species_feats)
-                probs_pl = _compat.np.zeros((len(panels), 0), dtype=_compat.np.float32)
+                probs_pl = np.zeros((len(panels), 0), dtype=np.float32)
                 probs_ps = logits_ps.softmax(dim=-1).detach().cpu().numpy()
             else:
                 n = len(panels)
@@ -189,8 +191,8 @@ class NeuralGraphMatcher:
 
         confs: list[float] = []
         for i in range(len(panels)):
-            p1 = float(_compat.np.max(probs_pl[i])) if has_labels and probs_pl.shape[1] > 0 else 0.0
-            p2 = float(_compat.np.max(probs_ps[i])) if has_taxa and probs_ps.shape[1] > 0 else 0.0
+            p1 = float(np.max(probs_pl[i])) if has_labels and probs_pl.shape[1] > 0 else 0.0
+            p2 = float(np.max(probs_ps[i])) if has_taxa and probs_ps.shape[1] > 0 else 0.0
             denom = (1.0 if has_labels else 0.0) + (1.0 if has_taxa else 0.0)
             confs.append((p1 + p2) / denom if denom > 0 else 0.0)
         return label_assign, species_assign, confs

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import math
+import re
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import _compat
@@ -377,10 +380,10 @@ class GeologyMixin:
             # (od_plate_<pid>_p017_pl07 -> page 17, plate 7).
             page_idx = None
             plate_label: str | None = None
-            m_page = _compat.re.search(r"_p(\d+)_", fid)
+            m_page = re.search(r"_p(\d+)_", fid)
             if m_page:
                 page_idx = int(m_page.group(1))
-            m_pl = _compat.re.search(r"_pl(\d+[a-z]?)", fid)
+            m_pl = re.search(r"_pl(\d+[a-z]?)", fid)
             if m_pl:
                 plate_label = f"Plate {m_pl.group(1).lstrip('0') or m_pl.group(1)}"
 
@@ -414,13 +417,13 @@ class GeologyMixin:
                         or md.get("figure_image_path")
                         or md.get("image_path")
                     )
-                    if cand and _compat.Path(cand).is_file():
+                    if cand and Path(cand).is_file():
                         image_path = cand
                         break
-                    if r.get("panel_path") and _compat.Path(r["panel_path"]).is_file():
+                    if r.get("panel_path") and Path(r["panel_path"]).is_file():
                         image_path = r["panel_path"]
                         break
-            if not image_path or not _compat.Path(image_path).is_file():
+            if not image_path or not Path(image_path).is_file():
                 # Last-resort: look in the OD images_dir for any image
                 # on the same page as the figure (covers the case where
                 # the OD pair lost the image_path but the file still
@@ -437,7 +440,7 @@ class GeologyMixin:
                                 break
                             if image_path:
                                 break
-            if not image_path or not _compat.Path(image_path).is_file():
+            if not image_path or not Path(image_path).is_file():
                 _compat.logger.debug(
                     "multi_plate_enrich: no image for %s (page %s); skipping",
                     fid,
@@ -504,7 +507,7 @@ class GeologyMixin:
                     conf = 0.7
                 # Round-6 P1: NaN survives float() and bool(nan) is
                 # True, so the ``or 0.7`` never fired — reject it here.
-                if not _compat.math.isfinite(conf):
+                if not math.isfinite(conf):
                     conf = 0.7
                 results.append(
                     {
@@ -743,7 +746,7 @@ class GeologyMixin:
                 or md.get("image_path")
                 or md.get("figure_image_path")
             )
-            if not image_path or not _compat.Path(image_path).is_file():
+            if not image_path or not Path(image_path).is_file():
                 # Audit M4: ``Path.exists()`` returns True for directories
                 # too, which would crash ``PIL.Image.open()`` with
                 # IsADirectoryError. ``is_file()`` is the correct guard —

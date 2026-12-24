@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Any
 
 from PIL import Image
@@ -370,7 +371,7 @@ class EngineStagesMixin(
             if isinstance(v, (str, int, float, bool)):
                 return str(v).strip() or None
             try:
-                return _compat.json.dumps(v, ensure_ascii=False, sort_keys=True)
+                return json.dumps(v, ensure_ascii=False, sort_keys=True)
             except Exception:
                 return repr(v)
 
@@ -419,7 +420,7 @@ class EngineStagesMixin(
         # previous raw carried only votes/agreement and discarded the
         # model's actual text.
         try:
-            _raw_extra["llm_response_text"] = _compat.json.dumps(best, ensure_ascii=False)[:2000]
+            _raw_extra["llm_response_text"] = json.dumps(best, ensure_ascii=False)[:2000]
         except Exception:
             pass
         return _compat.PanelMatch(

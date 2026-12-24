@@ -9,14 +9,10 @@ the historical ``rlpe.taxon`` logger remain effective.
 
 from __future__ import annotations
 
-import logging
-import re
+import logging as _logging
 import threading
-from dataclasses import dataclass
-from pathlib import Path
-from typing import NamedTuple
 
-logger = logging.getLogger(__name__)
+logger = _logging.getLogger(__name__)
 
 from ._taxon.patterns import (
     _HIGHER_RANK_SUFFIX_RE,

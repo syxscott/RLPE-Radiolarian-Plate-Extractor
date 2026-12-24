@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from . import _compat
 
 
@@ -26,14 +28,14 @@ def _parse_danelian_pairs(
     # group is consumed by the regex match but does not affect
     # `_DANELIAN_CLAUSE_RE.match` which re-anchors on the captured
     # label.
-    danelian_lead_re = _compat.re.compile(
+    danelian_lead_re = re.compile(
         r"(?:Plate\s+[IVXivx\d]+\.?\s*)?"
         r"(?:\s*\(\d+(?:\s*[,\-–—]\s*\d+)*\s*\)\s+\??[A-Z]"
         r"|"
         r"\d+(?:\s*[,\-–—]\s*\d+)*\s*[)\.:]\s+\??[A-Z])"
     )
-    plate_preamble_re = _compat.re.compile(r"^\s*(?:Plate\s+[IVXivx\d]+\.?\s*)?")
-    for chunk in _compat.re.split(r"[;\n]", text):
+    plate_preamble_re = re.compile(r"^\s*(?:Plate\s+[IVXivx\d]+\.?\s*)?")
+    for chunk in re.split(r"[;\n]", text):
         chunk = chunk.strip()
         if not chunk:
             continue

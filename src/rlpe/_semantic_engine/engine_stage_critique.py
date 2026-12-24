@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Any
 
 from PIL import Image
@@ -26,7 +27,7 @@ class CritiqueStageMixin:
         """Stage 5: full plate + per-panel matches -> critique / override list."""
         if not self._stage_enabled(5) or plate_image is None or not matches:
             return []
-        matches_json = _compat.json.dumps(
+        matches_json = json.dumps(
             [
                 {
                     "panel_id": m.panel_id,
@@ -45,9 +46,7 @@ class CritiqueStageMixin:
         if caption_pairs:
             pairs_block = (
                 "\n[图说解析出的候选配对]\n"
-                + _compat.json.dumps(
-                    [p.to_dict() for p in caption_pairs], ensure_ascii=False, indent=2
-                )
+                + json.dumps([p.to_dict() for p in caption_pairs], ensure_ascii=False, indent=2)
                 + "\n"
             )
         prompt = (

@@ -114,7 +114,10 @@ def test_pool_is_released_in_finally() -> None:
     """
     src = pipeline_module_source("runtime_streaming")
     # Verify try/finally around the executor lifecycle.
-    assert "pool = _compat.ThreadPoolExecutor(" in src, (
+    assert (
+        "pool = _compat.ThreadPoolExecutor(" in src
+        or "pool = ThreadPoolExecutor(" in src
+    ), (
         "Pool must be assigned to a variable (not context-managed)"
     )
     assert "finally:" in src, "Pool must be shut down in a finally block"

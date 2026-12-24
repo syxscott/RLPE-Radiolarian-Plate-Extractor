@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from . import _compat
 
@@ -98,8 +99,8 @@ def _species_match(rc_species: str, panel_species: str) -> bool:
 
 def build_geology_links_for_panels(
     chart: _compat.RangeChartResult,
-    panel_records: list[dict[str, _compat.Any]],
-) -> list[dict[str, _compat.Any]]:
+    panel_records: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
     """Build ``GeologyLinkRecord`` dicts to attach to per-panel records.
 
     For each (panel, range-chart species) pair where ``_species_match``
@@ -111,7 +112,7 @@ def build_geology_links_for_panels(
     if not chart.species_ranges:
         return []
 
-    links: list[dict[str, _compat.Any]] = []
+    links: list[dict[str, Any]] = []
     # Index by (section, species) for faster lookup, with a fallback to
     # (section, None) so a panel that has no section info can still link
     # to a species-wide range.

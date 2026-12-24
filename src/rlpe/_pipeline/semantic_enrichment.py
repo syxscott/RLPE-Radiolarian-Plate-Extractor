@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import _compat
@@ -61,7 +64,7 @@ class SemanticEnrichmentMixin:
         if not results:
             return results
         # 1. Build (row, crop_path, caption_for_panel, page_context) tuples.
-        items: list[tuple[dict[str, Any], _compat.Path, str, str]] = []
+        items: list[tuple[dict[str, Any], Path, str, str]] = []
         skipped_no_crop = 0
         missing_caption_pairs = 0
         missing_page_context = 0
@@ -79,7 +82,7 @@ class SemanticEnrichmentMixin:
             if not crop_path:
                 skipped_no_crop += 1
                 continue
-            crop = _compat.Path(crop_path)
+            crop = Path(crop_path)
             if not crop.is_file():
                 skipped_no_crop += 1
                 continue
@@ -197,7 +200,7 @@ class SemanticEnrichmentMixin:
 
         # 2. Apply per-figure cap. Group by figure_id.
         per_fig_count: dict[str, int] = {}
-        capped_items: list[tuple[dict[str, Any], _compat.Path, str, str]] = []
+        capped_items: list[tuple[dict[str, Any], Path, str, str]] = []
         for r, crop, cap, ctx in items:
             fid = r.get("figure_id", "__default__")
             if per_fig_count.get(fid, 0) >= self.config.llm_per_panel_max_per_figure:
@@ -221,7 +224,7 @@ class SemanticEnrichmentMixin:
             # ``llm_max_concurrent`` is at least visible in the
             # troubleshooting log.
             _compat.logger.debug("llm_max_concurrent read failed: %s", exc)
-        executor = _compat.ThreadPoolExecutor(max_workers=max_conc)
+        executor = ThreadPoolExecutor(max_workers=max_conc)
 
         # Task 1.4 (2026-12-19): Stage 4.5 batch size. When > 1 the
         # per-panel ``infer_panel`` calls are grouped into chunks and served
@@ -233,7 +236,7 @@ class SemanticEnrichmentMixin:
 
         def _stamp_and_gate(
             r: dict[str, Any],
-            crop: _compat.Path,
+            crop: Path,
             parsed: dict[str, Any],
             dt: float,
         ) -> None:
@@ -291,7 +294,7 @@ class SemanticEnrichmentMixin:
 
         def _one(
             r: dict[str, Any],
-            crop: _compat.Path,
+            crop: Path,
             caption_for_panel: str,
             page_context: str,
         ) -> None:
@@ -322,7 +325,7 @@ class SemanticEnrichmentMixin:
                     "Output strict JSON: "
                     "{label, species, confidence, reasoning, alternative}."
                 )
-                t0 = _compat.time.monotonic()
+                t0 = time.monotonic()
                 raw_resp = backend.infer_panel(
                     panel_image=panel_img,
                     caption_text=caption_for_panel,
@@ -330,7 +333,7 @@ class SemanticEnrichmentMixin:
                     system_prompt=_compat._MATCH_PANEL_SYSTEM,
                     user_prompt=prompt,
                 )
-                dt = _compat.time.monotonic() - t0
+                dt = time.monotonic() - t0
                 if not isinstance(raw_resp, dict) or raw_resp.get("fallback_used"):
                     return
                 parsed = _compat._normalize_panel_dict(raw_resp)
@@ -347,7 +350,7 @@ class SemanticEnrichmentMixin:
                 )
 
         def _batch_chunk(
-            chunk: list[tuple[dict[str, Any], _compat.Path, str, str]],
+            chunk: list[tuple[dict[str, Any], Path, str, str]],
         ) -> None:
             """Serve one chunk of items with a single batch request.
 
@@ -371,14 +374,14 @@ class SemanticEnrichmentMixin:
                         "Output strict JSON: "
                         "{label, species, confidence, reasoning, alternative}."
                     )
-                _t0 = _compat.time.monotonic()
+                _t0 = time.monotonic()
                 _out = self.semantic_engine.identify_panels_batch(
                     _images,
                     _prompts,
                     caption_texts=[_cap for _, _, _cap, _ in chunk],
                     ocr_labels=[[str(_r.get("panel_id", ""))] for _r, _, _, _ in chunk],
                 )
-                _dt = _compat.time.monotonic() - _t0
+                _dt = time.monotonic() - _t0
                 if not isinstance(_out, list) or len(_out) != len(chunk):
                     raise ValueError(
                         "identify_panels_batch returned "

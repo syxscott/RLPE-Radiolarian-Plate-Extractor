@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from . import _compat
 
 
-def _locality_id(geo: dict[str, _compat.Any], paper_id: str) -> str:
+def _locality_id(geo: dict[str, Any], paper_id: str) -> str:
     """Build a stable ``locality_id`` from a geology-link dict.
 
     Round 22 audit: ``geology_contexts_from_matches`` and
@@ -37,8 +39,8 @@ def _locality_id(geo: dict[str, _compat.Any], paper_id: str) -> str:
 
 def locality_records_from_geology(
     matches: list[_compat.MatchResult],
-) -> list[dict[str, _compat.Any]]:
-    seen: dict[tuple[str, str, object, object], dict[str, _compat.Any]] = {}
+) -> list[dict[str, Any]]:
+    seen: dict[tuple[str, str, object, object], dict[str, Any]] = {}
     for m in matches:
         geos = (m.metadata or {}).get("geology_links") or []
         if not isinstance(geos, list):

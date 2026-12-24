@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import re
+from typing import Any
+
 from . import _compat
 
 
-def sample_records_from_matches(matches: list[_compat.MatchResult]) -> list[dict[str, _compat.Any]]:
-    seen: dict[tuple[str, str], dict[str, _compat.Any]] = {}
+def sample_records_from_matches(matches: list[_compat.MatchResult]) -> list[dict[str, Any]]:
+    seen: dict[tuple[str, str], dict[str, Any]] = {}
     # Audit 2026-08-18: separate index for cross-prefix dedup.
     # ``seen`` indexes by the full prefixed sample_id (X_PR-SB28, S_PR-SB28)
     # so the function returns exactly one record per distinct prefixed id.
@@ -128,9 +131,9 @@ def sample_records_from_matches(matches: list[_compat.MatchResult]) -> list[dict
     # Round 23 fix: the tuple type is ``tuple[re.Pattern[str], str]``
     # (compiled regex + sample-id prefix), not ``tuple[str, str]``.
     # The previous annotation was incorrect and tripped mypy.
-    _SAMPLE_PATTERNS: tuple[tuple[_compat.re.Pattern[str], str], ...] = (
+    _SAMPLE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         # (compiled regex, sample-id prefix)
-        (_compat.re.compile(r"Sample\s+([A-Za-z0-9][A-Za-z0-9\-]*)"), "S_"),
+        (re.compile(r"Sample\s+([A-Za-z0-9][A-Za-z0-9\-]*)"), "S_"),
         # Boughdiri 2007-style short codes (CH4, MB4, GA7, RM3, etc.).
         # Round 21: extended prefix list to cover Bandini / Danelian /
         # other Mediterranean / Russian papers. The original 13 prefixes
@@ -160,7 +163,7 @@ def sample_records_from_matches(matches: list[_compat.MatchResult]) -> list[dict
         # Together these let us match ``Al74_300`` as a single
         # identifier (the full locality code + sample number).
         (
-            _compat.re.compile(
+            re.compile(
                 r"(?<![A-Za-z0-9])"
                 r"(?:CH|MB|GA|RM|HK|JP|BS|TS|TR|SP|TK|DF|DP|MS|AS|RS|"
                 r"Al|Mg|Tr|Pl|BK|OC|WP|CM)"
@@ -172,10 +175,10 @@ def sample_records_from_matches(matches: list[_compat.MatchResult]) -> list[dict
         # sample_id embeds the full word so the operator sees
         # ``R_specimen_7`` (not just ``R_7``) and can distinguish
         # specimen numbers from any other numbered identifier.
-        (_compat.re.compile(r"(specimen\s+\d{1,4})\b"), "R_"),
+        (re.compile(r"(specimen\s+\d{1,4})\b"), "R_"),
         # "sample 14-2" style (some Bandini captions)
         (
-            _compat.re.compile(r"\bsample\s+(\d{1,4}[-/]?\d{0,4})\b", _compat.re.IGNORECASE),
+            re.compile(r"\bsample\s+(\d{1,4}[-/]?\d{0,4})\b", re.IGNORECASE),
             "N_",
         ),
         # Round 21: "Sample (12)" parenthesized form (rare but seen
@@ -193,7 +196,7 @@ def sample_records_from_matches(matches: list[_compat.MatchResult]) -> list[dict
         # informative ``S_Sample (12)`` (the bare ``L_`` pattern
         # still fires for genuinely-bare parenthesized numbers like
         # Bragin's ``(1) (2) (3)`` caption panel lists).
-        (_compat.re.compile(r"Sample\s+\(\d+\)"), "S_"),
+        (re.compile(r"Sample\s+\(\d+\)"), "S_"),
         # 2026-12-20 live-test fix (Ito 2021): the bare "(N)" pattern was
         # REMOVED. Panel labels like "(1) (2) (3)" in captions are panel
         # numbers, not samples; keeping the pattern minted L_(1)/L_(7)/L_(3)
@@ -203,7 +206,7 @@ def sample_records_from_matches(matches: list[_compat.MatchResult]) -> list[dict
         # Round 21: "pl. N" abbreviated plate reference — Bragin 2025
         # and other Russian / older papers. ``pl.`` is unambiguous in
         # plate captions. Tagged with prefix ``P_``.
-        (_compat.re.compile(r"pl\.\s*(\d{1,2})\b"), "P_"),
+        (re.compile(r"pl\.\s*(\d{1,2})\b"), "P_"),
     )
     for m in matches:
         text = m.caption_snippet or ""

@@ -155,7 +155,7 @@ def test_ja_regex_does_not_match_traditional_tuban():
     # a comment between). Use DOTALL and find the first r-string that
     # looks like a plate caption pattern.
     m = _re.search(
-        r'_JA_PLATE_CAPTION_RE\s*=\s*re\.compile\(.*?r"([^"]+)"',
+        r'_JA_PLATE_CAPTION_RE\s*=\s*(?:_?re)\.compile\(.*?r"([^"]+)"',
         src,
         _re.DOTALL,
     )

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from . import _compat
 
 
@@ -38,7 +40,7 @@ def _parse_pouille_pairs(
             continue
         # 2026-09-17 (parse review): keep morphotype forms ("Spumellaria
         # indet. A" — the gold convention); drop only bare indet mentions.
-        _is_morphotype = _compat.re.search(r"indet\.?\s*[A-Z]\s*$", species or "")
+        _is_morphotype = re.search(r"indet\.?\s*[A-Z]\s*$", species or "")
         if ("indet" in species.lower() and not _is_morphotype) or "& species" in species.lower():
             continue
         labels = _compat._regex_expand_label_list(labels_raw)
@@ -50,7 +52,7 @@ def _parse_pouille_pairs(
         # OTHER base labels in the same clause are still valid.
         base_labels: set[str] = set()
         for lbl in labels:
-            base = _compat.re.match(r"(\d+)", lbl)
+            base = re.match(r"(\d+)", lbl)
             if base:
                 base_labels.add(base.group(1))
         # Consuming a base label (e.g. "14" from "14b") also blocks
@@ -63,8 +65,7 @@ def _parse_pouille_pairs(
             lbl
             for lbl in labels
             if not (
-                _compat.re.match(r"(\d+)", lbl)
-                and _compat.re.match(r"(\d+)", lbl).group(1) in conflicting_bases
+                re.match(r"(\d+)", lbl) and re.match(r"(\d+)", lbl).group(1) in conflicting_bases
             )
         ]
         if not new_labels:

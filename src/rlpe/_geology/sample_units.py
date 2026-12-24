@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from ..text_filters import (
     looks_like_placeholder_caption as _is_placeholder_caption,  # noqa: E402,F401
@@ -17,7 +18,7 @@ def sample_code_aliases(code: str | None) -> set[str]:
     variants ("CH4" ↔ "CHA4" — the caption drops the section-name
     vowel). Case/punctuation-insensitive; the alpha prefix also matches
     with trailing vowels stripped."""
-    c = _compat.re.sub(r"[^A-Za-z0-9]", "", str(code or "")).upper()
+    c = re.sub(r"[^A-Za-z0-9]", "", str(code or "")).upper()
     if not c:
         return set()
     out = {c}
@@ -57,14 +58,14 @@ _SAMPLE_UNIT_RE = re.compile(
 def _norm_sample_unit_key(raw: str | None) -> str:
     """Normalize a unit reference to the ``NAME SUB`` resolution-map key
     shape ("uaz 5 – 6" → "UAZ 5-6")."""
-    unit = _compat.re.sub(r"\s+", " ", str(raw or "").strip()).upper()
-    return _compat.re.sub(r"\s*[–—-]\s*", "-", unit)
+    unit = re.sub(r"\s+", " ", str(raw or "").strip()).upper()
+    return re.sub(r"\s*[–—-]\s*", "-", unit)
 
 
 def extract_sample_unit_map_regex(
-    sections: list[dict[str, _compat.Any]] | None,
+    sections: list[dict[str, Any]] | None,
     wanted_samples: set[str] | None = None,
-) -> dict[str, dict[str, _compat.Any]]:
+) -> dict[str, dict[str, Any]]:
     """Regex fallback for the sample→unit map, from the paper prose.
 
     Shapes seen in Boughdiri 2007:
@@ -79,7 +80,7 @@ def extract_sample_unit_map_regex(
     Keys are the wanted-sample spelling so the row-level lookup needs
     no fuzzy matching.
     """
-    out: dict[str, dict[str, _compat.Any]] = {}
+    out: dict[str, dict[str, Any]] = {}
     if wanted_samples is not None and not wanted_samples:
         return out
     for sec in sections or []:
@@ -96,7 +97,7 @@ def extract_sample_unit_map_regex(
                 continue
             if key in out:
                 continue
-            entry: dict[str, _compat.Any] = {"unit": _compat._norm_sample_unit_key(m.group(2))}
+            entry: dict[str, Any] = {"unit": _compat._norm_sample_unit_key(m.group(2))}
             age = (m.group(3) or m.group(4) or "").strip()
             if age:
                 entry["age_text"] = age
@@ -105,8 +106,8 @@ def extract_sample_unit_map_regex(
 
 
 def parse_sample_resolution_response(
-    out: dict[str, _compat.Any] | None, wanted_samples: set[str] | None
-) -> dict[str, dict[str, _compat.Any]]:
+    out: dict[str, Any] | None, wanted_samples: set[str] | None
+) -> dict[str, dict[str, Any]]:
     """Tolerantly parse the LLM's ``sample_codes`` map (same response
     object as :func:`parse_unit_resolution_response`). Keys are the
     wanted-sample spelling; units not resolvable to a wanted sample are
@@ -115,7 +116,7 @@ def parse_sample_resolution_response(
     samples = (out or {}).get("sample_codes")
     if not isinstance(samples, dict):
         return {}
-    parsed: dict[str, dict[str, _compat.Any]] = {}
+    parsed: dict[str, dict[str, Any]] = {}
     for name, val in samples.items():
         if not isinstance(val, dict):
             continue
@@ -130,7 +131,7 @@ def parse_sample_resolution_response(
             continue
         if key in parsed:
             continue
-        entry: dict[str, _compat.Any] = {"unit": unit}
+        entry: dict[str, Any] = {"unit": unit}
         age = str(val.get("age_text")).strip() if val.get("age_text") else ""
         if age:
             entry["age_text"] = age

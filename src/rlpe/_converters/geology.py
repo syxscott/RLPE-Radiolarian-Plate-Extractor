@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from . import _compat
 
 
-def _geology_links_from_meta(meta: dict[str, _compat.Any]) -> list[_compat.GeologyLinkRecord]:
+def _geology_links_from_meta(meta: dict[str, Any]) -> list[_compat.GeologyLinkRecord]:
     out: list[_compat.GeologyLinkRecord] = []
     for g in meta.get("geology_links", []) or []:
         if not isinstance(g, dict):
@@ -84,7 +86,7 @@ def _geology_links_from_meta(meta: dict[str, _compat.Any]) -> list[_compat.Geolo
     return out
 
 
-def _geology_context_id(geo: dict[str, _compat.Any]) -> str:
+def _geology_context_id(geo: dict[str, Any]) -> str:
     """Build a stable ``geology_context_id`` from a geology-link dict.
 
     Round 22 audit: ``panel_record_from_match`` previously used
@@ -152,7 +154,7 @@ def _pbdb_enrich_geology(
     if matches and all((m.metadata or {}).get("pbdb_enriched") for m in matches):
         return
     # Aggregate per species: most-common non-None value per field.
-    species_agg: dict[str, dict[str, _compat.Any]] = {}
+    species_agg: dict[str, dict[str, Any]] = {}
     for m in matches:
         pbdb = (m.metadata or {}).get("paleodb") or {}
         occs = pbdb.get("occurrences") or []
@@ -194,9 +196,9 @@ def _pbdb_enrich_geology(
                 agg["lon"].append(float(lon))
 
     # Per-species most-common value.
-    species_top: dict[str, dict[str, _compat.Any]] = {}
+    species_top: dict[str, dict[str, Any]] = {}
     for sp, agg in species_agg.items():
-        top: dict[str, _compat.Any] = {}
+        top: dict[str, Any] = {}
         for f in ("early_interval", "formation", "locality", "country"):
             if agg[f]:
                 top[f] = max(agg[f].items(), key=lambda x: x[1])[0]
@@ -293,8 +295,8 @@ def _pbdb_enrich_geology(
 
 def geology_contexts_from_matches(
     matches: list[_compat.MatchResult],
-) -> list[dict[str, _compat.Any]]:
-    seen: dict[str, dict[str, _compat.Any]] = {}
+) -> list[dict[str, Any]]:
+    seen: dict[str, dict[str, Any]] = {}
     # Round 25: in-place enrich missing geology fields from
     # PBDB occurrences. The enrichment is a no-op when no
     # ``paleodb.occurrences`` payload is attached, so the

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from . import _compat
 
 
-def figure_records_from_matches(matches: list[_compat.MatchResult]) -> list[dict[str, _compat.Any]]:
+def figure_records_from_matches(matches: list[_compat.MatchResult]) -> list[dict[str, Any]]:
     """Build one FigureRecord per (paper, figure).
 
     2026-12-20 (C): review fields are aggregated across ALL matches of the
@@ -19,7 +21,7 @@ def figure_records_from_matches(matches: list[_compat.MatchResult]) -> list[dict
         if not m.figure_id:
             continue
         grouped.setdefault((m.paper_id, m.figure_id), []).append(m)
-    out: list[dict[str, _compat.Any]] = []
+    out: list[dict[str, Any]] = []
     for _key, group in grouped.items():
         m = group[0]
         meta = m.metadata or {}

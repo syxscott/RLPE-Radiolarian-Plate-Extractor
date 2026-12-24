@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from functools import lru_cache
+from typing import Any
 
 try:
     import torch
@@ -193,9 +194,7 @@ _PANEL_METADATA_KEYS = (
 )
 
 
-def _panel_metadata(
-    panel: _compat.PanelCandidate, **base_meta: _compat.Any
-) -> dict[str, _compat.Any]:
+def _panel_metadata(panel: _compat.PanelCandidate, **base_meta: Any) -> dict[str, Any]:
     """Build MatchResult metadata from association metadata plus
     selected panel-level OCR diagnostics.
 
@@ -240,7 +239,7 @@ def _label_in_pair_lookup(label: str | None, pair_lookup: dict[str, str]) -> str
     return None
 
 
-def _add_label_base_aliases(cp: _compat.Any, pair_lookup: dict[str, str]) -> None:
+def _add_label_base_aliases(cp: Any, pair_lookup: dict[str, str]) -> None:
     """For a caption pair whose labels include letter-suffixed entries
     like ``"14b"``, also index the species under the bare base number
     ``"14"``. This rescues OCR misreads that drop the trailing letter
@@ -254,7 +253,7 @@ def _add_label_base_aliases(cp: _compat.Any, pair_lookup: dict[str, str]) -> Non
     for lbl in getattr(cp, "labels", None) or []:
         if not lbl:
             continue
-        m = _compat.re.match(r"^(\d+)([a-z])$", str(lbl))
+        m = re.match(r"^(\d+)([a-z])$", str(lbl))
         if m:
             base = m.group(1)
             # Only add the bare base if no other species owns it

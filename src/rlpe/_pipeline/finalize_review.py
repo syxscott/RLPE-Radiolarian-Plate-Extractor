@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -73,13 +75,13 @@ class FinalizeReviewMixin:
 
             _cfg = getattr(self, "config", None)
             _panels_dir = _cfg.panels_dir() if _cfg is not None else None
-            if _panels_dir is not None and _compat.Path(_panels_dir).is_dir():
+            if _panels_dir is not None and Path(_panels_dir).is_dir():
                 _ref_parents: dict[str, set[str]] = {}
                 for _r in kept:
                     _pp = _r.get("panel_path")
                     if not _pp:
                         continue
-                    _rp = _compat.Path(_pp).resolve()
+                    _rp = Path(_pp).resolve()
                     _ref_parents.setdefault(str(_r.get("paper_id") or ""), set()).add(
                         str(_rp.parent)
                     )
@@ -87,7 +89,7 @@ class FinalizeReviewMixin:
                 # _finalize_rows also runs per-paper inside pool workers, and
                 # sweeping every directory would delete other papers' panels.
                 _scope_papers = {str(_r.get("paper_id") or "") for _r in rows}
-                for _pdir in _compat.Path(_panels_dir).iterdir():
+                for _pdir in Path(_panels_dir).iterdir():
                     if not _pdir.is_dir() or _pdir.name not in _scope_papers:
                         continue
                     _refs = _ref_parents.get(_pdir.name, set())
@@ -309,7 +311,7 @@ class FinalizeReviewMixin:
         }:
             return False
         # Allow internal separators between letters only.
-        core = _compat.re.sub(r"[.\-'’]", "", t)
+        core = re.sub(r"[.\-'’]", "", t)
         if not core or not core.replace(" ", "").isalpha():
             return False
         return True
@@ -331,7 +333,7 @@ class FinalizeReviewMixin:
         pm = paper_meta or {}
         year = pm.get("year")
         year_s = str(year).strip() if year else ""
-        if not _compat.re.fullmatch(r"\d{4}", year_s or ""):
+        if not re.fullmatch(r"\d{4}", year_s or ""):
             year_s = ""
 
         authors = pm.get("authors") or []
@@ -342,9 +344,7 @@ class FinalizeReviewMixin:
             # "M. Afanasieva", "M.S." in "M.S. Afanasieva") is not a
             # usable filename token — prefer the surname that follows
             # it ("Afanasieva_2020", not "M._2020").
-            if len(words) > 1 and _compat.re.fullmatch(
-                r"(?:[^\W\d_]\.)+", first, _compat.re.UNICODE
-            ):
+            if len(words) > 1 and re.fullmatch(r"(?:[^\W\d_]\.)+", first, re.UNICODE):
                 first = words[1].rstrip(",").strip()
             if self._plausible_name_token(first):
                 return f"{first}_{year_s}" if year_s else first
@@ -355,7 +355,7 @@ class FinalizeReviewMixin:
             # "Soeka_2019" instead of duplicating the metadata year
             # ("Soeka_2019_2019"), and so the digits don't fail the
             # name plausibility check.
-            m = _compat.re.match(r"^(.*?)[_\s-]?((?:19|20)\d{2})$", head)
+            m = re.match(r"^(.*?)[_\s-]?((?:19|20)\d{2})$", head)
             stem_name = (m.group(1) if m else head).strip("_ ")
             stem_year = m.group(2) if m else ""
             use_year = year_s or stem_year
@@ -405,12 +405,12 @@ class FinalizeReviewMixin:
         cfg = getattr(self, "config", None)
         if cfg is None:
             return rows
-        work = _compat.Path(getattr(cfg, "work_dir", "") or cfg.resolved_output_dir())
+        work = Path(getattr(cfg, "work_dir", "") or cfg.resolved_output_dir())
         corr_candidates = [
             work / "corrections" / "corrections.jsonl",  # production path
             work.parent / "corrections" / "corrections.jsonl",  # legacy Phase 53 path
         ]
-        corr_path: _compat.Path | None = None
+        corr_path: Path | None = None
         for candidate in corr_candidates:
             if candidate.exists():
                 corr_path = candidate
@@ -431,8 +431,8 @@ class FinalizeReviewMixin:
                 continue
             try:
                 with one_path.open(encoding="utf-8") as fh:
-                    corrections.extend(_compat.json.loads(line) for line in fh if line.strip())
-            except (OSError, _compat.json.JSONDecodeError):
+                    corrections.extend(json.loads(line) for line in fh if line.strip())
+            except (OSError, json.JSONDecodeError):
                 _compat.logger.warning("Review corrections file unreadable: %s", one_path)
         if not corrections:
             return rows

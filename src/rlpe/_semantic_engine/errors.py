@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from . import _compat
 
 
@@ -18,7 +20,7 @@ def _classify_llm_error(exc: BaseException) -> str:
         return "rate_limit"
     if isinstance(exc, TimeoutError):
         return "timeout"
-    if isinstance(exc, (_compat.LLMSchemaError, _compat.json.JSONDecodeError)):
+    if isinstance(exc, (_compat.LLMSchemaError, json.JSONDecodeError)):
         return "parse"
     if isinstance(exc, ValueError):
         # ``_safe_json_loads`` raises ValueError when no JSON object

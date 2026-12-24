@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import _compat
@@ -206,7 +208,7 @@ class FinalizeEnrichMixin:
                 _compat.flag_review(md, "low_confidence")
 
     def _rename_panel_images_to_species(
-        self, rows: list[dict[str, Any]], pdf_path: _compat.Path | None
+        self, rows: list[dict[str, Any]], pdf_path: Path | None
     ) -> None:
         """F15: rename panel images to include species / paper / author + year.
 
@@ -248,7 +250,7 @@ class FinalizeEnrichMixin:
                 continue
             if not sp or not pp:
                 continue
-            old = _compat.Path(pp)
+            old = Path(pp)
             if not old.exists():
                 continue
             # Build prefix: paper short name for disambiguation
@@ -266,16 +268,14 @@ class FinalizeEnrichMixin:
             epithet = "_".join(sp_parts[1:]).strip("_") if len(sp_parts) > 1 else ""
             pm = r.get("paper_metadata") or {}
             year_s = str(pm.get("year") or "").strip()
-            if not _compat.re.fullmatch(r"\d{4}", year_s or ""):
+            if not re.fullmatch(r"\d{4}", year_s or ""):
                 year_s = ""
             author_tok = ""
             authors = pm.get("authors") or []
             if authors and isinstance(authors, list) and authors[0]:
                 _words = str(authors[0]).split()
                 cand = _words[0].rstrip(",").strip()
-                if len(_words) > 1 and _compat.re.fullmatch(
-                    r"(?:[^\W\d_]\.)+", cand, _compat.re.UNICODE
-                ):
+                if len(_words) > 1 and re.fullmatch(r"(?:[^\W\d_]\.)+", cand, re.UNICODE):
                     cand = _words[1].rstrip(",").strip()
                 if self._plausible_name_token(cand):
                     author_tok = cand

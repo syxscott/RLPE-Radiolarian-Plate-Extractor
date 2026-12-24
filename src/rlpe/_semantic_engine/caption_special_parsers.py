@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from . import _compat
 
 
@@ -88,9 +90,7 @@ def _parse_composite_caption(text: str) -> list[_compat.CaptionPair] | None:
     """
     if not text:
         return None
-    m_anchor = _compat.re.match(
-        r"^\s*(?:Explanation\s+of\s+)?Plate\s+\d+", text, _compat.re.IGNORECASE
-    )
+    m_anchor = re.match(r"^\s*(?:Explanation\s+of\s+)?Plate\s+\d+", text, re.IGNORECASE)
     if not m_anchor:
         return None
     pairs: list[_compat.CaptionPair] = []
@@ -101,7 +101,7 @@ def _parse_composite_caption(text: str) -> list[_compat.CaptionPair] | None:
         if open_nom:
             # "4, 5–gen. et sp. indet. A" — an author-assigned
             # morphotype identifier; a real taxa group, kept verbatim.
-            species = _compat.re.sub(r"\s+", " ", open_nom)
+            species = re.sub(r"\s+", " ", open_nom)
         else:
             # 2026-09-15 (external review): the "?" uncertainty marker is
             # part of the author's taxon concept ("Noritus? sp.",
@@ -121,7 +121,7 @@ def _parse_composite_caption(text: str) -> list[_compat.CaptionPair] | None:
             # designation to a bare binomial.
             tail_consumed = 0
             tail = text[m.end() : m.end() + 24]
-            m_nov = _compat.re.match(r"\s+(nov\.?\s*(?:sp\.?)?|sp\.\s*nov\.?|n\.\s*sp\.)", tail)
+            m_nov = re.match(r"\s+(nov\.?\s*(?:sp\.?)?|sp\.\s*nov\.?|n\.\s*sp\.)", tail)
             if m_nov:
                 species = f"{species} {m_nov.group(1).strip()}"
                 tail_consumed = m_nov.end()
@@ -131,7 +131,7 @@ def _parse_composite_caption(text: str) -> list[_compat.CaptionPair] | None:
             # (Skipped when the modifier tail above already consumed the
             # " sp." — otherwise "Noritus? sp." would gain a second "sp.".)
             tail = text[m.end() + tail_consumed : m.end() + tail_consumed + 48]
-            m_tail = _compat.re.match(
+            m_tail = re.match(
                 r"\s+((?:sp|spp)\.\s*(?:cf\.\s*|aff\.\s*)?[A-Z](?:\.\s*[A-Za-z][a-zA-Z-]*|\.\s*[A-Z])?|(?:sp|spp)\.)",
                 tail,
             )

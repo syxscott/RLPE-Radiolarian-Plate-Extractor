@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from . import _compat
 
 
@@ -22,14 +24,14 @@ def _is_valid_species(species: str | None) -> bool:
     # Audit 2026-09-07 (F13): chemical formulas (SiO2, TiOz, CaCO3) are
     # not species. A valid genus has only its first char uppercase; a
     # string with mid-word uppercase (SiO2, CaCO3) is a formula.
-    if _compat.re.match(r"^\S+$", s.strip()) and _compat.re.search(r"(?<=.)[A-Z]", s.strip()):
+    if re.match(r"^\S+$", s.strip()) and re.search(r"(?<=.)[A-Z]", s.strip()):
         return False
     # 2026-09-12: author-assigned morphotype identifiers — "gen. et sp.
     # indet. A" / "sp. indet. B" carry a qualifier letter and are how
     # the paper's own caption references those figures (Bragin Plate 2
     # figs 4-5 and 10-12). They are real referenced taxa, not lazy LLM
     # placeholders; the bare qualifier-less forms stay invalid.
-    if _compat.re.fullmatch(
+    if re.fullmatch(
         r"(?:gen\.\s*)?(?:(?:et\s+)?sp\.|gen\.)\s+indet\.\s*[A-Z]",
         s.strip(),
     ):
@@ -47,9 +49,7 @@ def _is_valid_species(species: str | None) -> bool:
             break
     if _head[:1].islower():
         return False
-    if _compat.re.match(
-        r"^\S+\s+(?:plots?|data|values|records)$", s.strip(), _compat.re.IGNORECASE
-    ):
+    if re.match(r"^\S+\s+(?:plots?|data|values|records)$", s.strip(), re.IGNORECASE):
         return False
     # Audit 2026-09-07 (F11): ultra-short fragments ("Ih") are OCR noise
     # or truncation artefacts, never real taxon names.
@@ -257,7 +257,7 @@ def non_taxon_reason(value: str | None) -> str | None:
     s = " ".join(str(value or "").split())
     if not s:
         return None
-    raw_tokens = _compat.re.findall(r"[A-Za-z][A-Za-z\-']*", s)
+    raw_tokens = re.findall(r"[A-Za-z][A-Za-z\-']*", s)
     if not raw_tokens:
         return None
     lowered = [t.lower().strip(".,;:?!()[]\"'").rstrip("-'") for t in raw_tokens]

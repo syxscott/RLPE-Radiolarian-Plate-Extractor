@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
+from pathlib import Path
 
 from . import _compat
 
@@ -96,7 +98,7 @@ class TaxonRecognizer:
                     self._hf_ner = None
 
             if self.lexicon_path and not self._lexicon:
-                p = _compat.Path(self.lexicon_path)
+                p = Path(self.lexicon_path)
                 if p.exists():
                     try:
                         with p.open("r", encoding="utf-8") as f:
@@ -221,7 +223,7 @@ class TaxonRecognizer:
         # generic ``\s+[a-z][a-zA-Z-]{2,}`` epithet branch. Otherwise
         # ``Genus spp.`` greedily matches the epithet branch as
         # ``spp`` (3 lowercase chars) and the trailing ``.`` is lost.
-        pattern = _compat.re.compile(
+        pattern = re.compile(
             r"\b("
             r"[A-Z][a-zA-Z-]{2,}"
             r"(?:"
@@ -251,7 +253,7 @@ class TaxonRecognizer:
         # ASCII drops Greek letters. ``sp. A`` is the common De Wever /
         # Bandini shape for an informally-labelled variant; single capital
         # ``A`` / ``B`` / ``C`` is the informal-variant descriptor.
-        greek_or_capital_pattern = _compat.re.compile(
+        greek_or_capital_pattern = re.compile(
             r"\b([A-Z][a-zA-Z-]{2,})"
             r"(?:\s+(?:sp\.|spp\.|n\.\s*sp\.|sp\.\s*nov\.|nom\.\s*nov\.|comb\.\s*nov\.)\s+[A-Z])"
             r"|\b([A-Z][a-zA-Z-]{2,})\s+([αβγδεζηθικλμνξοπρστυφχψωΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ])"
@@ -311,20 +313,20 @@ class TaxonRecognizer:
             return ""
         s = text
         # "Explanation of Plate 1. ..."  /  "Explanation of Plate 1, ..."
-        s = _compat.re.sub(
+        s = re.sub(
             r"^\s*Explanation\s+of\s+Plate\s+\d+\s*[\.:,]?\s*",
             "",
             s,
             count=1,
-            flags=_compat.re.IGNORECASE,
+            flags=re.IGNORECASE,
         )
         # "Plate 1. ..."  /  "Plate 1 — ..."
-        s = _compat.re.sub(
+        s = re.sub(
             r"^\s*Plate\s+\d+\s*[\.:,\-—–]?\s*",
             "",
             s,
             count=1,
-            flags=_compat.re.IGNORECASE,
+            flags=re.IGNORECASE,
         )
         return s
 
@@ -344,7 +346,7 @@ class TaxonRecognizer:
             # negligible vs the alternative of maintaining a module-
             # level cache that would have to invalidate on
             # ``self._lexicon`` mutation.
-            pattern = _compat.re.compile(rf"\b{_compat.re.escape(name)}\b", _compat.re.IGNORECASE)
+            pattern = re.compile(rf"\b{re.escape(name)}\b", re.IGNORECASE)
             m = pattern.search(text)
             if m:
                 out.append(

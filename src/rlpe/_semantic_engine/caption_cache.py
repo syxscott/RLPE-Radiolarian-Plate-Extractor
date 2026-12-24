@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from threading import RLock
 from typing import TYPE_CHECKING
 
@@ -49,7 +50,7 @@ def _caption_pairs_json_cached(pairs: list[CaptionPair]) -> str:
         hit = _compat._PAIRS_JSON_CACHE.get(key)
     if hit is not None:
         return hit
-    rendered = _compat.json.dumps([p.to_dict() for p in pairs], ensure_ascii=False, indent=2)
+    rendered = json.dumps([p.to_dict() for p in pairs], ensure_ascii=False, indent=2)
     with _compat._PAIRS_JSON_LOCK:
         if len(_compat._PAIRS_JSON_CACHE) >= _compat._PAIRS_JSON_CACHE_MAX:
             _compat._PAIRS_JSON_CACHE.clear()

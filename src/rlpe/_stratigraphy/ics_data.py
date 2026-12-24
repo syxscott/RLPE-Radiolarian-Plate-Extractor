@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from . import _compat
-
 # ---------------------------------------------------------------------------
 # Local ICS chart (subset).  Each row has:
 #   - name:  English name (also the canonical key)
@@ -1222,8 +1220,8 @@ _ICS_ROWS: list[dict[str, Any]] = [
 
 
 # Build lookups
-def _build_index() -> dict[str, dict[str, _compat.Any]]:
-    idx: dict[str, dict[str, _compat.Any]] = {}
+def _build_index() -> dict[str, dict[str, Any]]:
+    idx: dict[str, dict[str, Any]] = {}
     for row in _ICS_ROWS:
         for key in (row["name"], row["name"].lower(), row["cn"]):
             idx.setdefault(key, row)

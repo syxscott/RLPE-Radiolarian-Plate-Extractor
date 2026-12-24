@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import _compat
@@ -178,7 +179,7 @@ class DetectionStage3Mixin:
             try:
                 from PIL import Image as _PILImage
 
-                plate_p = _compat.Path(plate_path)
+                plate_p = Path(plate_path)
                 if not plate_p.is_file():
                     continue
                 with _PILImage.open(plate_p) as im:
@@ -229,7 +230,7 @@ class DetectionStage3Mixin:
         self,
         figure_to_plate: dict[str, str],
         paper_id: str,
-        crops_dir: _compat.Path,
+        crops_dir: Path,
         figure_id_to_rows: dict[str, list[dict[str, Any]]] | None = None,
     ) -> dict[str, list[dict[str, Any]]]:
         """Synthesise Stage 3 panel records from YOLO when LLM vision returns [].
@@ -273,7 +274,7 @@ class DetectionStage3Mixin:
             return {}
         out: dict[str, list[dict[str, Any]]] = {}
         for fig_id, plate_path in figure_to_plate.items():
-            plate_p = _compat.Path(plate_path)
+            plate_p = Path(plate_path)
             if not plate_p.is_file():
                 continue
             try:

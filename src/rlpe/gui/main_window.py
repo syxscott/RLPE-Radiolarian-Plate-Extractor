@@ -2,11 +2,6 @@
 
 from __future__ import annotations
 
-import re as re
-import time as time
-from pathlib import Path as Path
-from typing import Any as Any
-
 from PySide6.QtCore import (
     QObject as QObject,
 )

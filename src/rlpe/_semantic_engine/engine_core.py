@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+import sys
+import time
 from typing import Any
 
 from PIL import Image
@@ -161,7 +164,7 @@ class EngineCoreMixin:
         """
         evt = self._cancel_event
         if evt is None:
-            _compat.time.sleep(max(0.0, float(seconds)))
+            time.sleep(max(0.0, float(seconds)))
             return False
         # ``Event.wait(timeout=...)`` returns True iff the event was
         # set during the wait, False on timeout. ``max(0.0, ...)``
@@ -271,7 +274,7 @@ class EngineCoreMixin:
         tel: dict[str, Any] = {
             "model": getattr(self.backend, "model", None) if self.backend is not None else None,
             "prompt_version": _compat.get_prompt_registry_version(),
-            "latency_ms": int(max(0, (_compat.time.time() - float(start)) * 1000)),
+            "latency_ms": int(max(0, (time.time() - float(start)) * 1000)),
             "timestamp": _compat.datetime.now(_compat.UTC).isoformat(),
         }
         if llm_error is not None:
@@ -283,7 +286,7 @@ class EngineCoreMixin:
         ``errors_by_stage`` in llm_usage.json can attribute failures."""
         if stage is None:
             try:
-                stage = _compat.sys._getframe(1).f_code.co_name
+                stage = sys._getframe(1).f_code.co_name
             except Exception:
                 stage = "unknown"
         tl = getattr(self.backend, "_thread_local", None)
@@ -334,7 +337,7 @@ class EngineCoreMixin:
                 "fallback_used": True,
                 "error": "no backend",
                 "_telemetry": self._make_telemetry(
-                    start=_compat.time.time(),
+                    start=time.time(),
                     llm_error="other",
                 ),
             }
@@ -354,7 +357,7 @@ class EngineCoreMixin:
         # concurrent retry's flip window.
         with self._thinking_gate.read():
             enable_thinking_snapshot = getattr(self.backend, "enable_thinking", False)
-            start = _compat.time.time()
+            start = time.time()
             try:
                 res = self.backend.infer_text(system_prompt=system_prompt, user_prompt=user_prompt)
             except (_compat.PipelineCancelledError, _compat.FallbackRecommendedError):
@@ -433,7 +436,7 @@ class EngineCoreMixin:
                 "fallback_used": True,
                 "error": "no backend",
                 "_telemetry": self._make_telemetry(
-                    start=_compat.time.time(),
+                    start=time.time(),
                     llm_error="other",
                 ),
             }
@@ -448,7 +451,7 @@ class EngineCoreMixin:
         # retry window, where ``enable_thinking`` is flipped off.
         with self._thinking_gate.read():
             enable_thinking_snapshot = getattr(self.backend, "enable_thinking", False)
-            start = _compat.time.time()
+            start = time.time()
             # First attempt — with thinking enabled (the default).
             try:
                 res = self.backend.infer_panel(
@@ -546,13 +549,13 @@ class EngineCoreMixin:
                 "fallback_used": True,
                 "error": "no backend",
                 "_telemetry": self._make_telemetry(
-                    start=_compat.time.time(),
+                    start=time.time(),
                     llm_error="other",
                 ),
             }
         with self._thinking_gate.read():
             enable_thinking_snapshot = getattr(self.backend, "enable_thinking", False)
-            start = _compat.time.time()
+            start = time.time()
             try:
                 results = self.backend.infer_panels(
                     panel_images,
@@ -629,7 +632,7 @@ class EngineCoreMixin:
             idx = self._diagnostic_counter
             image.save(p / f"img_{idx:04d}.png")
             with (p / f"call_{idx:04d}.json").open("w", encoding="utf-8") as f:
-                _compat.json.dump(
+                json.dump(
                     {
                         "system_prompt": system_prompt,
                         "user_prompt": user_prompt,

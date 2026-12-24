@@ -8,14 +8,7 @@ len(line) == 3
 
 from __future__ import annotations
 
-import json
-import logging
-import os
 import subprocess
-import sys
-import tempfile
-import threading
-import time
 
 from ._ocr.backend import OCRBackend, logger
 from ._ocr.tokens import (

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any
 
 from . import _compat
@@ -518,7 +519,7 @@ class RangeChartMixin:
             _img_type = (llm_plate_cls.image_type or "").strip().lower()
             _bridge_on = self.config.extra.get("stage2_range_chart_bridge", True)
             _sp_signals = len(getattr(caption, "entities", []) or []) + len(
-                _compat.re.findall(
+                re.findall(
                     # epithet >= 4 chars: excludes function words ("and")
                     # so the header tail "2. Asselian and" doesn't count.
                     r"\b\d{1,2}\s*\.\s+[A-Z][a-z]{3,}\s+[a-z]{4,}",

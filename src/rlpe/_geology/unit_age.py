@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from ..text_filters import (
     looks_like_placeholder_caption as _is_placeholder_caption,  # noqa: E402,F401
@@ -166,8 +167,8 @@ def _trim_age_before_unit(text: str) -> str:
 def _trim_unit_age_text(text: str) -> str:
     """Cut justification tails the capture sweeps up ('… pars thanks to
     the presence of …' -> '… pars') and collapse PDF line breaks."""
-    text = _compat.re.sub(r"\s+", " ", text)
-    return _compat.re.split(r"\s+(?:thanks|due|by|based on|owing)\b", text, maxsplit=1)[0].strip()
+    text = re.sub(r"\s+", " ", text)
+    return re.split(r"\s+(?:thanks|due|by|based on|owing)\b", text, maxsplit=1)[0].strip()
 
 
 def extract_caption_item_context(
@@ -225,9 +226,9 @@ def _norm_unit_key(name: str, sub: str) -> str:
 
 
 def extract_unit_age_map_regex(
-    sections: list[dict[str, _compat.Any]] | None,
+    sections: list[dict[str, Any]] | None,
     wanted_units: set[str] | None = None,
-) -> dict[str, dict[str, _compat.Any]]:
+) -> dict[str, dict[str, Any]]:
     """Regex fallback for the unit→age map, from the paper prose.
 
     Two prose shapes are recognised (both appear in Beccaro 2006):
@@ -238,7 +239,7 @@ def extract_unit_age_map_regex(
     numeric bounds require either the LLM's reading of calibrated
     anchors or an operator).
     """
-    out: dict[str, dict[str, _compat.Any]] = {}
+    out: dict[str, dict[str, Any]] = {}
     for sec in sections or []:
         text = sec.get("text") or ""
         if not text:
@@ -289,7 +290,7 @@ def extract_unit_age_map_regex(
 
 
 def build_unit_resolution_prompt(
-    sections: list[dict[str, _compat.Any]] | None,
+    sections: list[dict[str, Any]] | None,
     wanted_units: set[str] | None,
     wanted_samples: set[str] | None = None,
 ) -> tuple[str, str]:
@@ -347,7 +348,7 @@ def build_unit_resolution_prompt(
     # losing every unit past the char cap when front-matter sections
     # consumed the budget), and raise the cap — modern cloud models
     # handle this size without trouble.
-    def _prio(sec: dict[str, _compat.Any]) -> int:
+    def _prio(sec: dict[str, Any]) -> int:
         hay = f"{sec.get('title') or ''} {sec.get('section_type') or ''}".lower()
         if "geological" in hay or "biozone" in hay or "uaz" in hay or "strat" in hay:
             return 0
@@ -365,8 +366,8 @@ def build_unit_resolution_prompt(
 
 
 def parse_unit_resolution_response(
-    out: dict[str, _compat.Any] | None, wanted_units: set[str] | None
-) -> dict[str, dict[str, _compat.Any]]:
+    out: dict[str, Any] | None, wanted_units: set[str] | None
+) -> dict[str, dict[str, Any]]:
     """Tolerantly parse the LLM's unit-resolution JSON.
 
     Accepts the parsed dict and keeps only well-formed unit entries;
@@ -376,14 +377,14 @@ def parse_unit_resolution_response(
     units = (out or {}).get("units")
     if not isinstance(units, dict):
         return {}
-    parsed: dict[str, dict[str, _compat.Any]] = {}
+    parsed: dict[str, dict[str, Any]] = {}
     for name, val in units.items():
         if not isinstance(val, dict):
             continue
         unit = str(name).strip().upper()
         if wanted_units is not None and unit not in wanted_units:
             continue
-        entry: dict[str, _compat.Any] = {
+        entry: dict[str, Any] = {
             "age_text": (str(val.get("age_text")).strip() or None) if val.get("age_text") else None,
             "chronostratigraphy": (str(val.get("chronostratigraphy")).strip() or None)
             if val.get("chronostratigraphy")

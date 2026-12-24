@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from typing import Any
 
 from . import _compat
 
@@ -31,8 +32,8 @@ class AgeClassification:
     ma_base: float | None = None
     ma_mid: float | None = None
 
-    def to_dict(self) -> dict[str, _compat.Any]:
-        return _compat.asdict(self)
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
 
 
 # Phase 60 Plan 3 (Bug 3.10): the previous pattern required
@@ -62,10 +63,10 @@ def _normalise_modifier_sep(text: str) -> str:
         return s
     # Find the modifier word and only rewrite the separator immediately
     # after it. We split into at most 3 parts: modifier / sep / body.
-    m = _compat.re.match(
+    m = re.match(
         r"^(\s*)(Early|Middle|Late|Lower|Upper|E\.|M\.|L\.|上|中|下)\s*([-._—–])\s*(.+)$",
         s,
-        _compat.re.IGNORECASE,
+        re.IGNORECASE,
     )
     if m:
         leading, modifier, _, body = m.groups()
@@ -221,9 +222,7 @@ def classify_age_string(text: str) -> _compat.AgeClassification:
     # period" is the dominant phrasing in radiolarian papers, and the
     # over-wide range blinded ages_consistent ("Upper Triassic" vs
     # "Middle Triassic" compared equal).
-    m_mp = _compat.re.match(
-        r"^\s*(upper|lower|late|early|middle)\s+([a-z]+)\s*$", raw, _compat.re.IGNORECASE
-    )
+    m_mp = re.match(r"^\s*(upper|lower|late|early|middle)\s+([a-z]+)\s*$", raw, re.IGNORECASE)
     if m_mp:
         mod, period = m_mp.group(1).lower(), m_mp.group(2).capitalize()
         epoch_names = {
@@ -255,7 +254,7 @@ def classify_age_string(text: str) -> _compat.AgeClassification:
 
 def _build_classification(
     raw: str,
-    hit: dict[str, _compat.Any],
+    hit: dict[str, Any],
     body: str,
     confidence: float = 0.95,
 ) -> _compat.AgeClassification:
@@ -318,7 +317,7 @@ def _build_classification(
     )
 
 
-def _opt_float(v: _compat.Any) -> float | None:
+def _opt_float(v: Any) -> float | None:
     """Best-effort cast to float, returning None for missing / bad values."""
     if v is None:
         return None

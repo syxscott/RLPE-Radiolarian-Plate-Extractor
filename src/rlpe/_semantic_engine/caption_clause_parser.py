@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from . import _compat
 
 
@@ -27,7 +29,7 @@ def _parse_caption_clause_pairs(
         # Drop "Genus & species indet." type names (not a binomial).
         # 2026-09-17 (parse review): keep morphotype forms ("Spumellaria
         # indet. A" — the gold convention); drop only bare indet mentions.
-        _is_morphotype = _compat.re.search(r"indet\.?\s*[A-Z]\s*$", species or "")
+        _is_morphotype = re.search(r"indet\.?\s*[A-Z]\s*$", species or "")
         if ("indet" in species.lower() and not _is_morphotype) or "& species" in species.lower():
             continue
         labels = _compat._regex_expand_label_list(labels_raw)
@@ -44,9 +46,9 @@ def _parse_caption_clause_pairs(
         # singular caption with no enumeration keeps the header number:
         # single-panel figures legitimately key their only panel by it
         # ("Fig. 1. Entactinia itsukichiensis: ..." pinned test).
-        prefix_match = _compat.re.match(r"^[Ff]ig(?:ure)?\.", m.group(0))
+        prefix_match = re.match(r"^[Ff]ig(?:ure)?\.", m.group(0))
         if prefix_match and len(labels) == 1:
-            enum_match = _compat.re.search(r"\((\d+[a-z]?(?:\s*[,\-–—]\s*\d+[a-z]?)+)\)", text)
+            enum_match = re.search(r"\((\d+[a-z]?(?:\s*[,\-–—]\s*\d+[a-z]?)+)\)", text)
             if enum_match:
                 enum_labels = _compat._regex_expand_label_list(enum_match.group(1))
                 if enum_labels:

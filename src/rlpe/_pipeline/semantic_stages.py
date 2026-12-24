@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..semantic_engine import CaptionPair, PanelMatch
@@ -171,7 +172,7 @@ class SemanticStagesMixin:
             # Verdicts are keyed by ``id(row)`` so the per-row loop below can
             # stay a plain ``for m in deduped_matches`` (a source-guard test
             # asserts that literal shape).
-            _stage4_ready: list[tuple[int, _compat.Path, str | None]] = []
+            _stage4_ready: list[tuple[int, Path, str | None]] = []
             for m in deduped_matches:
                 if strict_pair_lookup:
                     _skip_key = _compat._normalize_panel_label(m.panel_id or "") or (
@@ -179,13 +180,13 @@ class SemanticStagesMixin:
                     )
                     if _skip_key and _skip_key in strict_pair_lookup:
                         continue
-                if not m.panel_path or not _compat.Path(m.panel_path).is_file():
+                if not m.panel_path or not Path(m.panel_path).is_file():
                     continue
                 _md_i = m.metadata or {}
                 _stage4_ready.append(
                     (
                         id(m),
-                        _compat.Path(m.panel_path),
+                        Path(m.panel_path),
                         _md_i.get("llm_visible_label") or _md_i.get("visible_label"),
                     )
                 )
@@ -246,7 +247,7 @@ class SemanticStagesMixin:
                 if _stage4_batch_size > 1 and id(m) in _stage4_verdicts:
                     panel_match: PanelMatch = _stage4_verdicts[id(m)]
                 else:
-                    if not m.panel_path or not _compat.Path(m.panel_path).is_file():
+                    if not m.panel_path or not Path(m.panel_path).is_file():
                         new_matches.append(m)
                         continue
                     with _PILImage.open(m.panel_path) as im:

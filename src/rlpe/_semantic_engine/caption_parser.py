@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from . import _compat
 from .caption_baumgartner_parser import _parse_baumgartner_pairs
 from .caption_clause_parser import _parse_caption_clause_pairs
@@ -57,22 +59,22 @@ def _parse_caption_cached(caption_text: str) -> tuple[_compat.CaptionPair, ...]:
     # the comma form before the clause regex runs. Only fires when a
     # digit follows a period, so "figs 1-2. Entactinia sp." (species
     # after the period) is untouched.
-    text = _compat.re.sub(
+    text = re.sub(
         r"(\bfigs?\s+(?:\d+[a-z]?(?:\s*[,\-–—]\s*(?:\d+[a-z]?|[a-z]))*))"
         r"\.\s+((?:\d+[a-z]?\.\s*)*(?:\d+[a-z]?))"
         r"(?=[:A-Z])",
         lambda m: m.group(1) + ", " + ", ".join(x.rstrip(".") for x in m.group(2).split()),
         text,
-        flags=_compat.re.IGNORECASE,
+        flags=re.IGNORECASE,
     )
     # Strip leading "Explanation of Plate N." so the regex doesn't anchor on
     # the word "Explanation" (which is not a real label).
-    text = _compat.re.sub(
+    text = re.sub(
         r"^\s*Explanation\s+of\s+Plate\s+\d+\s*[\.:,]?\s*",
         "",
         text,
         count=1,
-        flags=_compat.re.IGNORECASE,
+        flags=re.IGNORECASE,
     )
     pairs: list[_compat.CaptionPair] = []
     seen_labels: set[str] = set()

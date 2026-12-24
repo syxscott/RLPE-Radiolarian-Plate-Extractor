@@ -3,22 +3,16 @@
 
 from __future__ import annotations
 
-import json
-import logging
-import math
-import re
-import sys
+import logging as _logging
 import threading
-import time
 import unicodedata
-from collections.abc import Iterator
-from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict as _asdict
+from dataclasses import dataclass as _dataclass
+from dataclasses import field as _field
 from dataclasses import replace as _dc_replace
 from datetime import UTC, datetime
-from functools import lru_cache
 from threading import Condition, RLock, get_ident
-from typing import Any
+from typing import Any as _Any
 
 from PIL import Image
 
@@ -73,7 +67,7 @@ class LLMSchemaError(Exception):
     """
 
 
-@dataclass(slots=True)
+@_dataclass(slots=True)
 class CaptionPair:
     """A parsed (label-set -> species) clause from a caption."""
 
@@ -84,11 +78,11 @@ class CaptionPair:
     notes: str = ""  # optional parsing notes
     raw_text: str = ""  # original caption span that produced this pair
 
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+    def to_dict(self) -> dict[str, _Any]:
+        return _asdict(self)
 
 
-@dataclass(slots=True)
+@_dataclass(slots=True)
 class PlateClassification:
     """LLM's view of the entire plate."""
 
@@ -99,14 +93,14 @@ class PlateClassification:
     panel_count_estimate: int | None = None
     specimen_count_estimate: int | None = None
     quality: str = "ok"  # "good" | "ok" | "poor"
-    dominant_taxa: list[str] = field(default_factory=list)
+    dominant_taxa: list[str] = _field(default_factory=list)
     reasoning: str = ""
 
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+    def to_dict(self) -> dict[str, _Any]:
+        return _asdict(self)
 
 
-@dataclass(slots=True)
+@_dataclass(slots=True)
 class PanelBox:
     """LLM's view of an individual panel within the plate."""
 
@@ -116,13 +110,13 @@ class PanelBox:
     morphology: str = ""  # one-line morphology hint
     confidence: float = 0.85
 
-    def to_dict(self) -> dict[str, Any]:
-        d = asdict(self)
+    def to_dict(self) -> dict[str, _Any]:
+        d = _asdict(self)
         d["bbox"] = list(self.bbox)
         return d
 
 
-@dataclass(slots=True)
+@_dataclass(slots=True)
 class PanelMatch:
     """LLM's per-panel species assignment."""
 
@@ -139,13 +133,13 @@ class PanelMatch:
     # open-nomenclature determination was exported as a plain binomial.
     # Persisted onto row metadata by the stage-4 merge.
     open_nomenclature_strength: str = "none"
-    raw: dict[str, Any] = field(default_factory=dict)
+    raw: dict[str, _Any] = _field(default_factory=dict)
 
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+    def to_dict(self) -> dict[str, _Any]:
+        return _asdict(self)
 
 
-@dataclass(slots=True)
+@_dataclass(slots=True)
 class Critique:
     """LLM self-critique of an existing per-panel match."""
 
@@ -155,11 +149,11 @@ class Critique:
     confidence: float = 0.0
     reasoning: str = ""
 
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+    def to_dict(self) -> dict[str, _Any]:
+        return _asdict(self)
 
 
-logger = logging.getLogger(__name__)
+logger = _logging.getLogger(__name__)
 
 from ._semantic_engine.caption_regex import (
     _BAUMGARTNER_CLAUSE_RE,

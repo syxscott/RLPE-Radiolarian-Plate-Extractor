@@ -13,7 +13,7 @@ class DetectionOcrMixin:
         config: Any
 
     @staticmethod
-    def _plate_ocr_image_hash(image: _compat.np.ndarray) -> str:
+    def _plate_ocr_image_hash(image: np.ndarray) -> str:
         """Content fingerprint used to reject stale plate-OCR cache hits."""
         import hashlib
 
@@ -23,7 +23,7 @@ class DetectionOcrMixin:
         # stale cache entry for the same (paper_id, figure_id), so a strided
         # subsample plus the shape/dtype is both sufficient and ~50x cheaper.
         # The stride is fixed, so the same array always hashes the same way.
-        sampled = _compat.np.ascontiguousarray(image[::7, ::7])
+        sampled = np.ascontiguousarray(image[::7, ::7])
         # ``int(image.sum())`` is a full-array reduction (no 36 MB copy) and makes
         # the digest sensitive to EVERY pixel, including the ones the 7x7 stride
         # skips - the subsample alone would miss a one-pixel edit.

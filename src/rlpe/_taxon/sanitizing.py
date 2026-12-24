@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import NamedTuple
 
 from . import _compat
@@ -12,7 +13,7 @@ def normalize_open_nomenclature_spacing(value: str) -> str:
     if not value or "." not in value:
         return value
     out = _compat._OPEN_NOM_SPACING_RE.sub(r"\1. ", value)
-    return _compat.re.sub(r"\s+", " ", out).strip()
+    return re.sub(r"\s+", " ", out).strip()
 
 
 class SpeciesSanitizeResult(NamedTuple):
@@ -36,7 +37,7 @@ def sanitize_species_value(
     """
     if value is None:
         return _compat.SpeciesSanitizeResult(None, "keep", None)
-    s = _compat.re.sub(r"\s+", " ", str(value).strip())
+    s = re.sub(r"\s+", " ", str(value).strip())
     if not s:
         return _compat.SpeciesSanitizeResult(None, "keep", None)
     # 2026-12-20 live-test fix: normalize missing space after open-
@@ -83,7 +84,7 @@ def sanitize_species_value(
             return _compat.SpeciesSanitizeResult(None, "drop", "higher_rank_name")
         if _compat._HIGHER_RANK_SUFFIX_RE.match(tok):
             return _compat.SpeciesSanitizeResult(None, "drop", "higher_rank_suffix")
-        if _compat.re.match(r"^[A-Z][a-z]{2,}aria$", tok):
+        if re.match(r"^[A-Z][a-z]{2,}aria$", tok):
             # order-name shape; a genuine -aria genus is conceivable — flag
             return _compat.SpeciesSanitizeResult(s, "flag", "suspect_higher_rank_name")
         if _compat._UNIT_SHAPE_RE.match(tok):
@@ -119,7 +120,7 @@ def sanitize_species_value(
     if (
         len(first_l.rstrip(".")) == 1
         and len(tokens) >= 2
-        and _compat.re.fullmatch(r"[a-z][a-z\-]{3,}", tokens[1].rstrip(".,;:?").lower())
+        and re.fullmatch(r"[a-z][a-z\-]{3,}", tokens[1].rstrip(".,;:?").lower())
     ):
         return _compat.SpeciesSanitizeResult(s, "keep", None)
     if first_l.rstrip(".") in _compat._OPEN_NOM_INITIALS:
@@ -142,9 +143,7 @@ def sanitize_species_value(
         reattached = None
         if caption and first_tok.isalpha():
             genera: list[str] = []
-            for m in _compat.re.finditer(
-                r"\b([A-Z][a-z]{2,})\s+" + _compat.re.escape(first_tok) + r"\b", caption
-            ):
+            for m in re.finditer(r"\b([A-Z][a-z]{2,})\s+" + re.escape(first_tok) + r"\b", caption):
                 if m.group(1) not in genera:
                     genera.append(m.group(1))
             if len(genera) == 1:
@@ -153,7 +152,7 @@ def sanitize_species_value(
                 return _compat.SpeciesSanitizeResult(s, "flag", "reattachment_ambiguous")
         if reattached:
             return _compat.SpeciesSanitizeResult(reattached, "keep", None)
-        if len(tokens) == 1 and _compat.re.fullmatch(r"[a-z][a-z\-]{3,}", first_tok):
+        if len(tokens) == 1 and re.fullmatch(r"[a-z][a-z\-]{3,}", first_tok):
             return _compat.SpeciesSanitizeResult(s, "flag", "bare_latin_epithet")
         return _compat.SpeciesSanitizeResult(None, "drop", "bare_epithet")
 

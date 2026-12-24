@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING, Any
 
 from ..config import PipelineConfig
@@ -247,7 +248,7 @@ class RuntimeInitMixin:
         # Now the env var is injected ONLY when the active preset
         # carries no key of its own.
         if not self.config.extra.get("llm_api_key"):
-            _env_key = _compat.os.environ.get("ANTHROPIC_API_KEY")
+            _env_key = os.environ.get("ANTHROPIC_API_KEY")
             if _env_key:
                 _preset_key = ""
                 try:

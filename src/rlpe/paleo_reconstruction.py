@@ -11,12 +11,7 @@ if not rows:
 
 from __future__ import annotations
 
-import logging
-import math
-import os
-import re
-from pathlib import Path
-from typing import Any
+import logging as _logging
 
 from ._paleo_reconstruction import rotation as _rotation
 from ._paleo_reconstruction.data import (
@@ -62,7 +57,7 @@ from ._paleo_reconstruction.service import (
     reconstruction_model_label,
 )
 
-logger = logging.getLogger("rlpe.paleo_reconstruction")
+logger = _logging.getLogger("rlpe.paleo_reconstruction")
 
 
 def _interpolate_euler(plate: str, age_ma: float):

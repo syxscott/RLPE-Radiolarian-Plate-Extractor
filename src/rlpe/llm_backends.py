@@ -4,22 +4,9 @@
 
 from __future__ import annotations
 
-import base64
-import io
-import ipaddress
-import json
-import logging
-import math
-import os
-import random
-import re
-import socket
-import threading
+import logging as _logging
 import time
-from collections.abc import Callable
-from dataclasses import dataclass, field
-from typing import Any
-from urllib.parse import urlparse
+from dataclasses import dataclass as _dataclass
 
 import requests
 
@@ -96,10 +83,10 @@ from ._llm_caption import (
 )
 from .llm_settings import load_llm_settings
 
-logger = logging.getLogger("rlpe.llm_backends")
+logger = _logging.getLogger("rlpe.llm_backends")
 
 
-@dataclass(slots=True)
+@_dataclass(slots=True)
 class AnthropicCompatBackend(_AnthropicCompatBackend):
     """Public Anthropic-compatible backend kept on the historical import path."""
 

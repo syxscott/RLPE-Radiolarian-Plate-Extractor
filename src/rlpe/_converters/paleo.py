@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from . import _compat
 
 
 def paleo_coordinates_from_localities(
-    localities: list[dict[str, _compat.Any]],
-    geology_contexts: list[dict[str, _compat.Any]],
-) -> tuple[list[dict[str, _compat.Any]], list[dict[str, _compat.Any]]]:
+    localities: list[dict[str, Any]],
+    geology_contexts: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Build PaleoCoordinateRecords by pairing localities with their
     associated geology context and running GPlates-style reconstruction.
 
@@ -39,17 +41,17 @@ def paleo_coordinates_from_localities(
         ``WarningRecord.model_dump()`` shape) to merge into
         ``RunOutput.warnings``.
     """
-    warnings_out: list[dict[str, _compat.Any]] = []
+    warnings_out: list[dict[str, Any]] = []
     if not localities:
         return [], warnings_out
     # Build a locality_id → geology-context lookup so we can find the
     # ma_mid for each locality in O(1).
-    geo_by_loc: dict[str, dict[str, _compat.Any]] = {}
+    geo_by_loc: dict[str, dict[str, Any]] = {}
     for g in geology_contexts:
         loc_id = g.get("locality_id")
         if loc_id:
             geo_by_loc[loc_id] = g
-    out: list[dict[str, _compat.Any]] = []
+    out: list[dict[str, Any]] = []
     # Local import keeps converters.py free of paleo_reconstruction at
     # import time (avoids circular imports and keeps the unit-test
     # dependency surface small).

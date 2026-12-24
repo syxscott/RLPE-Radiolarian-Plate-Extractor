@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 try:
     import torch
     import torch.nn as nn
@@ -305,9 +307,9 @@ def match_panels(
         # 2026-09-28 (F3): neural-matcher best_species 走中央 sanitize 兜底
         # 关键: MatchResult 是 NamedTuple 不可 mutate,必须在构造前 sanitize,
         # 通过临时 dict 走 helper,再把 keep/drop/flag 三态落到构造参数。
-        _san_post_meta: dict[str, _compat.Any] = {}
+        _san_post_meta: dict[str, Any] = {}
         if best_species:
-            _tmp: dict[str, _compat.Any] = {
+            _tmp: dict[str, Any] = {
                 "species": best_species,
                 "caption_text": caption.caption[:2000] if caption and caption.caption else None,
                 "metadata": _san_post_meta,
@@ -427,9 +429,9 @@ def match_panels(
                 pass
         # 2026-09-28 (F3): no-panel fallback species 走中央 sanitize 兜底
         # MatchResult 不可 mutate species kwarg,构造前 sanitize 通过临时 dict
-        _fb_post_meta: dict[str, _compat.Any] = {}
+        _fb_post_meta: dict[str, Any] = {}
         if fallback_species:
-            _tmp_fb: dict[str, _compat.Any] = {
+            _tmp_fb: dict[str, Any] = {
                 "species": fallback_species,
                 "caption_text": caption.caption[:2000] if caption and caption.caption else None,
                 "metadata": _fb_post_meta,

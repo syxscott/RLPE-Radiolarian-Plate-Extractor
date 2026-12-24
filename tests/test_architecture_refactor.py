@@ -354,6 +354,7 @@ def test_all_refactored_facades_remain_thin() -> None:
         "src/rlpe/gui/main_window.py": 500,
         "src/rlpe/gui/settings_tab.py": 500,
         "src/rlpe/gui/run_tab.py": 500,
+        "src/rlpe/gui/styles.py": 200,
         "production/export/export_stage_format.py": 600,
     }
     oversized = []
@@ -491,6 +492,7 @@ FACADE_PACKAGES: dict[str, str] = {
     "rlpe.gui.main_window": "rlpe/gui/_main_window",
     "rlpe.gui.settings_tab": "rlpe/gui/_settings",
     "rlpe.gui.run_tab": "rlpe/gui/_run",
+    "rlpe.gui.styles": "rlpe/gui/_styles",
     "rlpe.api.app": "rlpe/api",
 }
 

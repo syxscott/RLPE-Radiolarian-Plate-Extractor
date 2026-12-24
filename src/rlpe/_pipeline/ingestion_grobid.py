@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -287,7 +288,7 @@ class IngestionGrobidMixin:
             if len(candidate_pages) <= 2 and caption.caption:
                 _PLATE_KW_RE = __import__("re", fromlist=["compile"]).compile(
                     r"\b(?:plate|pl\.?|figure\s*(?:plate|section)|图版|图版说明)\b",
-                    _compat.re.IGNORECASE,
+                    re.IGNORECASE,
                 )
                 if _PLATE_KW_RE.search(caption.caption):
                     plate_pages = [

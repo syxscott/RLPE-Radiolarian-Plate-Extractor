@@ -8,14 +8,9 @@ moved helpers resolve patchable symbols through ``rlpe._converters._compat``.
 from __future__ import annotations
 
 import hashlib
-import json
-import logging
-import os
-import re
+import logging as _logging
 import tempfile
 from collections import Counter
-from pathlib import Path
-from typing import Any
 
 from ._converters.common import (
     _blank_to_none,
@@ -110,4 +105,4 @@ from .types import MatchResult
 from .types import PaperMetadata as InternalPaperMetadata
 from .utils import _json_default, ensure_dir
 
-logger = logging.getLogger(__name__)
+logger = _logging.getLogger(__name__)

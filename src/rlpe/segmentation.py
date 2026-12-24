@@ -3,8 +3,6 @@
 
 from __future__ import annotations
 
-import logging
-
 from ._segmentation.caption import (
     _bare_leading_enumeration,
     _canonical_panel_token,

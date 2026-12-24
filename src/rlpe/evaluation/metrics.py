@@ -3,11 +3,8 @@
 
 from __future__ import annotations
 
-import json
-import logging
-import math
-import re
-from typing import Any
+import logging as _logging
+from typing import Any as _Any
 
 from ._metrics.compare import compare_before_after as _compare_before_after
 from ._metrics.evaluate import evaluate, evaluate_run, load_predictions_jsonl
@@ -36,14 +33,14 @@ from ._metrics.stats import bootstrap_confidence_interval
 from ._metrics.stats import wilson_score_interval as _wilson_score_interval
 from .gold import GoldPanel, load_gold, match_panel, normalize_species
 
-logger = logging.getLogger("rlpe.evaluation.metrics")
+logger = _logging.getLogger("rlpe.evaluation.metrics")
 
 
 def compare_before_after(
-    before_rows: list[dict[str, Any]],
-    after_rows: list[dict[str, Any]],
-    gold_rows: list[dict[str, Any]],
-) -> dict[str, Any]:
+    before_rows: list[dict[str, _Any]],
+    after_rows: list[dict[str, _Any]],
+    gold_rows: list[dict[str, _Any]],
+) -> dict[str, _Any]:
     # _species_compatible remains the canonical equality helper.
     return _compare_before_after(before_rows, after_rows, gold_rows)
 
