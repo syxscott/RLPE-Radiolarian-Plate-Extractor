@@ -27,6 +27,7 @@ These tests verify:
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -228,7 +229,9 @@ class TestWebApiUnloadsSam2:
             ).read_text(encoding="utf-8")
         )
         # Look for the binding pattern: ``_pipeline = RadiolarianPipeline(...)``.
-        assert "_pipeline = RadiolarianPipeline(" in src, (
+        # ``_run_job`` now builds it through the ``_compat`` bridge (2026-12-24
+        # module move), so the guard accepts a module qualifier.
+        assert re.search(r"_pipeline = (?:\w+\.)?RadiolarianPipeline\(", src), (
             "_pipeline binding missing — finally block can't reference the "
             "pipeline on exception paths"
         )

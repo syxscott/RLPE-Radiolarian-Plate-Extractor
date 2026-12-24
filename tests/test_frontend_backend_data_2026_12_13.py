@@ -24,6 +24,7 @@ from __future__ import annotations
 import ast
 import importlib
 import json
+import re
 import sys
 from io import BytesIO
 from pathlib import Path
@@ -534,7 +535,15 @@ def test_upload_forwards_expert_options_to_the_pipeline() -> None:
     # forwarding code were deleted, because the field names also appear
     # in the JobOptions model.
     start = src.index("pipeline_kwargs: dict[str, Any] = {")
-    end = src.index("cfg = PipelineConfig(**pipeline_kwargs)", start)
+    # 2026-12-24: ``_run_job`` moved to ``api/job_execution.py`` and now
+    # builds the config through the ``_compat`` bridge, so tests can keep
+    # patching ``rlpe.api.app.PipelineConfig``. Accept the optional module
+    # qualifier instead of pinning the bare name.
+    config_call = re.search(
+        r"cfg = (?:_compat\.)?PipelineConfig\(\*\*pipeline_kwargs\)", src[start:]
+    )
+    assert config_call is not None, "PipelineConfig(**pipeline_kwargs) not found"
+    end = start + config_call.start()
     block = src[start:end]
 
     # 2026-12-14 (P2-9): the options that used to be copied TWICE (a blanket
