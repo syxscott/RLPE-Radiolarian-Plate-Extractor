@@ -188,3 +188,85 @@ def test_facades_do_not_carry_unused_typing_imports() -> None:
     assert violations == [], (
         "facades must not carry unused typing imports:" + "\n" + "\n".join(violations)
     )
+
+
+
+# ---------------------------------------------------------------------------
+# The _compat bridge is a bare ``__getattr__`` that forwards to the facade.
+# Every name an implementation package reads through it therefore has to
+# exist on the facade, and a missing import shows up as an AttributeError at
+# call time - long after the refactor that dropped it.
+# ---------------------------------------------------------------------------
+
+
+def _bound_names(tree: ast.Module) -> set[str]:
+    """Every name the module binds anywhere in its body."""
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            names.add(node.id)
+        elif isinstance(node, ast.arg):
+            names.add(node.arg)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                names.add(alias.asname or alias.name.split(".")[0])
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name != "*":
+                    names.add(alias.asname or alias.name)
+    return names
+
+
+def _compat_reads(package: str) -> set[str]:
+    """Every attribute an implementation module resolves through ``_compat``."""
+    reads: set[str] = set()
+    for path in sorted((ROOT / package).rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Attribute)
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "_compat"
+            ):
+                reads.add(node.attr)
+            elif (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "getattr"
+                and len(node.args) >= 2
+                and isinstance(node.args[0], ast.Name)
+                and node.args[0].id == "_compat"
+                and isinstance(node.args[1], ast.Constant)
+            ):
+                reads.add(str(node.args[1].value))
+    return reads
+
+
+def test_facade_exposes_every_name_the_compat_bridge_resolves() -> None:
+    """A ``_compat.<name>`` read must resolve to a name the facade binds.
+
+    ``__getattr__`` is only consulted for names the bridge module itself does
+    not define, so those are subtracted first. Everything else is a live
+    contract: ``llm_backends`` exported only ``_redact_api_keys`` /
+    ``_validate_llm_host`` / ``build_anthropic_compat_backend`` while its
+    implementation called ``redact_api_keys`` / ``validate_llm_host`` /
+    ``anthropic_compat_backend``, which raised AttributeError on every retry
+    and error path.
+    """
+    problems: list[str] = []
+    for relative, package in sorted(FACADES.items()):
+        bridge = ROOT / package / "_compat.py"
+        if not bridge.is_file():
+            continue
+        bridge_names = _bound_names(ast.parse(bridge.read_text(encoding="utf-8")))
+        facade_names = _bound_names(ast.parse((ROOT / relative).read_text(encoding="utf-8")))
+        missing = sorted(_compat_reads(package) - bridge_names - facade_names)
+        if missing:
+            problems.append(f"{relative}: {', '.join(missing)}")
+    assert problems == [], (
+        "facades are missing names their implementation resolves through _compat:"
+        + "\n"
+        + "\n".join(problems)
+    )

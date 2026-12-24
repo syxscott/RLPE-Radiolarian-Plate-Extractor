@@ -85,6 +85,14 @@ from .llm_settings import load_llm_settings
 
 logger = _logging.getLogger("rlpe.llm_backends")
 
+# The implementation package resolves these through the ``_compat`` bridge,
+# which looks the name up on this facade. Only the underscore-prefixed
+# spellings were exported, so every call site on the retry / error path
+# raised AttributeError (pre-existing on 945b65e as well).
+redact_api_keys = _redact_api_keys
+validate_llm_host = _validate_llm_host
+anthropic_compat_backend = build_anthropic_compat_backend
+
 
 @_dataclass(slots=True)
 class AnthropicCompatBackend(_AnthropicCompatBackend):
