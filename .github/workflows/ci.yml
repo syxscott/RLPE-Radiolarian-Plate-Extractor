@@ -85,6 +85,16 @@ jobs:
           python -m pip install -e ".[test,service,desktop]"
           # Missing test dependency used by env-loader tests.
           python -m pip install python-dotenv
+          # Pinned exactly (ruff==0.13.0 / mypy==1.14.1 precedent): FastAPI
+          # 0.168 changed how include_router stores sub-routes, so
+          # ``app.routes`` no longer lists the API paths flatly and the
+          # committed OpenAPI snapshot changed the ``format: binary``
+          # spelling for multipart bodies. Both broke the architecture
+          # guards on an otherwise green commit (CI run 51000217801,
+          # 2026-12-22) while the same tests passed on the pinned pair
+          # below. The snapshot in docs/api/openapi-1.1.0.json was
+          # generated against this exact pair - keep them in sync.
+          python -m pip install "fastapi==0.136.3" "starlette==1.0.0"
 
       - name: Install torch (CPU index)
         if: runner.os != 'macOS'
@@ -260,6 +270,9 @@ jobs:
         run: |
           python -m pip install -e ".[test,service,desktop]"
           python -m pip install python-dotenv
+          # Same pin as the fast pytest job: the committed OpenAPI
+          # snapshot and the route guards assume this FastAPI pair.
+          python -m pip install "fastapi==0.136.3" "starlette==1.0.0"
 
       - name: Install torch (CPU index, slow)
         if: runner.os != 'macOS'

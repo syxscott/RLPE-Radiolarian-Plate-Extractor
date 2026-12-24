@@ -302,7 +302,7 @@ def main() -> int:
         window: list[str] = []
         env_ok = True
         proc = subprocess.Popen(
-            cmd_base,
+            cmd_base,  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args -- argv list, no shell=True; the tainted values are operator config (RLPE_PROD_ROOT / RLPE_REPO), never untrusted input
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,

@@ -242,7 +242,12 @@ def _mock_panel_dict(image: Any, index: int) -> dict[str, Any]:
     The same image bytes always map to the same label/species, so a batch path
     that mis-maps results back to images disagrees with the sequential path.
     """
-    digest = hashlib.md5(image.tobytes()).hexdigest()
+    # usedforsecurity=False: this is a deterministic CONTENT digest used to
+    # pick a mock label/species, not a cryptographic signature. The mock
+    # backend only needs "same bytes -> same verdict", so MD5 is the right
+    # (cheap) tool here; switching to SHA256 would change the mock outputs
+    # for every image without making anything safer.
+    digest = hashlib.md5(image.tobytes(), usedforsecurity=False).hexdigest()
     slot = int(digest[:8], 16) % len(MOCK_SPECIES)
     return {
         "index": index,

@@ -11,10 +11,23 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote as _url_quote
 
-from ..config import PipelineConfig
-from ..pipeline import RadiolarianPipeline
 from ..utils import ensure_dir
 from . import _compat
+
+# ``PipelineConfig`` and ``RadiolarianPipeline`` are resolved through the
+# ``_compat`` bridge instead of being imported directly.
+#
+# ``_run_job`` used to live in ``api/app.py``, where the module-level
+# ``PipelineConfig`` binding was the very object the tests patch
+# (``monkeypatch.setattr(app_module, "PipelineConfig", FakeConfig)``).
+# Moving the job runner into this module while keeping a direct
+# ``from ..config import PipelineConfig`` silently broke that contract: the
+# facade patch no longer reached the implementation, so the real config
+# validated the fake YOLO path and the job died before the test could
+# assert on the forwarded kwargs.
+#
+# The bridge re-reads the facade attribute on every access, so a patch
+# applied to ``rlpe.api.app`` is picked up here.
 
 logger = logging.getLogger("rlpe.api")
 
@@ -268,7 +281,7 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
         # (first-class ``PipelineConfig`` fields) used to be written here a
         # second time. ``_apply_job_option_routes`` above owns them now, and
         # it runs before the coercion-sensitive ``PipelineConfig`` call.
-        cfg = PipelineConfig(**pipeline_kwargs)
+        cfg = _compat.PipelineConfig(**pipeline_kwargs)
 
         # If using LLM, register a web-popup fallback handler.
         if str(extra.get("llm_backend", "")).lower() in {
@@ -412,7 +425,7 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
         # local so the ``finally`` block below can release the SAM2
         # predictor's GPU memory even when ``run()`` raises (cancelled,
         # pipeline failure, OOM during inference).
-        _pipeline = RadiolarianPipeline(cfg, progress_callback=_on_progress)
+        _pipeline = _compat.RadiolarianPipeline(cfg, progress_callback=_on_progress)
         if cfg.stream_rows:
             # Task 2.2 (2026-12-19): streaming opt-in. Consume the
             # generator one row at a time so the job's result cache grows
