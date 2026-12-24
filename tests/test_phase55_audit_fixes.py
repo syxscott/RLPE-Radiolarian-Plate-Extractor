@@ -41,9 +41,10 @@ def test_b1_stylesheet_matches_class_property() -> None:
     styles.py must keep BOTH selectors working so neither the
     legacy object-name code nor the new property code regresses.
     """
-    src = (Path(__file__).resolve().parents[1] / "src" / "rlpe" / "gui" / "styles.py").read_text(
-        encoding="utf-8"
-    )
+    # The QSS moved into the ``gui/_styles`` package; read the facade
+    # together with its implementation modules so the guard follows the
+    # selector wherever it now lives.
+    src = gui_module_source("styles.py")
     assert 'QPushButton[class="primary"]' in src, (
         'styles.py is missing the [class="primary"] selector — '
         "Phase 54's setProperty buttons would lose their blue style."

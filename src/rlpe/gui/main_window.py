@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path  # noqa: F401  (monkeypatch seam: Path.home)
+
 from PySide6.QtCore import (
     QObject as QObject,
 )
