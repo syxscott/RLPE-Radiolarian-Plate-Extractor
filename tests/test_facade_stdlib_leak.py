@@ -54,6 +54,9 @@ ALLOWED_STDLIB_NAMES: dict[str, set[str]] = {
     "src/rlpe/pipeline.py": {"cv2", "nullcontext"},
     "src/rlpe/llm_backends.py": {"time"},
     "src/rlpe/gui/run_tab.py": {"Path"},
+    # ``tests/test_phase57_minor_sweep.py`` patches ``Path.home`` on the
+    # facade, so the class object has to stay reachable there.
+    "src/rlpe/gui/main_window.py": {"Path"},
     # The four below are patched through the facade by the audit tests that
     # pin the range-chart, stratigraphy and OCR contracts. They are seams,
     # not leftovers, so they stay reachable and are listed here.
@@ -271,3 +274,94 @@ def test_facade_exposes_every_name_the_compat_bridge_resolves() -> None:
         + "\n"
         + "\n".join(problems)
     )
+
+
+# ---------------------------------------------------------------------------
+# The test suite patches attributes on the facades by dotted path. A facade
+# that drops one of them turns the patch into a silent no-op (pytest raises
+# AttributeError only for the top-level name, and only when the attribute is
+# gone entirely).
+#
+# The list below is the full set of dotted facade paths the suite patches,
+# taken from the string literals in tests/. Names that only exist as an
+# attribute of another object (``requests.post``, ``subprocess.run``,
+# ``time.sleep``, ``Path.mkdir``) are patched on the module the facade
+# imported, not on the facade itself, so they are listed separately.
+# ---------------------------------------------------------------------------
+
+PATCH_TARGETS: dict[str, set[str]] = {
+    "rlpe.pipeline": {
+        "GrobidClient",
+        "OCRBackend",
+        "PanelSegmenter",
+        "TaxonRecognizer",
+        "_append_jsonl",
+        "_drain_pool_writers",
+        "_run_worker_process",
+        "build_gemma_backend_from_config",
+        "cv2",
+        "extract_range_chart",
+        "write_jsonl",
+    },
+    "rlpe.semantic_engine": {"species_supported_by_text"},
+    "rlpe.llm_backends": {
+        "AnthropicCompatBackend",
+        "build_anthropic_compat_backend",
+        "load_llm_settings",
+        "resolve_llm_api_key",
+        "resolve_llm_base_url",
+        "resolve_llm_model",
+        "requests",
+        "time",
+    },
+    "rlpe.converters": {"write_run_output_streaming"},
+    "rlpe.taxon": {"_is_valid_species"},
+    "rlpe.stratigraphy": {"classify_age_string"},
+    "rlpe.cli": {"RadiolarianPipeline"},
+    "rlpe.ocr": {"subprocess"},
+    "rlpe.range_chart_extractor": {"requests"},
+    "rlpe.gui.run_tab": {"Path", "PipelineWorker", "QMessageBox"},
+    "rlpe.gui.jobs_tab": {"_JobsExportWorker"},
+    "rlpe.gui.main_window": {"Path", "QMessageBox"},
+}
+
+# Facade module -> source file, for the runtime check.
+PATCH_TARGET_FILES: dict[str, str] = {
+    "rlpe.pipeline": "src/rlpe/pipeline.py",
+    "rlpe.semantic_engine": "src/rlpe/semantic_engine.py",
+    "rlpe.llm_backends": "src/rlpe/llm_backends.py",
+    "rlpe.converters": "src/rlpe/converters.py",
+    "rlpe.taxon": "src/rlpe/taxon.py",
+    "rlpe.stratigraphy": "src/rlpe/stratigraphy.py",
+    "rlpe.cli": "src/rlpe/cli.py",
+    "rlpe.ocr": "src/rlpe/ocr.py",
+    "rlpe.range_chart_extractor": "src/rlpe/range_chart_extractor.py",
+    "rlpe.gui.run_tab": "src/rlpe/gui/run_tab.py",
+    "rlpe.gui.jobs_tab": "src/rlpe/gui/jobs_tab.py",
+    "rlpe.gui.main_window": "src/rlpe/gui/main_window.py",
+}
+
+
+def test_facades_still_expose_every_name_the_suite_patches() -> None:
+    """A dotted patch target has to exist on the facade it names.
+
+    ``monkeypatch.setattr("rlpe.gui.main_window.Path", ...)`` and friends
+    have been dropped four times over during the module split - each time
+    the guard suite went green and the real failure only showed up in CI.
+    """
+    import importlib
+
+    problems: list[str] = []
+    for module_name, names in sorted(PATCH_TARGETS.items()):
+        relative = PATCH_TARGET_FILES[module_name]
+        bound = _bound_names(ast.parse((ROOT / relative).read_text(encoding="utf-8")))
+        missing = sorted(name for name in names if name not in bound)
+        if missing:
+            problems.append(f"{module_name}: {', '.join(missing)}")
+    assert problems == [], "facades lost names the test suite patches:" + "\n" + "\n".join(problems)
+    # Import-time smoke check: the facade modules themselves must still load
+    # and expose the patched attributes.
+    for module_name in sorted(PATCH_TARGET_FILES):
+        module = importlib.import_module(module_name)
+        for name in sorted(PATCH_TARGETS.get(module_name, ())):
+            assert hasattr(module, name), f"{module_name}.{name} is missing"

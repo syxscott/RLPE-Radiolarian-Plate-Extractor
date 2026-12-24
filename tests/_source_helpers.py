@@ -236,6 +236,10 @@ GUI_MODULE_ORDERS = {
         "gui/_run",
         ("helpers", "settings", "form", "runtime", "tab"),
     ),
+    "styles.py": (
+        "gui/_styles",
+        ("tokens", "light", "dark", "theme"),
+    ),
 }
 
 
