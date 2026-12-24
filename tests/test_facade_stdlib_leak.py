@@ -163,7 +163,9 @@ def test_facades_do_not_reexport_stdlib_they_do_not_use() -> None:
     for relative in sorted(FACADES):
         tree = ast.parse((ROOT / relative).read_text(encoding="utf-8"))
         allowed = ALLOWED_STDLIB_NAMES.get(relative, set())
-        leaked = sorted((_imported_names(tree) & FORBIDDEN_REEXPORTS) - _loaded_names(tree) - allowed)
+        leaked = sorted(
+            (_imported_names(tree) & FORBIDDEN_REEXPORTS) - _loaded_names(tree) - allowed
+        )
         if leaked:
             violations.append(f"{relative}: {', '.join(leaked)}")
     assert violations == [], (
@@ -188,7 +190,6 @@ def test_facades_do_not_carry_unused_typing_imports() -> None:
     assert violations == [], (
         "facades must not carry unused typing imports:" + "\n" + "\n".join(violations)
     )
-
 
 
 # ---------------------------------------------------------------------------
