@@ -12,7 +12,6 @@ This test pins the composite key.
 
 from __future__ import annotations
 
-from src.rlpe import pipeline as pl
 from tests._source_helpers import pipeline_module_source
 
 
@@ -31,7 +30,7 @@ def test_by_panel_id_uses_composite_key() -> None:
 
 def test_linkresult_isolation_across_plates() -> None:
     """Simulate two plates each with panel "5"; ensure correct linking."""
-    from src.rlpe.cross_figure_linker import LINK_SOURCE_SAMPLE, LinkResult
+    from rlpe.cross_figure_linker import LINK_SOURCE_SAMPLE, LinkResult
 
     # Two LinkResults for the same panel_id but different figures
     lr_plate07 = LinkResult(

@@ -33,6 +33,7 @@ Qt 单独验证的部分退化为源码守卫（``*_source_guard``）。
 
 from __future__ import annotations
 
+import inspect
 import re
 from pathlib import Path
 
@@ -155,7 +156,9 @@ class TestBboxCornerSemantics:
         assert "500" not in tip, "旧实现把第二角点 y2=500 当高渲染"
 
     def test_overlay_unpacks_corners_source_guard(self) -> None:
-        src = _read(GUI_PREVIEW)
+        from rlpe.gui.image_preview import ImagePreviewWidget
+
+        src = inspect.getsource(ImagePreviewWidget._overlay_bboxes)
         assert "x1, y1, x2, y2 = coords" in src, (
             "_overlay_bboxes 必须按角点 [x1,y1,x2,y2] 解包（数据集标准，"
             "见 pipeline.normalize_bbox 与 PanelRecord.bbox 描述）"

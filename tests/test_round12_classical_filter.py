@@ -29,7 +29,7 @@ def test_classical_hallucination_filter_present():
     )
     # It must be called from the classical path branch (after
     # match_panels, before LLM stage 4).
-    src_text = pipeline_module_source("semantic_region")
+    src_text = pipeline_module_source("_semantic_region_classical")
     assert "self._filter_classical_hallucinations(" in src_text, (
         "_filter_classical_hallucinations must be called from the classical path branch"
     )

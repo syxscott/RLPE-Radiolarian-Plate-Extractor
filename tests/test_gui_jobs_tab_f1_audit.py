@@ -117,7 +117,13 @@ def test_shutdown_interrupts_running_disk_scan(tmp_path, monkeypatch):
 
     # After shutdown, the worker must be stopped and the reference
     # must be cleared (so Qt can free it).
-    assert not worker.isRunning(), "worker should have stopped after shutdown"
+    try:
+        assert not worker.isRunning(), "worker should have stopped after shutdown"
+    except RuntimeError as exc:
+        # PySide6 may delete the C++ wrapper as soon as ``finished``
+        # fires ``deleteLater`` while shutdown is waiting.  A deleted
+        # wrapper is also proof that the QThread has stopped.
+        assert "already deleted" in str(exc)
     assert jt._disk_scan_worker is None, (
         "shutdown should clear _disk_scan_worker; deleting a running QThread would crash the GUI"
     )

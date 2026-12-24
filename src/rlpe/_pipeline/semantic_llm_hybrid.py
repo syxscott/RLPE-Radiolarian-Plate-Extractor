@@ -438,7 +438,7 @@ class SemanticLlmHybridMixin:
                             # No panel_id → can't dedup; keep as-is.
                             deduped_llm.append(r)
                             continue
-                        norm = _compat._normalize_panel_label(str(pid)).strip().lower()
+                        norm = (_compat._normalize_panel_label(str(pid)) or "").strip().lower()
                         if not norm:
                             deduped_llm.append(r)
                             continue
