@@ -73,16 +73,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keeps only the stdlib imports it genuinely needs: the names it reads itself
   (spelled as private aliases such as `import logging as _logging`, so
   `rlpe.pipeline.logging` is no longer reachable), and the names that are
-  still live seams - either a documented monkeypatch target or a name the
-  package `_compat` bridge resolves off the facade at call time. The guard
+  still live seams - a documented monkeypatch target, or a name the package
+  `_compat` bridge resolves off the facade at call time. Those seams stay
+  publicly reachable on purpose and are listed in the guard's allowlist; what
+  is gone is every stdlib import that is neither read nor a seam. The guard
   derives its stdlib list from `sys.stdlib_module_names` instead of a
-  hand-written dozen, because that shorter list had left
-  `rlpe.pipeline.threading` and `rlpe.converters.hashlib` reachable while the
-  guard still reported green. `tests/test_facade_stdlib_leak.py` pins the
-  facade table and every seam (`pipeline`: cv2/nullcontext, `llm_backends`:
-  time, `gui.run_tab`: Path, `range_chart_extractor`: re/time, `stratigraphy`:
-  os/tempfile, `ocr`: subprocess, `semantic_engine`: datetime/threading/
-  unicodedata, `converters`: hashlib/tempfile, `taxon`: threading).
+  hand-written dozen, because the shorter list reported green while
+  `rlpe.pipeline.threading` and `rlpe.converters.hashlib` were both still
+  reachable and no test needed either of them. `tests/test_facade_stdlib_leak.py`
+  pins the facade table, the seams (`pipeline`: cv2/nullcontext,
+  `llm_backends`: time, `gui.run_tab`: Path, `range_chart_extractor`: re/time,
+  `stratigraphy`: os/tempfile, `ocr`: subprocess, `semantic_engine`:
+  datetime/threading/unicodedata, `converters`: hashlib/tempfile, `taxon`:
+  threading, `geology_extraction`: asdict/dataclass) and a second guard that
+  every `_compat.<name>` read by an implementation package actually exists on
+  its facade.
 - Split `gui/styles.py` into `gui/_styles/` (`tokens`, `light`, `dark`,
   `theme`) behind a 46-line facade. The emitted `LIGHT_QSS` and `DARK_QSS`
   are byte-identical to the previous single-module version.
