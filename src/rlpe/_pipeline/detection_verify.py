@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import _compat
@@ -90,7 +91,7 @@ class DetectionVerifyMixin:
                     return []
             return toks
 
-        def _crop_tokens(path: _compat.Path):
+        def _crop_tokens(path: Path):
             # 2026-09-17 (self-review): bbox (0,0,0,0) made
             # recognize_panel_label's `x1 <= x0` guard return [] on every
             # call — the crop digit channel was dead. Pass the crop's real
@@ -105,19 +106,14 @@ class DetectionVerifyMixin:
             except Exception:
                 _cdims = (0, 0, 0, 0)
             try:
-                toks = (
-                    ocr.recognize_panel_label(_compat.Path(path), _cdims, label_corner="tl") or []
-                )
+                toks = ocr.recognize_panel_label(Path(path), _cdims, label_corner="tl") or []
             except Exception:
                 toks = []
             if toks:
                 return toks
             if _fb:
                 try:
-                    return (
-                        _fb.recognize_panel_label(_compat.Path(path), _cdims, label_corner="tl")
-                        or []
-                    )
+                    return _fb.recognize_panel_label(Path(path), _cdims, label_corner="tl") or []
                 except Exception:
                     return []
             return toks
@@ -147,7 +143,7 @@ class DetectionVerifyMixin:
                 for r in rows:
                     md0 = r.get("metadata") or {}
                     pp = md0.get("figure_image_path") or md0.get("image_path")
-                    if pp and _compat.Path(pp).exists():
+                    if pp and Path(pp).exists():
                         plate_img = _imread(str(pp))
                         if plate_img is not None:
                             break
@@ -207,7 +203,7 @@ class DetectionVerifyMixin:
                         words_j = " ".join(
                             txt for txt, cx, cy in word_pts if x0 <= cx <= x1 and y0 <= cy <= y1
                         )
-                if r.get("panel_path") and _compat.Path(r["panel_path"]).exists():
+                if r.get("panel_path") and Path(r["panel_path"]).exists():
                     ctoks = _crop_tokens(r["panel_path"])
                     for t in ctoks:
                         txt = (getattr(t, "text", "") or "").strip().strip(".,;:()[]")

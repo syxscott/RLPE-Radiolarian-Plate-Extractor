@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import json
+import os
 import threading
+import time
+from pathlib import Path
 from typing import Any
 
 from . import _compat
@@ -30,8 +34,8 @@ _PBDB_ENDPOINT_URL = "https://paleobiodb.org/data1.2/intervals/list.json?all_par
 
 
 def fetch_pbdb_intervals(
-    force: bool = False, cache_dir: _compat.Path | None = None
-) -> list[dict[str, _compat.Any]]:
+    force: bool = False, cache_dir: Path | None = None
+) -> list[dict[str, Any]]:
     """Fetch and cache the PBDB ``/intervals/list.json`` chronostratigraphic chart.
 
     Network call — does *not* run in unit tests.  Use :func:`_pbdb_lookup`
@@ -45,14 +49,14 @@ def fetch_pbdb_intervals(
     with _compat._PBDB_INTERVALS_LOCK:
         if _compat._PBDB_INTERVALS_CACHE is not None and not force:
             return _compat._PBDB_INTERVALS_CACHE
-        cache_dir = cache_dir or _compat.Path.home() / ".cache" / "rlpe" / "paleodb"
+        cache_dir = cache_dir or Path.home() / ".cache" / "rlpe" / "paleodb"
         cache_dir.mkdir(parents=True, exist_ok=True)
         cache_path = cache_dir / "intervals.json"
         # Negative cache: skip network for a short window after a
         # recent failure so a transient outage doesn't trigger a
         # thundering-herd of retries.
         neg_expires = _compat._PBDB_INTERVALS_NEG_CACHE.get(_compat._PBDB_ENDPOINT_URL)
-        if neg_expires is not None and neg_expires > _compat.time.monotonic() and not force:
+        if neg_expires is not None and neg_expires > time.monotonic() and not force:
             return []
         # Check if cached data is still valid (within TTL)
         if cache_path.exists() and not force:
@@ -60,7 +64,7 @@ def fetch_pbdb_intervals(
             # the in-process _PBDB_LAST_FETCH (which is 0.0 after a restart,
             # making a fresh on-disk cache look stale and forcing a re-fetch).
             try:
-                age = _compat.time.time() - cache_path.stat().st_mtime
+                age = time.time() - cache_path.stat().st_mtime
             except OSError:
                 age = _compat._PBDB_CACHE_TTL_SECONDS
             if age < _compat._PBDB_CACHE_TTL_SECONDS:
@@ -73,10 +77,10 @@ def fetch_pbdb_intervals(
                     setattr(  # noqa: B010
                         _compat._get_facade(),
                         "_PBDB_INTERVALS_CACHE",
-                        _compat.json.loads(cache_path.read_text(encoding="utf-8")),
+                        json.loads(cache_path.read_text(encoding="utf-8")),
                     )
                     return _compat._PBDB_INTERVALS_CACHE
-                except (OSError, _compat.json.JSONDecodeError) as exc:
+                except (OSError, json.JSONDecodeError) as exc:
                     # Corrupted intervals cache — fall through to a live
                     # fetch (the right behaviour), but log at warning so the
                     # operator can clean up the bad file. Silent corruption
@@ -107,17 +111,17 @@ def fetch_pbdb_intervals(
             )
             try:
                 with open(tmp_fd, "w", encoding="utf-8") as fh:
-                    fh.write(_compat.json.dumps(data, ensure_ascii=False))
+                    fh.write(json.dumps(data, ensure_ascii=False))
             except Exception:
                 # Best-effort cleanup of the temp file on failure.
                 try:
-                    _compat.Path(tmp_path).unlink(missing_ok=True)
+                    Path(tmp_path).unlink(missing_ok=True)
                 except OSError:
                     pass
                 raise
-            _compat.os.replace(tmp_path, cache_path)
+            os.replace(tmp_path, cache_path)
             setattr(_compat._get_facade(), "_PBDB_INTERVALS_CACHE", data)  # noqa: B010
-            setattr(_compat._get_facade(), "_PBDB_LAST_FETCH", _compat.time.time())  # noqa: B010
+            setattr(_compat._get_facade(), "_PBDB_LAST_FETCH", time.time())  # noqa: B010
             # Clear any stale negative cache on success.
             _compat._PBDB_INTERVALS_NEG_CACHE.pop(_compat._PBDB_ENDPOINT_URL, None)
             return data
@@ -127,12 +131,12 @@ def fetch_pbdb_intervals(
             # ``time.monotonic`` so a pause (suspend / sleep) does not
             # extend the cooldown.
             _compat._PBDB_INTERVALS_NEG_CACHE[_compat._PBDB_ENDPOINT_URL] = (
-                _compat.time.monotonic() + _compat._PBDB_NEG_TTL_SECONDS
+                time.monotonic() + _compat._PBDB_NEG_TTL_SECONDS
             )
             return []
 
 
-def _pbdb_lookup(body: str) -> dict[str, _compat.Any] | None:
+def _pbdb_lookup(body: str) -> dict[str, Any] | None:
     """Look up a chronostratigraphic name in the PBDB intervals chart.
 
     Returns a row in the same shape as :data:`_ICS_ROWS` (best-effort), or

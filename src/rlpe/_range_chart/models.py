@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-
-from . import _compat
+from dataclasses import asdict, dataclass, field
+from typing import Any
 
 
 @dataclass(slots=True)
@@ -17,8 +16,8 @@ class RangeChartSection:
     formation_thickness_m: str = ""
     coordinates: str = ""
 
-    def to_dict(self) -> dict[str, _compat.Any]:
-        return _compat.asdict(self)
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
 
 
 @dataclass(slots=True)
@@ -50,8 +49,8 @@ class SpeciesRange:
     # to mean "JSON omitted this field — inherit chart-wide".
     confidence: float = 0.0
 
-    def to_dict(self) -> dict[str, _compat.Any]:
-        return _compat.asdict(self)
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
 
 
 @dataclass(slots=True)
@@ -93,8 +92,8 @@ class BiozoneRecord:
     zone_authority: str | None = None
     zone_publication_year: int | None = None
 
-    def to_dict(self) -> dict[str, _compat.Any]:
-        return _compat.asdict(self)
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
 
 
 @dataclass(slots=True)
@@ -126,7 +125,7 @@ class RangeChartResult:
     # distinguish ThinkingTruncated / HTTP429 / JSONParseError / Timeout.
     error_type: str | None = None
 
-    def to_dict(self) -> dict[str, _compat.Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "figure_id": self.figure_id,
             "paper_id": self.paper_id,

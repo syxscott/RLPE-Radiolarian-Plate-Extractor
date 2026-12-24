@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import os
+import re
+
 from . import _compat
 
 # ---- module-level helpers -----------------------------------------------
@@ -178,11 +181,11 @@ def _page_from_filename(fname: str) -> int | None:
     ``os`` is already imported at module top — pay the per-call import
     cost for no reason. Now uses the module-level ``os``.
     """
-    stem = _compat.os.path.splitext(_compat.os.path.basename(fname))[0]
+    stem = os.path.splitext(os.path.basename(fname))[0]
     # Take the last numeric run — that matches OD's ``imageFile1.png``
     # naming where the trailing number is the index. Ignore the year-like
     # 4-digit prefix if there is one and a trailing shorter number exists.
-    matches = _compat.re.findall(r"\d+", stem)
+    matches = re.findall(r"\d+", stem)
     if not matches:
         return None
     try:

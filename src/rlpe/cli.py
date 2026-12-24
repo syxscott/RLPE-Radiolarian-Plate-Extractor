@@ -1,15 +1,9 @@
 # ruff: noqa: F401
 from __future__ import annotations
 
-import argparse
-import copy
 import io
-import json
-import logging
-import math
-import os
-import sys
-from typing import Any
+import logging as _logging
+import sys as _sys
 
 # -----------------------------------------------------------------------
 # Audit 2026-08-19 Phase 5C (M-7): UTF-8 stdout/stderr on Windows.
@@ -35,15 +29,15 @@ from typing import Any
 # CLI runs (``python -m rlpe``) still get the UTF-8 wrap because
 # ``pytest`` is not in ``sys.modules`` there.
 # -----------------------------------------------------------------------
-if sys.platform == "win32" and "pytest" not in sys.modules:
+if _sys.platform == "win32" and "pytest" not in _sys.modules:
     for _stream_name in ("stdout", "stderr"):
-        _stream = getattr(sys, _stream_name, None)
+        _stream = getattr(_sys, _stream_name, None)
         _buf = getattr(_stream, "buffer", None)
         if _buf is None:
             continue
         try:
             setattr(
-                sys,
+                _sys,
                 _stream_name,
                 io.TextIOWrapper(_buf, encoding="utf-8", line_buffering=True),
             )
@@ -66,13 +60,13 @@ if sys.platform == "win32" and "pytest" not in sys.modules:
 # keys (PATH, HTTP_PROXY, ...) the OS env remains authoritative.
 # ``RLPE_FORCE_ENV_OVERRIDE=1`` flips the behaviour to "always
 # override" as an escape hatch for unusual setups.
-from pathlib import Path
+from pathlib import Path as _Path
 
 try:
     from dotenv import find_dotenv, load_dotenv
 
-    _env_path = find_dotenv(usecwd=True) or str(Path(__file__).resolve().parents[2] / ".env")
-    if _env_path and Path(_env_path).exists():
+    _env_path = find_dotenv(usecwd=True) or str(_Path(__file__).resolve().parents[2] / ".env")
+    if _env_path and _Path(_env_path).exists():
         # First, do the standard non-override load so unset keys come in.
         load_dotenv(_env_path, override=False)
         # Then selectively override the project's reserved keys.
@@ -103,7 +97,7 @@ from .utils import ensure_dir
 # ``logging`` module); using one module-level reference makes the
 # logger easy to monkey-patch in tests and avoids the per-call
 # ``getLogger`` lookup.
-_CLI_LOGGER = logging.getLogger("rlpe.cli")
+_CLI_LOGGER = _logging.getLogger("rlpe.cli")
 
 from ._cli.config import (
     EXAMPLE_CONFIG_BODY,

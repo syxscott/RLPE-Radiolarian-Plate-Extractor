@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from . import _compat
+from typing import Any
 
 
-def _resolve_modern_coord(modern: _compat.Any, legacy: _compat.Any) -> _compat.Any:
+def _resolve_modern_coord(modern: Any, legacy: Any) -> Any:
     """Pick the modern coordinate value with explicit None handling.
 
     The earlier ``modern or legacy`` chain silently collapsed legacy

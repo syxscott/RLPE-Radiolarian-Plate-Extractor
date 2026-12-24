@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import TYPE_CHECKING, Any
 
 from . import _compat
@@ -108,7 +109,7 @@ class IngestionOdDispatchMixin:
             _raw_conc = self.config.extra.get("llm_max_concurrent", 8)
             if isinstance(_raw_conc, int) and _raw_conc > 0:
                 max_conc = _raw_conc
-            _executor = _compat.ThreadPoolExecutor(max_workers=min(max_conc, len(plate_work_items)))
+            _executor = ThreadPoolExecutor(max_workers=min(max_conc, len(plate_work_items)))
 
             def _run_plate(item: dict[str, Any]) -> tuple[int, list[dict[str, Any]]]:
                 if self._cancel_event is not None and self._cancel_event.is_set():
@@ -171,7 +172,7 @@ class IngestionOdDispatchMixin:
                 # order — as_completed order is nondeterministic, and
                 # downstream passes (_cross_figure_reassign) are
                 # order-sensitive.
-                for _fut in _compat.as_completed(_futures):
+                for _fut in as_completed(_futures):
                     _idx, _matches = _fut.result()
                     _by_idx[_idx] = _matches
                 for _idx in sorted(_by_idx):

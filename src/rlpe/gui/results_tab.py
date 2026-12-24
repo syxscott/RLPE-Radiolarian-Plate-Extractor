@@ -2,11 +2,6 @@
 
 from __future__ import annotations
 
-import json as json
-import os as os
-from pathlib import Path as Path
-from typing import Any as Any
-from urllib.parse import urlparse as urlparse
 from PySide6.QtCore import Qt as Qt, QThread as QThread, Signal as Signal
 from PySide6.QtCore import QTimer as QTimer
 from PySide6.QtWidgets import (

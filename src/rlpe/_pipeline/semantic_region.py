@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
 from ..semantic_engine import CaptionPair, PanelBox
@@ -193,7 +195,7 @@ class SemanticRegionMixin:
                         _cap_evidence = max(
                             len(getattr(caption, "entities", []) or []),
                             len(
-                                _compat.re.findall(
+                                re.findall(
                                     r"(?:Figs?|Fig\.?|Plate|Pl\.)\s*\d+"
                                     r"|\(\s*\d{1,3}\s*[,–\-]\s*\d{1,3}\s*\)"
                                     r"|\b\d{1,2}\.\d{1,2}\.?\b",
@@ -255,7 +257,7 @@ class SemanticRegionMixin:
                                         "caption": caption.caption,
                                         "figure_number": caption.figure_number,
                                         "page_index": best_page_index,
-                                        "region": _compat.asdict(region),
+                                        "region": asdict(region),
                                         "llm_diagnostic": llm_diag,
                                         "llm_rejected": True,
                                         "llm_rejection_reason": llm_plate_cls.reasoning,
@@ -909,15 +911,15 @@ class SemanticRegionMixin:
                     "caption": caption.caption,
                     "figure_number": caption.figure_number,
                     "page_index": best_page_index,
-                    "region": _compat.asdict(region),
-                    "ocr": [_compat.asdict(t) for t in ocr_tokens],
-                    "taxa": [_compat.asdict(t) for t in taxon_entities],
+                    "region": asdict(region),
+                    "ocr": [asdict(t) for t in ocr_tokens],
+                    "taxa": [asdict(t) for t in taxon_entities],
                     "fulltext_sections": grobid_sections,
                     "geology_links": section_links,
                     "knowledge_graph": knowledge_graph,
                     "scale_bar": merged_scale.to_dict(),
                     "llm_diagnostic": llm_diag,
-                    "panels": [_compat.asdict(p) for p in panels],
+                    "panels": [asdict(p) for p in panels],
                     "matches": results,
                 },
             )

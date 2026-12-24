@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from . import _compat
 
 
@@ -24,7 +26,7 @@ def _parse_baumgartner_pairs(
         # Filter obvious non-species: location words, lithology, etc.
         # 2026-09-17 (parse review): keep morphotype forms ("Spumellaria
         # indet. A" — the gold convention); drop only bare indet mentions.
-        _is_morphotype = _compat.re.search(r"indet\.?\s*[A-Z]\s*$", species or "")
+        _is_morphotype = re.search(r"indet\.?\s*[A-Z]\s*$", species or "")
         if ("indet" in species.lower() and not _is_morphotype) or "& species" in species.lower():
             continue
         if species.lower() in {"sample", "plate", "scale"}:
@@ -85,11 +87,9 @@ def _parse_baumgartner_pairs(
         # the identifier to be at the end of the clause: followed by
         # a clause terminator (``;``, ``.``, or end-of-text), never
         # by a word that would indicate we matched the wrong capital.
-        if _compat.re.match(
-            r"^(Spumellaria|Nassellaria)\s+gen\.?$", species, flags=_compat.re.IGNORECASE
-        ):
+        if re.match(r"^(Spumellaria|Nassellaria)\s+gen\.?$", species, flags=re.IGNORECASE):
             tail_window = text[m.end() : m.end() + 30]
-            m_id = _compat.re.search(r"\b([A-Z])\b(?=\s*[;.,]|\s*$)", tail_window)
+            m_id = re.search(r"\b([A-Z])\b(?=\s*[;.,]|\s*$)", tail_window)
             if m_id:
                 species = species + " " + m_id.group(1)
         pairs.append(

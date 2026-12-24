@@ -94,7 +94,10 @@ def test_source_guard_pytest_guard_present():
     absence so a refactor cannot silently reintroduce the import
     side effect."""
     text = cli_source()
-    assert '"pytest" not in sys.modules' in text, (
+    assert (
+        '"pytest" not in sys.modules' in text
+        or '"pytest" not in _sys.modules' in text
+    ), (
         "cli.py must skip the win32 stream rewrap when 'pytest' is in "
         "sys.modules (audit 2026-10-13 test-infra fix)"
     )

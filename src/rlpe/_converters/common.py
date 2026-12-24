@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from . import _compat
 
 
-def match_result_from_dict(d: dict[str, _compat.Any]) -> _compat.MatchResult:
+def match_result_from_dict(d: dict[str, Any]) -> _compat.MatchResult:
     """Reconstruct a :class:`MatchResult` dataclass from a dict row.
 
     Used by the pipeline after a ``matches.jsonl`` round-trip and by
@@ -59,7 +61,7 @@ def match_result_from_dict(d: dict[str, _compat.Any]) -> _compat.MatchResult:
     )
 
 
-def _stable_id(prefix: str, *parts: _compat.Any) -> str:
+def _stable_id(prefix: str, *parts: Any) -> str:
     # 2026-09-17 (IO review): `p or ""` collapsed 0.0/0/False into "" —
     # a locality at lat=0.0/lon=0.0 hashed identically to one with no
     # coordinates, breaking locality_id joins. Distinguish only None.
@@ -68,7 +70,7 @@ def _stable_id(prefix: str, *parts: _compat.Any) -> str:
     return f"{prefix}_{digest}"
 
 
-def _blank_to_none(v: _compat.Any) -> _compat.Any:
+def _blank_to_none(v: Any) -> Any:
     """Coerce a blank/whitespace string to None.
 
     JSON deserialisation often produces ``""`` or ``"   "`` for

@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path as Path
-from typing import Any as Any
-from urllib.parse import urlparse as urlparse
-
 from PySide6.QtCore import QSettings as QSettings
 from PySide6.QtCore import Qt as Qt
 from PySide6.QtCore import Signal as Signal

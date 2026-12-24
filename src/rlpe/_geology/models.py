@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from typing import Any
 
 from ..text_filters import (
     looks_like_placeholder_caption as _is_placeholder_caption,  # noqa: E402,F401
 )
-from . import _compat
 
 
 @dataclass(slots=True)
@@ -108,5 +108,5 @@ class GeologyRecord:
             )
         )
 
-    def to_dict(self) -> dict[str, _compat.Any]:
-        return _compat.asdict(self)
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)

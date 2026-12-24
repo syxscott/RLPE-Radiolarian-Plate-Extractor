@@ -42,8 +42,8 @@ def _safe_json_loads(text: str) -> Any:
         raise ValueError("empty text")
     text = text.strip()
     # Strip common code fences
-    text = _compat.re.sub(r"^```(?:json)?\s*", "", text, flags=_compat.re.MULTILINE)
-    text = _compat.re.sub(r"\s*```$", "", text, flags=_compat.re.MULTILINE)
+    text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.MULTILINE)
+    text = re.sub(r"\s*```$", "", text, flags=re.MULTILINE)
     # 1) Whole text
     try:
         parsed = _compat._json_loads_lenient(text)
@@ -97,7 +97,7 @@ def _safe_json_loads(text: str) -> Any:
     # objects ("{"a": 1} {"b": 2}") and fails to parse the whole
     # span, discarding valid output. Try each balanced object
     # non-greedily and return the first that parses.
-    for obj_match in _compat.re.finditer(r"\{.*?\}", text, _compat.re.DOTALL):
+    for obj_match in re.finditer(r"\{.*?\}", text, re.DOTALL):
         try:
             return _compat._json_loads_lenient(obj_match.group(0))
         except Exception:

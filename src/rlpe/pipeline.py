@@ -2,23 +2,12 @@
 
 from __future__ import annotations
 
-import json
-import logging
-import math
-import os
-import re
-import sys
+import logging as _logging
+import re as _re
 import threading
-import time
-from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import nullcontext
-from dataclasses import asdict
-from pathlib import Path
-from typing import Any
 
 import cv2
-import numpy as np
 from PIL import Image
 
 from ._pipeline.batch import BatchMixin
@@ -170,7 +159,7 @@ from .utils import (
     write_jsonl,
 )
 
-logger = logging.getLogger(__name__)
+logger = _logging.getLogger(__name__)
 
 
 # audit 2026-08-01 (D2): module-level lock serialising the
@@ -295,7 +284,7 @@ _ROMAN_MAP = {
     "xii": 12,
 }
 
-_PANEL_LABEL_SPAN_RE = re.compile(r"\(\s*([0-9]{1,3})\s*\)|\b([0-9]{1,3})\s*[.)]\s")
+_PANEL_LABEL_SPAN_RE = _re.compile(r"\(\s*([0-9]{1,3})\s*\)|\b([0-9]{1,3})\s*[.)]\s")
 
 
 # 2026-12-14 (audit pipeline_a P1-1): after a Cancel we still want to write
@@ -305,9 +294,9 @@ _PANEL_LABEL_SPAN_RE = re.compile(r"\(\s*([0-9]{1,3})\s*\)|\b([0-9]{1,3})\s*[.)]
 _CANCEL_DRAIN_TIMEOUT = 5.0
 
 
-_PLATE_NO_RE = re.compile(r"_pl([IVXivx0-9]+)")
+_PLATE_NO_RE = _re.compile(r"_pl([IVXivx0-9]+)")
 
-_PLATE_HEAD_RE = re.compile(
+_PLATE_HEAD_RE = _re.compile(
     # A plate capture's caption head must declare what it is. Many
     # journals caption radiolarian PLATES as "Fig. 3." (Bo Xu 2019:
     # five "Fig. N. Fossil radiolarians from Sample … (1, 2) Species"
@@ -323,11 +312,11 @@ _PLATE_HEAD_RE = re.compile(
     # whole specimen set disappeared.
     r"^\s*(?:explanation\s+of\s+)?"
     r"(?:pl(?:ate)?s?\.?\s*[IVX0-9]+|fig(?:ure)?s?\.?\s*\d+)\b",
-    re.IGNORECASE,
+    _re.IGNORECASE,
 )
 
 
-_TAXON_CAPTION_SHAPE_RE = re.compile(
+_TAXON_CAPTION_SHAPE_RE = _re.compile(
     r"(?:\(\s*\d{1,3}(?:\s*[,–—-]\s*\d{1,3})*\s*\)|\b\d{1,3}\s*[).–-])\s+"
     r"[A-Z][a-z]{3,}\s+[a-z]{4,}"
 )

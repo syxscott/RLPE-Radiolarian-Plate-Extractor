@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -259,7 +260,7 @@ class IngestionOdMixin:
                         "label": "od_zero_figure_metadata",
                         "paper_id": paper_id,
                         "message": _warning_msg,
-                        "timestamp": _compat.time.time(),
+                        "timestamp": time.time(),
                     }
                     with _WARNINGS_LOCK:
                         _WARNINGS.append(entry)

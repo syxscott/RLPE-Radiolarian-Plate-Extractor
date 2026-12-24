@@ -51,19 +51,15 @@ Design constraints
 
 from __future__ import annotations
 
-import json
-import logging
-import math
+import logging as _logging
 import re
 import time
-from dataclasses import asdict, dataclass, field
-from typing import Any
 
 import requests
 
 from .taxon import non_taxon_reason
 
-logger = logging.getLogger(__name__)
+logger = _logging.getLogger(__name__)
 
 from ._range_chart.classify import (
     _looks_like_core_chart,

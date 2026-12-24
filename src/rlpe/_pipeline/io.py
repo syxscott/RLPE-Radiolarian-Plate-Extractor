@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import json
+import os
 from pathlib import Path
 from typing import Any
+
+import numpy as np
 
 from . import _compat
 
@@ -103,9 +107,9 @@ def _pdf_page_count(pdf_path: Path | str) -> int | None:
         return None
 
 
-def _figure_checkpoint_path(work_dir: _compat.Path | str, paper_id: str) -> _compat.Path:
+def _figure_checkpoint_path(work_dir: Path | str, paper_id: str) -> Path:
     """Path of the per-paper per-figure checkpoint JSONL."""
-    return _compat.Path(work_dir) / "_checkpoints" / f"{paper_id}.figures.jsonl"
+    return Path(work_dir) / "_checkpoints" / f"{paper_id}.figures.jsonl"
 
 
 def _json_safe_payload(value: Any) -> Any:
@@ -123,14 +127,14 @@ def _json_safe_payload(value: Any) -> Any:
         return {str(k): _compat._json_safe_payload(v) for k, v in value.items()}
     if isinstance(value, (list, tuple, set)):
         return [_compat._json_safe_payload(v) for v in value]
-    if isinstance(value, _compat.np.generic):
+    if isinstance(value, np.generic):
         try:
             return value.item()
         except Exception:
             return str(value)
-    if isinstance(value, _compat.np.ndarray):
+    if isinstance(value, np.ndarray):
         return _compat._json_safe_payload(value.tolist())
-    if isinstance(value, _compat.Path):
+    if isinstance(value, Path):
         return str(value)
     if hasattr(value, "item"):
         try:
@@ -160,7 +164,7 @@ def _load_figure_checkpoint(path: Path) -> dict[str, list[dict[str, Any]]]:
         if not line:
             continue
         try:
-            rec = _compat.json.loads(line)
+            rec = json.loads(line)
         except ValueError:
             _compat.logger.warning(
                 "figure checkpoint %s line %d is corrupt (likely a crash mid-write); skipping",
@@ -187,7 +191,7 @@ def _append_figure_checkpoint(path: Path, figure_id: str, rows: list[dict[str, A
     """
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        line = _compat.json.dumps(
+        line = json.dumps(
             {"figure_id": str(figure_id), "rows": _compat._json_safe_payload(list(rows))},
             ensure_ascii=False,
             default=str,
@@ -197,7 +201,7 @@ def _append_figure_checkpoint(path: Path, figure_id: str, rows: list[dict[str, A
                 fh.write(line + "\n")
                 fh.flush()
                 try:
-                    _compat.os.fsync(fh.fileno())
+                    os.fsync(fh.fileno())
                 except OSError:
                     pass
     except Exception:

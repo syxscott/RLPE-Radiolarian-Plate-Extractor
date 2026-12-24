@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import re
+from typing import Any
+
 from . import _compat
 
 
@@ -47,7 +50,7 @@ def _normalize_dwc_name(species: str | None) -> str | None:
     # Drop the empty bracket pairs (ASCII and full-width) and
     # collapse the whitespace they leave behind. A bracket pair that
     # still has content ("Acaeniotyle (sp.)") is kept verbatim.
-    base = _compat.re.sub(r"\(\s*\)|（\s*）", " ", base)
+    base = re.sub(r"\(\s*\)|（\s*）", " ", base)
     base = " ".join(base.split())
     # Fix common OCR case errors on the leading genus token: only
     # adjust when the token has uppercase letters in the trailing
@@ -130,7 +133,7 @@ def _taxon_parts(species: str | None) -> dict[str, str | None]:
     # so we don't grab the epithet's own parentheses.  Require a
     # binomial (genus + epithet) before the paren — bare "X (Smith)"
     # is an authority citation, not a subgenus.
-    postfix_m = _compat.re.search(r"\s\(([A-Z][\w\-']+)\)\s*$", working)
+    postfix_m = re.search(r"\s\(([A-Z][\w\-']+)\)\s*$", working)
     if postfix_m:
         # astroid loses the str narrowing of `working` across the guards above
         prefix_tokens = working[: postfix_m.start()].strip().split()  # pylint: disable=unsubscriptable-object
@@ -144,7 +147,7 @@ def _taxon_parts(species: str | None) -> dict[str, str | None]:
     # ``(?)`` (qualifier marker) do not match.  Parens are kept in
     # the ``authority`` value to mirror ICZN's parenthesised-author
     # convention.
-    auth_m = _compat.re.search(
+    auth_m = re.search(
         r"\(([^()]*\d{4}[a-z]?|[A-Z][a-z]+(?:[,\s]+\d{4}[a-z]?)?)\)\s*$",
         working,
     )
@@ -156,7 +159,7 @@ def _taxon_parts(species: str | None) -> dict[str, str | None]:
     # mirror here so ``generic_name`` is populated for the prefix
     # shape too): ``Podocyrtis (Podocyrtites) amphora``.
     if generic_name is None:
-        prefix_m = _compat.re.match(r"^([A-Z][\w\-']+)\s+\(([A-Z][\w\-']+)\)\s+", working)
+        prefix_m = re.match(r"^([A-Z][\w\-']+)\s+\(([A-Z][\w\-']+)\)\s+", working)
         if prefix_m:
             generic_name = prefix_m.group(2).strip()
             working = (prefix_m.group(1) + " " + working[prefix_m.end() :]).strip()
@@ -490,7 +493,7 @@ def _extract_authorship(species: str | None) -> tuple[str | None, str | None, st
     # shares a meaningful prefix with the genus, we skip this branch
     # and let branch 4 (postfix subgenus) handle it.  Otherwise we
     # treat the parenthetical as an authority citation.
-    paren_bare = _compat.re.search(r"\(([A-Z][a-z]{2,})\)\s*$", name)
+    paren_bare = re.search(r"\(([A-Z][a-z]{2,})\)\s*$", name)
     if paren_bare:
         candidate = paren_bare.group(1)
         # Heuristic: if the candidate looks like a subgenus (shares
@@ -508,7 +511,7 @@ def _extract_authorship(species: str | None) -> tuple[str | None, str | None, st
 
     # 1. Parenthesised authority e.g. ``(Smith, 1900)``
     if authorship is None:
-        m = _compat.re.search(r"\(([^()]+(?:,\s*\d{4}[a-z]?))\)\s*$", name)
+        m = re.search(r"\(([^()]+(?:,\s*\d{4}[a-z]?))\)\s*$", name)
         if m:
             authorship = m.group(1).strip()
             rest = name[: m.start()].strip()  # pylint: disable=unsubscriptable-object
@@ -516,14 +519,14 @@ def _extract_authorship(species: str | None) -> tuple[str | None, str | None, st
     # 2. Trailing ``, 1900`` style (Smith, 1900) without parens — only
     # when there's no parenthesised match above.
     if authorship is None:
-        m = _compat.re.search(r"([A-Z][\w\-']*(?:,\s*\d{4}[a-z]?))\s*$", name)
+        m = re.search(r"([A-Z][\w\-']*(?:,\s*\d{4}[a-z]?))\s*$", name)
         if m:
             authorship = m.group(1).strip()
             rest = name[: m.start()].strip()  # pylint: disable=unsubscriptable-object
 
     # 3. Subgenus in parentheses e.g. ``Podocyrtis (Podocyrtites) species``
     if rest:
-        sm = _compat.re.match(r"^([A-Z][\w\-']+)\s+\(([A-Z][\w\-']+)\)\s+", rest)
+        sm = re.match(r"^([A-Z][\w\-']+)\s+\(([A-Z][\w\-']+)\)\s+", rest)
         if sm:
             subgenus = sm.group(2).strip()
 
@@ -538,7 +541,7 @@ def _extract_authorship(species: str | None) -> tuple[str | None, str | None, st
     # the paren — a single-token prefix like ``X (Smith)`` is an
     # authority citation, not a postfix subgenus.
     if subgenus is None and rest:
-        pm = _compat.re.search(r"\s\(([A-Z][\w\-']+)\)\s*$", rest)
+        pm = re.search(r"\s\(([A-Z][\w\-']+)\)\s*$", rest)
         if pm:
             prefix_tokens = rest[: pm.start()].strip().split()
             if len(prefix_tokens) >= 2:
@@ -571,7 +574,7 @@ def _canonical_taxon_id(species: str | None) -> str | None:
     return _compat._stable_id("taxon", _compat.normalize_species_key(name)[2] or name)
 
 
-def taxon_records_from_matches(matches: list[_compat.MatchResult]) -> list[dict[str, _compat.Any]]:
+def taxon_records_from_matches(matches: list[_compat.MatchResult]) -> list[dict[str, Any]]:
     """Build one TaxonRecord per unique species.
 
     Round 25: when the pipeline has PBDB metadata attached
@@ -585,7 +588,7 @@ def taxon_records_from_matches(matches: list[_compat.MatchResult]) -> list[dict[
     endpoint); the pipeline caches results to disk and a
     second run is instant. See ``rlpe.paleodb.PaleoDB``.
     """
-    seen: dict[str, dict[str, _compat.Any]] = {}
+    seen: dict[str, dict[str, Any]] = {}
     for m in matches:
         sp = _compat._normalise_species_name(m.species)
         if not sp:

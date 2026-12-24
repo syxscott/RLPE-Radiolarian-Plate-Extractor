@@ -322,10 +322,10 @@ def lookup_biozone_ma(name: str | None) -> _compat.BiozoneMa | None:
     # "RP 4 - RP 5" / "RP6-Biozone" etc. The single-prefix regex
     # below matches any of the three notations with or without the
     # space between prefix and digits.
-    m = _compat.re.match(
+    m = re.match(
         r"^(UAZ|RP|RN)\s*(\d+)\s*[-–—]\s*(?:(?:UAZ|RP|RN)\s*)?(\d+)\s*$",
         raw,
-        _compat.re.IGNORECASE,
+        re.IGNORECASE,
     )
     if m:
         prefix = m.group(1).upper()
@@ -361,12 +361,12 @@ def lookup_biozone_ma(name: str | None) -> _compat.BiozoneMa | None:
     # then fall back to the alternate spacing if needed. This
     # preserves backward-compat with all Phase 60 entries.
     raw_loose = (
-        _compat.re.sub(
+        re.sub(
             r"^([UAZRPNrpnuaz]+)\s+(\d+)$",
             r"\1\2",
             raw,
         )
-        if _compat.re.match(r"^(?:UAZ|RP|RN)\s+\d+$", raw, _compat.re.IGNORECASE)
+        if re.match(r"^(?:UAZ|RP|RN)\s+\d+$", raw, re.IGNORECASE)
         else raw
     )
     if raw_loose != raw and raw_loose in _compat._BIOZONE_TO_MA:
@@ -375,11 +375,11 @@ def lookup_biozone_ma(name: str | None) -> _compat.BiozoneMa | None:
     if raw in _compat._BIOZONE_TO_MA:
         return _compat._BIOZONE_TO_MA[raw]
     # Strip a trailing "Zone" / "Subzone" / "Sub-biozone" / "Biozone".
-    stripped = _compat.re.sub(
+    stripped = re.sub(
         r"\s+(Zone|Subzone|Biozone|Sub-biozone)\s*$",
         "",
         raw,
-        flags=_compat.re.IGNORECASE,
+        flags=re.IGNORECASE,
     ).strip()
     if stripped and stripped != raw and stripped in _compat._BIOZONE_TO_MA:
         return _compat._BIOZONE_TO_MA[stripped]
@@ -444,10 +444,10 @@ def find_ages_in_text(text: str) -> list[_compat.AgeClassification]:
             # boundary to be specifically a non-LETTER boundary —
             # e.g. ``Late-Cambrian`` and ``Late.Cambrian`` are valid
             # but ``Cambrianian`` is not.
-            m = _compat.re.search(
-                rf"(?<![A-Za-z])(?:{mod})?{_compat.re.escape(variant)}(?![A-Za-z])",
+            m = re.search(
+                rf"(?<![A-Za-z])(?:{mod})?{re.escape(variant)}(?![A-Za-z])",
                 text,
-                _compat.re.IGNORECASE,
+                re.IGNORECASE,
             )
             if m:
                 cls = _compat.classify_age_string(m.group(0).strip())
@@ -478,11 +478,11 @@ def find_ages_in_text(text: str) -> list[_compat.AgeClassification]:
             # Canonicalise the zone name: strip trailing "Biozone"
             # / "Zone" / "Subzone" so downstream code can compare
             # ``age`` strings without worrying about that suffix.
-            canonical = _compat.re.sub(
+            canonical = re.sub(
                 r"\s+(Biozone|Zone|Subzone|Sub-biozone)\s*$",
                 "",
                 tag,
-                flags=_compat.re.IGNORECASE,
+                flags=re.IGNORECASE,
             ).strip()
             out.append(
                 _compat.AgeClassification(

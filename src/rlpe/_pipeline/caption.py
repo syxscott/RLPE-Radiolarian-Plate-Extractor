@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from ..semantic_engine import PanelBox
@@ -39,18 +40,18 @@ def _rescued_caption_is_plate_like(caption: str | None) -> bool:
     if not text:
         return False
     low = text.lower()
-    if _compat.re.search(
+    if re.search(
         r"\b(?:plates?|radiolar\w*|micrograph\w*|fossil\w*|"
         r"specimen\w*|skelet\w*|shells?)\b",
         low,
     ):
         return True
     # Degraded OCR captions often keep only "Fig. N" + "Genus cf. X".
-    if _compat.re.search(r"\b[A-Z][a-z]{2,}\s+(?:sp\.|spp\.|cf\b|aff\b|ex\s+gr\.|gen\.)", text):
+    if re.search(r"\b[A-Z][a-z]{2,}\s+(?:sp\.|spp\.|cf\b|aff\b|ex\s+gr\.|gen\.)", text):
         return True
     from ..taxon import non_taxon_reason
 
-    for m in _compat.re.finditer(r"[A-Z][a-z]{2,}\s+[a-z]{3,}", text):
+    for m in re.finditer(r"[A-Z][a-z]{2,}\s+[a-z]{3,}", text):
         if non_taxon_reason(m.group(0)) is None:
             return True
     return False
@@ -85,16 +86,16 @@ def _panel_level_captions(caption_text: str, labels: list[str]) -> tuple[dict[st
         lab = (m.group(1) or m.group(2) or "").strip()
         if lab:
             groups.append((m.start(), m.end(), [lab]))
-    for m in _compat.re.finditer(
+    for m in re.finditer(
         r"(?<![A-Za-z0-9])([A-Z])\s*[–—-]\s*([A-Z])(?![A-Za-z0-9])\s*(?=[:;,])", text
     ):
         start_ch, end_ch = ord(m.group(1)), ord(m.group(2))
         if start_ch <= end_ch and end_ch - start_ch <= 25:
             labs = [chr(c) for c in range(start_ch, end_ch + 1)]
             groups.append((m.start(), m.end(), labs))
-    for m in _compat.re.finditer(r"(?<![A-Za-z0-9])([A-Z][0-9]{1,2})(?![A-Za-z0-9])", text):
+    for m in re.finditer(r"(?<![A-Za-z0-9])([A-Z][0-9]{1,2})(?![A-Za-z0-9])", text):
         groups.append((m.start(), m.end(), [m.group(1)]))
-    for m in _compat.re.finditer(r"\(\s*([A-Z])\s*\)", text):
+    for m in re.finditer(r"\(\s*([A-Z])\s*\)", text):
         groups.append((m.start(), m.end(), [m.group(1)]))
     groups.sort(key=lambda g: (g[0], g[1]))
     # Drop overlapping duplicates (same label at the same span).
@@ -109,7 +110,7 @@ def _panel_level_captions(caption_text: str, labels: list[str]) -> tuple[dict[st
     for g in filtered:
         if merged:
             gap = text[merged[-1][1] : g[0]]
-            if _compat.re.fullmatch(r"[\s,&]*(?:and)?[\s,&]*", gap or ""):
+            if re.fullmatch(r"[\s,&]*(?:and)?[\s,&]*", gap or ""):
                 prev = merged[-1]
                 merged[-1] = (prev[0], g[1], prev[2] + g[2])
                 continue
@@ -158,8 +159,8 @@ def _dedup_plate_figures(figures):
     for f in figures:
         fid = getattr(f, "figure_id", "") or ""
         cap = getattr(f, "caption_text", "") or ""
-        m = _compat._PLATE_NO_RE.search(fid) or _compat.re.search(
-            r"^\s*(?:explanation\s+of\s+)?plate\s+([IVXivx0-9]+)", cap, _compat.re.I
+        m = _compat._PLATE_NO_RE.search(fid) or re.search(
+            r"^\s*(?:explanation\s+of\s+)?plate\s+([IVXivx0-9]+)", cap, re.I
         )
         if not m:
             keep_others.append(f)
@@ -351,7 +352,7 @@ def _extract_taxon_entities_from_text(text: str) -> list[_compat.CaptionEntity]:
     # gate (lithology/figure-furniture words are not taxa).
     from ..taxon import non_taxon_reason
 
-    pattern = _compat.re.compile(r"\b([A-Z][a-z]{2,}\s+(?:sp\.|spp\.|cf\.|aff\.|[a-z]{3,}))\b")
+    pattern = re.compile(r"\b([A-Z][a-z]{2,}\s+(?:sp\.|spp\.|cf\.|aff\.|[a-z]{3,}))\b")
     out: list[_compat.CaptionEntity] = []
     seen: set[str] = set()
     for m in pattern.finditer(text):

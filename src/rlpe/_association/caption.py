@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 try:
     import torch
     import torch.nn as nn
@@ -12,7 +14,7 @@ except Exception:  # pragma: no cover
 from . import _compat
 
 
-def _extract_author_initial(text: str, match: _compat.re.Match[str]) -> str | None:
+def _extract_author_initial(text: str, match: re.Match[str]) -> str | None:
     """Audit 2026-09-04 taxon-7 helper.
 
     When :data:`TAXON_CF_COMPARE_PATTERN` matched the author-initial

@@ -9,13 +9,7 @@ symbols through ``rlpe._association._compat`` so existing monkeypatch targets on
 
 from __future__ import annotations
 
-import functools
-import logging
-import re
-from dataclasses import dataclass
-from typing import Any
-
-import numpy as np
+import logging as _logging
 
 try:
     import torch
@@ -29,7 +23,7 @@ from .taxon import TaxonEntity, sanitize_species_for_writer
 from .text_filters import looks_like_placeholder_caption as _looks_like_placeholder_caption
 from .types import CaptionRecord, MatchResult, PanelCandidate, PaperMetadata
 
-logger = logging.getLogger(__name__)
+logger = _logging.getLogger(__name__)
 
 from ._association.caption import (
     _extract_author_initial,

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
@@ -81,7 +82,7 @@ def _safe_conf(value: Any, default: float = 0.0, lo: float = 0.0, hi: float = 1.
         f = float(value)  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return default
-    if not _compat.math.isfinite(f):
+    if not math.isfinite(f):
         return default
     return max(lo, min(hi, f))
 

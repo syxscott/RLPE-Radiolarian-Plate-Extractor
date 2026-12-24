@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -119,7 +120,7 @@ class IngestionGuardsMixin:
                         "label": "od_zero_results",
                         "paper_id": paper_id,
                         "message": msg,
-                        "timestamp": _compat.time.time(),
+                        "timestamp": time.time(),
                     }
                 )
             _compat.logger.warning(msg)

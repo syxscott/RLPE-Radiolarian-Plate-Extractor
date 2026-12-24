@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from . import _compat
 
 
 def morphology_records_from_matches(
     matches: list[_compat.MatchResult] | None,
     *,
-    paper_morphologies: list[dict[str, _compat.Any]] | None = None,
-) -> list[dict[str, _compat.Any]]:
+    paper_morphologies: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     """Build MorphologyRecord dicts ready for ``RunOutput.morphologies``.
 
     Audit 2026-08-02 — Stage 6 morphology enrichment (opt-in).
@@ -33,7 +35,7 @@ def morphology_records_from_matches(
     with a logged warning so a single malformed record doesn't break
     the entire export.
     """
-    out: list[dict[str, _compat.Any]] = []
+    out: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
     for entry in paper_morphologies or []:
         if not isinstance(entry, dict):
@@ -60,7 +62,7 @@ def morphology_records_from_matches(
     return out
 
 
-def _safe_morphology_record(entry: dict[str, _compat.Any]) -> dict[str, _compat.Any] | None:
+def _safe_morphology_record(entry: dict[str, Any]) -> dict[str, Any] | None:
     """Validate a morphology dict through ``MorphologyRecord``.
 
     Returns the dumped dict on success, ``None`` on any validation

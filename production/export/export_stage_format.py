@@ -49,18 +49,16 @@ _stage_format.serialization remain documented here for legacy source guards::
 """
 
 import argparse
-import json
-import os  # noqa: F401
-import re  # noqa: F401
+import json as _json
 import sqlite3
-import sys
-from collections import Counter, OrderedDict, defaultdict  # noqa: F401
-from pathlib import Path
+import sys as _sys
+from collections import Counter
+from pathlib import Path as _Path
 
 import xlsxwriter  # noqa: F401
 
-PROD = Path(__file__).resolve().parent
-sys.path.insert(0, str(PROD))
+PROD = _Path(__file__).resolve().parent
+_sys.path.insert(0, str(PROD))
 import verify_stage_format as VF  # noqa: E402
 from _stage_format import mapping as _mapping  # noqa: E402
 from _stage_format import writer as _writer  # noqa: E402
@@ -150,14 +148,14 @@ def write_workbook(rows, papers, stats, stage_src, mapping):
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="二三叠纪库格式工作簿(三色核查版)")
-    parser.add_argument("src", nargs="?", type=Path, help="matches JSONL(默认见模块常量 SRC)")
-    parser.add_argument("out", nargs="?", type=Path, help="输出 xlsx(默认见模块常量 OUT)")
+    parser.add_argument("src", nargs="?", type=_Path, help="matches JSONL(默认见模块常量 SRC)")
+    parser.add_argument("out", nargs="?", type=_Path, help="输出 xlsx(默认见模块常量 OUT)")
     parser.add_argument(
-        "--prep-dir", type=Path, help="含 mapping_final.json / authority_cache.db 的目录"
+        "--prep-dir", type=_Path, help="含 mapping_final.json / authority_cache.db 的目录"
     )
-    parser.add_argument("--pdf-map", type=Path, help="paper_pdf_map.json(文件名 → paper_id)")
-    parser.add_argument("--pdf-dir", type=Path, help="PDF 所在目录")
-    parser.add_argument("--pdf-cache", type=Path, help="PDF 文本层缓存目录")
+    parser.add_argument("--pdf-map", type=_Path, help="paper_pdf_map.json(文件名 → paper_id)")
+    parser.add_argument("--pdf-dir", type=_Path, help="PDF 所在目录")
+    parser.add_argument("--pdf-cache", type=_Path, help="PDF 文本层缓存目录")
     parser.add_argument(
         "--band",
         choices=("all", AUTO_ACCEPT),
@@ -190,7 +188,7 @@ def main(argv: list[str] | None = None) -> int:
         f"pdf_map={PDF_MAP} pdf_dir={PDF_DIR} pdf_cache={PDF_CACHE}",
         flush=True,
     )
-    mapping = json.loads((PREP / "mapping_final.json").read_text(encoding="utf-8"))["mapping"]
+    mapping = _json.loads((PREP / "mapping_final.json").read_text(encoding="utf-8"))["mapping"]
     lineage = {}
     # 谱系库缺失不致命:Family/Order 留空即可(不猜)
     lineage_db = PREP / "authority_cache.db"
@@ -198,7 +196,7 @@ def main(argv: list[str] | None = None) -> int:
         con = sqlite3.connect(lineage_db)
         for nm, res in con.execute("SELECT name, result FROM lineage"):
             try:
-                lineage[nm] = json.loads(res)
+                lineage[nm] = _json.loads(res)
             except ValueError:
                 pass
         con.close()
@@ -212,4 +210,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))
+    raise SystemExit(main(_sys.argv[1:]))

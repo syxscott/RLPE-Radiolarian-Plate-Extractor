@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -32,7 +34,7 @@ class BatchMixin:
         config: Any
         _worker_llm_usages: list[Any]
 
-    def _process_one_pdf(self, pdf_path: _compat.Path) -> list[dict[str, Any]]:
+    def _process_one_pdf(self, pdf_path: Path) -> list[dict[str, Any]]:
         paper_id = _compat.stable_id(pdf_path)
         context = self._new_paper_context(paper_id, pdf_path, self.config.work_dir)
         with self._paper_context_scope(context):
@@ -41,7 +43,7 @@ class BatchMixin:
             return rows
 
     def _process_one_pdf_in_context(
-        self, context: _compat.PaperContext, pdf_path: _compat.Path
+        self, context: _compat.PaperContext, pdf_path: Path
     ) -> list[dict[str, Any]]:
         paper_id = context.paper_id
         self._emit_progress(0, 1, f"Loading {pdf_path.name}…")
@@ -194,7 +196,7 @@ class BatchMixin:
         # paper_id grouping + keep-last dedup in the resume merge.
         _journal_persisted = True
         try:
-            _matches_path = _compat.Path(self.config.work_dir) / "manifests" / "matches.jsonl"
+            _matches_path = Path(self.config.work_dir) / "manifests" / "matches.jsonl"
             for _row in rows:
                 _compat.stamp_row(_row)  # 2026-11-24: row-level provenance (see stamp_row)
             _compat._append_jsonl(_matches_path, rows)
@@ -327,7 +329,7 @@ class BatchMixin:
 
     # ----- F19: batch subprocess isolation ---------------------------------
 
-    def _dump_worker_config(self, effective_workers: int | None = None) -> _compat.Path:
+    def _dump_worker_config(self, effective_workers: int | None = None) -> Path:
         """Serialise this run's full config for the worker subprocesses.
 
         Written once per batch into the work dir with mode 0600; includes
@@ -384,8 +386,8 @@ class BatchMixin:
         import tempfile
 
         fd, path_str = tempfile.mkstemp(prefix="rlpe_worker_", suffix=".json")
-        _compat.os.close(fd)
-        path = _compat.Path(path_str)
+        os.close(fd)
+        path = Path(path_str)
         self._worker_config_path = path
         try:
             dump_worker_config(dump_cfg, path)
@@ -395,7 +397,7 @@ class BatchMixin:
         return path
 
     def _process_one_pdf_in_subprocess(
-        self, pdf_path: _compat.Path, worker_config_path: _compat.Path
+        self, pdf_path: Path, worker_config_path: Path
     ) -> list[dict[str, Any]]:
         """Process one PDF in a dedicated worker subprocess.
 
@@ -418,21 +420,21 @@ class BatchMixin:
         # FileNotFoundError on wk/manifests/.batch_worker_config.json (the
         # Ubuntu 2019 failure). Absolutize all three paths in the parent.
         cmd = [
-            _compat.sys.executable,
+            sys.executable,
             "-m",
             "rlpe.worker",
             "--config",
-            str(_compat.Path(worker_config_path).resolve()),
+            str(Path(worker_config_path).resolve()),
             "--pdf",
-            str(_compat.Path(pdf_path).resolve()),
+            str(Path(pdf_path).resolve()),
             "--out",
             str(out_path.resolve()),
         ]
-        env = _compat.os.environ.copy()
+        env = os.environ.copy()
         # Make the CURRENT rlpe importable in the child (dev checkouts
         # run from src/ without an installed package).
         rlpe_parent = _RLPE_PARENT_DIR
-        env["PYTHONPATH"] = rlpe_parent + _compat.os.pathsep + env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = rlpe_parent + os.pathsep + env.get("PYTHONPATH", "")
         # 2026-09-15 (v4 rerun diagnosis): the default timeout adapts to
         # the paper's page count (see _worker_timeout_for); an explicit
         # ``batch_worker_timeout_sec`` stays authoritative.
@@ -444,7 +446,7 @@ class BatchMixin:
                 pdf_path.name,
                 timeout,
             )
-        _worker_log_dir = _compat.Path(self.config.work_dir) / "logs"
+        _worker_log_dir = Path(self.config.work_dir) / "logs"
 
         def _persist_worker_log(proc_obj: Any) -> None:
             """Keep the worker's stdout/stderr so LLM failures are diagnosable.
@@ -692,7 +694,7 @@ class BatchMixin:
         return isinstance(md, dict) and bool(md.get("ingestion_warning"))
 
     def _merge_resume_rows(
-        self, manifest_path: _compat.Path, rows: list[dict[str, Any]]
+        self, manifest_path: Path, rows: list[dict[str, Any]]
     ) -> list[dict[str, Any]]:
         """F19: carry prior-run rows for papers NOT reprocessed this run.
 
@@ -718,7 +720,7 @@ class BatchMixin:
         # papers, which the canonical file (written once, at the end
         # of a full run) does not. Keep-last per paper_id.
         incremental = self._load_prior_rows(
-            _compat.Path(self.config.work_dir) / "manifests" / "matches.jsonl"
+            Path(self.config.work_dir) / "manifests" / "matches.jsonl"
         )
         if incremental:
             # 2026-09-26 (P0 audit): the journal appends one contiguous

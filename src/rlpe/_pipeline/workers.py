@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import math
+import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -71,7 +74,7 @@ def _total_physical_memory_mb() -> int | None:
     rather than blocking a batch on a probe.
     """
     try:
-        if _compat.sys.platform == "win32":
+        if sys.platform == "win32":
             import ctypes
 
             class _MEMORYSTATUSEX(ctypes.Structure):
@@ -93,8 +96,8 @@ def _total_physical_memory_mb() -> int | None:
             if windll is not None and windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
                 return int(stat.ullTotalPhys // (1024 * 1024))
         else:
-            pages = _compat.os.sysconf("SC_PHYS_PAGES")
-            page_size = _compat.os.sysconf("SC_PAGE_SIZE")
+            pages = os.sysconf("SC_PHYS_PAGES")
+            page_size = os.sysconf("SC_PAGE_SIZE")
             return int(pages * page_size // (1024 * 1024))
     except Exception:
         return None
@@ -129,7 +132,7 @@ def _effective_spawn_stagger(stagger_sec: float, isolation: str, pool_workers: i
     Anything >= 0 is used as-is (0 = no stagger, the historic default
     for small pools and inprocess mode).
     """
-    if not _compat.math.isfinite(stagger_sec):
+    if not math.isfinite(stagger_sec):
         raise ValueError("batch_spawn_stagger_sec must be finite")
     if stagger_sec >= 0:
         return float(stagger_sec)
@@ -151,7 +154,7 @@ def _run_worker_process(cmd: list[str], *, timeout: float, **kwargs) -> Any:
     if popen_kwargs.pop("capture_output", False):
         popen_kwargs["stdout"] = subprocess.PIPE
         popen_kwargs["stderr"] = subprocess.PIPE
-    if _compat.sys.platform == "win32":
+    if sys.platform == "win32":
         popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     else:
         popen_kwargs["start_new_session"] = True
@@ -160,14 +163,14 @@ def _run_worker_process(cmd: list[str], *, timeout: float, **kwargs) -> Any:
         stdout, stderr = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         try:
-            if _compat.sys.platform == "win32":
+            if sys.platform == "win32":
                 subprocess.run(
                     ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
                     capture_output=True,
                     check=False,
                 )
             else:
-                _compat.os.killpg(proc.pid, getattr(signal, "SIGKILL", 9))
+                os.killpg(proc.pid, getattr(signal, "SIGKILL", 9))
         except (OSError, ProcessLookupError):
             pass
         try:

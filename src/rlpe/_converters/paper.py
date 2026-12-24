@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from . import _compat
 
 
@@ -48,7 +50,7 @@ def paper_records_from_matches(
     matches: list[_compat.MatchResult],
     *,
     pdf_info: dict[str, tuple[str, str]] | None = None,
-) -> tuple[list[dict[str, _compat.Any]], list[dict[str, _compat.Any]]]:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Build paper-level records from matches.
 
     Round 23 audit: returns ``(records, warnings)``. The warnings
@@ -65,8 +67,8 @@ def paper_records_from_matches(
     the provenance's ``input_sha256`` dict.
     """
     pdf_map = pdf_info or {}
-    seen: dict[str, dict[str, _compat.Any]] = {}
-    warnings_out: list[dict[str, _compat.Any]] = []
+    seen: dict[str, dict[str, Any]] = {}
+    warnings_out: list[dict[str, Any]] = []
     # 2026-12-20 live-test fix: a paper block can now start with a non-specimen
     # stub row (geo/schematic vision) carrying paper_metadata=None, so taking
     # simply the FIRST match dropped the paper's title/journal/doi. Pick the

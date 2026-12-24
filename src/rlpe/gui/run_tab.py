@@ -2,11 +2,7 @@
 
 from __future__ import annotations
 
-import datetime as _dt  # noqa: F401
-import functools as functools
-import re as re
 from pathlib import Path as Path
-from typing import Any as Any
 
 from PySide6.QtCore import QRegularExpression as QRegularExpression
 from PySide6.QtCore import QUrl as QUrl

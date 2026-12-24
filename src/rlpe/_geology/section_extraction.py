@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from ..text_filters import (
     looks_like_placeholder_caption as _is_placeholder_caption,  # noqa: E402,F401
@@ -10,7 +11,7 @@ from ..text_filters import (
 from . import _compat
 
 
-def _age_classification_has_name(classification: _compat.Any) -> bool:
+def _age_classification_has_name(classification: Any) -> bool:
     """Return whether a classifier result carries a usable age name."""
     return bool(
         classification.period
@@ -103,7 +104,7 @@ def _is_author_line_title(title: str) -> bool:
     if len(tokens) < 2:
         return False
     leading_initials = sum(1 for tok in tokens[:-1] if _compat._AUTHOR_INITIALS_TOKEN_RE.match(tok))
-    surname_shaped = _compat.re.fullmatch(r"[A-Z][a-z]{2,}", tokens[-1]) is not None
+    surname_shaped = re.fullmatch(r"[A-Z][a-z]{2,}", tokens[-1]) is not None
     if leading_initials >= 1 and surname_shaped:
         return True
     if has_footnote and len(tokens) == 2 and all(tok.isalpha() for tok in tokens):
@@ -239,7 +240,7 @@ def extract_geology_from_sections(sections: list[dict[str, str]]) -> list[_compa
             # punctuated ("Carter, 1993", "Carter (1993)"). A bare
             # space means the number is something else and must NOT
             # reject the locality. Year span 1800-2049.
-            if _compat.re.match(r"\s*(?:[,;:]|\()\s*\(?(?:1[89]\d{2}|20[0-4]\d)\b", _tail):
+            if re.match(r"\s*(?:[,;:]|\()\s*\(?(?:1[89]\d{2}|20[0-4]\d)\b", _tail):
                 _compat.logger.debug(
                     "LOCALITY_PATTERN matched %r but it is followed by an "
                     "author-year citation; rejecting as author name",
@@ -361,7 +362,7 @@ def extract_geology_from_sections(sections: list[dict[str, str]]) -> list[_compa
                 # 2026-09-17 (geology review): \b regex — the padded-
                 # substring check missed sentence-final mentions
                 # ("…western Sicily." has no trailing space).
-                if _compat.re.search(rf"\b{_compat.re.escape(region)}\b", text_l):
+                if re.search(rf"\b{re.escape(region)}\b", text_l):
                     country = fallback_country
                     break
 
@@ -511,7 +512,7 @@ def extract_geology_from_sections(sections: list[dict[str, str]]) -> list[_compa
         # it used to duplicate this ~25-field constructor verbatim (and the
         # comments at both sites had to remind editors to keep them in sync).
         # One dict now guarantees they cannot drift.
-        record_common: dict[str, _compat.Any] = {
+        record_common: dict[str, Any] = {
             "group": _compat._strip_leading_article(groups[0]) if groups else None,
             "formation": _compat._strip_leading_article(formations[0]) if formations else None,
             "member": _compat._strip_leading_article(members[0]) if members else None,
@@ -670,7 +671,7 @@ def _extract_first_coord(
     # letter NOT be surrounded by alphabetic chars (so "Northeast"
     # still doesn't count). The cartographic convention permits
     # ``5N`` glued to the digit.
-    has_hemisphere = bool(_compat.re.search(r"(?<![A-Za-z])[NSEWnsew](?![A-Za-z])", raw))
+    has_hemisphere = bool(re.search(r"(?<![A-Za-z])[NSEWnsew](?![A-Za-z])", raw))
     has_degree = any(sign in raw for sign in ("°", "º"))
     if not has_hemisphere and not has_degree:
         return None, None, None, None, False

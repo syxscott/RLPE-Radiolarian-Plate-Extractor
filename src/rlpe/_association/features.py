@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import numpy as np
+
 try:
     import torch
     import torch.nn as nn
@@ -115,7 +117,7 @@ def _label_to_scalar(text: str) -> float:
 
 
 def _bipartite_assign(
-    prob_matrix: _compat.np.ndarray, items: list[str], min_assign_prob: float = 0.3
+    prob_matrix: np.ndarray, items: list[str], min_assign_prob: float = 0.3
 ) -> list[str | None]:
     if prob_matrix.size == 0 or not items:
         return [None] * (prob_matrix.shape[0] if prob_matrix.ndim > 0 else 0)
@@ -142,7 +144,7 @@ def _bipartite_assign(
     except Exception:
         used = set()
         for r in range(n_panels):
-            order = _compat.np.argsort(-prob_matrix[r])
+            order = np.argsort(-prob_matrix[r])
             for c in order:
                 if int(c) not in used:
                     if prob_matrix[r, int(c)] >= min_assign_prob:

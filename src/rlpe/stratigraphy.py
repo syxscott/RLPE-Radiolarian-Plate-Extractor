@@ -17,20 +17,13 @@ The lookup is case-insensitive and matches modifiers ("Early/Middle/Late" and
 
 from __future__ import annotations
 
-import json
-import logging
+import logging as _logging
 import os
-import re
 import tempfile
-import threading
-import time
-from dataclasses import asdict, dataclass
-from pathlib import Path
-from typing import Any, NamedTuple
 
 from .biozone_patterns import NUMBERED_ZONE_CORE, SAME_LINE_JOIN
 
-logger = logging.getLogger(__name__)
+logger = _logging.getLogger(__name__)
 
 from ._stratigraphy.age_classification import (
     _AGE_RANGE_RE,

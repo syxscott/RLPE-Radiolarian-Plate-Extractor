@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from . import _compat
 
 
@@ -10,7 +12,7 @@ def _warning_record(
     message: str,
     entity_type: str = "run",
     evidence_text: str | None = None,
-) -> dict[str, _compat.Any]:
+) -> dict[str, Any]:
     """Build a WarningRecord dict for emission to ``RunOutput.warnings``.
 
     Round 23 audit: the conversion helpers previously returned
@@ -34,7 +36,7 @@ def _warning_record(
     }
 
 
-def warnings_from_matches(matches: list[_compat.MatchResult]) -> list[dict[str, _compat.Any]]:
+def warnings_from_matches(matches: list[_compat.MatchResult]) -> list[dict[str, Any]]:
     """Build WarningRecord dicts for each panel's review reasons.
 
     Round 24: prepend a single JOB-LEVEL summary warning that
@@ -49,7 +51,7 @@ def warnings_from_matches(matches: list[_compat.MatchResult]) -> list[dict[str, 
     ``entity_type="panel"``) so the operator can drill down to
     individual panels. The summary is purely additive.
     """
-    out: list[dict[str, _compat.Any]] = []
+    out: list[dict[str, Any]] = []
     code_counts: _compat.Counter[str] = _compat.Counter()
     for m in matches:
         for code in _compat._panel_review_reasons(m):

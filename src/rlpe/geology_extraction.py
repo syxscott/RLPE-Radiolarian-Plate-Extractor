@@ -12,10 +12,8 @@ excludes ``systematic_paleontology`` sections.
 
 from __future__ import annotations
 
-import logging
-import re
+import logging as _logging
 from dataclasses import asdict, dataclass, replace
-from typing import Any
 
 from .biozone_patterns import RANGE_DASH, SAME_LINE_JOIN, SAME_LINE_WORD_GAP
 from .geo_coords import parse_coordinate
@@ -24,7 +22,7 @@ from .text_filters import (
     looks_like_placeholder_caption as _is_placeholder_caption,  # noqa: E402,F401
 )
 
-logger = logging.getLogger(__name__)
+logger = _logging.getLogger(__name__)
 
 from ._geology.linking import (
     _extract_first,

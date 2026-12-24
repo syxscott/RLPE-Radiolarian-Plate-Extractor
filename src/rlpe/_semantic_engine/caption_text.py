@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from . import _compat
@@ -117,8 +118,8 @@ def _redact_enrichment_caption(
     idx = pc.find(cc)
     if idx < 0:
         # Try a normalised match (collapse whitespace).
-        normalised_cc = _compat.re.sub(r"\s+", " ", cc).strip()
-        normalised_pc = _compat.re.sub(r"\s+", " ", pc)
+        normalised_cc = re.sub(r"\s+", " ", cc).strip()
+        normalised_pc = re.sub(r"\s+", " ", pc)
         idx = normalised_pc.find(normalised_cc)
         if idx < 0:
             # Can't locate the current plate's caption → hard truncate.

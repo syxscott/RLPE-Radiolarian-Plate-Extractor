@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import json
+import os
+from pathlib import Path
+from typing import Any
+
 from . import _compat
 
 
 def _coerce_provenance(
-    provenance: _compat.ProvenanceRecord | dict[str, _compat.Any],
+    provenance: _compat.ProvenanceRecord | dict[str, Any],
 ) -> _compat.ProvenanceRecord:
     """Accept either a :class:`ProvenanceRecord` or a plain dict and
     return a fully-validated :class:`ProvenanceRecord`.
@@ -49,15 +54,15 @@ def _coerce_provenance(
 
 
 def run_output_from_provenance(
-    provenance: _compat.ProvenanceRecord | dict[str, _compat.Any],
+    provenance: _compat.ProvenanceRecord | dict[str, Any],
     matches: list[_compat.MatchResult] | None,
     *,
-    paper_morphologies: list[dict[str, _compat.Any]] | None = None,
-    paper_knowledge_graphs: list[dict[str, _compat.Any]] | None = None,
-    paper_range_charts: list[dict[str, _compat.Any]] | None = None,
-    engine_mix: dict[str, _compat.Any] | None = None,
+    paper_morphologies: list[dict[str, Any]] | None = None,
+    paper_knowledge_graphs: list[dict[str, Any]] | None = None,
+    paper_range_charts: list[dict[str, Any]] | None = None,
+    engine_mix: dict[str, Any] | None = None,
     include_panels: bool = True,
-) -> dict[str, _compat.Any]:
+) -> dict[str, Any]:
     """Build a JSON-serializable RunOutput dict from a provenance and a
     list of ``MatchResult`` instances. Use this before writing the
     canonical JSONL.
@@ -195,14 +200,14 @@ def run_output_from_provenance(
 
 
 def write_run_output_streaming(
-    path: _compat.Path,
-    provenance: _compat.ProvenanceRecord | dict[str, _compat.Any],
+    path: Path,
+    provenance: _compat.ProvenanceRecord | dict[str, Any],
     matches: list[_compat.MatchResult] | None,
     *,
-    paper_morphologies: list[dict[str, _compat.Any]] | None = None,
-    paper_knowledge_graphs: list[dict[str, _compat.Any]] | None = None,
-    paper_range_charts: list[dict[str, _compat.Any]] | None = None,
-    engine_mix: dict[str, _compat.Any] | None = None,
+    paper_morphologies: list[dict[str, Any]] | None = None,
+    paper_knowledge_graphs: list[dict[str, Any]] | None = None,
+    paper_range_charts: list[dict[str, Any]] | None = None,
+    engine_mix: dict[str, Any] | None = None,
 ) -> dict[str, int]:
     """Write ``run_output.json``, streaming the ``panels`` array.
 
@@ -230,22 +235,22 @@ def write_run_output_streaming(
         prefix=path.name + ".", suffix=".tmp", dir=str(path.parent)
     )
     try:
-        with _compat.os.fdopen(fd, "w", encoding="utf-8") as fh:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write("{\n")
             first = True
             for key, value in views.items():
                 if not first:
                     fh.write(",\n")
                 first = False
-                fh.write(f"  {_compat.json.dumps(key)}: ")
-                _compat.json.dump(value, fh, ensure_ascii=False, default=_compat._json_default)
+                fh.write(f"  {json.dumps(key)}: ")
+                json.dump(value, fh, ensure_ascii=False, default=_compat._json_default)
                 if key == "figures":
                     # Stream the dominant array instead of materialising it.
                     fh.write(',\n  "panels": [')
                     for i, m in enumerate(rows):
                         if i:
                             fh.write(",")
-                        _compat.json.dump(
+                        json.dump(
                             _compat.panel_record_from_match(m).model_dump(),
                             fh,
                             ensure_ascii=False,
@@ -254,11 +259,11 @@ def write_run_output_streaming(
                     fh.write("]")
             fh.write("\n}\n")
             fh.flush()
-            _compat.os.fsync(fh.fileno())
-        _compat.os.replace(tmp_name, path)
+            os.fsync(fh.fileno())
+        os.replace(tmp_name, path)
     except Exception:
         try:
-            _compat.os.unlink(tmp_name)
+            os.unlink(tmp_name)
         except OSError:
             pass
         raise

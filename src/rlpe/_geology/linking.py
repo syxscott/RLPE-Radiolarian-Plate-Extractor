@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import re
+from typing import Any
+
 from ..text_filters import (
     looks_like_placeholder_caption as _is_placeholder_caption,  # noqa: E402,F401
 )
@@ -40,10 +43,10 @@ def ages_consistent(age_a: str | None, age_b: str | None, tol_ma: float = 1.0) -
 
 
 def filter_links_consistent_with_anchor(
-    links: list[dict[str, _compat.Any]] | None,
+    links: list[dict[str, Any]] | None,
     anchor_age: str | None,
-    dropped_out: list[dict[str, _compat.Any]] | None = None,
-) -> list[dict[str, _compat.Any]]:
+    dropped_out: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     """Drop geology links whose age contradicts the anchor age.
 
     Used to keep species-comparison material (``"similar to specimens from
@@ -57,7 +60,7 @@ def filter_links_consistent_with_anchor(
     collect the rejected links; the caller stamps them onto row metadata
     (``age_conflicts_dropped``) so the suppression is operator-visible.
     """
-    out: list[dict[str, _compat.Any]] = []
+    out: list[dict[str, Any]] = []
     for gl in links or []:
         if isinstance(gl, dict) and not _compat.ages_consistent(gl.get("age"), anchor_age):
             if dropped_out is not None:
@@ -70,8 +73,8 @@ def filter_links_consistent_with_anchor(
 def link_species_to_geology(
     species_names: list[str],
     sections: list[dict[str, str]],
-    llm_runtime: _compat.Any | None = None,
-) -> dict[str, list[dict[str, _compat.Any]]]:
+    llm_runtime: Any | None = None,
+) -> dict[str, list[dict[str, Any]]]:
     """Link species to geology records.
     If llm_runtime is provided, use LLM for relation refinement; else use proximity heuristics.
 
@@ -103,7 +106,7 @@ def link_species_to_geology(
             not in {"references", "systematic_paleontology"}
         ]
     geology = _compat.extract_geology_from_sections(geo_sections)
-    links: dict[str, list[dict[str, _compat.Any]]] = {s: [] for s in species_names}
+    links: dict[str, list[dict[str, Any]]] = {s: [] for s in species_names}
     if not species_names:
         return links
 
@@ -135,7 +138,7 @@ def link_species_to_geology(
         "extract linked geology fields as strict JSON with keys: label,species,confidence,reasoning."
     )
     for s in species_names:
-        best_records: list[dict[str, _compat.Any]] = []
+        best_records: list[dict[str, Any]] = []
         for sec in geo_sections:
             text = sec.get("text", "")
             if not text:
@@ -180,7 +183,7 @@ def link_species_to_geology(
 def link_panels_to_geology(
     captions: dict[str, str],
     fallback_sections: list[dict[str, str]] | None = None,
-) -> dict[str, list[dict[str, _compat.Any]]]:
+) -> dict[str, list[dict[str, Any]]]:
     """Link each panel to the geology facts MENTIONED IN ITS OWN CAPTION.
 
     This is the panel-scoped counterpart of
@@ -249,7 +252,7 @@ def link_panels_to_geology(
                 not in {"references", "systematic_paleontology"}
             ]
         candidates = _compat.extract_geology_from_sections(geo_sections)
-    out: dict[str, list[dict[str, _compat.Any]]] = {}
+    out: dict[str, list[dict[str, Any]]] = {}
     # Memoise extraction results per unique caption text. In the
     # typical case (all panels in one figure), every panel_id maps
     # to the same caption string, so we only need to run the regex
@@ -340,9 +343,9 @@ def link_panels_to_geology(
     return out
 
 
-def build_knowledge_graph(links: dict[str, list[dict[str, _compat.Any]]]) -> dict[str, _compat.Any]:
-    nodes: list[dict[str, _compat.Any]] = []
-    edges: list[dict[str, _compat.Any]] = []
+def build_knowledge_graph(links: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
+    nodes: list[dict[str, Any]] = []
+    edges: list[dict[str, Any]] = []
     seen_nodes: set[tuple[str, str]] = set()
     for species, records in links.items():
         species_node = ("species", species)
@@ -371,7 +374,7 @@ def build_knowledge_graph(links: dict[str, list[dict[str, _compat.Any]]]) -> dic
 
 
 def dedup_geology_records(records: list[_compat.GeologyRecord]) -> list[_compat.GeologyRecord]:
-    out: dict[tuple[_compat.Any, ...], _compat.GeologyRecord] = {}
+    out: dict[tuple[Any, ...], _compat.GeologyRecord] = {}
     for rec in records:
         key = (rec.age, rec.chronostratigraphy, rec.formation, rec.locality, rec.section_title)
         old = out.get(key)
@@ -380,7 +383,7 @@ def dedup_geology_records(records: list[_compat.GeologyRecord]) -> list[_compat.
     return list(out.values())
 
 
-def _extract_first(pattern: _compat.re.Pattern, text: str) -> str | None:
+def _extract_first(pattern: re.Pattern, text: str) -> str | None:
     m = pattern.search(text or "")
     if not m:
         return None

@@ -272,7 +272,7 @@ def test_no_ja_zh_regex_collision_for_traditional_tuban():
     # call. Comments may contain ``圖版`` (e.g. the bug-fix comment
     # itself) so we MUST extract only the actual pattern string.
     ja_match = _re.search(
-        r'_JA_PLATE_CAPTION_RE\s*=\s*re\.compile\(.*?r"([^"]+)"',
+        r'_JA_PLATE_CAPTION_RE\s*=\s*(?:_?re)\.compile\(.*?r"([^"]+)"',
         src,
         _re.DOTALL,
     )
@@ -281,7 +281,7 @@ def test_no_ja_zh_regex_collision_for_traditional_tuban():
 
     # Extract the ZH regex the same way
     zh_match = _re.search(
-        r'_ZH_PLATE_CAPTION_RE\s*=\s*re\.compile\(.*?r"([^"]+)"',
+        r'_ZH_PLATE_CAPTION_RE\s*=\s*(?:_?re)\.compile\(.*?r"([^"]+)"',
         src,
         _re.DOTALL,
     )

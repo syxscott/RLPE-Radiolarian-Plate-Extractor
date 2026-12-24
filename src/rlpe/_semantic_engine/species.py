@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -79,7 +80,7 @@ def _normalize_species(species: str) -> str | None:
     # ``re.sub(r"\s+", " ", s)`` ran. Collapsing early is also a
     # defensive guard against future regex additions that don't
     # anticipate multi-space input.
-    s = _compat.re.sub(r"\s+", " ", s)
+    s = re.sub(r"\s+", " ", s)
     # Collapse "Spumellaria gen. et sp. indet." (and the OCR variant
     # "Spumellaria gen, et sp. indet.") to the abbreviated form that
     # gold uses. The BAUMGARTNER_CLAUSE_RE captures "Spumellaria gen"
@@ -97,17 +98,17 @@ def _normalize_species(species: str) -> str | None:
     # the full "gen. et sp. indet." form; the second folds the
     # abbreviated "gen <ID>" form so the trailing identifier is
     # preserved.
-    s = _compat.re.sub(
+    s = re.sub(
         r"^(Spumellaria|Nassellaria)\s+gen\.?\,?(?:\s+et\s+sp\.?)?\s+indet\.?",
         lambda m: m.group(1) + " indet.",
         s,
-        flags=_compat.re.IGNORECASE,
+        flags=re.IGNORECASE,
     )
-    s = _compat.re.sub(
+    s = re.sub(
         r"^(Spumellaria|Nassellaria)\s+gen(?:\.|\s+et\s+sp\.)?\s+([A-Z]|\d+)$",
         lambda m: m.group(1) + " indet. " + m.group(2),
         s,
-        flags=_compat.re.IGNORECASE,
+        flags=re.IGNORECASE,
     )
     # 2026-10-24 (audit): the "(?)" uncertainty marker is NO LONGER
     # stripped here. It is an ICZN-grade uncertainty statement
@@ -121,14 +122,14 @@ def _normalize_species(species: str) -> str | None:
     # (e.g. "Tetraporobracchia sp. C sensu" with no author) or contain
     # an author/year citation. Stop at the next semicolon which begins
     # a new clause.
-    s = _compat.re.sub(r"\s+sensu\b(?:\s+[^;]*)?", "", s, flags=_compat.re.IGNORECASE)
+    s = re.sub(r"\s+sensu\b(?:\s+[^;]*)?", "", s, flags=re.IGNORECASE)
     # Strip trailing bare " gr" (no period) — bandini 2011's
     # `mitra gr` / `maxwelli gr` / `cf. maxwelli gr` forms are
     # subspecific group markers; gold records species-only. Hollis
     # 2006 uses the period form `gr.` (Haliomma gr. b, Haliomma
     # gr. A-K47/4) which is preserved by this rule (we only strip
     # the bare `gr` token, not `gr.`).
-    s = _compat.re.sub(r"\s+gr$", "", s, flags=_compat.re.IGNORECASE)
+    s = re.sub(r"\s+gr$", "", s, flags=re.IGNORECASE)
     # NOTE: trinomial "epithet2" stripping (e.g. "Eucyrtidiellum
     # unumaense pustulatum" -> "Eucyrtidiellum unumaense") is
     # intentionally NOT done at this layer because the gold
@@ -165,8 +166,8 @@ def _normalize_species(species: str) -> str | None:
     # pipeline and the historical test suite expects. Hollis/baum
     # "gr." / "indet." / "sp. A" are preserved by the
     # "no period after ." lookahead `(?!\.)`.
-    s = _compat.re.sub(r"\b(sp|spp|indet|nov)\b(?!\.)", r"\1.", s)
-    s = _compat.re.sub(r"\s+", " ", s)
+    s = re.sub(r"\b(sp|spp|indet|nov)\b(?!\.)", r"\1.", s)
+    s = re.sub(r"\s+", " ", s)
     return s or None
 
 
@@ -442,7 +443,7 @@ def _norm_for_support(text: str) -> str:
     text = _compat.unicodedata.normalize("NFKD", text or "")
     for lig, rep in (("ﬁ", "fi"), ("ﬂ", "fl"), ("ﬀ", "ff"), ("ﬃ", "ffi"), ("ﬄ", "ffl")):
         text = text.replace(lig, rep)
-    return _compat.re.sub(r"[^a-z0-9]", "", text.lower())
+    return re.sub(r"[^a-z0-9]", "", text.lower())
 
 
 # 2026-09-17 (v4 audit): completion helper for truncated epithets.
@@ -470,16 +471,14 @@ def complete_truncated_epithet(species: str, context_text: str | None) -> str:
     # the caption, the identification is presumably complete — completing
     # it from a longer neighbour ("aura" vs "auranticum") would corrupt a
     # valid name.
-    if _compat.re.search(rf"\b{_compat.re.escape(base)}\b", context_text):
+    if re.search(rf"\b{re.escape(base)}\b", context_text):
         return species
     # 2026-09-17 (parse review): a completion candidate must belong to the
     # SAME taxon mention — require the genus to appear within 60 chars
     # before the longer word. Otherwise "Haliomma aura" + "the auranticum
     # zone" rewrites a valid epithet from an unrelated chronozone name.
     genus_word = words[0].rstrip(".,;:()?")
-    pat = _compat.re.compile(
-        rf"{_compat.re.escape(genus_word)}[^.|;]{{0,60}}?\b{_compat.re.escape(base)}([a-z]{{2,}})\b"
-    )
+    pat = re.compile(rf"{re.escape(genus_word)}[^.|;]{{0,60}}?\b{re.escape(base)}([a-z]{{2,}})\b")
     for m in pat.finditer(context_text):
         full = base + m.group(1)
         words[-1] = words[-1].replace(epithet, full, 1)
@@ -508,7 +507,7 @@ def species_supported_by_text(species: str | None, context_text: str | None) -> 
     and paper-native descriptive labels return True — they come from the
     source verbatim and have no expansion to verify.
     """
-    words = _compat.re.findall(r"[A-Za-z][A-Za-z-]*", species or "")
+    words = re.findall(r"[A-Za-z][A-Za-z-]*", species or "")
     if not words:
         return True
     low = [w.lower().strip("-") for w in words]
@@ -530,7 +529,7 @@ def species_supported_by_text(species: str | None, context_text: str | None) -> 
     try:
         from difflib import get_close_matches
 
-        ctx_words = _compat.re.findall(r"[A-Za-z]{4,}", context_text or "")
+        ctx_words = re.findall(r"[A-Za-z]{4,}", context_text or "")
         if get_close_matches(genus, [w.lower() for w in ctx_words], n=1, cutoff=0.9):
             return True
     except Exception:
@@ -586,7 +585,7 @@ def epithet_supported_by_text(species: str | None, context_text: str | None) -> 
         nowhere in the source text: a world-knowledge completion, kept
         for recall but flagged for review by the caller.
     """
-    words = _compat.re.findall(r"[A-Za-z][A-Za-z-]*", species or "")
+    words = re.findall(r"[A-Za-z][A-Za-z-]*", species or "")
     if len(words) < 2:
         return None
     low = [w.lower().strip("-") for w in words]
@@ -605,7 +604,7 @@ def epithet_supported_by_text(species: str | None, context_text: str | None) -> 
     try:
         from difflib import get_close_matches
 
-        ctx_words = _compat.re.findall(r"[A-Za-z]{4,}", context_text or "")
+        ctx_words = re.findall(r"[A-Za-z]{4,}", context_text or "")
         if get_close_matches(epithet, [w.lower() for w in ctx_words], n=1, cutoff=0.9):
             return True
     except Exception:

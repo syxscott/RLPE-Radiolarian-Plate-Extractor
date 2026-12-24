@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import logging
-import re
-import sys
-from pathlib import Path
-from typing import Any
+import logging as _logging
+import re as _re
+import sys as _sys
+from pathlib import Path as _Path
+from typing import Any as _Any
 
 try:
     import fitz
@@ -133,7 +133,7 @@ from .paper_metadata_cleanup import is_cover_boilerplate
 from .types import PaperMetadata
 from .utils import ensure_dir, stable_id
 
-logger = logging.getLogger(__name__)
+logger = _logging.getLogger(__name__)
 
 # Preserve the historical qualified names used by reprs and pickles.
 FigureCaptionPair.__module__ = __name__
@@ -141,32 +141,32 @@ OpenDataLoaderResult.__module__ = __name__
 
 # Caption patterns remain defined here because they are part of the historical
 # module surface and several downstream source guards inspect this facade.
-_PLATE_CAPTION_RE = re.compile(
+_PLATE_CAPTION_RE = _re.compile(
     r"^\s*(?:Explanation\s+of\s+)?Plate\s+"
     # 2026-10-25 (round-6 P2): the Roman group was a fixed alternation
     # capped at XIV — monographs with 15+ Roman-numbered plates (common
     # in the older radiolarian literature) never matched. General I/V/X
     # sequence, resolved (and bounded) by _ROMAN_TO_INT below.
     r"(?:(\d+)|([IVX]{1,6}))\b",
-    re.IGNORECASE,
+    _re.IGNORECASE,
 )
 
 
-_JA_PLATE_CAPTION_RE = re.compile(
+_JA_PLATE_CAPTION_RE = _re.compile(
     # Bug-fix H-4: JA regex no longer accepts 圖版 (traditional ZH).
     # Traditional ZH papers (e.g. Taiwan/Hong Kong) now route
     # through the ZH dispatcher instead of being captured by JA.
     r"^\s*(?:説明\s*)?図版\s*(?:[IVX]+|No\.?\s*)?(\d+)\s*[\.:]?\s*",
 )
-_JA_FIG_CAPTION_RE = re.compile(
+_JA_FIG_CAPTION_RE = _re.compile(
     r"^\s*図\s*(\d+)([a-z]?)\s*([.\s])\s*(\S)",
 )
 
 
-_ZH_PLATE_CAPTION_RE = re.compile(
+_ZH_PLATE_CAPTION_RE = _re.compile(
     r"^\s*(?:说明\s*)?(?:图版|圖版)\s*(?:[IVX]+|No\.?\s*)?(\d+)\s*[\.:]?\s*",
 )
-_ZH_FIG_CAPTION_RE = re.compile(
+_ZH_FIG_CAPTION_RE = _re.compile(
     # Bug-fix M-3: capture sub-figure letter (e.g. 圖1a) the same
     # way the JA regex does, so ZH papers with figure sub-letters
     # don't fall through to body-text rejection.
@@ -198,7 +198,7 @@ def _is_caption_kind_marker(low: str) -> bool:
     )
 
 
-def _match_caption_kind(content: str) -> tuple[re.Match[str] | None, str | None]:
+def _match_caption_kind(content: str) -> tuple[_re.Match[str] | None, str | None]:
     """Match the first supported caption kind in legacy priority order."""
     m = _PLATE_CAPTION_RE.match(content)
     kind = "plate" if m else None
@@ -232,7 +232,7 @@ def _is_plate_list_item(_txt: str) -> bool:
     )
 
 
-def _represented_caption_snippets(existing_figures: list[Any]) -> set[str]:
+def _represented_caption_snippets(existing_figures: list[_Any]) -> set[str]:
     """Collect 60-character prefixes represented by real caption/image pairs."""
     existing_caption_snippets: set[str] = set()
     for fig in existing_figures:
@@ -247,7 +247,7 @@ def _represented_caption_snippets(existing_figures: list[Any]) -> set[str]:
     return existing_caption_snippets
 
 
-def _caption_lookup(captions: list[dict[str, Any]]) -> dict[str, str]:
+def _caption_lookup(captions: list[dict[str, _Any]]) -> dict[str, str]:
     """Build the legacy string-keyed linked-content caption lookup."""
     caption_for_image: dict[str, str] = {}
     for cap in captions:
@@ -257,7 +257,7 @@ def _caption_lookup(captions: list[dict[str, Any]]) -> dict[str, str]:
     return caption_for_image
 
 
-def _linked_caption(caption_for_image: dict[str, str], img_id: Any) -> str | None:
+def _linked_caption(caption_for_image: dict[str, str], img_id: _Any) -> str | None:
     """Return the caption linked to an opaque OD image id."""
     return caption_for_image.get(str(img_id)) if img_id is not None else None
 
@@ -278,8 +278,8 @@ def _within_rescue_window(page_diff: int, caption_window: int) -> bool:
 
 def _rescue_unmatched_captions(
     pairs: list[FigureCaptionPair],
-    kids: list[dict[str, Any]],
-    output_dir: Path,
+    kids: list[dict[str, _Any]],
+    output_dir: _Path,
     paper_id: str,
 ) -> list[FigureCaptionPair]:
     """Compatibility wrapper for caption-only stub rescue."""
@@ -413,4 +413,4 @@ __all__ = [
 ]
 
 if __name__ == "__main__":  # pragma: no cover - manual worker entry
-    raise SystemExit(_rescue_ocr_worker_cli(sys.argv[1:]))
+    raise SystemExit(_rescue_ocr_worker_cli(_sys.argv[1:]))
