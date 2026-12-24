@@ -20,6 +20,7 @@ PIPELINE_MODULE_ORDER = (
     "runtime_streaming",
     "runtime_lifecycle",
     "batch",
+    "_batch_resume",
     "ingestion",
     "ingestion_guards",
     "ingestion_od",
@@ -36,6 +37,7 @@ PIPELINE_MODULE_ORDER = (
     "detection_verify",
     "context",
     "geology",
+    "_geology_multi_plate",
     "semantic",
     "semantic_enrichment",
     "semantic_morphology",
@@ -44,6 +46,7 @@ PIPELINE_MODULE_ORDER = (
     "semantic_llm_hybrid",
     "semantic_llm_enrich",
     "semantic_region",
+    "_semantic_region_classical",
     "semantic_stages",
     "finalize",
     "finalize_filter",
@@ -104,9 +107,11 @@ OPENDATALOADER_MODULE_ORDER = (
     "json_tree",
     "caption_text",
     "captions",
+    "_captions_plate",
     "ocr",
     "metadata",
     "figures",
+    "_figures_plate",
     "rescue",
     "runner",
     "extractor",
@@ -160,8 +165,23 @@ GEOLOGY_MODULE_ORDER = (
     "sample_units",
 )
 
-TAXON_MODULE_ORDER = ("vocabulary", "patterns", "validation", "sanitizing", "recognizer")
-STRATIGRAPHY_MODULE_ORDER = ("ics_data", "age_classification", "pbdb", "biozones")
+TAXON_MODULE_ORDER = (
+    "vocabulary",
+    "_vocabulary_data_a",
+    "_vocabulary_data_b",
+    "patterns",
+    "validation",
+    "sanitizing",
+    "recognizer",
+)
+STRATIGRAPHY_MODULE_ORDER = (
+    "ics_data",
+    "_ics_rows_a",
+    "_ics_rows_b",
+    "age_classification",
+    "pbdb",
+    "biozones",
+)
 RANGE_CHART_MODULE_ORDER = (
     "constants",
     "classify",
@@ -170,10 +190,10 @@ RANGE_CHART_MODULE_ORDER = (
     "extraction",
     "links",
 )
-OCR_MODULE_ORDER = ("tokens", "backend")
+OCR_MODULE_ORDER = ("tokens", "backend", "_backend_helpers")
 SEGMENTATION_MODULE_ORDER = ("caption", "config", "preprocess", "segmenter")
 PALEO_RECONSTRUCTION_MODULE_ORDER = ("data", "rotation", "service")
-CLI_MODULE_ORDER = ("parser", "config", "runtime")
+CLI_MODULE_ORDER = ("parser", "_parser_build", "_parser_gbdb", "config", "runtime")
 METRICS_MODULE_ORDER = ("normalization", "report", "evaluate", "compare", "stats")
 
 
@@ -284,6 +304,7 @@ SEMANTIC_ENGINE_MODULE_ORDER = (
     "engine_stage_panel_batch",
     "engine_stage_critique",
     "engine_enrichment",
+    "_engine_enrichment_visual",
 )
 
 

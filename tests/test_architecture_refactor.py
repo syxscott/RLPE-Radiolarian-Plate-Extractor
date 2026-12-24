@@ -596,3 +596,72 @@ def test_implementation_modules_do_not_treat_compat_as_a_module() -> None:
         "the _compat bridge is not the facade module; fetch the facade explicitly:\n"
         + "\n".join(offenders)
     )
+
+
+def test_remaining_giant_modules_stay_below_800_lines() -> None:
+    """Keep the 2026-12-24 giant-module cleanup from silently regressing."""
+
+    modules = [
+        "src/rlpe/verify.py",
+        "production/export/verify_stage_format.py",
+        "src/rlpe/cross_figure_linker.py",
+        "src/rlpe/_opendataloader/captions.py",
+        "src/rlpe/_ocr/backend.py",
+        "src/rlpe/schema_models.py",
+        "src/rlpe/_semantic_engine/engine_enrichment.py",
+        "src/rlpe/_opendataloader/figures.py",
+        "src/rlpe/gui/image_preview.py",
+        "src/rlpe/api/routers/jobs.py",
+        "src/rlpe/gbdb.py",
+        "src/rlpe/_pipeline/semantic_region.py",
+        "src/rlpe/_taxon/vocabulary.py",
+        "src/rlpe/_cli/parser.py",
+        "src/rlpe/_pipeline/geology.py",
+        "src/rlpe/_pipeline/batch.py",
+        "src/rlpe/_stratigraphy/ics_data.py",
+        "src/rlpe/_verify_checks.py",
+        "src/rlpe/_cross_figure_strategies.py",
+        "src/rlpe/_opendataloader/_captions_plate.py",
+        "src/rlpe/_ocr/_backend_helpers.py",
+        "src/rlpe/_schema_models.py",
+        "src/rlpe/_semantic_engine/_engine_enrichment_visual.py",
+        "src/rlpe/_opendataloader/_figures_plate.py",
+        "src/rlpe/gui/_image_preview_decode.py",
+        "src/rlpe/api/_jobs_purge.py",
+        "src/rlpe/_gbdb_index.py",
+        "src/rlpe/_pipeline/_semantic_region_classical.py",
+        "src/rlpe/_taxon/_vocabulary_data_a.py",
+        "src/rlpe/_taxon/_vocabulary_data_b.py",
+        "src/rlpe/_cli/_parser_build.py",
+        "src/rlpe/_cli/_parser_gbdb.py",
+        "src/rlpe/_pipeline/_geology_multi_plate.py",
+        "src/rlpe/_pipeline/_batch_resume.py",
+        "src/rlpe/_stratigraphy/_ics_rows_a.py",
+        "src/rlpe/_stratigraphy/_ics_rows_b.py",
+        "production/export/_rlpe_verify_stage_format_data.py",
+    ]
+    oversized = []
+    for relative in modules:
+        path = ROOT / relative
+        line_count = len(path.read_text(encoding="utf-8").splitlines())
+        if line_count > 800:
+            oversized.append((relative, line_count))
+    assert oversized == [], f"modules still above 800 lines: {oversized}"
+
+
+def test_tests_do_not_import_the_duplicate_src_package() -> None:
+    """Importing ``src.rlpe`` loads a second copy and breaks coverage."""
+
+    offenders = []
+    for path in (ROOT / "tests").rglob("test_*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("src.rlpe"):
+                offenders.append(str(path.relative_to(ROOT)))
+                break
+            if isinstance(node, ast.Import) and any(
+                alias.name.startswith("src.rlpe") for alias in node.names
+            ):
+                offenders.append(str(path.relative_to(ROOT)))
+                break
+    assert offenders == [], f"duplicate src.rlpe imports: {offenders}"

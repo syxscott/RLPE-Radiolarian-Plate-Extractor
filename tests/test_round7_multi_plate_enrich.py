@@ -10,10 +10,11 @@ Verify that:
 
 from __future__ import annotations
 
+import inspect
 import sys
 from pathlib import Path
 
-from tests._source_helpers import cli_source, pipeline_source
+from tests._source_helpers import cli_source
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -169,21 +170,18 @@ class TestEnrichPlatePanels:
 class TestPipelineEnrichmentGate:
     """Source guard: pipeline._apply_multi_plate_enrichment must gate correctly."""
 
+    @staticmethod
+    def _method():
+        from rlpe.pipeline import RadiolarianPipeline
+
+        return RadiolarianPipeline._apply_multi_plate_enrichment
+
     def test_method_exists(self):
-        text = pipeline_source()
-        assert "_apply_multi_plate_enrichment" in text, (
-            "pipeline.py must implement _apply_multi_plate_enrichment for Round 7"
-        )
+        assert callable(self._method())
 
     def test_skips_map_range_chart_stubs(self):
         """The enrichment pass must not re-process MAP_CONTEXT / RANGE_CHART stubs."""
-        text = pipeline_source()
-        idx = text.find("def _apply_multi_plate_enrichment")
-        assert idx > 0
-        # Find next method definition
-        next_def = text.find("\n    def ", idx + 1)
-        body = text[idx : next_def if next_def > 0 else idx + 5000]
-        # Must skip map / range_chart / geo_vision extraction_source
+        body = inspect.getsource(self._method())
         assert '"map"' in body
         assert '"range_chart"' in body
         assert '"geo_vision"' in body
@@ -191,41 +189,14 @@ class TestPipelineEnrichmentGate:
     def test_accepts_od_figures_param(self):
         """The enrichment pass must accept ``od_figures`` so it can rescue
         figures the per-figure loop dropped entirely (Bug #1 fix)."""
-        text = pipeline_source()
-        idx = text.find("def _apply_multi_plate_enrichment")
-        assert idx > 0
-        # Scan forward for the next def or top-level keyword to find the
-        # full signature (which spans multiple lines because of *, separators).
-        end = idx
-        depth = 0
-        for i in range(idx, min(idx + 1500, len(text))):
-            ch = text[i]
-            if ch == "(":
-                depth += 1
-            elif ch == ")":
-                depth -= 1
-                if depth == 0:
-                    end = i + 1
-                    break
-        sig = text[idx:end]
-        assert "od_figures" in sig, (
-            f"_apply_multi_plate_enrichment must accept od_figures kwarg so it "
-            f"can recover figures missing from results entirely (Bandini pl05/08/09). "
-            f"Got signature: {sig!r}"
-        )
+        sig = inspect.signature(self._method())
+        assert "od_figures" in sig.parameters
 
     def test_trigger_includes_od_figure_with_no_results(self):
         """When an OD figure has NO matching results row (because the per-
         figure loop crashed or skipped), enrichment must still fire for
         that figure (the original Bandini 2011 pl05/pl08/pl09 case)."""
-        text = pipeline_source()
-        idx = text.find("def _apply_multi_plate_enrichment")
-        assert idx > 0
-        next_def = text.find("\n    def ", idx + 1)
-        body = text[idx : next_def if next_def > 0 else idx + 8000]
-        # The body must have BOTH conditions:
-        #   1. OD figure with no results rows (the by_fig miss path)
-        #   2. OD figure with rows but all-empty species + panel_id
+        body = inspect.getsource(self._method())
         assert "if od_fid not in by_fig" in body, (
             "_apply_multi_plate_enrichment must check od_figures for "
             "figure_ids missing from results (the Bandini pl05/08/09 case)"

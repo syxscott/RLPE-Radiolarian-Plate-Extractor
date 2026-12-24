@@ -29,6 +29,7 @@ causes, each of which produced fabricated per-panel data:
 
 from __future__ import annotations
 
+import inspect
 import sys
 from pathlib import Path
 
@@ -168,7 +169,9 @@ def test_placeholder_function_name_correct():
 def test_panel_metadata_has_geology_scope():
     """``PanelMetadata.geology_scope`` must be declared so the
     converter can pass it through."""
-    src = _read("src/rlpe/schema_models.py")
+    from rlpe.schema_models import PanelMetadata
+
+    src = inspect.getsource(PanelMetadata)
     assert "geology_scope:" in src, (
         "PanelMetadata missing geology_scope field. The expert "
         "reviewer can't see provenance without this marker."

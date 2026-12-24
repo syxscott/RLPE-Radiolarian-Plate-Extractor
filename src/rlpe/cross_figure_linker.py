@@ -52,11 +52,32 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from .cross_refs import parse_cross_refs
+from ._cross_figure_strategies import (
+    _build_figure_index as _impl_build_figure_index,
+)
+from ._cross_figure_strategies import (
+    _extract_figure_number as _impl_extract_figure_number,
+)
+from ._cross_figure_strategies import (
+    _normalize_figure_number as _normalize_figure_number,
+)
+from ._cross_figure_strategies import (
+    _strategy1_sample_match as _impl_strategy1_sample_match,
+)
+from ._cross_figure_strategies import (
+    _strategy2_locality_match as _impl_strategy2_locality_match,
+)
+from ._cross_figure_strategies import (
+    _strategy3_llm_inference as _impl_strategy3_llm_inference,
+)
+from ._cross_figure_strategies import (
+    _strategy4_cross_refs_match as _impl_strategy4_cross_refs_match,
+)
+from ._cross_figure_strategies import (
+    _unlinked_fallback as _impl_unlinked_fallback,
+)
 from .sample_id_extractor import (
     _LOCALITY_BLOCKLIST,
-    extract_locality,
-    extract_sample_ids,
 )
 
 # ---------------------------------------------------------------------------
@@ -193,14 +214,6 @@ _FIG_NUM_FROM_ID = re.compile(
 )
 
 
-def _normalize_figure_number(value: str) -> str:
-    """Canonicalise a display number, including an uppercase suffix."""
-    value = value.strip()
-    if value[-1:].isalpha():
-        value = value[:-1] + value[-1].upper()
-    return value
-
-
 def _extract_figure_number(
     figure: PaperFigureLike, *, fid: str = "", ftype: str = ""
 ) -> str | None:
@@ -212,27 +225,10 @@ def _extract_figure_number(
     2. Regex extraction from the figure_id string
     3. Regex extraction from the caption (delegated to layout)
     """
-    # 1. Explicit field
-    for key in ("figure_number", "figure_num"):
-        val = figure.get(key)
-        if isinstance(val, str) and val.strip():
-            return _normalize_figure_number(val)
-    # 2. From figure_id
-    if fid:
-        m = _FIG_NUM_FROM_ID.search(fid)
-        if m:
-            return _normalize_figure_number(m.group(1))
-    # 3. From caption (avoid heavy layout import; use inline regex)
-    cap = _figure_caption(figure)
-    if cap:
-        m = re.search(
-            r"\b(?:Fig(?:ure)?|Pl(?:ate)?)\s*\.?\s*(\d+[A-Za-z]?)",
-            cap,
-            re.IGNORECASE,
-        )
-        if m:
-            return _normalize_figure_number(m.group(1))
-    return None
+    return _impl_extract_figure_number(figure, fid=fid, ftype=ftype)
+
+
+_extract_figure_number.__dict__["__wrapped__"] = _impl_extract_figure_number
 
 
 # ---------------------------------------------------------------------------
@@ -252,87 +248,12 @@ class _FigureIndex:
         return [s["figure"] for s in self.summary]
 
 
-def _build_figure_index(
-    paper_figures: Iterable[PaperFigureLike],
-) -> _FigureIndex:
+def _build_figure_index(paper_figures: Iterable[PaperFigureLike]) -> _FigureIndex:
     """Build the lookup index from a list of paper-level figures."""
-    idx = _FigureIndex()
-    seen_figure_ids: set[str] = set()
+    return _impl_build_figure_index(paper_figures)
 
-    for fig in paper_figures:
-        fig_id = fig.get("figure_id") or ""
-        if fig_id and fig_id in seen_figure_ids:
-            continue
-        if fig_id:
-            seen_figure_ids.add(fig_id)
 
-        ftype = _figure_type(fig)
-        # We only index the non-plate figures (strat column / litholog /
-        # paleogeographic map / range chart). Plates are what we link FROM.
-        if ftype not in (
-            "strat_column",
-            "stratigraphic_column",
-            "litholog_column",
-            "litholog",
-            "paleogeographic_map",
-            "map",
-            "range_chart",
-        ):
-            continue
-
-        caption = _figure_caption(fig)
-        formation = _figure_formation(fig)
-        age = _figure_age(fig)
-        locality = _figure_locality(fig)
-
-        def _add_candidate(
-            mapping: dict[str, list[PaperFigureLike]], key: str, candidate: PaperFigureLike
-        ) -> None:
-            candidates = mapping.setdefault(key, [])
-            if all(existing is not candidate for existing in candidates):
-                candidates.append(candidate)
-
-        # Sample IDs from figure caption. Keep every candidate so a token
-        # shared by multiple figures remains visibly ambiguous downstream.
-        sample_ids = extract_sample_ids(caption)
-        for sid in sample_ids:
-            _add_candidate(idx.sample_id_to_figures, sid.value.casefold(), fig)
-
-        # Localities from figure caption. The panel-side extractor
-        # requires a ``from/at/in`` prefix to avoid spurious matches in
-        # long captions; on the figure side we want any capitalized
-        # locality phrase, so we run a broader scan here.
-        localities = _extract_locality_phrases(caption)
-        for loc in localities:
-            key = loc.casefold()
-            _add_candidate(idx.locality_to_figures, key, fig)
-            # Also add to the sample index so a "Loc. Tunisia" on the
-            # plate can match a bare "Tunisia" on the strat column.
-            _add_candidate(idx.sample_id_to_figures, key, fig)
-        # Also pick up direct locality fields on the figure itself.
-        if locality:
-            key = locality.casefold()
-            _add_candidate(idx.locality_to_figures, key, fig)
-            _add_candidate(idx.sample_id_to_figures, key, fig)
-
-        idx.summary.append(
-            {
-                "figure_id": fig_id,
-                "figure_type": ftype,
-                "caption": caption,
-                "formation": formation,
-                "age": age,
-                "locality": locality,
-                # ``figure_num`` is the display-number extracted from the
-                # caption (e.g. "3" from "Fig. 3"). Strategy 4
-                # (cross_refs) uses this to map ``CrossRef.target_figure_num``
-                # back to the underlying figure.
-                "figure_num": _extract_figure_number(fig, fid=fig_id, ftype=ftype),
-                "figure": fig,
-            }
-        )
-
-    return idx
+_build_figure_index.__dict__["__wrapped__"] = _impl_build_figure_index
 
 
 # Capitalized-word run finder used during indexing: when the *figure*
@@ -456,10 +377,7 @@ def _panel_figure_id(panel: Any) -> str | None:
 # ---------------------------------------------------------------------------
 
 
-def _strategy1_sample_match(
-    panel: Any,
-    fig_index: _FigureIndex,
-) -> LinkResult | None:
+def _strategy1_sample_match(panel: Any, fig_index: _FigureIndex) -> LinkResult | None:
     """Sample ID direct match.
 
     Confidence 1.0 if exactly one paper figure contains the same
@@ -476,62 +394,13 @@ def _strategy1_sample_match(
       AND ``fig_index.locality_to_figures`` so the same Tunisia string
       gets linked whether it was on the plate or on the strat column.
     """
-    caption = _panel_caption(panel)
-    if not caption:
-        return None
-    sample_ids = extract_sample_ids(caption)
-    if not sample_ids:
-        return None
-
-    # Count hits per figure; pick the figure with the most matches.
-    hit_counts: dict[str, int] = {}
-    hit_figures: dict[str, PaperFigureLike] = {}
-    evidence_tokens: list[str] = []
-
-    for sid in sample_ids:
-        key = sid.value.casefold()
-        # Try the sample-id index first, then the locality index so a
-        # "Loc. Tunisia" on the plate matches a bare "Tunisia" on the
-        # strat column. Count each figure at most once for this token.
-        candidates = [
-            *fig_index.sample_id_to_figures.get(key, []),
-            *fig_index.locality_to_figures.get(key, []),
-        ]
-        token_hit_ids: set[str] = set()
-        for fig in candidates:
-            fig_id = str(fig.get("figure_id") or "")
-            if not fig_id or fig_id in token_hit_ids:
-                continue
-            token_hit_ids.add(fig_id)
-            hit_counts[fig_id] = hit_counts.get(fig_id, 0) + 1
-            hit_figures[fig_id] = fig
-        if token_hit_ids:
-            evidence_tokens.append(sid.value)
-
-    if not hit_figures:
-        return None
-
-    # Pick the figure with most hits; tie-break by figure_id for stability.
-    best_fig_id = max(sorted(hit_counts), key=lambda k: hit_counts[k])
-    fig = hit_figures[best_fig_id]
-    confidence = 1.0 if len(hit_figures) == 1 else 0.9
-    return LinkResult(
-        panel_id=_panel_panel_id(panel),
-        species=_panel_species(panel),
-        figure_id=best_fig_id,
-        formation=_figure_formation(fig),
-        age=_figure_age(fig),
-        locality=_figure_locality(fig),
-        confidence=confidence,
-        source=LINK_SOURCE_SAMPLE,
-        evidence="sample_id_match: " + ", ".join(evidence_tokens),
-    )
+    return _impl_strategy1_sample_match(panel, fig_index)
 
 
-def _strategy2_locality_match(
-    panel: Any,
-    fig_index: _FigureIndex,
-) -> LinkResult | None:
+_strategy1_sample_match.__dict__["__wrapped__"] = _impl_strategy1_sample_match
+
+
+def _strategy2_locality_match(panel: Any, fig_index: _FigureIndex) -> LinkResult | None:
     """Locality string share.
 
     Confidence 0.7. If the panel caption contains a locality phrase
@@ -539,46 +408,14 @@ def _strategy2_locality_match(
     same locality maps to multiple figures, abstain rather than
     attributing one arbitrary formation/age context to the panel.
     """
-    caption = _panel_caption(panel)
-    if not caption:
-        return None
-    localities = extract_locality(caption)
-    if not localities:
-        return None
+    return _impl_strategy2_locality_match(panel, fig_index)
 
-    unique_targets: dict[str, tuple[PaperFigureLike, str]] = {}
-    for loc in localities:
-        key = loc.casefold()
-        candidates = fig_index.locality_to_figures.get(key, [])
-        if len(candidates) != 1:
-            # Missing or ambiguous tokens cannot identify a target. Keep
-            # scanning so a later unambiguous locality can still link.
-            continue
-        fig = candidates[0]
-        fig_id = str(fig.get("figure_id") or "")
-        if fig_id:
-            unique_targets.setdefault(fig_id, (fig, loc))
 
-    if len(unique_targets) != 1:
-        return None
-    fig, loc = next(iter(unique_targets.values()))
-    return LinkResult(
-        panel_id=_panel_panel_id(panel),
-        species=_panel_species(panel),
-        figure_id=str(fig.get("figure_id") or ""),
-        formation=_figure_formation(fig),
-        age=_figure_age(fig),
-        locality=loc,
-        confidence=0.7,
-        source=LINK_SOURCE_LOCALITY,
-        evidence=f"locality_match: {loc}",
-    )
+_strategy2_locality_match.__dict__["__wrapped__"] = _impl_strategy2_locality_match
 
 
 def _strategy3_llm_inference(
-    panel: Any,
-    fig_index: _FigureIndex,
-    llm_inference: LLMInferenceCallable | None,
+    panel: Any, fig_index: _FigureIndex, llm_inference: LLMInferenceCallable | None
 ) -> LinkResult | None:
     """LLM cross-figure inference.
 
@@ -586,47 +423,13 @@ def _strategy3_llm_inference(
     is None or returns a low-quality answer, returns None so the
     caller falls back to the unlinked row.
     """
-    if llm_inference is None:
-        return None
-
-    paper_context = {
-        "figures": fig_index.summary,
-    }
-    panel_caption = _panel_caption(panel)
-    try:
-        result = llm_inference(panel_caption, paper_context)
-    except Exception:
-        return None
-
-    if not isinstance(result, dict):
-        return None
-
-    formation = result.get("formation") or None
-    age = result.get("age") or None
-    locality = result.get("locality") or None
-    figure_id = result.get("figure_id") or None
-    confidence = float(result.get("confidence", 0.3) or 0.3)
-
-    # Clamp to spec range.
-    confidence = max(0.3, min(0.6, confidence))
-
-    return LinkResult(
-        panel_id=_panel_panel_id(panel),
-        species=_panel_species(panel),
-        figure_id=str(figure_id) if figure_id else None,
-        formation=str(formation) if formation else None,
-        age=str(age) if age else None,
-        locality=str(locality) if locality else None,
-        confidence=confidence,
-        source=LINK_SOURCE_LLM,
-        evidence=f"llm_inference: conf={confidence}",
-    )
+    return _impl_strategy3_llm_inference(panel, fig_index, llm_inference)
 
 
-def _strategy4_cross_refs_match(
-    panel: Any,
-    fig_index: _FigureIndex,
-) -> LinkResult | None:
+_strategy3_llm_inference.__dict__["__wrapped__"] = _impl_strategy3_llm_inference
+
+
+def _strategy4_cross_refs_match(panel: Any, fig_index: _FigureIndex) -> LinkResult | None:
     """Cross-reference match (Strategy 4).
 
     When a panel's caption mentions another figure by display name
@@ -653,60 +456,10 @@ def _strategy4_cross_refs_match(
     regex locality match (0.7) and the LLM inference fallback
     (0.3-0.6).
     """
-    caption = _panel_caption(panel)
-    if not caption:
-        return None
-    panel_fig_id = _panel_figure_id(panel) or ""
-    refs = parse_cross_refs(caption, current_fig_id=panel_fig_id)
-    if not refs:
-        return None
+    return _impl_strategy4_cross_refs_match(panel, fig_index)
 
-    # Audit 2026-08-16: filter by ``kind``. Only "Fig" mentions should
-    # match a strat / litholog / paleogeo / range-chart index entry;
-    # a "Pl. N" mention is another plate, not a paper-level figure
-    # (the index deliberately excludes plate figures). Without this
-    # filter, a panel on Plate 2 mentioning "Pl. 3 for comparison"
-    # would falsely link to the strat column with conf 0.85.
-    fig_refs = [r for r in refs if r.target_figure.startswith("Fig")]
-    if not fig_refs:
-        return None
 
-    # Map each CrossRef to a paper figure via ``figure_num``. A single
-    # LinkResult cannot represent multiple distinct targets, so abstain
-    # rather than arbitrarily attributing the panel to the first mention.
-    matched_figs: dict[str, PaperFigureLike] = {}
-    evidence_tokens: list[str] = []
-    for ref in fig_refs:
-        matches = [
-            s["figure"]
-            for s in fig_index.summary
-            if _normalize_figure_number(str(s.get("figure_num") or "")) == ref.target_figure_num
-        ]
-        if len(matches) > 1:
-            return None
-        if not matches:
-            continue
-        fig = matches[0]
-        fid = str(fig.get("figure_id") or "")
-        if fid and fid not in matched_figs:
-            matched_figs[fid] = fig
-            evidence_tokens.append(ref.target_figure)
-
-    if len(matched_figs) != 1:
-        return None
-
-    best_fid, best_fig = next(iter(matched_figs.items()))
-    return LinkResult(
-        panel_id=_panel_panel_id(panel),
-        species=_panel_species(panel),
-        figure_id=best_fid,
-        formation=_figure_formation(best_fig),
-        age=_figure_age(best_fig),
-        locality=_figure_locality(best_fig),
-        confidence=0.85,
-        source=LINK_SOURCE_CROSS_REF,
-        evidence="cross_ref_match: " + ", ".join(evidence_tokens),
-    )
+_strategy4_cross_refs_match.__dict__["__wrapped__"] = _impl_strategy4_cross_refs_match
 
 
 def _unlinked_fallback(panel: Any) -> LinkResult:
@@ -715,17 +468,10 @@ def _unlinked_fallback(panel: Any) -> LinkResult:
     Always non-None so the exported row carries an explicit "unlinked"
     tag rather than being silently absent.
     """
-    return LinkResult(
-        panel_id=_panel_panel_id(panel),
-        species=_panel_species(panel),
-        figure_id=None,
-        formation=None,
-        age=None,
-        locality=None,
-        confidence=0.0,
-        source=LINK_SOURCE_UNLINKED,
-        evidence="no strategy matched",
-    )
+    return _impl_unlinked_fallback(panel)
+
+
+_unlinked_fallback.__dict__["__wrapped__"] = _impl_unlinked_fallback
 
 
 # ---------------------------------------------------------------------------

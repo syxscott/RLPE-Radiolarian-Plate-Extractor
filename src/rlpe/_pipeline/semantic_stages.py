@@ -270,6 +270,7 @@ class SemanticStagesMixin:
                 # plate.
                 if panel_match is None:
                     md["llm_stage4_error"] = "engine_returned_none"
+                    m.metadata = md
                     new_matches.append(m)
                     continue
                 # Merge: prefer LLM result when its confidence >= 0.40 OR it has

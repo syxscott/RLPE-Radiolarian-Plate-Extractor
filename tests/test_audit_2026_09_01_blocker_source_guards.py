@@ -18,6 +18,7 @@ corresponding BL entry from the report.
 from __future__ import annotations
 
 import ast
+import inspect
 import re
 import unittest
 from pathlib import Path
@@ -1206,7 +1207,9 @@ class TestFigureRecordBboxValidator(unittest.TestCase):
     non-zero coordinates via a Pydantic field_validator."""
 
     def test_bbox_field_validator_present(self) -> None:
-        src = _read("schema_models.py")
+        from rlpe.schema_models import FigureRecord
+
+        src = inspect.getsource(FigureRecord)
         self.assertRegex(
             src,
             r"@field_validator\(\"bbox\"\)\s*\n[ \t]*@classmethod\s*\n[ \t]*def\s+_validate_bbox",
