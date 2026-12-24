@@ -11,8 +11,8 @@ from __future__ import annotations
 
 from rlpe._opendataloader.metadata import (
     _extract_paper_metadata_from_json,
-    _parse_od_authors,
     _paragraphs_in_order,
+    _parse_od_authors,
     _split_authors,
 )
 
