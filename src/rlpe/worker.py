@@ -40,6 +40,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--config", required=True, help="Path to the worker config JSON")
     parser.add_argument("--pdf", required=True, help="Path to the PDF to process")
     parser.add_argument("--out", required=True, help="Path to write the rows JSON array")
+    parser.add_argument("--gpu-id", type=int, default=None)
     args = parser.parse_args(argv)
 
     from rlpe.config_io import load_worker_config
@@ -47,6 +48,10 @@ def main(argv: list[str] | None = None) -> int:
     from rlpe.pipeline import RadiolarianPipeline
 
     config = load_worker_config(Path(args.config))
+    if args.gpu_id is not None:
+        config.yolo_device = "0"
+        config.sam2_device = "cuda"
+        config.extra["gpu_id"] = args.gpu_id
     pipe = RadiolarianPipeline(config)
     rows = pipe._process_one_pdf(Path(args.pdf))
 

@@ -1,0 +1,213 @@
+from rlpe._pipeline.gpu_scheduler import GpuSlotPool
+
+
+def test_round_robin_gpu_ids_without_blocking():
+    import threading
+
+    pool = GpuSlotPool((0, 1, 2, 3), workers_per_gpu=2)
+    assert [pool.acquire() for _ in range(4)] == [0, 1, 2, 3]
+    acquired = []
+    thread = threading.Thread(target=lambda: acquired.append(pool.acquire()))
+    thread.start()
+    thread.join(timeout=2)
+    assert not thread.is_alive()
+    assert acquired == [0]
+
+
+def test_per_gpu_limit_blocks_only_the_busy_gpu():
+    pool = GpuSlotPool((0, 1), workers_per_gpu=1)
+    assert pool.acquire() == 0
+    assert pool.acquire() == 1
+    pool.release(1)
+    assert pool.acquire() == 1
+
+
+def test_out_of_order_completion_reuses_the_freed_gpu():
+    pool = GpuSlotPool((0, 1, 2, 3), workers_per_gpu=1)
+    assert [pool.acquire() for _ in range(4)] == [0, 1, 2, 3]
+    pool.release(1)
+    assert pool.acquire() == 1
+
+
+def test_empty_gpu_pool_returns_none():
+    pool = GpuSlotPool(())
+    assert pool.acquire() is None
+    pool.release(None)
+
+
+def test_acquire_can_be_cancelled_while_all_gpus_are_busy():
+    import threading
+
+    from rlpe._pipeline.gpu_scheduler import GpuSlotCancelled
+
+    pool = GpuSlotPool((0,), workers_per_gpu=1)
+    assert pool.acquire() == 0
+    cancel = threading.Event()
+    errors = []
+
+    def waiter():
+        try:
+            pool.acquire(cancel_event=cancel)
+        except GpuSlotCancelled as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=waiter)
+    thread.start()
+    cancel.set()
+    thread.join(timeout=2)
+    assert not thread.is_alive()
+    assert len(errors) == 1
+
+
+def test_build_worker_env_masks_gpu_and_threads():
+    from rlpe._pipeline.batch import _build_worker_env
+
+    env = _build_worker_env({}, gpu_id=2, torch_threads=4)
+    assert env["CUDA_VISIBLE_DEVICES"] == "2"
+    assert env["RLPE_GPU_ID"] == "2"
+    assert env["RLPE_HARDWARE_PROFILE"] == "gpu"
+    assert env["OMP_NUM_THREADS"] == "4"
+    assert env["MKL_NUM_THREADS"] == "4"
+    assert env["OPENBLAS_NUM_THREADS"] == "4"
+
+
+def test_build_worker_env_cpu_path_keeps_base_env():
+    from rlpe._pipeline.batch import _build_worker_env
+
+    env = _build_worker_env({"KEEP": "yes"}, gpu_id=None, torch_threads=2)
+    assert env["KEEP"] == "yes"
+    assert "CUDA_VISIBLE_DEVICES" not in env
+    assert env["OMP_NUM_THREADS"] == "2"
+
+
+def test_subprocess_receives_physical_gpu_and_thread_env(tmp_path, monkeypatch):
+    import json
+    from pathlib import Path
+
+    from rlpe.config import PipelineConfig
+    from rlpe.pipeline import RadiolarianPipeline
+
+    pdf = tmp_path / "paper.pdf"
+    pdf.write_bytes(b"%PDF-1.4 stub")
+    pipe = RadiolarianPipeline(PipelineConfig(pdf_dir=tmp_path, work_dir=tmp_path / "w"))
+    captured = {}
+
+    class DoneProc:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        captured["env"] = kwargs["env"]
+        out = Path(cmd[cmd.index("--out") + 1])
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps([]), encoding="utf-8")
+        return DoneProc()
+
+    monkeypatch.setattr("rlpe.pipeline._run_worker_process", fake_run)
+    rows = pipe._process_one_pdf_in_subprocess(
+        pdf,
+        tmp_path / "worker.json",
+        gpu_id=2,
+        runtime_profile={"torch_threads": 4},
+    )
+
+    assert rows == []
+    assert captured["cmd"][-2:] == ["--gpu-id", "2"]
+    assert captured["env"]["CUDA_VISIBLE_DEVICES"] == "2"
+    assert captured["env"]["RLPE_GPU_ID"] == "2"
+    assert captured["env"]["OMP_NUM_THREADS"] == "4"
+
+
+def test_runtime_converts_gpu_slot_cancellation(tmp_path, monkeypatch):
+    import pytest
+
+    from rlpe._pipeline.gpu_scheduler import GpuSlotCancelled, GpuSlotPool
+    from rlpe.config import PipelineConfig
+    from rlpe.grobid import PipelineCancelledError
+    from rlpe.pipeline import RadiolarianPipeline
+
+    pdf = tmp_path / "paper.pdf"
+    pdf.write_bytes(b"%PDF-1.4 stub")
+    pipe = RadiolarianPipeline(
+        PipelineConfig(
+            pdf_dir=tmp_path,
+            work_dir=tmp_path / "w",
+            extra={
+                "gpu_ids": [0],
+                "workers_per_gpu": 1,
+                "batch_isolation": "subprocess",
+                "batch_spawn_stagger_sec": 0,
+            },
+        )
+    )
+    worker_started = False
+
+    def fake_subprocess(*args, **kwargs):
+        nonlocal worker_started
+        worker_started = True
+        return []
+
+    def cancelled_acquire(self, cancel_event=None):
+        raise GpuSlotCancelled("cancelled while waiting for GPU slot")
+
+    monkeypatch.setattr(pipe, "_process_one_pdf_in_subprocess", fake_subprocess)
+    monkeypatch.setattr(GpuSlotPool, "acquire", cancelled_acquire)
+
+    with pytest.raises(PipelineCancelledError, match="cancelled while waiting for GPU slot"):
+        list(pipe.run_streaming())
+    assert worker_started is False
+
+
+def test_worker_gpu_id_normalizes_to_masked_local_zero(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import rlpe.config_io as config_io
+    import rlpe.llm_usage as llm_usage
+    import rlpe.pipeline as pipeline
+    from rlpe.worker import main
+
+    config = SimpleNamespace(yolo_device="3", sam2_device="cuda", extra={})
+    captured = {}
+
+    class FakePipeline:
+        gemma_runtime = None
+        semantic_engine = None
+        _paper_range_charts = {}
+        _paper_knowledge_graphs = {}
+
+        def __init__(self, loaded_config):
+            captured["config"] = loaded_config
+
+        def _process_one_pdf(self, pdf_path):
+            return []
+
+    monkeypatch.setattr(config_io, "load_worker_config", lambda path: config)
+    monkeypatch.setattr(pipeline, "RadiolarianPipeline", FakePipeline)
+    monkeypatch.setattr(llm_usage, "collect_llm_usage", lambda backend: None)
+    monkeypatch.setattr(llm_usage, "merge_llm_usage", lambda summaries: None)
+    config_path = tmp_path / "worker.json"
+    config_path.write_text("{}", encoding="utf-8")
+    pdf = tmp_path / "paper.pdf"
+    pdf.write_bytes(b"%PDF-1.4 stub")
+    out = tmp_path / "rows.json"
+
+    assert (
+        main(
+            [
+                "--config",
+                str(config_path),
+                "--pdf",
+                str(pdf),
+                "--out",
+                str(out),
+                "--gpu-id",
+                "2",
+            ]
+        )
+        == 0
+    )
+    assert config.yolo_device == "0"
+    assert config.sam2_device == "cuda"
+    assert config.extra["gpu_id"] == 2

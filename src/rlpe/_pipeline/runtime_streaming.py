@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import _compat
+from .gpu_scheduler import GpuSlotCancelled, GpuSlotPool
 
 if TYPE_CHECKING:
     pass
@@ -214,13 +215,36 @@ class RuntimeStreamingMixin:
             # from every paper and writes the aggregate once.
             # (2026-09-13: ``isolation`` is now read before pool creation
             # for the memory guard; reused here.)
-            if isolation == "subprocess":
-                worker_config_path = self._dump_worker_config(effective_workers=pool_workers)
-                submit_fn = lambda p: self._process_one_pdf_in_subprocess(  # noqa: E731
-                    p, worker_config_path
-                )
-            else:
-                submit_fn = self._process_one_pdf
+            gpu_ids = tuple(int(item) for item in self.config.extra.get("gpu_ids", []))
+            workers_per_gpu = int(self.config.extra.get("workers_per_gpu", 1))
+            gpu_pool = GpuSlotPool(gpu_ids, workers_per_gpu) if gpu_ids else GpuSlotPool(())
+            if gpu_ids and isolation != "subprocess":
+                raise ValueError("multi-GPU scheduling requires batch_isolation='subprocess'")
+
+            def _submit_with_gpu(pdf_path: Path) -> list[dict[str, Any]]:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise _compat.PipelineCancelledError("cancelled before GPU slot acquisition")
+                try:
+                    gpu_id = gpu_pool.acquire(cancel_event=cancel_event)
+                except GpuSlotCancelled as exc:
+                    raise _compat.PipelineCancelledError(
+                        "cancelled while waiting for GPU slot"
+                    ) from exc
+                try:
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise _compat.PipelineCancelledError("cancelled after GPU slot acquisition")
+                    if isolation == "subprocess":
+                        return self._process_one_pdf_in_subprocess(
+                            pdf_path,
+                            worker_config_path,
+                            gpu_id=gpu_id,
+                            runtime_profile=self.config.extra,
+                        )
+                    return self._process_one_pdf(pdf_path)
+                finally:
+                    gpu_pool.release(gpu_id)
+
+            submit_fn = _submit_with_gpu
             # 2026-09-13 (high-parallelism): stagger the initial wave of
             # subprocess spawns (auto: 15s at 8+ workers) so N workers
             # don't import torch / load OCR+SAM2 checkpoints at the same
