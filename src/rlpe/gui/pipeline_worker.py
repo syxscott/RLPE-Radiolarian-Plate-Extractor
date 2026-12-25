@@ -451,6 +451,9 @@ class PipelineWorker(QThread):
             yolo_iou_threshold=float(s.get("yolo_iou_threshold", 0.45)),
             extra=extra,
         )
+        # The hardware-profile selector is authoritative in the GUI; the
+        # legacy Use-GPU checkbox must not create a contradictory profile.
+        cfg._explicit_fields.discard("use_gpu")
         explicit_num_workers = (
             None
             if hardware_raw in (None, "auto") and num_workers == DEFAULT_NUM_WORKERS
@@ -460,7 +463,10 @@ class PipelineWorker(QThread):
             cfg,
             mode=hardware_mode,
             explicit_num_workers=explicit_num_workers,
+            gpu_workers=s.get("gpu_workers"),
             workers_per_gpu=s.get("workers_per_gpu"),
+            torch_threads=s.get("torch_threads"),
+            cv2_threads=s.get("cv2_threads"),
             decode_cache_mb=s.get("image_decode_cache_mb"),
         )
         # Ensure the single input PDF is in the work_dir's input/

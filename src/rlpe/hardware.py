@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import subprocess
@@ -61,7 +62,7 @@ def _validate_override(
 
 
 def resolve_runtime_profile(
-    hardware: HardwareProfile,
+    hardware: HardwareProfile | None,
     *,
     mode: str = "auto",
     num_workers: int | None = None,
@@ -70,22 +71,53 @@ def resolve_runtime_profile(
     torch_threads: int | None = None,
     cv2_threads: int | None = None,
     decode_cache_mb: int | None = None,
+    cuda_available: bool | None = None,
+    default_num_workers: int = 4,
+    default_decode_cache_mb: int = 256,
 ) -> RuntimeProfile:
     if mode not in {"auto", "gpu", "cpu", "off"}:
         raise ValueError(f"hardware_profile must be auto, gpu, cpu, or off; got {mode!r}")
     if workers_per_gpu < 1:
         raise ValueError("workers_per_gpu must be >= 1")
     _validate_override("num_workers", num_workers, 1, 32)
-    _validate_override("gpu_workers", gpu_workers, 1, len(hardware.gpus) if hardware.gpus else None)
+    _validate_override("default_num_workers", default_num_workers, 1, 32)
+    _validate_override("gpu_workers", gpu_workers, 1)
     _validate_override("torch_threads", torch_threads, 1, 64)
     _validate_override("cv2_threads", cv2_threads, 1, 64)
     _validate_override("decode_cache_mb", decode_cache_mb, 0, 8192)
+    _validate_override("default_decode_cache_mb", default_decode_cache_mb, 0, 8192)
 
-    use_gpu = mode == "gpu" or (mode == "auto" and bool(hardware.gpus))
+    # "off" means legacy fixed defaults: no hardware detection, no GPU
+    # scheduling, and no thread/cache auto-recommendations. Explicit values,
+    # including decode_cache_mb=0, still win.
+    if mode == "off":
+        return RuntimeProfile(
+            mode="cpu",
+            num_workers=int(default_num_workers if num_workers is None else num_workers),
+            workers_per_gpu=1,
+            torch_threads=torch_threads,
+            cv2_threads=cv2_threads,
+            decode_cache_mb=int(
+                default_decode_cache_mb if decode_cache_mb is None else decode_cache_mb
+            ),
+            batch_worker_memory_mb=4096,
+            llm_global_max_concurrent=32,
+            gpu_ids=(),
+        )
+
+    if hardware is None:
+        raise ValueError("hardware profile is required unless mode='off'")
     if mode == "gpu" and not hardware.gpus:
         raise ValueError("hardware_profile='gpu' requested but no NVIDIA GPU was detected")
+    if mode == "gpu" and cuda_available is False:
+        raise ValueError("hardware_profile='gpu' requested but PyTorch CUDA is unavailable")
 
+    use_gpu = mode == "gpu" or (
+        mode == "auto" and bool(hardware.gpus) and cuda_available is not False
+    )
     if use_gpu:
+        # GPU-count upper bounds are irrelevant once CPU mode has been chosen.
+        _validate_override("gpu_workers", gpu_workers, 1, len(hardware.gpus))
         detected_gpu_workers = min(len(hardware.gpus), max(1, hardware.physical_cpus // 8))
         gpu_count = (
             _clamp(detected_gpu_workers, 1, len(hardware.gpus))
@@ -126,6 +158,16 @@ def _env_optional_int(name: str) -> int | None:
         raise ValueError(f"{name} must be an integer, got {raw!r}") from exc
 
 
+def _cuda_runtime_available() -> bool:
+    """Lazily probe PyTorch CUDA without making hardware detection import torch."""
+    try:
+        import torch
+
+        return bool(torch.cuda.is_available())
+    except Exception:
+        return False
+
+
 def apply_hardware_profile(
     config: Any,
     *,
@@ -136,8 +178,20 @@ def apply_hardware_profile(
     torch_threads: int | None = None,
     cv2_threads: int | None = None,
     decode_cache_mb: int | None = None,
+    use_gpu: bool | None = None,
 ) -> RuntimeProfile:
+    from .config import AUTO_MANAGED_CONFIG_FIELDS
+
     mode = mode or os.environ.get("RLPE_HARDWARE_PROFILE", "auto")
+    explicit_before = set(getattr(config, "_explicit_fields", set()))
+    if use_gpu is None and "use_gpu" in explicit_before:
+        use_gpu = bool(config.use_gpu)
+    if use_gpu is True and mode == "cpu":
+        raise ValueError("hardware_profile='cpu' conflicts with use_gpu=True")
+    if use_gpu is False and mode == "gpu":
+        raise ValueError("hardware_profile='gpu' conflicts with use_gpu=False")
+    if use_gpu is False and mode == "auto":
+        mode = "cpu"
     explicit_num_workers = (
         explicit_num_workers
         if explicit_num_workers is not None
@@ -158,37 +212,13 @@ def apply_hardware_profile(
         if decode_cache_mb is not None
         else _env_optional_int("RLPE_DECODE_CACHE_MB")
     )
-    if mode == "off":
-        if explicit_num_workers is not None:
-            _validate_override("num_workers", explicit_num_workers, 1, 32)
-        _validate_override("torch_threads", torch_threads, 1, 64)
-        _validate_override("cv2_threads", cv2_threads, 1, 64)
-        workers = explicit_num_workers if explicit_num_workers is not None else config.num_workers
-        profile = RuntimeProfile(
-            "cpu",
-            int(workers),
-            1,
-            torch_threads,
-            cv2_threads,
-            int(config.image_decode_cache_mb),
-            4096,
-            32,
-            (),
-        )
-        config.num_workers = profile.num_workers
-        config.extra["hardware_profile"] = "off"
-        config.extra["gpu_ids"] = []
-        config.extra["workers_per_gpu"] = 1
-        if torch_threads is None:
-            config.extra.pop("torch_threads", None)
-        else:
-            config.extra["torch_threads"] = torch_threads
-        if cv2_threads is None:
-            config.extra.pop("cv2_threads", None)
-        else:
-            config.extra["cv2_threads"] = cv2_threads
-        return profile
-    hardware = detect_hardware()
+
+    hardware = None
+    cuda_available = None
+    if mode in {"auto", "gpu", "cpu"}:
+        hardware = detect_hardware()
+        if mode in {"auto", "gpu"} and hardware.gpus:
+            cuda_available = _cuda_runtime_available()
     profile = resolve_runtime_profile(
         hardware,
         mode=mode,
@@ -198,14 +228,40 @@ def apply_hardware_profile(
         torch_threads=torch_threads,
         cv2_threads=cv2_threads,
         decode_cache_mb=decode_cache_mb,
+        cuda_available=cuda_available,
+        default_num_workers=int(config.num_workers),
+        default_decode_cache_mb=int(config.image_decode_cache_mb),
     )
     config.num_workers = profile.num_workers
     config.image_decode_cache_mb = profile.decode_cache_mb
-    config.extra["hardware_profile"] = profile.mode
+    config.extra["hardware_profile"] = "off" if mode == "off" else profile.mode
     config.extra["gpu_ids"] = list(profile.gpu_ids)
     config.extra["workers_per_gpu"] = profile.workers_per_gpu
-    config.extra["torch_threads"] = profile.torch_threads
-    config.extra["cv2_threads"] = profile.cv2_threads
+    if profile.torch_threads is None:
+        config.extra.pop("torch_threads", None)
+    else:
+        config.extra["torch_threads"] = profile.torch_threads
+    if profile.cv2_threads is None:
+        config.extra.pop("cv2_threads", None)
+    else:
+        config.extra["cv2_threads"] = profile.cv2_threads
+    if hardware is not None:
+        config.extra["effective_memory_mb"] = int(hardware.total_memory_mb)
+        config.extra["gpu_count"] = len(hardware.gpus)
+    else:
+        config.extra.pop("effective_memory_mb", None)
+        config.extra.pop("gpu_count", None)
+
+    # The selected hardware profile is authoritative for automatic device
+    # selection. Explicit CPU device choices remain CPU; CPU/off never inherit
+    # a CUDA-visible parent environment.
+    if mode == "cpu" or (mode == "auto" and profile.mode == "cpu"):
+        config.use_gpu = False
+        config.yolo_device = "cpu"
+        config.sam2_device = "cpu"
+    elif mode == "gpu":
+        config.use_gpu = True
+
     for key, env_name, default in (
         ("batch_worker_memory_mb", "RLPE_BATCH_WORKER_MEMORY_MB", profile.batch_worker_memory_mb),
         (
@@ -226,6 +282,12 @@ def apply_hardware_profile(
         config.extra["batch_spawn_stagger_sec"] = float(os.environ["RLPE_BATCH_SPAWN_STAGGER_SEC"])
     if profile.mode == "gpu" and config.extra.get("batch_isolation") is None:
         config.extra["batch_isolation"] = "subprocess"
+
+    # Auto-resolution mutates values but must not make them explicit overrides
+    # when the config is saved again.
+    for key in AUTO_MANAGED_CONFIG_FIELDS:
+        if key not in explicit_before:
+            config._explicit_fields.discard(key)
     return profile
 
 
@@ -245,8 +307,11 @@ def _parse_nvidia_smi(output: str) -> tuple[GpuDevice, ...]:
             continue
         try:
             index = int(parts[0])
-            memory_mb = int(float(parts[2]))
-        except ValueError:
+            memory_value = float(parts[2])
+            if not math.isfinite(memory_value):
+                continue
+            memory_mb = int(memory_value)
+        except (ValueError, OverflowError):
             continue
         devices.append(GpuDevice(index, parts[1], memory_mb, parts[3] if len(parts) > 3 else None))
     return tuple(devices)
@@ -381,16 +446,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args(argv)
     hardware = detect_hardware()
+    mode = os.environ.get("RLPE_HARDWARE_PROFILE", "auto")
+    cuda_available = _cuda_runtime_available() if mode in {"auto", "gpu"} else None
     workers_per_gpu = _env_optional_int("RLPE_WORKERS_PER_GPU")
     profile = resolve_runtime_profile(
         hardware,
-        mode=os.environ.get("RLPE_HARDWARE_PROFILE", "auto"),
+        mode=mode,
+        cuda_available=cuda_available,
         num_workers=_env_optional_int("RLPE_NUM_WORKERS"),
         gpu_workers=_env_optional_int("RLPE_GPU_WORKERS"),
         workers_per_gpu=workers_per_gpu if workers_per_gpu is not None else 1,
         torch_threads=_env_optional_int("RLPE_TORCH_THREADS"),
         cv2_threads=_env_optional_int("RLPE_CV2_THREADS"),
         decode_cache_mb=_env_optional_int("RLPE_DECODE_CACHE_MB"),
+        default_num_workers=4,
+        default_decode_cache_mb=256,
     )
     if args.json:
         print(

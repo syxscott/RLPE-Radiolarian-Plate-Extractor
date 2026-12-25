@@ -99,6 +99,12 @@ DEFAULT_GROBID_TIMEOUT: Final[int] = 300
 DEFAULT_NUM_WORKERS: Final[int] = 1
 DEFAULT_HARDWARE_PROFILE: Final[str] = "auto"
 HARDWARE_PROFILES: Final[tuple[str, ...]] = ("auto", "gpu", "cpu", "off")
+HARDWARE_PROFILE_OPTIONS: Final[tuple[tuple[str, str, str], ...]] = (
+    ("auto", "Auto (recommended)", "自动（推荐）"),
+    ("gpu", "GPU", "GPU"),
+    ("cpu", "CPU only", "仅 CPU"),
+    ("off", "Off (legacy defaults)", "关闭（传统默认值）"),
+)
 DEFAULT_MIN_PANEL_SCORE: Final[float] = 0.80
 DEFAULT_RENDER_DPI: Final[int] = 200
 DEFAULT_PALEO_MAX_OCC: Final[int] = 25
@@ -396,6 +402,17 @@ THEME_OPTIONS: Final[tuple[tuple[str, str, str], ...]] = (
     ("dark", "Dark", "深色"),
     ("system", "System default", "跟随系统"),
 )
+
+
+def hardware_profile_friendly_options() -> list[tuple[str, str]]:
+    """Return hardware-profile display options in the current language."""
+    from . import i18n as _i18n
+
+    lang = _i18n.current_language()
+    return [
+        (code, zh_name if lang == "zh_CN" else en_name)
+        for code, en_name, zh_name in HARDWARE_PROFILE_OPTIONS
+    ]
 
 
 def theme_friendly_options() -> list[tuple[str, str]]:

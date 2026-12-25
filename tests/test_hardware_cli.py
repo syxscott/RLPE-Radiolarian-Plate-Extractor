@@ -5,8 +5,13 @@ import pytest
 
 from rlpe._cli.parser import build_parser
 from rlpe.config import PipelineConfig
-from rlpe.config_io import load_config, save_config
+from rlpe.config_io import dump_worker_config, load_config, load_worker_config, save_config
 from rlpe.hardware import GpuDevice, HardwareProfile, apply_hardware_profile
+
+
+@pytest.fixture(autouse=True)
+def _cuda_runtime_available(monkeypatch):
+    monkeypatch.setattr("rlpe.hardware._cuda_runtime_available", lambda: True)
 
 
 def _cfg(tmp_path: Path, **kwargs):
@@ -679,3 +684,283 @@ def test_workers_per_gpu_zero_is_rejected(tmp_path, monkeypatch, source):
 
     with pytest.raises(ValueError, match="workers_per_gpu must be >= 1"):
         apply_hardware_profile(cfg, mode="gpu", **kwargs)
+
+
+def test_pipeline_config_preserves_legacy_positional_order(tmp_path):
+    cfg = PipelineConfig(
+        tmp_path,
+        tmp_path / "work",
+        "http://localhost:8070",
+        None,
+        False,
+        "paddleocr",
+        "en_eco",
+        0.8,
+        2,
+        3,
+        5,
+        2.0,
+        False,
+        "",
+        0.25,
+        0.45,
+        "auto",
+        7,
+        123,
+    )
+
+    assert cfg.num_workers == 7
+    assert cfg.render_dpi == 123
+    assert cfg.hardware_profile == "auto"
+
+
+def test_cpu_profile_forces_use_gpu_sam2_and_yolo_to_cpu(tmp_path, monkeypatch):
+    from rlpe._pipeline.batch import _build_worker_env
+
+    monkeypatch.setattr("rlpe.hardware.detect_hardware", _gpu_hardware)
+    cfg = _cfg(tmp_path, yolo_device="auto", sam2_device="auto")
+
+    apply_hardware_profile(cfg, mode="cpu")
+
+    assert cfg.use_gpu is False
+    assert cfg.sam2_device == "cpu"
+    assert cfg.yolo_device == "cpu"
+    env = _build_worker_env({"CUDA_VISIBLE_DEVICES": "0,1"}, gpu_id=None, torch_threads=2)
+    assert env["CUDA_VISIBLE_DEVICES"] == ""
+    assert "RLPE_GPU_ID" not in env
+
+
+def test_cpu_profile_does_not_probe_torch(tmp_path, monkeypatch):
+    monkeypatch.setattr("rlpe.hardware.detect_hardware", _gpu_hardware)
+
+    def unexpected_probe():
+        raise AssertionError("CPU profile must not import torch")
+
+    monkeypatch.setattr("rlpe.hardware._cuda_runtime_available", unexpected_probe)
+    profile = apply_hardware_profile(_cfg(tmp_path), mode="cpu")
+    assert profile.mode == "cpu"
+
+
+def test_auto_profile_falls_back_when_pytorch_cuda_unavailable(tmp_path, monkeypatch):
+    monkeypatch.setattr("rlpe.hardware.detect_hardware", _gpu_hardware)
+    monkeypatch.setattr("rlpe.hardware._cuda_runtime_available", lambda: False)
+    cfg = _cfg(tmp_path, use_gpu=True, yolo_device="auto", sam2_device="auto")
+
+    profile = apply_hardware_profile(cfg, mode="auto")
+
+    assert profile.mode == "cpu"
+    assert profile.gpu_ids == ()
+    assert cfg.use_gpu is False
+    assert cfg.sam2_device == "cpu"
+    assert cfg.yolo_device == "cpu"
+
+
+def test_auto_profile_respects_explicit_use_gpu_false(tmp_path, monkeypatch):
+    monkeypatch.setattr("rlpe.hardware.detect_hardware", _gpu_hardware)
+    cfg = _cfg(tmp_path)
+
+    profile = apply_hardware_profile(cfg, mode="auto", use_gpu=False)
+
+    assert profile.mode == "cpu"
+    assert profile.gpu_ids == ()
+    assert cfg.use_gpu is False
+
+
+def test_explicit_gpu_profile_rejects_use_gpu_false(tmp_path, monkeypatch):
+    monkeypatch.setattr("rlpe.hardware.detect_hardware", _gpu_hardware)
+    with pytest.raises(ValueError, match="conflicts with use_gpu=False"):
+        apply_hardware_profile(_cfg(tmp_path), mode="gpu", use_gpu=False)
+
+
+def test_explicit_cpu_profile_rejects_use_gpu_true(tmp_path, monkeypatch):
+    monkeypatch.setattr("rlpe.hardware.detect_hardware", _gpu_hardware)
+    with pytest.raises(ValueError, match="conflicts with use_gpu=True"):
+        apply_hardware_profile(_cfg(tmp_path), mode="cpu", use_gpu=True)
+
+
+def test_explicit_gpu_profile_rejects_unavailable_pytorch_cuda(tmp_path, monkeypatch):
+    monkeypatch.setattr("rlpe.hardware.detect_hardware", _gpu_hardware)
+    monkeypatch.setattr("rlpe.hardware._cuda_runtime_available", lambda: False)
+    cfg = _cfg(tmp_path)
+
+    with pytest.raises(ValueError, match="PyTorch CUDA is unavailable"):
+        apply_hardware_profile(cfg, mode="gpu")
+
+
+def test_off_mode_preserves_legacy_device_selection(tmp_path):
+    cfg = _cfg(tmp_path, use_gpu=True, yolo_device="auto", sam2_device="auto")
+
+    apply_hardware_profile(cfg, mode="off")
+
+    assert cfg.use_gpu is True
+    assert cfg.yolo_device == "auto"
+    assert cfg.sam2_device == "auto"
+
+
+def test_off_mode_preserves_zero_decode_cache_override(tmp_path, monkeypatch):
+    monkeypatch.setenv("RLPE_DECODE_CACHE_MB", "0")
+    cfg = _cfg(tmp_path, image_decode_cache_mb=512)
+
+    profile = apply_hardware_profile(cfg, mode="off")
+
+    assert profile.decode_cache_mb == 0
+    assert cfg.image_decode_cache_mb == 0
+
+
+def test_hardware_cli_off_uses_legacy_resolution_semantics(monkeypatch, capsys):
+    from rlpe.hardware import main
+
+    monkeypatch.setenv("RLPE_HARDWARE_PROFILE", "off")
+    monkeypatch.setenv("RLPE_NUM_WORKERS", "7")
+    monkeypatch.setenv("RLPE_DECODE_CACHE_MB", "0")
+    monkeypatch.delenv("RLPE_TORCH_THREADS", raising=False)
+    monkeypatch.delenv("RLPE_CV2_THREADS", raising=False)
+
+    assert main(["--json"]) == 0
+
+    payload = json.loads(capsys.readouterr().out)
+    runtime = payload["runtime"]
+    assert runtime["mode"] == "cpu"
+    assert runtime["num_workers"] == 7
+    assert runtime["workers_per_gpu"] == 1
+    assert runtime["torch_threads"] is None
+    assert runtime["cv2_threads"] is None
+    assert runtime["decode_cache_mb"] == 0
+    assert runtime["gpu_ids"] == []
+
+
+def test_hardware_cli_auto_uses_cuda_fallback(monkeypatch, capsys):
+    from rlpe.hardware import main
+
+    monkeypatch.setattr("rlpe.hardware.detect_hardware", _gpu_hardware)
+    monkeypatch.setattr("rlpe.hardware._cuda_runtime_available", lambda: False)
+    monkeypatch.setenv("RLPE_HARDWARE_PROFILE", "auto")
+
+    assert main(["--json"]) == 0
+
+    runtime = json.loads(capsys.readouterr().out)["runtime"]
+    assert runtime["mode"] == "cpu"
+    assert runtime["gpu_ids"] == []
+
+
+def test_config_explicit_no_use_gpu_overrides_auto_profile(tmp_path, monkeypatch, capsys):
+    from rlpe._cli.config import _prepare_run
+
+    pdf_dir = tmp_path / "pdfs"
+    pdf_dir.mkdir()
+    (pdf_dir / "stub.pdf").write_bytes(b"%PDF-1.4 stub")
+    monkeypatch.setattr("rlpe.hardware.detect_hardware", _gpu_hardware)
+    config_path = tmp_path / "config.json"
+    save_config(_cfg(pdf_dir, use_gpu=False), config_path)
+    args = build_parser().parse_args(["--config", str(config_path), "--dry-run"])
+
+    assert _prepare_run(args) == 0
+    out = capsys.readouterr().out
+    assert "--use-gpu     : False" in out
+    assert "--hardware-profile : cpu" in out
+
+
+def test_dry_run_use_gpu_matches_cuda_fallback(tmp_path, monkeypatch, capsys):
+    from rlpe._cli.config import _prepare_run
+
+    pdf_dir = tmp_path / "pdfs"
+    pdf_dir.mkdir()
+    (pdf_dir / "stub.pdf").write_bytes(b"%PDF-1.4 stub")
+    monkeypatch.setattr("rlpe.hardware.detect_hardware", _gpu_hardware)
+    monkeypatch.setattr("rlpe.hardware._cuda_runtime_available", lambda: False)
+    args = build_parser().parse_args(
+        [
+            "--pdf-dir",
+            str(pdf_dir),
+            "--work-dir",
+            str(tmp_path / "work"),
+            "--config",
+            str(tmp_path / "missing-config.json"),
+            "--dry-run",
+            "--hardware-profile",
+            "auto",
+        ]
+    )
+
+    assert _prepare_run(args) == 0
+    assert "--use-gpu     : False" in capsys.readouterr().out
+
+
+def test_save_config_persists_implicit_auto_fields_as_null(tmp_path):
+    cfg = _cfg(tmp_path)
+    path = tmp_path / "config.json"
+
+    save_config(cfg, path)
+
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    for key in (
+        "use_gpu",
+        "num_workers",
+        "hardware_profile",
+        "workers_per_gpu",
+        "sam2_device",
+        "image_decode_cache_mb",
+    ):
+        assert payload[key] is None
+    loaded = load_config(path)
+    assert "num_workers" not in loaded._explicit_fields
+    assert "hardware_profile" not in loaded._explicit_fields
+
+
+def test_worker_dump_preserves_resolved_auto_values(tmp_path, monkeypatch):
+    monkeypatch.setattr("rlpe.hardware.detect_hardware", _gpu_hardware)
+    cfg = _cfg(tmp_path)
+    profile = apply_hardware_profile(cfg, mode="gpu", gpu_workers=2, decode_cache_mb=0)
+    path = tmp_path / "worker.json"
+
+    dump_worker_config(cfg, path)
+    loaded = load_worker_config(path)
+
+    assert loaded.num_workers == profile.num_workers
+    assert loaded.image_decode_cache_mb == 0
+    assert loaded.extra["gpu_ids"] == [0, 1]
+
+
+def test_save_config_preserves_explicit_auto_defaults(tmp_path):
+    cfg = _cfg(
+        tmp_path,
+        num_workers=4,
+        hardware_profile="auto",
+        workers_per_gpu=1,
+        sam2_device="auto",
+        image_decode_cache_mb=256,
+    )
+    path = tmp_path / "config.json"
+
+    save_config(cfg, path)
+
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert payload["num_workers"] == 4
+    assert payload["hardware_profile"] == "auto"
+    assert payload["workers_per_gpu"] == 1
+    assert payload["sam2_device"] == "auto"
+    assert payload["image_decode_cache_mb"] == 256
+    loaded = load_config(path)
+    assert "num_workers" in loaded._explicit_fields
+    assert "workers_per_gpu" in loaded._explicit_fields
+
+
+def test_saved_default_config_allows_env_precedence(tmp_path, monkeypatch, capsys):
+    from rlpe._cli.config import _prepare_run
+
+    pdf_dir = tmp_path / "pdfs"
+    pdf_dir.mkdir()
+    (pdf_dir / "stub.pdf").write_bytes(b"%PDF-1.4 stub")
+    config_path = tmp_path / "config.json"
+    save_config(_cfg(pdf_dir), config_path)
+    monkeypatch.setenv("RLPE_HARDWARE_PROFILE", "off")
+    monkeypatch.setenv("RLPE_NUM_WORKERS", "2")
+    monkeypatch.setenv("RLPE_DECODE_CACHE_MB", "0")
+    args = build_parser().parse_args(["--config", str(config_path), "--dry-run"])
+
+    assert _prepare_run(args) == 0
+
+    out = capsys.readouterr().out
+    assert "--hardware-profile : cpu" in out
+    assert "--num-workers : 2" in out
+    assert "--image-decode-cache-mb : 0" in out

@@ -75,18 +75,17 @@ def _run_pipeline(args: argparse.Namespace) -> int:
     dry_run = bool(getattr(args, "dry_run", False))
     if args.num_workers is not None:
         args.num_workers = max(MIN_NUM_WORKERS, min(MAX_NUM_WORKERS, int(args.num_workers)))
-    # Resolve --use-gpu: explicit flag wins, else auto-detect CUDA. Dry-run
-    # uses the resolved hardware profile below and avoids importing torch.
+    # Resolve --use-gpu without pre-empting the hardware profile. CPU/auto/GPU
+    # runs get their final value from apply_hardware_profile below; only "off"
+    # keeps the legacy CUDA auto-detection because it disables profile management.
+    requested_mode = args.hardware_profile or os.environ.get("RLPE_HARDWARE_PROFILE", "auto")
     if args.use_gpu is None:
-        if dry_run:
-            use_gpu_flag = False
-        else:
-            try:
-                import torch
+        if requested_mode == "off":
+            from ..hardware import _cuda_runtime_available
 
-                use_gpu_flag = bool(torch.cuda.is_available())
-            except ImportError:
-                use_gpu_flag = False
+            use_gpu_flag = _cuda_runtime_available()
+        else:
+            use_gpu_flag = False
     else:
         use_gpu_flag = bool(args.use_gpu)
 
@@ -271,6 +270,16 @@ def _run_pipeline(args: argparse.Namespace) -> int:
             "fallback_llm_backend": args.fallback_llm_backend,
         },
     )
+    from ..config import AUTO_MANAGED_CONFIG_FIELDS
+
+    _explicit_run_fields = set(getattr(args, "_explicit_cli_args", set())) | set(
+        getattr(args, "_config_explicit_fields", set())
+    )
+    for _field in AUTO_MANAGED_CONFIG_FIELDS:
+        if _field in _explicit_run_fields:
+            cfg._explicit_fields.add(_field)
+        else:
+            cfg._explicit_fields.discard(_field)
     # Leave the stagger unset when neither the CLI nor a config file set it,
     # so apply_hardware_profile can apply RLPE_BATCH_SPAWN_STAGGER_SEC.
     if (
@@ -302,12 +311,11 @@ def _run_pipeline(args: argparse.Namespace) -> int:
         torch_threads=args.torch_threads,
         cv2_threads=args.cv2_threads,
         decode_cache_mb=args.image_decode_cache_mb,
+        use_gpu=args.use_gpu,
     )
     if args.sam2_device is not None:
         cfg.sam2_device = args.sam2_device
     if dry_run:
-        if args.use_gpu is None:
-            cfg.use_gpu = profile.mode == "gpu"
         _compat._run_dry(args, cfg=cfg, profile=profile)
         return 0
     # F18: --llm-profile materializes a saved preset into this run's

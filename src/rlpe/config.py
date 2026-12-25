@@ -1,10 +1,28 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
+from functools import wraps
 from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger(__name__)
+
+# Fields whose values may be filled by hardware/environment auto-resolution.
+# Saving an implicit value must not turn it into an explicit override on reload.
+AUTO_MANAGED_CONFIG_FIELDS = frozenset(
+    {
+        "use_gpu",
+        "num_workers",
+        "hardware_profile",
+        "gpu_workers",
+        "workers_per_gpu",
+        "torch_threads",
+        "cv2_threads",
+        "sam2_device",
+        "image_decode_cache_mb",
+    }
+)
 
 # audit 2026-08-02 (Wave D): default to radiolarian-trained model
 DEFAULT_YOLO_MODEL_PATH = "models/radiolarian_yolo_v1.pt"  # radiolarian-tuned
@@ -122,6 +140,8 @@ _KNOWN_EXTRA_KEYS = {
     "workers_per_gpu",
     "torch_threads",
     "cv2_threads",
+    "effective_memory_mb",
+    "gpu_count",
     # Legacy vendor-branded aliases of the llm_* keys above (F17
     # rename). Kept listed so old configs load without typo warnings;
     # the backend builders read them as fallbacks.
@@ -390,12 +410,6 @@ class PipelineConfig:
     # "" or "cpu" = force CPU.  Default "auto" preserves historical behaviour.
     yolo_device: str = "auto"
     num_workers: int = 4
-    hardware_profile: str = "auto"
-    gpu_workers: int | None = None
-    workers_per_gpu: int = 1
-    torch_threads: int | None = None
-    cv2_threads: int | None = None
-    sam2_device: str = "auto"
     render_dpi: int = 200
     save_intermediate: bool = False  # Round 14 audit: default OFF — flipping this to True dumps per-region / per-page JSON to disk; on a 200-page PDF this produced ~117 GB of smoke-output during a Round 14 replay. Keep the default off; only set True for short debugging runs.
     # Audit 2026-08-02: LLM morphology extraction (Stage 6). Opt-in.
@@ -474,6 +488,25 @@ class PipelineConfig:
     # processing chain (see ``pipeline._process_region`` call sites
     # for the exact list of what gets written).
     extra: dict = field(default_factory=dict)
+    # Hardware-profile fields are appended after every legacy field so old
+    # positional construction keeps render_dpi and all later arguments in
+    # their historical slots.
+    hardware_profile: str = "auto"
+    gpu_workers: int | None = None
+    workers_per_gpu: int = 1
+    torch_threads: int | None = None
+    cv2_threads: int | None = None
+    sam2_device: str = "auto"
+    # Tracks constructor/JSON fields that were explicitly supplied. Runtime
+    # auto-resolution may mutate public values without making them explicit.
+    _explicit_fields: set[str] = field(default_factory=set, repr=False, compare=False)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        object.__setattr__(self, name, value)
+        if name != "_explicit_fields":
+            explicit = getattr(self, "_explicit_fields", None)
+            if explicit is not None:
+                explicit.add(name)
 
     def __post_init__(self) -> None:
         # Phase 38: type coercion for fields that come in as strings
@@ -766,3 +799,19 @@ class PipelineConfig:
 
     def manifests_dir(self) -> Path:
         return self.resolved_output_dir() / "manifests"
+
+
+def _track_pipeline_config_explicit_fields(init: Any) -> Any:
+    @wraps(init)
+    def wrapped(self: PipelineConfig, *args: Any, **kwargs: Any) -> None:
+        init(self, *args, **kwargs)
+        names = [item.name for item in fields(self)]
+        self._explicit_fields = set(names[: len(args)]) | set(kwargs)
+
+    return wrapped
+
+
+# Dataclass-generated __init__ cannot otherwise distinguish an omitted field
+# from an explicitly supplied default value. Keep that distinction for
+# save_config() without hand-maintaining a second constructor signature.
+PipelineConfig.__init__ = _track_pipeline_config_explicit_fields(PipelineConfig.__init__)  # type: ignore[method-assign]

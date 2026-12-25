@@ -68,3 +68,7 @@ class SegmentationConfig:
     projection_split_min_side: int = 40
     projection_split_min_gap: int = 8
     sam2_device: str = "auto"
+
+    def __post_init__(self) -> None:
+        if self.sam2_device not in {"auto", "cpu", "cuda"}:
+            raise ValueError("sam2_device must be auto, cpu, or cuda")

@@ -66,6 +66,23 @@ def test_gpu_mode_without_gpu_raises_clear_error():
         resolve_runtime_profile(_profile(), mode="gpu")
 
 
+def test_cpu_mode_ignores_gpu_worker_upper_bound():
+    profile = resolve_runtime_profile(_profile(_gpus()), mode="cpu", gpu_workers=999)
+    assert profile.mode == "cpu"
+    assert profile.gpu_ids == ()
+
+
+def test_auto_mode_falls_back_when_cuda_runtime_unavailable():
+    profile = resolve_runtime_profile(_profile(_gpus()), cuda_available=False, gpu_workers=999)
+    assert profile.mode == "cpu"
+    assert profile.gpu_ids == ()
+
+
+def test_explicit_gpu_mode_rejects_unavailable_cuda_runtime():
+    with pytest.raises(ValueError, match="PyTorch CUDA is unavailable"):
+        resolve_runtime_profile(_profile(_gpus()), mode="gpu", cuda_available=False)
+
+
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     [

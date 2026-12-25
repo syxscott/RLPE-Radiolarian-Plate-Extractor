@@ -21,12 +21,20 @@ def _build_worker_env(
     *,
     gpu_id: int | None,
     torch_threads: int,
+    hardware_profile: str | None = None,
 ) -> dict[str, str]:
     env = dict(base_env)
     if gpu_id is not None:
         env["CUDA_VISIBLE_DEVICES"] = str(gpu_id)
         env["RLPE_GPU_ID"] = str(gpu_id)
         env["RLPE_HARDWARE_PROFILE"] = "gpu"
+    elif hardware_profile != "off":
+        # A CPU worker must not inherit a parent CUDA mask that makes every
+        # GPU visible. Empty CUDA_VISIBLE_DEVICES is the portable CUDA opt-out.
+        # "off" deliberately preserves legacy device selection.
+        env["CUDA_VISIBLE_DEVICES"] = ""
+        env.pop("RLPE_GPU_ID", None)
+        env["RLPE_HARDWARE_PROFILE"] = "cpu"
     threads = str(max(1, int(torch_threads)))
     env["OMP_NUM_THREADS"] = threads
     env["MKL_NUM_THREADS"] = threads
@@ -461,6 +469,7 @@ class BatchMixin:
             os.environ.copy(),
             gpu_id=gpu_id,
             torch_threads=int(profile.get("torch_threads", 1)),
+            hardware_profile=str(profile.get("hardware_profile", "cpu")),
         )
         # Make the CURRENT rlpe importable in the child (dev checkouts
         # run from src/ without an installed package).

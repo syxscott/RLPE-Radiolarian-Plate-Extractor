@@ -37,6 +37,7 @@ EXAMPLE_CONFIG_DIRNAME = ".rlpe"
 # Fields whose dataclass defaults are fallbacks, not explicit user choices.
 # Null/omitted values in a config file must not mask CLI/env auto-detection.
 _AUTO_CONFIG_FIELDS = {
+    "use_gpu",
     "num_workers",
     "hardware_profile",
     "gpu_workers",
@@ -44,6 +45,7 @@ _AUTO_CONFIG_FIELDS = {
     "torch_threads",
     "cv2_threads",
     "sam2_device",
+    "image_decode_cache_mb",
 }
 
 

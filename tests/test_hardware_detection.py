@@ -56,6 +56,19 @@ def test_parse_nvidia_smi_skips_malformed_rows():
     assert devices[0].driver_version is None
 
 
+def test_parse_nvidia_smi_rejects_non_finite_and_overflowing_memory():
+    output = "\n".join(
+        [
+            "0, RTX, nan",
+            "1, RTX, inf",
+            "2, RTX, 1e309",
+            "3, RTX, 24564",
+        ]
+    )
+    devices = _parse_nvidia_smi(output)
+    assert [device.index for device in devices] == [3]
+
+
 def test_parse_proc_cpuinfo_distinguishes_sockets():
     text = "\n".join(
         [

@@ -287,6 +287,13 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
         # second time. ``_apply_job_option_routes`` above owns them now, and
         # it runs before the coercion-sensitive ``PipelineConfig`` call.
         cfg = _compat.PipelineConfig(**pipeline_kwargs)
+        from ..config import AUTO_MANAGED_CONFIG_FIELDS
+
+        for _field in AUTO_MANAGED_CONFIG_FIELDS:
+            if options.get(_field) is not None:
+                cfg._explicit_fields.add(_field)
+            else:
+                cfg._explicit_fields.discard(_field)
 
         from ..hardware import apply_hardware_profile
 

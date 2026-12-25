@@ -2,6 +2,8 @@ import sys
 import types
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from rlpe._segmentation.config import SegmentationConfig
 from rlpe._segmentation.segmenter import PanelSegmenter
 from rlpe.config import PipelineConfig
@@ -113,3 +115,16 @@ def test_worker_gpu_id_normalizes_devices(tmp_path):
     assert cfg.yolo_device == "0"
     assert cfg.sam2_device == "cuda"
     assert cfg.extra["gpu_id"] == 2
+
+
+def test_worker_gpu_id_preserves_explicit_sam2_cpu(tmp_path):
+    cfg = PipelineConfig(pdf_dir=tmp_path, work_dir=tmp_path / "work", sam2_device="cpu")
+    _apply_gpu_id(cfg, 2)
+    assert cfg.yolo_device == "0"
+    assert cfg.sam2_device == "cpu"
+    assert cfg.extra["gpu_id"] == 2
+
+
+def test_segmentation_config_rejects_invalid_sam2_device():
+    with pytest.raises(ValueError, match="sam2_device must be auto, cpu, or cuda"):
+        SegmentationConfig(sam2_device="gpu")

@@ -47,6 +47,8 @@ def test_shared_gpu_pool_reuses_process_wide_capacity():
     assert second.acquire() == 1
     first.release(0)
     second.release(1)
+    first.close()
+    second.close()
 
 
 def test_shared_gpu_pool_rejects_conflicting_capacity():
@@ -54,9 +56,10 @@ def test_shared_gpu_pool_rejects_conflicting_capacity():
 
     from rlpe._pipeline.gpu_scheduler import shared_gpu_slot_pool
 
-    shared_gpu_slot_pool((2,), workers_per_gpu=1)
+    first = shared_gpu_slot_pool((2,), workers_per_gpu=1)
     with pytest.raises(ValueError, match="workers_per_gpu"):
         shared_gpu_slot_pool((2,), workers_per_gpu=2)
+    first.close()
 
 
 def test_shared_gpu_pool_canonicalizes_gpu_order():
@@ -65,9 +68,11 @@ def test_shared_gpu_pool_canonicalizes_gpu_order():
     first = shared_gpu_slot_pool((3, 4), workers_per_gpu=1)
     second = shared_gpu_slot_pool((4, 3), workers_per_gpu=1)
     assert first is second
+    first.close()
+    second.close()
 
 
-def test_shared_gpu_pool_overlap_shares_physical_capacity():
+def test_shared_gpu_pool_overlap_shares_physical_capacity(monkeypatch):
     import threading
 
     from rlpe._pipeline.gpu_scheduler import shared_gpu_slot_pool
@@ -78,15 +83,21 @@ def test_shared_gpu_pool_overlap_shares_physical_capacity():
     assert first.acquire() == 6
     assert second.acquire() == 7
     acquired = []
-    started = threading.Event()
+    blocking = threading.Event()
+    original_wait = second._condition.wait
+
+    def observed_wait(timeout=None):
+        blocking.set()
+        return original_wait(timeout)
+
+    monkeypatch.setattr(second._condition, "wait", observed_wait)
 
     def waiter():
-        started.set()
         acquired.append(second.acquire())
 
     thread = threading.Thread(target=waiter, daemon=True)
     thread.start()
-    assert started.wait(timeout=2)
+    assert blocking.wait(timeout=2)
     thread.join(timeout=0.1)
     blocked = thread.is_alive()
     first.release(6)
@@ -97,6 +108,8 @@ def test_shared_gpu_pool_overlap_shares_physical_capacity():
     first.release(5)
     second.release(7)
     second.release(6)
+    first.close()
+    second.close()
 
 
 def test_shared_gpu_pool_rejects_conflicting_capacity_on_overlap():
@@ -104,16 +117,19 @@ def test_shared_gpu_pool_rejects_conflicting_capacity_on_overlap():
 
     from rlpe._pipeline.gpu_scheduler import shared_gpu_slot_pool
 
-    shared_gpu_slot_pool((8, 9), workers_per_gpu=1)
+    first = shared_gpu_slot_pool((8, 9), workers_per_gpu=1)
     with pytest.raises(ValueError, match="workers_per_gpu"):
         shared_gpu_slot_pool((9, 10), workers_per_gpu=2)
+    first.close()
 
 
 def test_shared_gpu_pool_allows_disjoint_capacities():
     from rlpe._pipeline.gpu_scheduler import shared_gpu_slot_pool
 
-    shared_gpu_slot_pool((11,), workers_per_gpu=1)
-    shared_gpu_slot_pool((12,), workers_per_gpu=2)
+    first = shared_gpu_slot_pool((11,), workers_per_gpu=1)
+    second = shared_gpu_slot_pool((12,), workers_per_gpu=2)
+    first.close()
+    second.close()
 
 
 def test_shared_empty_pool_ignores_capacity():
@@ -155,6 +171,7 @@ def test_inprocess_gpu_rejection_does_not_register_pool(tmp_path):
     pool = shared_gpu_slot_pool((13,), workers_per_gpu=1)
     assert pool.acquire() == 13
     pool.release(13)
+    pool.close()
 
 
 def test_acquire_can_be_cancelled_while_all_gpus_are_busy():
@@ -193,12 +210,25 @@ def test_build_worker_env_masks_gpu_and_threads():
     assert env["OPENBLAS_NUM_THREADS"] == "4"
 
 
+def test_build_worker_env_off_preserves_legacy_cuda_visibility():
+    from rlpe._pipeline.batch import _build_worker_env
+
+    env = _build_worker_env(
+        {"CUDA_VISIBLE_DEVICES": "0,1"},
+        gpu_id=None,
+        torch_threads=2,
+        hardware_profile="off",
+    )
+    assert env["CUDA_VISIBLE_DEVICES"] == "0,1"
+
+
 def test_build_worker_env_cpu_path_keeps_base_env():
     from rlpe._pipeline.batch import _build_worker_env
 
     env = _build_worker_env({"KEEP": "yes"}, gpu_id=None, torch_threads=2)
     assert env["KEEP"] == "yes"
-    assert "CUDA_VISIBLE_DEVICES" not in env
+    assert env["CUDA_VISIBLE_DEVICES"] == ""
+    assert env["RLPE_HARDWARE_PROFILE"] == "cpu"
     assert env["OMP_NUM_THREADS"] == "2"
 
 
@@ -280,7 +310,7 @@ def test_runtime_converts_gpu_slot_cancellation(tmp_path, monkeypatch):
     assert worker_started is False
 
 
-def test_worker_gpu_id_normalizes_to_masked_local_zero(tmp_path, monkeypatch):
+def test_worker_gpu_id_normalizes_to_masked_local_zero(tmp_path, monkeypatch, caplog):
     from types import SimpleNamespace
 
     import rlpe.config_io as config_io
@@ -290,6 +320,8 @@ def test_worker_gpu_id_normalizes_to_masked_local_zero(tmp_path, monkeypatch):
 
     config = SimpleNamespace(yolo_device="3", sam2_device="cuda", extra={})
     captured = {}
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "2")
+    caplog.set_level("INFO", logger="rlpe.worker")
 
     class FakePipeline:
         gemma_runtime = None
@@ -331,6 +363,10 @@ def test_worker_gpu_id_normalizes_to_masked_local_zero(tmp_path, monkeypatch):
     assert config.yolo_device == "0"
     assert config.sam2_device == "cuda"
     assert config.extra["gpu_id"] == 2
+    assert any(
+        "worker placement: physical_gpu_id=2 CUDA_VISIBLE_DEVICES='2'" in record.getMessage()
+        for record in caplog.records
+    )
 
 
 @pytest.mark.parametrize("gpu_ids", [[], [0]], ids=["cpu-subprocess", "gpu-subprocess"])
@@ -391,4 +427,168 @@ def test_run_streaming_subprocess_with_and_without_gpu(tmp_path, monkeypatch, gp
         assert captured["env"]["CUDA_VISIBLE_DEVICES"] == "0"
     else:
         assert "--gpu-id" not in captured["cmd"]
-        assert "CUDA_VISIBLE_DEVICES" not in captured["env"]
+        assert captured["env"]["CUDA_VISIBLE_DEVICES"] == ""
+
+
+def test_closed_gpu_pool_rejects_new_acquisitions():
+    from rlpe._pipeline.gpu_scheduler import GpuSlotCancelled, shared_gpu_slot_pool
+
+    pool = shared_gpu_slot_pool((21,), workers_per_gpu=1)
+    pool.close()
+    with pytest.raises(GpuSlotCancelled, match="closed"):
+        pool.acquire()
+
+
+def test_shared_gpu_pool_sequential_capacities_release_registration():
+    from rlpe._pipeline.gpu_scheduler import shared_gpu_slot_pool
+
+    first = shared_gpu_slot_pool((20,), workers_per_gpu=2)
+    first.close()
+
+    second = shared_gpu_slot_pool((20,), workers_per_gpu=1)
+    assert second.acquire() == 20
+    second.release(20)
+    second.close()
+
+
+def test_overlapping_pools_retain_capacity_until_all_registrations_close():
+    from rlpe._pipeline.gpu_scheduler import shared_gpu_slot_pool
+
+    first = shared_gpu_slot_pool((30, 31), workers_per_gpu=1)
+    second = shared_gpu_slot_pool((31, 32), workers_per_gpu=1)
+    first.close()
+
+    with pytest.raises(ValueError, match="workers_per_gpu"):
+        shared_gpu_slot_pool((31,), workers_per_gpu=2)
+
+    second.close()
+    third = shared_gpu_slot_pool((31,), workers_per_gpu=2)
+    third.close()
+
+
+def test_single_gpu_zero_allows_inprocess_and_normalizes_devices(tmp_path, monkeypatch):
+    import sys
+    import types
+
+    from rlpe.config import PipelineConfig
+    from rlpe.pipeline import RadiolarianPipeline
+
+    fake_torch = types.ModuleType("torch")
+    fake_torch.set_num_threads = lambda _value: None
+    fake_torch.cuda = types.SimpleNamespace(is_available=lambda: True)
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    pdf = tmp_path / "paper.pdf"
+    pdf.write_bytes(b"%PDF-1.4 stub")
+    cfg = PipelineConfig(
+        pdf_dir=tmp_path,
+        work_dir=tmp_path / "w",
+        yolo_device="auto",
+        sam2_device="auto",
+        extra={
+            "gpu_ids": [0],
+            "gpu_count": 1,
+            "workers_per_gpu": 1,
+            "batch_isolation": "inprocess",
+            "batch_spawn_stagger_sec": 0,
+            "clamp_torch_threads": False,
+        },
+    )
+    pipe = RadiolarianPipeline(cfg)
+    monkeypatch.setattr(pipe, "_process_one_pdf", lambda _pdf: [])
+
+    assert list(pipe.run_streaming()) == []
+    assert cfg.yolo_device == "0"
+    assert cfg.sam2_device == "cuda"
+
+
+def test_multi_gpu_inprocess_is_rejected_before_registration(tmp_path, monkeypatch):
+    import sys
+    import types
+
+    from rlpe._pipeline.gpu_scheduler import shared_gpu_slot_pool
+    from rlpe.config import PipelineConfig
+    from rlpe.pipeline import RadiolarianPipeline
+
+    fake_torch = types.ModuleType("torch")
+    fake_torch.set_num_threads = lambda _value: None
+    fake_torch.cuda = types.SimpleNamespace(is_available=lambda: True)
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    pdf = tmp_path / "paper.pdf"
+    pdf.write_bytes(b"%PDF-1.4 stub")
+    pipe = RadiolarianPipeline(
+        PipelineConfig(
+            pdf_dir=tmp_path,
+            work_dir=tmp_path / "w",
+            extra={
+                "gpu_ids": [0, 1],
+                "gpu_count": 2,
+                "workers_per_gpu": 1,
+                "batch_isolation": "inprocess",
+                "batch_spawn_stagger_sec": 0,
+                "clamp_torch_threads": False,
+            },
+        )
+    )
+
+    with pytest.raises(ValueError, match="subprocess"):
+        list(pipe.run_streaming())
+
+    pool = shared_gpu_slot_pool((0,), workers_per_gpu=1)
+    assert pool.acquire() == 0
+    pool.release(0)
+    pool.close()
+
+
+def test_run_failure_releases_gpu_slot_and_registration(tmp_path, monkeypatch):
+    import sys
+    import types
+    from unittest.mock import Mock
+
+    from rlpe._pipeline.gpu_scheduler import shared_gpu_slot_pool
+    from rlpe.config import PipelineConfig
+    from rlpe.pipeline import RadiolarianPipeline
+
+    fake_torch = types.ModuleType("torch")
+    fake_torch.set_num_threads = lambda _value: None
+    fake_torch.cuda = types.SimpleNamespace(is_available=lambda: True)
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    pdf = tmp_path / "paper.pdf"
+    pdf.write_bytes(b"%PDF-1.4 stub")
+    pipe = RadiolarianPipeline(
+        PipelineConfig(
+            pdf_dir=tmp_path,
+            work_dir=tmp_path / "w",
+            extra={
+                "gpu_ids": [40],
+                "workers_per_gpu": 2,
+                "batch_isolation": "subprocess",
+                "batch_spawn_stagger_sec": 0,
+                "clamp_torch_threads": False,
+            },
+        )
+    )
+    monkeypatch.setattr(pipe, "_dump_worker_config", Mock(return_value=tmp_path / "worker.json"))
+
+    def fail_worker(*args, **kwargs):
+        raise RuntimeError("worker crashed")
+
+    monkeypatch.setattr(pipe, "_process_one_pdf_in_subprocess", fail_worker)
+
+    assert list(pipe.run_streaming()) == []
+    later = shared_gpu_slot_pool((40,), workers_per_gpu=1)
+    assert later.acquire() == 40
+    later.release(40)
+    later.close()
+
+
+def test_legacy_deploy_unit_forces_cpu_single_process():
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parents[1] / "bin" / "deploy_ubuntu.sh"
+    text = script.read_text(encoding="utf-8")
+    legacy = text.split("cat > /etc/systemd/system/rlpe.service << 'UNIT'", 1)[1].split("UNIT", 1)[
+        0
+    ]
+    assert 'Environment="RLPE_HARDWARE_PROFILE=cpu"' in legacy
+    assert "--workers 1" in legacy
+    assert "--workers 2" not in legacy

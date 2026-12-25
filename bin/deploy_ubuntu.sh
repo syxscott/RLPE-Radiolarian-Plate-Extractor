@@ -108,14 +108,15 @@ WorkingDirectory=/opt/rlpe
 Environment="PATH=/root/miniconda3/envs/rlpe/bin:/root/miniconda3/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 Environment="RLPE_HOST=0.0.0.0"
 Environment="RLPE_PORT=8000"
-ExecStart=/root/miniconda3/envs/rlpe/bin/python -m uvicorn rlpe.api.app:app --host 0.0.0.0 --port 8000 --workers 2
+Environment="RLPE_HARDWARE_PROFILE=cpu"
+ExecStart=/root/miniconda3/envs/rlpe/bin/python -m uvicorn rlpe.api.app:app --host 0.0.0.0 --port 8000 --workers 1
 Restart=always
 RestartSec=10
 
 [Install]
 WantedBy=multi-user.target
 UNIT
-        echo "  已创建传统 systemd 服务（2 个 uvicorn workers）"
+        echo "  已创建传统 systemd 服务（CPU profile，1 个 uvicorn worker）"
     fi
     systemctl daemon-reload
     echo "  systemd 服务已创建。运行 'systemctl enable --now rlpe' 启动"

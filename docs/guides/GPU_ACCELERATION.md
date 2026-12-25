@@ -76,6 +76,8 @@ sudo systemctl enable --now rlpe
 
 GPU 感知模板固定使用 **1 个 uvicorn API 进程 + 4 个内部 PDF worker**。`--workers 1` 是故意的：GPU 调度器和作业状态由这个 API 进程持有；不要把它改成 `--workers 4`，也不要启动多个 API 进程分担 GPU。四个内部 PDF worker 各自使用不同的 GPU 槽位，默认每卡一个 worker。
 
+`inprocess` GPU 执行仅允许“主机只有一张 GPU 且物理编号为 0”的安全边界；多 GPU 主机或非零物理编号必须使用 `subprocess`，以便用 `CUDA_VISIBLE_DEVICES` 精确掩码设备。传统 `deploy_ubuntu.sh` 分支固定为 `RLPE_HARDWARE_PROFILE=cpu` 且单个 uvicorn 进程，避免产生多个进程本地 GPU 注册表。
+
 修改 `/etc/rlpe-hardware.env` 后执行：
 
 ```bash
@@ -153,7 +155,9 @@ RLPE_HARDWARE_PROFILE=cpu python -m uvicorn rlpe.api.app:app \
   --host 127.0.0.1 --port 8000 --workers 1
 ```
 
-systemd 部署则把 `/etc/rlpe-hardware.env` 中的 `RLPE_HARDWARE_PROFILE` 改为 `cpu` 并重启服务。CPU 模式会忽略检测到的 GPU，并使用 CPU worker 数；线程数、缓存等仍按环境变量或默认值解析，请按实际内存调整 `RLPE_NUM_WORKERS` 和 `RLPE_DECODE_CACHE_MB`。
+systemd 部署则把 `/etc/rlpe-hardware.env` 中的 `RLPE_HARDWARE_PROFILE` 改为 `cpu` 并重启服务。CPU 模式会忽略检测到的 GPU，并使用 CPU worker 数；线程数、缓存等仍按环境变量或默认值解析，请按实际内存调整 `RLPE_NUM_WORKERS` 和 `RLPE_DECODE_CACHE_MB`。CPU worker 会设置 `CUDA_VISIBLE_DEVICES=""`，不继承父进程的 GPU 可见性。
+
+`auto` 模式还会惰性检查 PyTorch CUDA：即使 `nvidia-smi` 能看到 GPU，只要 `torch.cuda.is_available()` 为 False，就回退 CPU；显式 `gpu` 模式则报错。硬件检测本身仍只使用 Python 标准库和厂商命令。
 
 ## 7. CPU vs GPU benchmark 流程
 
@@ -200,7 +204,7 @@ PY
 
 - 硬件检查报告 48 物理 / 96 逻辑 CPU、约 251 GiB 内存和四张 GPU。
 - GPU profile 解析为 4 个 worker、4 个 torch 线程、1024 MiB 解码缓存；CPU profile 解析为 24 个 worker、2 个 torch 线程。
-- 四个并发 PDF 的 worker 日志分别显示 `CUDA_VISIBLE_DEVICES=0`、`1`、`2`、`3`；`workers_per_gpu=1` 时没有两个 PDF worker 占用同一张卡。
+- 四个并发 PDF 的 worker 日志分别包含 `worker placement: physical_gpu_id=0 CUDA_VISIBLE_DEVICES='0'`（1–3 同理）；`workers_per_gpu=1` 时没有两个 PDF worker 占用同一张卡。
 - 取消作业和 worker 崩溃后，对应 GPU 槽位均被释放，后续 PDF 可以继续调度。
 - 两个 profile 的 PDF 页数、抽取字段、失败清单和关键计数一致。
 

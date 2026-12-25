@@ -14,6 +14,7 @@ from rlpe.hardware import GpuDevice, HardwareProfile, apply_hardware_profile
 
 @pytest.fixture(autouse=True)
 def _clear_hardware_env(monkeypatch):
+    monkeypatch.setattr("rlpe.hardware._cuda_runtime_available", lambda: True)
     for name in (
         "RLPE_HARDWARE_PROFILE",
         "RLPE_NUM_WORKERS",
@@ -92,7 +93,7 @@ def _gui_config(monkeypatch, tmp_path: Path, settings: dict) -> PipelineConfig:
     source = tmp_path / "paper.pdf"
     source.write_bytes(b"%PDF-1.4 stub")
     worker = PipelineWorker.__new__(PipelineWorker)
-    worker._settings = {"use_gpu": False, "data_outbound_policy": "local_only", **settings}
+    worker._settings = {"use_gpu": None, "data_outbound_policy": "local_only", **settings}
     worker._work_dir = tmp_path / "gui-work"
     worker._pdf_path = source
     return worker._build_config()
@@ -311,3 +312,54 @@ def test_gui_explicit_profile_and_workers_win_over_env(
     assert cfg.extra["hardware_profile"] == "cpu"
     assert cfg.extra["workers_per_gpu"] == 1
     assert cfg.image_decode_cache_mb == 0
+
+
+def test_api_cpu_profile_forces_cpu_devices(monkeypatch, tmp_path):
+    monkeypatch.setattr("rlpe.hardware.detect_hardware", _gpu_hardware)
+    opts = JobOptions(hardware_profile="cpu", yolo_device="auto")
+
+    cfg = _run_api_job(monkeypatch, tmp_path, opts.model_dump(exclude_none=True))
+
+    assert cfg.use_gpu is False
+    assert cfg.sam2_device == "cpu"
+    assert cfg.yolo_device == "cpu"
+    assert cfg.extra["gpu_ids"] == []
+
+
+def test_gui_settings_persist_hardware_profile_into_worker(monkeypatch, tmp_path):
+    pytest.importorskip("PySide6")
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication, QMessageBox
+
+    app = QApplication.instance() or QApplication([])
+
+    from rlpe.gui.settings_tab import SettingsTab
+
+    qsettings = QSettings(str(tmp_path / "settings.ini"), QSettings.IniFormat)
+    monkeypatch.setattr("rlpe.gui._settings.form.QSettings", lambda *args: qsettings)
+    monkeypatch.setattr(
+        QMessageBox,
+        "information",
+        staticmethod(lambda *args, **kwargs: QMessageBox.Ok),
+    )
+    cache = {}
+    tab = SettingsTab(cache)
+    assert tab._hardware_profile.currentData() == "auto"
+    assert tab._hardware_profile.count() == 4
+    index = tab._hardware_profile.findData("cpu")
+    assert index >= 0
+    tab._hardware_profile.setCurrentIndex(index)
+
+    tab._save()
+
+    reloaded_cache = {}
+    reloaded = SettingsTab(reloaded_cache)
+    assert reloaded._hardware_profile.currentData() == "cpu"
+    reloaded.apply_to_run_settings()
+    assert reloaded_cache["hardware_profile"] == "cpu"
+
+    cfg = _gui_config(monkeypatch, tmp_path, reloaded_cache)
+    assert cfg.extra["hardware_profile"] == "cpu"
+    assert cfg.use_gpu is False
+    assert cfg.sam2_device == "cpu"
+    assert cfg.yolo_device == "cpu"

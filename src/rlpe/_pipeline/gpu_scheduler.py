@@ -23,14 +23,23 @@ class GpuSlotPool:
         self._condition = _condition or threading.Condition()
         self._next = 0
         self._in_use = _in_use if _in_use is not None else {gpu_id: 0 for gpu_id in self._gpu_ids}
+        self._registration_key: tuple[int, ...] | None = None
+        self._active_registrations = 0
+        self._closed = False
 
     def acquire(self, cancel_event: threading.Event | None = None) -> int | None:
+        if self._closed:
+            raise GpuSlotCancelled("GPU slot pool registration is closed")
         if cancel_event is not None and cancel_event.is_set():
             raise GpuSlotCancelled("cancelled while waiting for GPU slot")
         if not self._gpu_ids:
             return None
         with self._condition:
+            if self._closed:
+                raise GpuSlotCancelled("GPU slot pool registration is closed")
             while True:
+                if self._closed:
+                    raise GpuSlotCancelled("GPU slot pool registration is closed")
                 if cancel_event is not None and cancel_event.is_set():
                     raise GpuSlotCancelled("cancelled while waiting for GPU slot")
                 count = len(self._gpu_ids)
@@ -49,14 +58,63 @@ class GpuSlotPool:
         with self._condition:
             self._in_use[gpu_id] -= 1
             self._condition.notify_all()
+        _cleanup_orphan_gpu(gpu_id)
+
+    def close(self) -> None:
+        """Release one shared-pool registration lease.
+
+        Standalone pools have no lease. Calling close more than once per
+        shared_gpu_slot_pool() acquisition is harmless.
+        """
+        if self._registration_key is None:
+            return
+        with self._condition:
+            if self._active_registrations <= 0:
+                return
+            self._active_registrations -= 1
+            if self._active_registrations == 0:
+                self._closed = True
+            _release_registration(self._registration_key)
 
 
 _EMPTY_POOL = GpuSlotPool(())
 _POOLS: dict[tuple[int, ...], GpuSlotPool] = {}
 _GPU_CAPACITIES: dict[int, int] = {}
 _GPU_IN_USE: dict[int, int] = {}
+_GPU_REGISTRATIONS: dict[int, int] = {}
+_POOL_REGISTRATIONS: dict[tuple[int, ...], int] = {}
 _GPU_CONDITION = threading.Condition()
 _POOLS_LOCK = threading.Lock()
+
+
+def _cleanup_orphan_gpu(gpu_id: int) -> None:
+    with _POOLS_LOCK:
+        if _GPU_REGISTRATIONS.get(gpu_id, 0) == 0 and _GPU_IN_USE.get(gpu_id, 0) == 0:
+            _GPU_CAPACITIES.pop(gpu_id, None)
+            _GPU_IN_USE.pop(gpu_id, None)
+
+
+def _release_registration(key: tuple[int, ...]) -> None:
+    with _POOLS_LOCK:
+        remaining = _POOL_REGISTRATIONS.get(key, 0) - 1
+        if remaining > 0:
+            _POOL_REGISTRATIONS[key] = remaining
+        else:
+            _POOL_REGISTRATIONS.pop(key, None)
+            pool = _POOLS.get(key)
+            if pool is not None and pool._active_registrations == 0:
+                _POOLS.pop(key, None)
+        for gpu_id in key:
+            refs = _GPU_REGISTRATIONS.get(gpu_id, 0) - 1
+            if refs > 0:
+                _GPU_REGISTRATIONS[gpu_id] = refs
+            else:
+                _GPU_REGISTRATIONS.pop(gpu_id, None)
+                if _GPU_IN_USE.get(gpu_id, 0) == 0:
+                    _GPU_CAPACITIES.pop(gpu_id, None)
+                    _GPU_IN_USE.pop(gpu_id, None)
+    with _GPU_CONDITION:
+        _GPU_CONDITION.notify_all()
 
 
 def shared_gpu_slot_pool(gpu_ids: tuple[int, ...], workers_per_gpu: int = 1) -> GpuSlotPool:
@@ -84,5 +142,11 @@ def shared_gpu_slot_pool(gpu_ids: tuple[int, ...], workers_per_gpu: int = 1) -> 
                 _condition=_GPU_CONDITION,
                 _in_use=_GPU_IN_USE,
             )
+            pool._registration_key = key
             _POOLS[key] = pool
+        pool._active_registrations += 1
+        pool._closed = False
+        _POOL_REGISTRATIONS[key] = _POOL_REGISTRATIONS.get(key, 0) + 1
+        for gpu_id in key:
+            _GPU_REGISTRATIONS[gpu_id] = _GPU_REGISTRATIONS.get(gpu_id, 0) + 1
         return pool

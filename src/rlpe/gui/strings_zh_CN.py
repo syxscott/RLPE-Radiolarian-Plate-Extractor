@@ -304,6 +304,8 @@ STRINGS = {
     "settab.grobid.retries": "最大重试：",
     "settab.grobid.timeout": "超时 (秒)：",
     "settab.grobid.url": "GROBID 地址：",
+    "settab.hardware": "硬件配置",
+    "settab.hardware.profile": "硬件配置：",
     "settab.llm": "LLM 云端 API",
     "settab.llm.backend": "LLM 后端：",
     "settab.llm.base_url": "API 地址：",
