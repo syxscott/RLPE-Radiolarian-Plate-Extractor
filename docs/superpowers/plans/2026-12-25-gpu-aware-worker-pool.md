@@ -884,6 +884,7 @@ git commit -m "feat: expose hardware profiles through API and GUI"
   - `GpuSlotPool.acquire(cancel_event: threading.Event | None = None) -> int | None`
   - `GpuSlotPool.release(gpu_id: int | None) -> None`
   - `shared_gpu_slot_pool(gpu_ids: tuple[int, ...], workers_per_gpu: int = 1) -> GpuSlotPool`
+  - Shared pools canonicalize GPU IDs and coordinate capacity per physical GPU across overlapping collections; conflicting capacities on any shared GPU raise `ValueError`, and empty CPU pools ignore capacity.
   - `_build_worker_env(base_env: dict[str, str], *, gpu_id: int | None, torch_threads: int) -> dict[str, str]`
   - `RadiolarianPipeline._process_one_pdf_in_subprocess(pdf_path, worker_config_path, *, gpu_id=None, runtime_profile=None)`
   - `rlpe.worker --gpu-id`
@@ -971,25 +972,80 @@ def test_build_worker_env_cpu_path_keeps_base_env():
     assert env["OMP_NUM_THREADS"] == "2"
 
 
-def test_shared_gpu_pool_reuses_process_wide_capacity():
+def test_shared_gpu_pool_canonicalizes_gpu_order():
     from rlpe._pipeline.gpu_scheduler import shared_gpu_slot_pool
 
-    first = shared_gpu_slot_pool((0, 1), workers_per_gpu=1)
-    second = shared_gpu_slot_pool((0, 1), workers_per_gpu=1)
+    first = shared_gpu_slot_pool((3, 4), workers_per_gpu=1)
+    second = shared_gpu_slot_pool((4, 3), workers_per_gpu=1)
     assert first is second
-    assert first.acquire() == 0
-    assert second.acquire() == 1
-    first.release(0)
-    second.release(1)
 
 
-def test_shared_gpu_pool_rejects_conflicting_capacity():
+def test_shared_gpu_pool_overlap_shares_physical_capacity():
+    from rlpe._pipeline.gpu_scheduler import shared_gpu_slot_pool
+
+    first = shared_gpu_slot_pool((5, 6), workers_per_gpu=1)
+    second = shared_gpu_slot_pool((6, 7), workers_per_gpu=1)
+    assert first.acquire() == 5
+    assert first.acquire() == 6
+    assert second.acquire() == 7
+    first.release(6)
+    assert second.acquire() == 6
+    first.release(5)
+    second.release(7)
+    second.release(6)
+
+
+def test_shared_gpu_pool_rejects_conflicting_capacity_on_overlap():
     import pytest
     from rlpe._pipeline.gpu_scheduler import shared_gpu_slot_pool
 
-    shared_gpu_slot_pool((2,), workers_per_gpu=1)
+    shared_gpu_slot_pool((8, 9), workers_per_gpu=1)
     with pytest.raises(ValueError, match="workers_per_gpu"):
-        shared_gpu_slot_pool((2,), workers_per_gpu=2)
+        shared_gpu_slot_pool((9, 10), workers_per_gpu=2)
+
+
+def test_shared_gpu_pool_allows_disjoint_capacities():
+    from rlpe._pipeline.gpu_scheduler import shared_gpu_slot_pool
+
+    shared_gpu_slot_pool((11,), workers_per_gpu=1)
+    shared_gpu_slot_pool((12,), workers_per_gpu=2)
+
+
+def test_shared_empty_pool_ignores_capacity():
+    from rlpe._pipeline.gpu_scheduler import shared_gpu_slot_pool
+
+    first = shared_gpu_slot_pool((), workers_per_gpu=1)
+    second = shared_gpu_slot_pool((), workers_per_gpu=2)
+    assert first is second
+    assert first.acquire() is None
+
+
+def test_inprocess_gpu_rejection_does_not_register_pool(tmp_path):
+    import pytest
+
+    from rlpe._pipeline.gpu_scheduler import shared_gpu_slot_pool
+    from rlpe.config import PipelineConfig
+    from rlpe.pipeline import RadiolarianPipeline
+
+    pdf = tmp_path / "paper.pdf"
+    pdf.write_bytes(b"%PDF-1.4 stub")
+    pipe = RadiolarianPipeline(
+        PipelineConfig(
+            pdf_dir=tmp_path,
+            work_dir=tmp_path / "w",
+            extra={
+                "gpu_ids": [13],
+                "workers_per_gpu": 2,
+                "batch_isolation": "inprocess",
+                "batch_spawn_stagger_sec": 0,
+            },
+        )
+    )
+    with pytest.raises(ValueError, match="subprocess"):
+        list(pipe.run_streaming())
+    pool = shared_gpu_slot_pool((13,), workers_per_gpu=1)
+    assert pool.acquire() == 13
+    pool.release(13)
 ```
 
 - [ ] **Step 2: Run tests and verify failure**
@@ -1009,36 +1065,26 @@ class GpuSlotCancelled(RuntimeError):
     pass
 
 
-_POOLS: dict[tuple[int, ...], "GpuSlotPool"] = {}
-_POOLS_LOCK = threading.Lock()
-
-
-def shared_gpu_slot_pool(
-    gpu_ids: tuple[int, ...], workers_per_gpu: int = 1
-) -> "GpuSlotPool":
-    key = tuple(gpu_ids)
-    with _POOLS_LOCK:
-        pool = _POOLS.get(key)
-        if pool is None:
-            pool = GpuSlotPool(key, workers_per_gpu)
-            _POOLS[key] = pool
-        elif pool.workers_per_gpu != workers_per_gpu:
-            raise ValueError(
-                f"GPU pool for {key} already exists with workers_per_gpu="
-                f"{pool.workers_per_gpu}; requested {workers_per_gpu}"
-            )
-        return pool
-
-
 class GpuSlotPool:
-    def __init__(self, gpu_ids: tuple[int, ...], workers_per_gpu: int = 1) -> None:
+    def __init__(
+        self,
+        gpu_ids: tuple[int, ...],
+        workers_per_gpu: int = 1,
+        *,
+        _condition: threading.Condition | None = None,
+        _in_use: dict[int, int] | None = None,
+    ) -> None:
         if workers_per_gpu < 1:
             raise ValueError("workers_per_gpu must be >= 1")
-        self._gpu_ids = gpu_ids
+        self._gpu_ids = tuple(gpu_ids)
         self.workers_per_gpu = workers_per_gpu
-        self._condition = threading.Condition()
+        self._condition = _condition or threading.Condition()
         self._next = 0
-        self._in_use = {gpu_id: 0 for gpu_id in gpu_ids}
+        self._in_use = (
+            _in_use
+            if _in_use is not None
+            else {gpu_id: 0 for gpu_id in self._gpu_ids}
+        )
 
     def acquire(self, cancel_event: threading.Event | None = None) -> int | None:
         if cancel_event is not None and cancel_event.is_set():
@@ -1065,6 +1111,45 @@ class GpuSlotPool:
         with self._condition:
             self._in_use[gpu_id] -= 1
             self._condition.notify_all()
+
+
+_EMPTY_POOL = GpuSlotPool(())
+_POOLS: dict[tuple[int, ...], GpuSlotPool] = {}
+_GPU_CAPACITIES: dict[int, int] = {}
+_GPU_IN_USE: dict[int, int] = {}
+_GPU_CONDITION = threading.Condition()
+_POOLS_LOCK = threading.Lock()
+
+
+def shared_gpu_slot_pool(
+    gpu_ids: tuple[int, ...], workers_per_gpu: int = 1
+) -> GpuSlotPool:
+    if workers_per_gpu < 1:
+        raise ValueError("workers_per_gpu must be >= 1")
+    key = tuple(sorted(set(gpu_ids)))
+    if not key:
+        return _EMPTY_POOL
+    with _POOLS_LOCK:
+        for gpu_id in key:
+            existing = _GPU_CAPACITIES.get(gpu_id)
+            if existing is not None and existing != workers_per_gpu:
+                raise ValueError(
+                    f"GPU {gpu_id} already has workers_per_gpu={existing}; "
+                    f"requested {workers_per_gpu}"
+                )
+        pool = _POOLS.get(key)
+        if pool is None:
+            for gpu_id in key:
+                _GPU_CAPACITIES[gpu_id] = workers_per_gpu
+                _GPU_IN_USE.setdefault(gpu_id, 0)
+            pool = GpuSlotPool(
+                key,
+                workers_per_gpu,
+                _condition=_GPU_CONDITION,
+                _in_use=_GPU_IN_USE,
+            )
+            _POOLS[key] = pool
+        return pool
 ```
 
 - [ ] **Step 4: Wrap subprocess submission**
@@ -1076,9 +1161,9 @@ from .gpu_scheduler import GpuSlotCancelled, shared_gpu_slot_pool
 
 gpu_ids = tuple(int(item) for item in self.config.extra.get("gpu_ids", []))
 workers_per_gpu = int(self.config.extra.get("workers_per_gpu", 1))
-gpu_pool = shared_gpu_slot_pool(gpu_ids, workers_per_gpu)
 if gpu_ids and isolation != "subprocess":
     raise ValueError("multi-GPU scheduling requires batch_isolation='subprocess'")
+gpu_pool = shared_gpu_slot_pool(gpu_ids, workers_per_gpu)
 ```
 
 Before defining the closure, restore the worker config handoff:
