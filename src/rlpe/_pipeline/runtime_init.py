@@ -147,6 +147,7 @@ class RuntimeInitMixin:
         self.segmenter = _compat.PanelSegmenter(
             config=_compat.SegmentationConfig(
                 score_threshold=config.min_panel_score,
+                sam2_device=config.sam2_device,
                 grid_size=int(config.extra.get("sam2_grid_size", 6)),
                 max_point_prompts=int(config.extra.get("sam2_max_point_prompts", 48)),
                 max_box_prompts=int(config.extra.get("sam2_max_box_prompts", 24)),

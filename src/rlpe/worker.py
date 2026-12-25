@@ -29,6 +29,15 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Any
+
+
+def _apply_gpu_id(config: Any, gpu_id: int | None) -> None:
+    if gpu_id is None:
+        return
+    config.yolo_device = "0"
+    config.sam2_device = "cuda"
+    config.extra["gpu_id"] = gpu_id
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -48,10 +57,7 @@ def main(argv: list[str] | None = None) -> int:
     from rlpe.pipeline import RadiolarianPipeline
 
     config = load_worker_config(Path(args.config))
-    if args.gpu_id is not None:
-        config.yolo_device = "0"
-        config.sam2_device = "cuda"
-        config.extra["gpu_id"] = args.gpu_id
+    _apply_gpu_id(config, args.gpu_id)
     pipe = RadiolarianPipeline(config)
     rows = pipe._process_one_pdf(Path(args.pdf))
 
