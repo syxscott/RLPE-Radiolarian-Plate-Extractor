@@ -126,46 +126,49 @@ cd tools/grobid-0.8.0
 bash bin/start_dev.sh web
 # → 浏览器访问 http://localhost:8000
 
-# 6.2 启动 (生产模式，多 worker)
+# 6.2 启动 (生产模式，GPU 感知 worker 池)
 bash bin/start_dev.sh api
 # → 监听 0.0.0.0:8000
 # → 日志输出到 stdout
 ```
 
+GPU 服务器请先阅读 [GPU 加速指南](GPU_ACCELERATION.md)。GPU 感知 systemd 模板使用 **1 个 uvicorn API 进程 + 4 个内部 PDF worker**：API 进程负责持有 GPU 调度器和作业状态，四个 PDF worker 默认分别使用 GPU 0–3。不要增加 uvicorn 的 `--workers`，也不要启动多个 API 进程来做“横向扩容”。
+
 ### 6.3 用 systemd 管理（生产推荐）
 
-创建 `/etc/systemd/system/rlpe.service`：
-
-```ini
-[Unit]
-Description=RLPE Backend (Radiolarian Plate Extractor)
-After=network.target docker.service
-Wants=docker.service
-
-[Service]
-Type=simple
-User=rlpe
-Group=rlpe
-WorkingDirectory=/opt/rlpe
-Environment="PATH=/home/rlpe/miniconda3/envs/rlpe/bin:/home/rlpe/miniconda3/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-Environment="RLPE_HOST=0.0.0.0"
-Environment="RLPE_PORT=8000"
-ExecStart=/home/rlpe/miniconda3/envs/rlpe/bin/python -m uvicorn rlpe.api.app:app --host 0.0.0.0 --port 8000 --workers 2
-Restart=always
-RestartSec=10
-
-[Install]
-WantedBy=multi-user.target
-```
-
-启用：
+使用仓库中的 GPU 感知模板；它默认项目目录为 `/opt/rlpe`、conda 环境为 `/root/miniconda3/envs/rlpe`、服务用户为 `root`，与 `bin/deploy_ubuntu.sh` 的默认安装方式一致。若实际路径不同，请先修改模板中的 `WorkingDirectory` 和 `ExecStart`。
 
 ```bash
+cd /opt/rlpe
+sudo install -m 0644 deploy/ubuntu/rlpe.service /etc/systemd/system/rlpe.service
+if [ ! -e /etc/rlpe-hardware.env ]; then
+    sudo install -m 0644 deploy/ubuntu/rlpe-hardware.env.example /etc/rlpe-hardware.env
+else
+    echo "保留现有 /etc/rlpe-hardware.env"
+fi
+
+# 按服务器情况编辑 /etc/rlpe-hardware.env；目标 4 × RTX 4090 默认：
+# RLPE_HARDWARE_PROFILE=auto
+# RLPE_GPU_IDS=0,1,2,3
+# RLPE_NUM_WORKERS=4
+# RLPE_WORKERS_PER_GPU=1
+
 sudo systemctl daemon-reload
 sudo systemctl enable --now rlpe
 sudo systemctl status rlpe
 # 应该看到 active (running)
 ```
+
+验证硬件和运行配置：
+
+```bash
+conda activate rlpe
+python -m rlpe.hardware --check
+python -m rlpe.hardware --json
+sudo journalctl -u rlpe -n 100 --no-pager
+```
+
+无 GPU 或需要 CPU 回退时，把 `/etc/rlpe-hardware.env` 中的 `RLPE_HARDWARE_PROFILE` 改为 `cpu`，然后执行 `sudo systemctl restart rlpe`。更多驱动、PyTorch wheel、`nvidia-smi` 和 benchmark 排障步骤见 [GPU 加速指南](GPU_ACCELERATION.md)。
 
 ---
 

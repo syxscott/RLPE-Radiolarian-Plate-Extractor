@@ -83,7 +83,18 @@ fi
 # 6. systemd 服务 (optional)
 read -p "是否安装 systemd 服务 (生产模式)? [y/N] " yn
 if [[ "$yn" =~ ^[Yy]$ ]]; then
-    cat > /etc/systemd/system/rlpe.service << 'UNIT'
+    read -p "  是否使用 GPU 感知部署模板（1 个 API 进程 + 4 个 PDF workers）? [Y/n] " gpu_aware
+    if [[ ! "$gpu_aware" =~ ^[Nn]$ ]]; then
+        install -m 0644 "$SCRIPT_DIR/deploy/ubuntu/rlpe.service" /etc/systemd/system/rlpe.service
+        if [ -e /etc/rlpe-hardware.env ]; then
+            echo "  /etc/rlpe-hardware.env 已存在，保留现有配置"
+        else
+            install -m 0644 "$SCRIPT_DIR/deploy/ubuntu/rlpe-hardware.env.example" /etc/rlpe-hardware.env
+            echo "  已创建 /etc/rlpe-hardware.env，可按需修改 GPU 配置"
+        fi
+        echo "  GPU 感知 systemd 服务已创建（1 个 API 进程 + 4 个 PDF workers）"
+    else
+        cat > /etc/systemd/system/rlpe.service << 'UNIT'
 [Unit]
 Description=RLPE Backend
 After=network.target docker.service
@@ -104,6 +115,8 @@ RestartSec=10
 [Install]
 WantedBy=multi-user.target
 UNIT
+        echo "  已创建传统 systemd 服务（2 个 uvicorn workers）"
+    fi
     systemctl daemon-reload
     echo "  systemd 服务已创建。运行 'systemctl enable --now rlpe' 启动"
 fi

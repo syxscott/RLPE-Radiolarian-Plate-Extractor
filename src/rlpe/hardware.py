@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import argparse
+import json
 import os
 import re
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any
 
 
@@ -368,3 +370,47 @@ def detect_hardware() -> HardwareProfile:
         cuda_toolkit_version=match.group(1) if match else None,
         source="nvidia-smi" if gpus else "cpu",
     )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Inspect RLPE CPU/GPU hardware profile")
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--check", action="store_true")
+    args = parser.parse_args(argv)
+    hardware = detect_hardware()
+    workers_per_gpu = _env_optional_int("RLPE_WORKERS_PER_GPU")
+    profile = resolve_runtime_profile(
+        hardware,
+        mode=os.environ.get("RLPE_HARDWARE_PROFILE", "auto"),
+        num_workers=_env_optional_int("RLPE_NUM_WORKERS"),
+        gpu_workers=_env_optional_int("RLPE_GPU_WORKERS"),
+        workers_per_gpu=workers_per_gpu if workers_per_gpu is not None else 1,
+        torch_threads=_env_optional_int("RLPE_TORCH_THREADS"),
+        cv2_threads=_env_optional_int("RLPE_CV2_THREADS"),
+        decode_cache_mb=_env_optional_int("RLPE_DECODE_CACHE_MB"),
+    )
+    if args.json:
+        print(
+            json.dumps(
+                {"hardware": asdict(hardware), "runtime": asdict(profile)},
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 0
+    print(f"CPU: {hardware.physical_cpus} physical / {hardware.logical_cpus} logical")
+    print(f"Available CPUs: {hardware.available_cpus}")
+    print(f"Memory: {hardware.total_memory_mb} MiB")
+    print(f"GPUs: {len(hardware.gpus)}")
+    for gpu in hardware.gpus:
+        print(f"  GPU {gpu.index}: {gpu.name}, {gpu.memory_total_mb} MiB")
+    print(f"CUDA Toolkit: {hardware.cuda_toolkit_version or 'not detected'}")
+    print(
+        f"Recommended mode: {profile.mode}, workers={profile.num_workers}, "
+        f"torch_threads={profile.torch_threads}, decode_cache_mb={profile.decode_cache_mb}"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
