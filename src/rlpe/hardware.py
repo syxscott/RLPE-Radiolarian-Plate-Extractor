@@ -35,8 +35,8 @@ class RuntimeProfile:
     mode: str
     num_workers: int
     workers_per_gpu: int
-    torch_threads: int
-    cv2_threads: int
+    torch_threads: int | None
+    cv2_threads: int | None
     decode_cache_mb: int
     batch_worker_memory_mb: int
     llm_global_max_concurrent: int
@@ -159,13 +159,15 @@ def apply_hardware_profile(
     if mode == "off":
         if explicit_num_workers is not None:
             _validate_override("num_workers", explicit_num_workers, 1, 32)
+        _validate_override("torch_threads", torch_threads, 1, 64)
+        _validate_override("cv2_threads", cv2_threads, 1, 64)
         workers = explicit_num_workers if explicit_num_workers is not None else config.num_workers
         profile = RuntimeProfile(
             "cpu",
             int(workers),
             1,
-            1,
-            1,
+            torch_threads,
+            cv2_threads,
             int(config.image_decode_cache_mb),
             4096,
             32,
@@ -175,8 +177,14 @@ def apply_hardware_profile(
         config.extra["hardware_profile"] = "off"
         config.extra["gpu_ids"] = []
         config.extra["workers_per_gpu"] = 1
-        config.extra.pop("torch_threads", None)
-        config.extra.pop("cv2_threads", None)
+        if torch_threads is None:
+            config.extra.pop("torch_threads", None)
+        else:
+            config.extra["torch_threads"] = torch_threads
+        if cv2_threads is None:
+            config.extra.pop("cv2_threads", None)
+        else:
+            config.extra["cv2_threads"] = cv2_threads
         return profile
     hardware = detect_hardware()
     profile = resolve_runtime_profile(

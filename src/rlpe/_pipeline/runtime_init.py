@@ -94,10 +94,13 @@ class RuntimeInitMixin:
         if cv2_threads is not None and int(cv2_threads) > 0:
             try:
                 import cv2
-
-                cv2.setNumThreads(int(cv2_threads))
-            except Exception:
-                pass
+            except Exception as exc:
+                _compat.logger.warning("OpenCV thread limit not applied: %s", exc)
+            else:
+                try:
+                    cv2.setNumThreads(int(cv2_threads))
+                except Exception as exc:
+                    _compat.logger.warning("OpenCV thread limit not applied: %s", exc)
         # Phase 29: forward retry + timeout knobs from the config
         # ``extra`` dict. Defaults match legacy behaviour (3 retries,
         # 300s timeout) — only operators who pass ``--grobid-max-retries``

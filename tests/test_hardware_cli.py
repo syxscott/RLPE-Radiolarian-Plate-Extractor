@@ -551,6 +551,8 @@ def test_off_mode_clears_stale_gpu_metadata_but_preserves_resource_guards(tmp_pa
 
     assert profile.mode == "cpu"
     assert profile.gpu_ids == ()
+    assert profile.torch_threads is None
+    assert profile.cv2_threads is None
     assert cfg.extra["hardware_profile"] == "off"
     assert cfg.extra["gpu_ids"] == []
     assert cfg.extra["workers_per_gpu"] == 1
@@ -558,6 +560,110 @@ def test_off_mode_clears_stale_gpu_metadata_but_preserves_resource_guards(tmp_pa
     assert "cv2_threads" not in cfg.extra
     assert cfg.extra["batch_worker_memory_mb"] == 0
     assert cfg.extra["llm_global_max_concurrent"] == 0
+
+
+def test_off_mode_preserves_explicit_thread_overrides(tmp_path, monkeypatch):
+    monkeypatch.setenv("RLPE_TORCH_THREADS", "8")
+    monkeypatch.setenv("RLPE_CV2_THREADS", "4")
+    cfg = _cfg(tmp_path, extra={"torch_threads": 8, "cv2_threads": 4})
+
+    profile = apply_hardware_profile(cfg, mode="off", torch_threads=4, cv2_threads=2)
+
+    assert profile.torch_threads == 4
+    assert profile.cv2_threads == 2
+    assert cfg.extra["torch_threads"] == 4
+    assert cfg.extra["cv2_threads"] == 2
+
+
+def test_off_mode_preserves_thread_overrides_from_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("RLPE_TORCH_THREADS", "4")
+    monkeypatch.setenv("RLPE_CV2_THREADS", "2")
+    cfg = _cfg(tmp_path, extra={"torch_threads": 8, "cv2_threads": 4})
+
+    profile = apply_hardware_profile(cfg, mode="off")
+
+    assert profile.torch_threads == 4
+    assert profile.cv2_threads == 2
+    assert cfg.extra["torch_threads"] == 4
+    assert cfg.extra["cv2_threads"] == 2
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"torch_threads": 0}, "torch_threads must be >= 1"),
+        ({"torch_threads": 65}, "torch_threads must be <= 64"),
+        ({"cv2_threads": 0}, "cv2_threads must be >= 1"),
+        ({"cv2_threads": 65}, "cv2_threads must be <= 64"),
+    ],
+)
+def test_off_mode_validates_thread_overrides(tmp_path, kwargs, message):
+    cfg = _cfg(tmp_path)
+    with pytest.raises(ValueError, match=message):
+        apply_hardware_profile(cfg, mode="off", **kwargs)
+
+
+def test_off_mode_cli_preserves_explicit_thread_overrides_in_dry_run(tmp_path, monkeypatch, capsys):
+    from rlpe._cli.config import _prepare_run
+
+    pdf_dir = tmp_path / "pdfs"
+    pdf_dir.mkdir()
+    (pdf_dir / "stub.pdf").write_bytes(b"%PDF-1.4 stub")
+    monkeypatch.setenv("RLPE_TORCH_THREADS", "8")
+    monkeypatch.setenv("RLPE_CV2_THREADS", "4")
+    args = build_parser().parse_args(
+        [
+            "--pdf-dir",
+            str(pdf_dir),
+            "--work-dir",
+            str(tmp_path / "work"),
+            "--config",
+            str(tmp_path / "missing-config.json"),
+            "--dry-run",
+            "--hardware-profile",
+            "off",
+            "--torch-threads",
+            "4",
+            "--cv2-threads",
+            "2",
+        ]
+    )
+
+    assert _prepare_run(args) == 0
+
+    out = capsys.readouterr().out
+    assert "--hardware-profile : cpu" in out
+    assert "--torch-threads : 4" in out
+    assert "--cv2-threads : 2" in out
+
+
+def test_off_mode_cli_dry_run_reports_legacy_thread_behavior(tmp_path, monkeypatch, capsys):
+    from rlpe._cli.config import _prepare_run
+
+    pdf_dir = tmp_path / "pdfs"
+    pdf_dir.mkdir()
+    (pdf_dir / "stub.pdf").write_bytes(b"%PDF-1.4 stub")
+    monkeypatch.delenv("RLPE_TORCH_THREADS", raising=False)
+    monkeypatch.delenv("RLPE_CV2_THREADS", raising=False)
+    args = build_parser().parse_args(
+        [
+            "--pdf-dir",
+            str(pdf_dir),
+            "--work-dir",
+            str(tmp_path / "work"),
+            "--config",
+            str(tmp_path / "missing-config.json"),
+            "--dry-run",
+            "--hardware-profile",
+            "off",
+        ]
+    )
+
+    assert _prepare_run(args) == 0
+
+    out = capsys.readouterr().out
+    assert "--torch-threads : legacy-clamp" in out
+    assert "--cv2-threads : unchanged" in out
 
 
 @pytest.mark.parametrize("source", ["env", "explicit"])

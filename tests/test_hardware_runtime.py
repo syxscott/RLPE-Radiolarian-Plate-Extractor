@@ -64,3 +64,22 @@ def test_runtime_memory_guard_uses_resolved_profile(tmp_path, monkeypatch):
     assert list(pipe.run_streaming()) == []
     capped.assert_called_once_with(8, 251 * 1024, 4096)
     dump.assert_called_once_with(effective_workers=3)
+
+
+def test_runtime_warns_when_cv2_import_fails(tmp_path):
+    import sys
+    from unittest.mock import patch
+
+    from rlpe.pipeline import RadiolarianPipeline
+
+    cfg = PipelineConfig(
+        pdf_dir=tmp_path,
+        work_dir=tmp_path / "w",
+        extra={"cv2_threads": 2, "clamp_torch_threads": False},
+    )
+    with (
+        patch.dict(sys.modules, {"cv2": None}),
+        patch("rlpe._pipeline.runtime_init._compat.logger.warning") as warning,
+    ):
+        RadiolarianPipeline(cfg)
+    assert any("OpenCV thread limit not applied" in str(call) for call in warning.call_args_list)

@@ -464,13 +464,15 @@ def _run_dry(
         if cfg is not None
         else getattr(args, "llm_global_max_concurrent", 0)
     )
+    torch_threads_display = torch_threads if torch_threads is not None else "legacy-clamp"
+    cv2_threads_display = cv2_threads if cv2_threads is not None else "unchanged"
     _flush_print(f"  --num-workers : {num_workers}")
     _flush_print(f"  --use-gpu     : {use_gpu}")
     _flush_print(f"  --hardware-profile : {hardware_profile}")
     _flush_print(f"  --gpu-workers : {gpu_workers}")
     _flush_print(f"  --workers-per-gpu : {workers_per_gpu}")
-    _flush_print(f"  --torch-threads : {torch_threads}")
-    _flush_print(f"  --cv2-threads : {cv2_threads}")
+    _flush_print(f"  --torch-threads : {torch_threads_display}")
+    _flush_print(f"  --cv2-threads : {cv2_threads_display}")
     _flush_print(f"  --sam2-device : {sam2_device}")
     _flush_print(f"  --image-decode-cache-mb : {decode_cache_mb}")
     _flush_print(f"  --gpu-ids : {gpu_ids}")
