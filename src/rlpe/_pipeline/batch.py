@@ -16,6 +16,32 @@ _RLPE_PARENT_DIR = str(Path(__file__).resolve().parents[2])
 _REPO_ROOT_DIR = str(Path(__file__).resolve().parents[3])
 
 
+def _build_worker_env(
+    base_env: dict[str, str],
+    *,
+    gpu_id: int | None,
+    torch_threads: int,
+    hardware_profile: str | None = None,
+) -> dict[str, str]:
+    env = dict(base_env)
+    if gpu_id is not None:
+        env["CUDA_VISIBLE_DEVICES"] = str(gpu_id)
+        env["RLPE_GPU_ID"] = str(gpu_id)
+        env["RLPE_HARDWARE_PROFILE"] = "gpu"
+    elif hardware_profile != "off":
+        # A CPU worker must not inherit a parent CUDA mask that makes every
+        # GPU visible. Empty CUDA_VISIBLE_DEVICES is the portable CUDA opt-out.
+        # "off" deliberately preserves legacy device selection.
+        env["CUDA_VISIBLE_DEVICES"] = ""
+        env.pop("RLPE_GPU_ID", None)
+        env["RLPE_HARDWARE_PROFILE"] = "cpu"
+    threads = str(max(1, int(torch_threads)))
+    env["OMP_NUM_THREADS"] = threads
+    env["MKL_NUM_THREADS"] = threads
+    env["OPENBLAS_NUM_THREADS"] = threads
+    return env
+
+
 class BatchMixin:
     if TYPE_CHECKING:
         _attach_gbdb_metadata: Any
@@ -398,7 +424,12 @@ class BatchMixin:
         return path
 
     def _process_one_pdf_in_subprocess(
-        self, pdf_path: Path, worker_config_path: Path
+        self,
+        pdf_path: Path,
+        worker_config_path: Path,
+        *,
+        gpu_id: int | None = None,
+        runtime_profile: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         """Process one PDF in a dedicated worker subprocess.
 
@@ -431,7 +462,15 @@ class BatchMixin:
             "--out",
             str(out_path.resolve()),
         ]
-        env = os.environ.copy()
+        if gpu_id is not None:
+            cmd.extend(["--gpu-id", str(gpu_id)])
+        profile = runtime_profile or self.config.extra
+        env = _build_worker_env(
+            os.environ.copy(),
+            gpu_id=gpu_id,
+            torch_threads=int(profile.get("torch_threads", 1)),
+            hardware_profile=str(profile.get("hardware_profile", "cpu")),
+        )
         # Make the CURRENT rlpe importable in the child (dev checkouts
         # run from src/ without an installed package).
         rlpe_parent = _RLPE_PARENT_DIR

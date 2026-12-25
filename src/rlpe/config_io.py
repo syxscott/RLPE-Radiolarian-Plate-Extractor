@@ -5,7 +5,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from .config import PipelineConfig
+from .config import AUTO_MANAGED_CONFIG_FIELDS, PipelineConfig
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +89,12 @@ def save_config(config: PipelineConfig, path: Path) -> None:
         "caption_window": config.caption_window,
         "max_regions_per_caption": config.max_regions_per_caption,
         "num_workers": config.num_workers,
+        "hardware_profile": config.hardware_profile,
+        "gpu_workers": config.gpu_workers,
+        "workers_per_gpu": config.workers_per_gpu,
+        "torch_threads": config.torch_threads,
+        "cv2_threads": config.cv2_threads,
+        "sam2_device": config.sam2_device,
         "render_dpi": config.render_dpi,
         "save_intermediate": config.save_intermediate,
         "od_caption_window": config.od_caption_window,
@@ -124,6 +130,14 @@ def save_config(config: PipelineConfig, path: Path) -> None:
         "stream_rows": config.stream_rows,
         "extra": sanitized_extra,
     }
+    # Auto-managed defaults are fallbacks, not user choices. Persist null for
+    # implicit fields so a later load can still honour environment/profile
+    # resolution; explicitly supplied values (including explicit defaults)
+    # round-trip unchanged.
+    explicit_fields: set[str] = getattr(config, "_explicit_fields", set())
+    for key in AUTO_MANAGED_CONFIG_FIELDS:
+        if key not in explicit_fields:
+            payload[key] = None
     fd, tmp_path = _tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
     try:
         with _os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -255,7 +269,7 @@ def load_config(path: Path) -> PipelineConfig:
             f"got {type(raw_extra).__name__}"
         )
 
-    return PipelineConfig(
+    config = PipelineConfig(
         pdf_dir=_require_path("pdf_dir"),
         work_dir=_require_path("work_dir"),
         output_dir=_optional_path("output_dir"),
@@ -273,6 +287,26 @@ def load_config(path: Path) -> PipelineConfig:
             "max_regions_per_caption", payload.get("max_regions_per_caption", 3), 3
         ),
         num_workers=_coerce("num_workers", payload.get("num_workers", 4), 4),
+        hardware_profile=_coerce(
+            "hardware_profile", payload.get("hardware_profile", "auto"), "auto"
+        ),
+        gpu_workers=(
+            _coerce("gpu_workers", payload["gpu_workers"], 0)
+            if payload.get("gpu_workers") is not None
+            else None
+        ),
+        workers_per_gpu=_coerce("workers_per_gpu", payload.get("workers_per_gpu", 1), 1),
+        torch_threads=(
+            _coerce("torch_threads", payload["torch_threads"], 0)
+            if payload.get("torch_threads") is not None
+            else None
+        ),
+        cv2_threads=(
+            _coerce("cv2_threads", payload["cv2_threads"], 0)
+            if payload.get("cv2_threads") is not None
+            else None
+        ),
+        sam2_device=_coerce("sam2_device", payload.get("sam2_device", "auto"), "auto"),
         render_dpi=_coerce("render_dpi", payload.get("render_dpi", 200), 200),
         save_intermediate=_coerce(
             "save_intermediate", payload.get("save_intermediate", False), False
@@ -340,6 +374,10 @@ def load_config(path: Path) -> PipelineConfig:
         stream_rows=_coerce("stream_rows", payload.get("stream_rows", False), False),
         extra=raw_extra,
     )
+    config._explicit_fields = {
+        key for key, value in payload.items() if value is not None and key != "_explicit_fields"
+    }
+    return config
 
 
 # ---------------------------------------------------------------------------
@@ -363,6 +401,11 @@ def dump_worker_config(config: PipelineConfig, path: Path) -> Path:
     """
     save_config(config, path)
     payload: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    # Worker handoff is a resolved snapshot, not a user-preferences file:
+    # preserve auto-managed runtime values even when public save_config()
+    # correctly writes them as null for environment-friendly persistence.
+    for key in AUTO_MANAGED_CONFIG_FIELDS:
+        payload[key] = getattr(config, key)
     extra = payload.get("extra") or {}
     for key in _WORKER_SECRET_KEYS:
         value = (config.extra or {}).get(key)

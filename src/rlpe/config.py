@@ -1,10 +1,29 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
+from functools import wraps
 from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger(__name__)
+
+# Fields whose values may be filled by hardware/environment auto-resolution.
+# Saving an implicit value must not turn it into an explicit override on reload.
+AUTO_MANAGED_CONFIG_FIELDS = frozenset(
+    {
+        "use_gpu",
+        "num_workers",
+        "hardware_profile",
+        "gpu_workers",
+        "workers_per_gpu",
+        "torch_threads",
+        "cv2_threads",
+        "sam2_device",
+        "yolo_device",
+        "image_decode_cache_mb",
+    }
+)
 
 # audit 2026-08-02 (Wave D): default to radiolarian-trained model
 DEFAULT_YOLO_MODEL_PATH = "models/radiolarian_yolo_v1.pt"  # radiolarian-tuned
@@ -116,6 +135,14 @@ _KNOWN_EXTRA_KEYS = {
     "batch_worker_memory_mb",
     "llm_global_max_concurrent",
     "batch_spawn_stagger_sec",
+    # Resolved hardware-profile metadata persisted for worker handoff.
+    "hardware_profile",
+    "gpu_ids",
+    "workers_per_gpu",
+    "torch_threads",
+    "cv2_threads",
+    "effective_memory_mb",
+    "gpu_count",
     # Legacy vendor-branded aliases of the llm_* keys above (F17
     # rename). Kept listed so old configs load without typo warnings;
     # the backend builders read them as fallbacks.
@@ -462,6 +489,25 @@ class PipelineConfig:
     # processing chain (see ``pipeline._process_region`` call sites
     # for the exact list of what gets written).
     extra: dict = field(default_factory=dict)
+    # Hardware-profile fields are appended after every legacy field so old
+    # positional construction keeps render_dpi and all later arguments in
+    # their historical slots.
+    hardware_profile: str = "auto"
+    gpu_workers: int | None = None
+    workers_per_gpu: int = 1
+    torch_threads: int | None = None
+    cv2_threads: int | None = None
+    sam2_device: str = "auto"
+    # Tracks constructor/JSON fields that were explicitly supplied. Runtime
+    # auto-resolution may mutate public values without making them explicit.
+    _explicit_fields: set[str] = field(default_factory=set, repr=False, compare=False)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        object.__setattr__(self, name, value)
+        if name != "_explicit_fields":
+            explicit = getattr(self, "_explicit_fields", None)
+            if explicit is not None:
+                explicit.add(name)
 
     def __post_init__(self) -> None:
         # Phase 38: type coercion for fields that come in as strings
@@ -507,6 +553,18 @@ class PipelineConfig:
         # cryptic PyMuPDF crashes (render_dpi ≤ 0).
         if self.num_workers < 1:
             raise ValueError(f"num_workers must be >= 1, got {self.num_workers}")
+        if self.hardware_profile not in {"auto", "gpu", "cpu", "off"}:
+            raise ValueError("hardware_profile must be auto, gpu, cpu, or off")
+        if self.gpu_workers is not None and self.gpu_workers < 1:
+            raise ValueError("gpu_workers must be >= 1")
+        if self.workers_per_gpu < 1:
+            raise ValueError("workers_per_gpu must be >= 1")
+        if self.torch_threads is not None and self.torch_threads < 1:
+            raise ValueError("torch_threads must be >= 1")
+        if self.cv2_threads is not None and self.cv2_threads < 1:
+            raise ValueError("cv2_threads must be >= 1")
+        if self.sam2_device not in {"auto", "cpu", "cuda"}:
+            raise ValueError("sam2_device must be auto, cpu, or cuda")
         if not (50 <= self.render_dpi <= 600):
             raise ValueError(f"render_dpi must be in [50, 600], got {self.render_dpi}")
         if not (0.0 <= self.min_panel_score <= 1.0):
@@ -742,3 +800,19 @@ class PipelineConfig:
 
     def manifests_dir(self) -> Path:
         return self.resolved_output_dir() / "manifests"
+
+
+def _track_pipeline_config_explicit_fields(init: Any) -> Any:
+    @wraps(init)
+    def wrapped(self: PipelineConfig, *args: Any, **kwargs: Any) -> None:
+        init(self, *args, **kwargs)
+        names = [item.name for item in fields(self)]
+        self._explicit_fields = set(names[: len(args)]) | set(kwargs)
+
+    return wrapped
+
+
+# Dataclass-generated __init__ cannot otherwise distinguish an omitted field
+# from an explicitly supplied default value. Keep that distinction for
+# save_config() without hand-maintaining a second constructor signature.
+PipelineConfig.__init__ = _track_pipeline_config_explicit_fields(PipelineConfig.__init__)  # type: ignore[method-assign]

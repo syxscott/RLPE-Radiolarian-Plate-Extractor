@@ -1,0 +1,25 @@
+[Unit]
+Description=RLPE GPU-aware Backend
+After=network.target docker.service
+Wants=docker.service
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/opt/rlpe
+EnvironmentFile=-/etc/rlpe-hardware.env
+Environment="RLPE_HARDWARE_PROFILE=auto"
+Environment="RLPE_NUM_WORKERS=4"
+Environment="RLPE_WORKERS_PER_GPU=1"
+Environment="RLPE_TORCH_THREADS=4"
+Environment="RLPE_CV2_THREADS=2"
+Environment="RLPE_DECODE_CACHE_MB=1024"
+Environment="RLPE_BATCH_WORKER_MEMORY_MB=4096"
+Environment="RLPE_LLM_GLOBAL_MAX_CONCURRENT=32"
+ExecStart=/root/miniconda3/envs/rlpe/bin/python -m uvicorn rlpe.api.app:app --host 0.0.0.0 --port 8000 --workers 1
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

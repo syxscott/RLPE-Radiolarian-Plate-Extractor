@@ -43,6 +43,16 @@ class PanelSegmenter:
             "method": "",
         }
 
+    def _resolve_sam2_device(self) -> str:
+        if self.config.sam2_device != "auto":
+            return self.config.sam2_device
+        try:
+            import torch
+
+            return "cuda" if torch.cuda.is_available() else "cpu"
+        except Exception:
+            return "cpu"
+
     def _lazy_init_sam2(self):
         if self._predictor is not None:
             return self._predictor
@@ -58,7 +68,7 @@ class PanelSegmenter:
                 model = build_sam2(
                     self.model_cfg or "sam2_hiera_l.yaml",
                     self.checkpoint or "sam2_hiera_large.pt",
-                    device="cuda",
+                    device=self._resolve_sam2_device(),
                 )
                 self._predictor = SAM2ImagePredictor(model)
             except Exception as exc:

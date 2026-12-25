@@ -167,7 +167,7 @@ def test_worker_config_with_secrets_is_removed_after_run(tmp_path, monkeypatch):
     pipe.config.extra["llm_api_key"] = "sk-test-secret"
     seen = []
 
-    def fake_subprocess(pdf, config_path):
+    def fake_subprocess(pdf, config_path, **kwargs):
         seen.append((config_path, config_path.exists()))
         return []
 

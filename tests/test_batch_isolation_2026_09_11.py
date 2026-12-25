@@ -190,10 +190,12 @@ class TestWorkerSubprocessEndToEnd:
             ],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=180,
             env=env,
         )
         assert proc.returncode == 0, proc.stderr[-800:]
+        assert "worker placement: physical_gpu_id=None" in proc.stdout + proc.stderr
         rows = json.loads(out_path.read_text(encoding="utf-8"))
         assert isinstance(rows, list)
         # The stub PDF fails both extractors → an ingestion stub row is

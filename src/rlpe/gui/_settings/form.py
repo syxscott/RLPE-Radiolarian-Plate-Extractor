@@ -32,6 +32,7 @@ from ..constants import (
     DEFAULT_GROBID_MAX_RETRIES,
     DEFAULT_GROBID_TIMEOUT,
     DEFAULT_GROBID_URL,
+    DEFAULT_HARDWARE_PROFILE,
     DEFAULT_LLM_BUDGET,
     DEFAULT_LLM_TIMEOUT,
     DEFAULT_OCR_LANG,
@@ -311,6 +312,26 @@ class _SettingsFormMixin:
         olayout.addRow(tr_label("settab.ocr.od_caption_window"), self._od_caption_window)
 
         body_layout.addWidget(ocr)
+
+        # ---- Hardware profile ----
+        hardware = tr_groupbox("settab.hardware")
+        hlayout = QFormLayout(hardware)
+        hlayout.setHorizontalSpacing(SPACE_L)
+        hlayout.setVerticalSpacing(SPACE_S)
+
+        self._hardware_profile = QComboBox()
+        self._hardware_profile.setMinimumHeight(32)
+        self._hardware_profile.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+        from ..constants import hardware_profile_friendly_options
+
+        populate_friendly_combo(
+            self._hardware_profile,
+            hardware_profile_friendly_options,
+            default_code=DEFAULT_HARDWARE_PROFILE,
+        )
+        hlayout.addRow(tr_label("settab.hardware.profile"), self._hardware_profile)
+
+        body_layout.addWidget(hardware)
 
         # ---- LLM defaults ----
         llm = tr_groupbox("settab.llm")

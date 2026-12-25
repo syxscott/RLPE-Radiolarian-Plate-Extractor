@@ -13,8 +13,8 @@
 - Target server: 2 × Intel Xeon Gold 5418Y, 48 physical cores / 96 logical threads, 251 GiB RAM, 57 GiB swap.
 - Target GPUs: 4 × NVIDIA GeForce RTX 4090, 24564 MiB VRAM each.
 - NVIDIA driver 570.195.03; driver supports CUDA 12.8; installed CUDA Toolkit is 12.4.131.
-- Python must use conda environment `dev` locally: `D:/Program Files/ananconda3/envs/dev/python.exe`.
-- Ruff must be 0.13.0: `D:/tmp/ruff013/Scripts/ruff.exe`.
+- Local validation uses conda environment `rlpe` because the user authorized repairing torch only there: `D:/Program Files/ananconda3/envs/rlpe/python.exe`. Do not modify `dev`.
+- Ruff must be 0.13.0: `D:/Program Files/ananconda3/envs/rlpe/Scripts/ruff.exe`.
 - Coverage gates remain line >= 70% and branch >= 60%; do not lower them.
 - Preserve existing public imports, function signatures, config compatibility, and CLI behavior under `hardware_profile="off"`.
 - Do not touch the parallel annotation changes in README, pyproject, api/app.py, api/security.py, annotation modules, annotation tests, or web annotation assets.
@@ -45,6 +45,7 @@
 - `src/rlpe/config.py` — typed hardware fields and validation.
 - `src/rlpe/config_io.py` — save/load/dump/load worker config round-trip.
 - `src/rlpe/_cli/_parser_build.py` — new CLI flags and auto worker default.
+- `src/rlpe/_cli/config.py` — example config and dry-run output for hardware fields.
 - `src/rlpe/_cli/runtime.py` — resolve and apply hardware profile before pipeline construction.
 - `src/rlpe/api/schemas.py` — JobOptions fields and validators.
 - `src/rlpe/api/job_execution.py` — forward hardware options and apply profile.
@@ -112,7 +113,7 @@ def test_detect_hardware_returns_finite_profile(monkeypatch):
 
 - [ ] **Step 2: Run tests and verify failure**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_hardware_detection.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_hardware_detection.py -q`
 Expected: FAIL with `ModuleNotFoundError: No module named 'rlpe.hardware'`.
 
 - [ ] **Step 3: Implement detection module**
@@ -255,7 +256,7 @@ def detect_hardware() -> HardwareProfile:
 
 - [ ] **Step 4: Run detection tests**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_hardware_detection.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_hardware_detection.py -q`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -276,7 +277,7 @@ git commit -m "feat: detect CPU memory and GPU hardware profile"
 **Interfaces:**
 - Consumes: `HardwareProfile` from Task 1.
 - Produces:
-  - `RuntimeProfile(mode: str, num_workers: int, workers_per_gpu: int, torch_threads: int, cv2_threads: int, decode_cache_mb: int, batch_worker_memory_mb: int, llm_global_max_concurrent: int, gpu_ids: tuple[int, ...])`
+  - `RuntimeProfile(mode: str, num_workers: int, workers_per_gpu: int, torch_threads: int | None, cv2_threads: int | None, decode_cache_mb: int, batch_worker_memory_mb: int, llm_global_max_concurrent: int, gpu_ids: tuple[int, ...])`
   - `resolve_runtime_profile(hardware, *, mode="auto", num_workers=None, gpu_workers=None, workers_per_gpu=1, torch_threads=None, cv2_threads=None, decode_cache_mb=None) -> RuntimeProfile`
 
 - [ ] **Step 1: Write failing profile tests**
@@ -327,7 +328,7 @@ def test_workers_per_gpu_two():
 
 - [ ] **Step 2: Run tests and verify failure**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_hardware_profile.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_hardware_profile.py -q`
 Expected: FAIL because `RuntimeProfile` and `resolve_runtime_profile` do not exist.
 
 - [ ] **Step 3: Implement profile resolver**
@@ -338,8 +339,8 @@ class RuntimeProfile:
     mode: str
     num_workers: int
     workers_per_gpu: int
-    torch_threads: int
-    cv2_threads: int
+    torch_threads: int | None
+    cv2_threads: int | None
     decode_cache_mb: int
     batch_worker_memory_mb: int
     llm_global_max_concurrent: int
@@ -400,7 +401,7 @@ def resolve_runtime_profile(
 
 - [ ] **Step 4: Run profile tests**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_hardware_profile.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_hardware_profile.py -q`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -418,6 +419,7 @@ git commit -m "feat: resolve hardware-aware runtime profiles"
 - Modify: `src/rlpe/config.py`
 - Modify: `src/rlpe/config_io.py`
 - Modify: `src/rlpe/_cli/_parser_build.py`
+- Modify: `src/rlpe/_cli/config.py`
 - Modify: `src/rlpe/_cli/runtime.py`
 - Test: `tests/test_hardware_cli.py`
 
@@ -484,7 +486,7 @@ def test_cli_parser_exposes_hardware_flags():
 
 - [ ] **Step 2: Run tests and verify failure**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_hardware_cli.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_hardware_cli.py -q`
 Expected: FAIL with missing fields or unexpected CLI arguments.
 
 - [ ] **Step 3: Add typed fields and validation**
@@ -537,58 +539,95 @@ In `load_config`, pass the same keys through `_coerce`. Preserve `num_workers` d
 In `src/rlpe/_cli/_parser_build.py`:
 
 ```python
-p.add_argument("--hardware-profile", choices=("auto", "gpu", "cpu", "off"), default="auto")
+p.add_argument("--hardware-profile", choices=("auto", "gpu", "cpu", "off"), default=None)
 p.add_argument("--gpu-workers", type=int, default=None)
-p.add_argument("--workers-per-gpu", type=int, default=1)
+p.add_argument("--workers-per-gpu", type=int, default=None)
 p.add_argument("--torch-threads", type=int, default=None)
 p.add_argument("--cv2-threads", type=int, default=None)
-p.add_argument("--sam2-device", choices=("auto", "cpu", "cuda"), default="auto")
+p.add_argument("--sam2-device", choices=("auto", "cpu", "cuda"), default=None)
 ```
 
 Change `--num-workers` default to `None` and update help to say automatic when omitted. Keep clamping when a value is supplied.
 
 - [ ] **Step 6: Apply profile in CLI runtime**
 
-In `src/rlpe/_cli/runtime.py`, after building `cfg` and before constructing `RadiolarianPipeline`:
+In `src/rlpe/_cli/runtime.py`, clamp only when `args.num_workers` is not `None`:
+
+```python
+if args.num_workers is not None:
+    args.num_workers = max(MIN_NUM_WORKERS, min(MAX_NUM_WORKERS, int(args.num_workers)))
+```
+
+Because `_coerce(None)` returns the dataclass default, `_maybe_load_config` must also read the raw JSON and attach `_config_explicit_fields = {key for key, value in raw_payload.items() if value is not None}`. In `_prepare_run`, merge the auto-managed fields `{num_workers, hardware_profile, gpu_workers, workers_per_gpu, torch_threads, cv2_threads, sam2_device}` into `args` only when the key is in `_config_explicit_fields`; otherwise leave the parser's `None` intact so environment variables can apply. A non-`None` value here therefore means “CLI or config file explicitly set it”. After building `cfg` and before constructing `RadiolarianPipeline`:
 
 ```python
 from ..hardware import apply_hardware_profile
 
-explicit_workers = args.num_workers
-if explicit_workers is None and getattr(args, "_config_extra", {}).get("_num_workers_explicit"):
-    explicit_workers = int(getattr(args, "_config_extra")["num_workers"])
 profile = apply_hardware_profile(
     cfg,
     mode=args.hardware_profile,
-    explicit_num_workers=explicit_workers,
+    explicit_num_workers=args.num_workers,
     gpu_workers=args.gpu_workers,
     workers_per_gpu=args.workers_per_gpu,
     torch_threads=args.torch_threads,
     cv2_threads=args.cv2_threads,
+    decode_cache_mb=args.image_decode_cache_mb,
 )
+if args.sam2_device is not None:
+    cfg.sam2_device = args.sam2_device
 ```
+
+Update `EXAMPLE_CONFIG_BODY` in `_cli/config.py` so auto-managed fields are JSON `null`: `num_workers`, `hardware_profile`, `gpu_workers`, `workers_per_gpu`, `torch_threads`, `cv2_threads`, and `sam2_device`. This prevents the generated default config from masking `RLPE_HARDWARE_PROFILE` / `RLPE_NUM_WORKERS`. Add a regression test that loads the generated default config with `RLPE_HARDWARE_PROFILE=off` and `RLPE_NUM_WORKERS=2` and asserts CPU/off profile with two workers. Update the dry-run print to show the resolved values after `_run_pipeline` applies the profile.
 
 Implement `apply_hardware_profile` in `hardware.py`:
 
 ```python
+def _env_optional_int(name: str) -> int | None:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return None
+    try:
+        return int(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be an integer, got {raw!r}") from exc
+
+
 def apply_hardware_profile(
     config: Any,
     *,
-    mode: str = "auto",
+    mode: str | None = None,
     explicit_num_workers: int | None = None,
     gpu_workers: int | None = None,
-    workers_per_gpu: int = 1,
+    workers_per_gpu: int | None = None,
     torch_threads: int | None = None,
     cv2_threads: int | None = None,
     decode_cache_mb: int | None = None,
 ) -> RuntimeProfile:
+    mode = mode or os.environ.get("RLPE_HARDWARE_PROFILE", "auto")
+    explicit_num_workers = explicit_num_workers if explicit_num_workers is not None else _env_optional_int("RLPE_NUM_WORKERS")
+    gpu_workers = gpu_workers if gpu_workers is not None else _env_optional_int("RLPE_GPU_WORKERS")
+    workers_per_gpu = workers_per_gpu if workers_per_gpu is not None else _env_optional_int("RLPE_WORKERS_PER_GPU")
+    torch_threads = torch_threads if torch_threads is not None else _env_optional_int("RLPE_TORCH_THREADS")
+    cv2_threads = cv2_threads if cv2_threads is not None else _env_optional_int("RLPE_CV2_THREADS")
+    decode_cache_mb = decode_cache_mb if decode_cache_mb is not None else _env_optional_int("RLPE_DECODE_CACHE_MB")
     if mode == "off":
-        return RuntimeProfile("cpu", int(config.num_workers), 1, 1, 1,
-                              int(config.image_decode_cache_mb), 4096, 32, ())
+        if explicit_num_workers is not None:
+            _validate_override("num_workers", explicit_num_workers, 1, 32)
+        workers = explicit_num_workers if explicit_num_workers is not None else config.num_workers
+        profile = RuntimeProfile("cpu", int(workers), 1, 1, 1,
+                                 int(config.image_decode_cache_mb), 4096, 32, ())
+        config.num_workers = profile.num_workers
+        config.extra["hardware_profile"] = "off"
+        config.extra["gpu_ids"] = []
+        config.extra["workers_per_gpu"] = 1
+        config.extra.pop("torch_threads", None)
+        config.extra.pop("cv2_threads", None)
+        return profile
     hardware = detect_hardware()
     profile = resolve_runtime_profile(
         hardware, mode=mode, num_workers=explicit_num_workers,
-        gpu_workers=gpu_workers, workers_per_gpu=workers_per_gpu,
+        gpu_workers=gpu_workers,
+        workers_per_gpu=workers_per_gpu if workers_per_gpu is not None else 1,
         torch_threads=torch_threads, cv2_threads=cv2_threads,
         decode_cache_mb=decode_cache_mb,
     )
@@ -599,8 +638,16 @@ def apply_hardware_profile(
     config.extra["workers_per_gpu"] = profile.workers_per_gpu
     config.extra["torch_threads"] = profile.torch_threads
     config.extra["cv2_threads"] = profile.cv2_threads
-    config.extra["batch_worker_memory_mb"] = profile.batch_worker_memory_mb
-    config.extra["llm_global_max_concurrent"] = profile.llm_global_max_concurrent
+    if config.extra.get("batch_worker_memory_mb") is None:
+        config.extra["batch_worker_memory_mb"] = _env_optional_int("RLPE_BATCH_WORKER_MEMORY_MB")
+    if config.extra["batch_worker_memory_mb"] is None:
+        config.extra["batch_worker_memory_mb"] = profile.batch_worker_memory_mb
+    if config.extra.get("llm_global_max_concurrent") is None:
+        config.extra["llm_global_max_concurrent"] = _env_optional_int("RLPE_LLM_GLOBAL_MAX_CONCURRENT")
+    if config.extra["llm_global_max_concurrent"] is None:
+        config.extra["llm_global_max_concurrent"] = profile.llm_global_max_concurrent
+    if "batch_spawn_stagger_sec" not in config.extra and os.environ.get("RLPE_BATCH_SPAWN_STAGGER_SEC"):
+        config.extra["batch_spawn_stagger_sec"] = float(os.environ["RLPE_BATCH_SPAWN_STAGGER_SEC"])
     if profile.mode == "gpu" and config.extra.get("batch_isolation") is None:
         config.extra["batch_isolation"] = "subprocess"
     return profile
@@ -608,13 +655,13 @@ def apply_hardware_profile(
 
 - [ ] **Step 7: Run CLI/config tests**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_hardware_cli.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_hardware_cli.py -q`
 Expected: PASS.
 
 - [ ] **Step 8: Commit**
 
 ```bash
-git add src/rlpe/config.py src/rlpe/config_io.py src/rlpe/_cli/_parser_build.py src/rlpe/_cli/runtime.py src/rlpe/hardware.py tests/test_hardware_cli.py
+git add src/rlpe/config.py src/rlpe/config_io.py src/rlpe/_cli/_parser_build.py src/rlpe/_cli/config.py src/rlpe/_cli/runtime.py src/rlpe/hardware.py tests/test_hardware_cli.py
 git commit -m "feat: wire hardware profiles into config and CLI"
 ```
 
@@ -632,9 +679,9 @@ git commit -m "feat: wire hardware profiles into config and CLI"
 **Interfaces:**
 - Consumes: `apply_hardware_profile()` from Task 3.
 - Produces:
-  - `JobOptions.hardware_profile: str = "auto"`
+  - `JobOptions.hardware_profile: str | None = None`
   - `JobOptions.gpu_workers: int | None = None`
-  - `JobOptions.workers_per_gpu: int = 1`
+  - `JobOptions.workers_per_gpu: int | None = None`
   - `JobOptions.torch_threads: int | None = None`
   - `JobOptions.cv2_threads: int | None = None`
   - GUI setting `hardware_profile` with values `auto|cpu|gpu|off`.
@@ -682,13 +729,64 @@ def test_default_job_options_gpu_profile_uses_subprocess(monkeypatch, tmp_path):
     opts = JobOptions()
     cfg = PipelineConfig(pdf_dir=tmp_path, work_dir=tmp_path / "work")
     cfg.extra["batch_isolation"] = opts.batch_isolation
-    apply_hardware_profile(cfg, mode=opts.hardware_profile, explicit_num_workers=opts.num_workers)
+    apply_hardware_profile(
+        cfg,
+        mode=opts.hardware_profile,
+        explicit_num_workers=opts.num_workers,
+        workers_per_gpu=opts.workers_per_gpu,
+        decode_cache_mb=opts.image_decode_cache_mb,
+    )
     assert cfg.extra["batch_isolation"] == "subprocess"
+
+
+def test_default_job_options_honors_env_off(monkeypatch, tmp_path):
+    from rlpe.config import PipelineConfig
+    from rlpe.hardware import apply_hardware_profile
+
+    monkeypatch.setenv("RLPE_HARDWARE_PROFILE", "off")
+    opts = JobOptions()
+    cfg = PipelineConfig(pdf_dir=tmp_path, work_dir=tmp_path / "work")
+    profile = apply_hardware_profile(
+        cfg,
+        mode=opts.hardware_profile,
+        explicit_num_workers=opts.num_workers,
+        workers_per_gpu=opts.workers_per_gpu,
+        decode_cache_mb=opts.image_decode_cache_mb,
+    )
+    assert profile.mode == "cpu"
+    assert profile.gpu_ids == ()
+
+
+def test_explicit_zero_decode_cache_survives_api_profile(monkeypatch, tmp_path):
+    from rlpe.config import PipelineConfig
+    from rlpe.hardware import GpuDevice, HardwareProfile, apply_hardware_profile
+
+    hardware = HardwareProfile(
+        logical_cpus=96,
+        physical_cpus=48,
+        available_cpus=96,
+        total_memory_mb=251 * 1024,
+        memory_limit_mb=None,
+        gpus=tuple(GpuDevice(i, "NVIDIA GeForce RTX 4090", 24564, "570.195.03") for i in range(4)),
+        cuda_toolkit_version="12.4",
+        source="test",
+    )
+    monkeypatch.setattr("rlpe.hardware.detect_hardware", lambda: hardware)
+    opts = JobOptions(image_decode_cache_mb=0)
+    cfg = PipelineConfig(pdf_dir=tmp_path, work_dir=tmp_path / "work")
+    apply_hardware_profile(
+        cfg,
+        mode=opts.hardware_profile,
+        explicit_num_workers=opts.num_workers,
+        workers_per_gpu=opts.workers_per_gpu,
+        decode_cache_mb=opts.image_decode_cache_mb,
+    )
+    assert cfg.image_decode_cache_mb == 0
 ```
 
 - [ ] **Step 2: Run tests and verify failure**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_hardware_api_gui.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_hardware_api_gui.py -q`
 Expected: FAIL because JobOptions does not declare the fields.
 
 - [ ] **Step 3: Add API fields and validators**
@@ -696,9 +794,9 @@ Expected: FAIL because JobOptions does not declare the fields.
 In `JobOptions`:
 
 ```python
-hardware_profile: str = "auto"
+hardware_profile: str | None = None
 gpu_workers: int | None = None
-workers_per_gpu: int = 1
+workers_per_gpu: int | None = None
 torch_threads: int | None = None
 cv2_threads: int | None = None
 ```
@@ -708,7 +806,9 @@ Add validators:
 ```python
 @field_validator("hardware_profile")
 @classmethod
-def _validate_hardware_profile(cls, v: str) -> str:
+def _validate_hardware_profile(cls, v: str | None) -> str | None:
+    if v is None:
+        return None
     if v not in {"auto", "gpu", "cpu", "off"}:
         raise ValueError("hardware_profile must be auto, gpu, cpu, or off")
     return v
@@ -730,12 +830,13 @@ from ..hardware import apply_hardware_profile
 
 profile = apply_hardware_profile(
     cfg,
-    mode=options.get("hardware_profile") or "auto",
+    mode=options.get("hardware_profile"),
     explicit_num_workers=options.get("num_workers"),
     gpu_workers=options.get("gpu_workers"),
-    workers_per_gpu=options.get("workers_per_gpu") or 1,
+    workers_per_gpu=options.get("workers_per_gpu"),
     torch_threads=options.get("torch_threads"),
     cv2_threads=options.get("cv2_threads"),
+    decode_cache_mb=options.get("image_decode_cache_mb"),
 )
 if profile.mode == "gpu" and options.get("batch_isolation") is None:
     cfg.extra["batch_isolation"] = "subprocess"
@@ -750,11 +851,11 @@ DEFAULT_HARDWARE_PROFILE: Final[str] = "auto"
 HARDWARE_PROFILES: Final[tuple[str, ...]] = ("auto", "gpu", "cpu", "off")
 ```
 
-In `gui/pipeline_worker.py`, read `hardware_profile = str(s.get("hardware_profile", "auto"))`. If the value is `auto` and the stored `num_workers` equals `DEFAULT_NUM_WORKERS`, pass `explicit_num_workers=None`; otherwise pass the stored value. Call `apply_hardware_profile` after constructing `cfg`.
+In `gui/pipeline_worker.py`, read `hardware_raw = s.get("hardware_profile")` and convert `None` or `"auto"` to `None` before calling `apply_hardware_profile`, so environment variables can apply. If the value is `None` or `"auto"` and the stored `num_workers` equals `DEFAULT_NUM_WORKERS`, pass `explicit_num_workers=None`; otherwise pass the stored value. Pass `workers_per_gpu=s.get("workers_per_gpu")` and `decode_cache_mb=s.get("image_decode_cache_mb")` without replacing `None` with defaults. Call `apply_hardware_profile` after constructing `cfg`.
 
 - [ ] **Step 6: Run API/GUI tests**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_hardware_api_gui.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_hardware_api_gui.py -q`
 Expected: PASS.
 
 - [ ] **Step 7: Commit**
@@ -778,9 +879,13 @@ git commit -m "feat: expose hardware profiles through API and GUI"
 **Interfaces:**
 - Consumes: `RuntimeProfile.gpu_ids`, `RuntimeProfile.workers_per_gpu`.
 - Produces:
+  - `GpuSlotCancelled(RuntimeError)`
   - `GpuSlotPool(gpu_ids: tuple[int, ...], workers_per_gpu: int = 1)`
-  - `GpuSlotPool.acquire() -> int | None`
+  - `GpuSlotPool.acquire(cancel_event: threading.Event | None = None) -> int | None`
   - `GpuSlotPool.release(gpu_id: int | None) -> None`
+  - `shared_gpu_slot_pool(gpu_ids: tuple[int, ...], workers_per_gpu: int = 1) -> GpuSlotPool`
+  - Shared pools canonicalize GPU IDs and coordinate capacity per physical GPU across overlapping collections; conflicting capacities on any shared GPU raise `ValueError`, and empty CPU pools ignore capacity.
+  - `_build_worker_env(base_env: dict[str, str], *, gpu_id: int | None, torch_threads: int) -> dict[str, str]`
   - `RadiolarianPipeline._process_one_pdf_in_subprocess(pdf_path, worker_config_path, *, gpu_id=None, runtime_profile=None)`
   - `rlpe.worker --gpu-id`
 
@@ -790,10 +895,16 @@ git commit -m "feat: expose hardware profiles through API and GUI"
 from rlpe._pipeline.gpu_scheduler import GpuSlotPool
 
 
-def test_round_robin_gpu_ids():
-    pool = GpuSlotPool((0, 1, 2, 3))
+def test_round_robin_gpu_ids_without_blocking():
+    import threading
+    pool = GpuSlotPool((0, 1, 2, 3), workers_per_gpu=2)
     assert [pool.acquire() for _ in range(4)] == [0, 1, 2, 3]
-    assert pool.acquire() == 0
+    acquired = []
+    thread = threading.Thread(target=lambda: acquired.append(pool.acquire()))
+    thread.start()
+    thread.join(timeout=2)
+    assert not thread.is_alive()
+    assert acquired == [0]
 
 
 def test_per_gpu_limit_blocks_only_the_busy_gpu():
@@ -815,11 +926,131 @@ def test_empty_gpu_pool_returns_none():
     pool = GpuSlotPool(())
     assert pool.acquire() is None
     pool.release(None)
+
+
+def test_acquire_can_be_cancelled_while_all_gpus_are_busy():
+    import threading
+    from rlpe._pipeline.gpu_scheduler import GpuSlotCancelled
+
+    pool = GpuSlotPool((0,), workers_per_gpu=1)
+    assert pool.acquire() == 0
+    cancel = threading.Event()
+    errors = []
+
+    def waiter():
+        try:
+            pool.acquire(cancel_event=cancel)
+        except GpuSlotCancelled as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=waiter)
+    thread.start()
+    cancel.set()
+    thread.join(timeout=2)
+    assert not thread.is_alive()
+    assert len(errors) == 1
+
+
+def test_build_worker_env_masks_gpu_and_threads():
+    from rlpe._pipeline.batch import _build_worker_env
+
+    env = _build_worker_env({}, gpu_id=2, torch_threads=4)
+    assert env["CUDA_VISIBLE_DEVICES"] == "2"
+    assert env["RLPE_GPU_ID"] == "2"
+    assert env["RLPE_HARDWARE_PROFILE"] == "gpu"
+    assert env["OMP_NUM_THREADS"] == "4"
+    assert env["MKL_NUM_THREADS"] == "4"
+    assert env["OPENBLAS_NUM_THREADS"] == "4"
+
+
+def test_build_worker_env_cpu_path_keeps_base_env():
+    from rlpe._pipeline.batch import _build_worker_env
+
+    env = _build_worker_env({"KEEP": "yes"}, gpu_id=None, torch_threads=2)
+    assert env["KEEP"] == "yes"
+    assert "CUDA_VISIBLE_DEVICES" not in env
+    assert env["OMP_NUM_THREADS"] == "2"
+
+
+def test_shared_gpu_pool_canonicalizes_gpu_order():
+    from rlpe._pipeline.gpu_scheduler import shared_gpu_slot_pool
+
+    first = shared_gpu_slot_pool((3, 4), workers_per_gpu=1)
+    second = shared_gpu_slot_pool((4, 3), workers_per_gpu=1)
+    assert first is second
+
+
+def test_shared_gpu_pool_overlap_shares_physical_capacity():
+    from rlpe._pipeline.gpu_scheduler import shared_gpu_slot_pool
+
+    first = shared_gpu_slot_pool((5, 6), workers_per_gpu=1)
+    second = shared_gpu_slot_pool((6, 7), workers_per_gpu=1)
+    assert first.acquire() == 5
+    assert first.acquire() == 6
+    assert second.acquire() == 7
+    first.release(6)
+    assert second.acquire() == 6
+    first.release(5)
+    second.release(7)
+    second.release(6)
+
+
+def test_shared_gpu_pool_rejects_conflicting_capacity_on_overlap():
+    import pytest
+    from rlpe._pipeline.gpu_scheduler import shared_gpu_slot_pool
+
+    shared_gpu_slot_pool((8, 9), workers_per_gpu=1)
+    with pytest.raises(ValueError, match="workers_per_gpu"):
+        shared_gpu_slot_pool((9, 10), workers_per_gpu=2)
+
+
+def test_shared_gpu_pool_allows_disjoint_capacities():
+    from rlpe._pipeline.gpu_scheduler import shared_gpu_slot_pool
+
+    shared_gpu_slot_pool((11,), workers_per_gpu=1)
+    shared_gpu_slot_pool((12,), workers_per_gpu=2)
+
+
+def test_shared_empty_pool_ignores_capacity():
+    from rlpe._pipeline.gpu_scheduler import shared_gpu_slot_pool
+
+    first = shared_gpu_slot_pool((), workers_per_gpu=1)
+    second = shared_gpu_slot_pool((), workers_per_gpu=2)
+    assert first is second
+    assert first.acquire() is None
+
+
+def test_inprocess_gpu_rejection_does_not_register_pool(tmp_path):
+    import pytest
+
+    from rlpe._pipeline.gpu_scheduler import shared_gpu_slot_pool
+    from rlpe.config import PipelineConfig
+    from rlpe.pipeline import RadiolarianPipeline
+
+    pdf = tmp_path / "paper.pdf"
+    pdf.write_bytes(b"%PDF-1.4 stub")
+    pipe = RadiolarianPipeline(
+        PipelineConfig(
+            pdf_dir=tmp_path,
+            work_dir=tmp_path / "w",
+            extra={
+                "gpu_ids": [13],
+                "workers_per_gpu": 2,
+                "batch_isolation": "inprocess",
+                "batch_spawn_stagger_sec": 0,
+            },
+        )
+    )
+    with pytest.raises(ValueError, match="subprocess"):
+        list(pipe.run_streaming())
+    pool = shared_gpu_slot_pool((13,), workers_per_gpu=1)
+    assert pool.acquire() == 13
+    pool.release(13)
 ```
 
 - [ ] **Step 2: Run tests and verify failure**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_gpu_scheduler.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_gpu_scheduler.py -q`
 Expected: FAIL with missing module.
 
 - [ ] **Step 3: Implement GPU slot pool**
@@ -830,30 +1061,49 @@ from __future__ import annotations
 import threading
 
 
+class GpuSlotCancelled(RuntimeError):
+    pass
+
+
 class GpuSlotPool:
-    def __init__(self, gpu_ids: tuple[int, ...], workers_per_gpu: int = 1) -> None:
+    def __init__(
+        self,
+        gpu_ids: tuple[int, ...],
+        workers_per_gpu: int = 1,
+        *,
+        _condition: threading.Condition | None = None,
+        _in_use: dict[int, int] | None = None,
+    ) -> None:
         if workers_per_gpu < 1:
             raise ValueError("workers_per_gpu must be >= 1")
-        self._gpu_ids = gpu_ids
-        self._workers_per_gpu = workers_per_gpu
-        self._condition = threading.Condition()
+        self._gpu_ids = tuple(gpu_ids)
+        self.workers_per_gpu = workers_per_gpu
+        self._condition = _condition or threading.Condition()
         self._next = 0
-        self._in_use = {gpu_id: 0 for gpu_id in gpu_ids}
+        self._in_use = (
+            _in_use
+            if _in_use is not None
+            else {gpu_id: 0 for gpu_id in self._gpu_ids}
+        )
 
-    def acquire(self) -> int | None:
+    def acquire(self, cancel_event: threading.Event | None = None) -> int | None:
+        if cancel_event is not None and cancel_event.is_set():
+            raise GpuSlotCancelled("cancelled while waiting for GPU slot")
         if not self._gpu_ids:
             return None
         with self._condition:
             while True:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise GpuSlotCancelled("cancelled while waiting for GPU slot")
                 count = len(self._gpu_ids)
                 for offset in range(count):
                     index = (self._next + offset) % count
                     gpu_id = self._gpu_ids[index]
-                    if self._in_use[gpu_id] < self._workers_per_gpu:
+                    if self._in_use[gpu_id] < self.workers_per_gpu:
                         self._in_use[gpu_id] += 1
                         self._next = (index + 1) % count
                         return gpu_id
-                self._condition.wait()
+                self._condition.wait(timeout=0.1)
 
     def release(self, gpu_id: int | None) -> None:
         if gpu_id is None:
@@ -861,6 +1111,45 @@ class GpuSlotPool:
         with self._condition:
             self._in_use[gpu_id] -= 1
             self._condition.notify_all()
+
+
+_EMPTY_POOL = GpuSlotPool(())
+_POOLS: dict[tuple[int, ...], GpuSlotPool] = {}
+_GPU_CAPACITIES: dict[int, int] = {}
+_GPU_IN_USE: dict[int, int] = {}
+_GPU_CONDITION = threading.Condition()
+_POOLS_LOCK = threading.Lock()
+
+
+def shared_gpu_slot_pool(
+    gpu_ids: tuple[int, ...], workers_per_gpu: int = 1
+) -> GpuSlotPool:
+    if workers_per_gpu < 1:
+        raise ValueError("workers_per_gpu must be >= 1")
+    key = tuple(sorted(set(gpu_ids)))
+    if not key:
+        return _EMPTY_POOL
+    with _POOLS_LOCK:
+        for gpu_id in key:
+            existing = _GPU_CAPACITIES.get(gpu_id)
+            if existing is not None and existing != workers_per_gpu:
+                raise ValueError(
+                    f"GPU {gpu_id} already has workers_per_gpu={existing}; "
+                    f"requested {workers_per_gpu}"
+                )
+        pool = _POOLS.get(key)
+        if pool is None:
+            for gpu_id in key:
+                _GPU_CAPACITIES[gpu_id] = workers_per_gpu
+                _GPU_IN_USE.setdefault(gpu_id, 0)
+            pool = GpuSlotPool(
+                key,
+                workers_per_gpu,
+                _condition=_GPU_CONDITION,
+                _in_use=_GPU_IN_USE,
+            )
+            _POOLS[key] = pool
+        return pool
 ```
 
 - [ ] **Step 4: Wrap subprocess submission**
@@ -868,27 +1157,44 @@ class GpuSlotPool:
 In `runtime_streaming.py`, after resolving `isolation` and `pool_workers`:
 
 ```python
-from .gpu_scheduler import GpuSlotPool
+from .gpu_scheduler import GpuSlotCancelled, shared_gpu_slot_pool
 
 gpu_ids = tuple(int(item) for item in self.config.extra.get("gpu_ids", []))
 workers_per_gpu = int(self.config.extra.get("workers_per_gpu", 1))
-gpu_pool = GpuSlotPool(gpu_ids, workers_per_gpu) if gpu_ids else GpuSlotPool(())
 if gpu_ids and isolation != "subprocess":
     raise ValueError("multi-GPU scheduling requires batch_isolation='subprocess'")
+gpu_pool = shared_gpu_slot_pool(gpu_ids, workers_per_gpu)
+```
+
+Before defining the closure, restore the worker config handoff:
+
+```python
+worker_config_path = (
+    self._dump_worker_config(effective_workers=pool_workers)
+    if isolation == "subprocess"
+    else None
+)
 ```
 
 Replace the `submit_fn` block with:
 
 ```python
 def _submit_with_gpu(pdf_path: Path) -> list[dict[str, Any]]:
-    gpu_id = gpu_pool.acquire()
+    if cancel_event is not None and cancel_event.is_set():
+        raise _compat.PipelineCancelledError("cancelled before GPU slot acquisition")
     try:
+        gpu_id = gpu_pool.acquire(cancel_event=cancel_event)
+    except GpuSlotCancelled as exc:
+        raise _compat.PipelineCancelledError("cancelled while waiting for GPU slot") from exc
+    try:
+        if cancel_event is not None and cancel_event.is_set():
+            raise _compat.PipelineCancelledError("cancelled after GPU slot acquisition")
         if isolation == "subprocess":
             return self._process_one_pdf_in_subprocess(
                 pdf_path,
                 worker_config_path,
                 gpu_id=gpu_id,
-                runtime_profile=self.config.extra.get("_runtime_profile"),
+                runtime_profile=self.config.extra,
             )
         return self._process_one_pdf(pdf_path)
     finally:
@@ -914,21 +1220,41 @@ def _process_one_pdf_in_subprocess(
 ) -> list[dict[str, Any]]:
 ```
 
-After `env = os.environ.copy()`:
+Add a module-level pure helper in `batch.py`:
 
 ```python
-if gpu_id is not None:
-    env["CUDA_VISIBLE_DEVICES"] = str(gpu_id)
-    env["RLPE_GPU_ID"] = str(gpu_id)
-    env["RLPE_HARDWARE_PROFILE"] = "gpu"
-profile = runtime_profile or {}
-threads = str(profile.get("torch_threads", self.config.extra.get("torch_threads", 1)))
-env["OMP_NUM_THREADS"] = threads
-env["MKL_NUM_THREADS"] = threads
-env["OPENBLAS_NUM_THREADS"] = threads
+def _build_worker_env(
+    base_env: dict[str, str],
+    *,
+    gpu_id: int | None,
+    torch_threads: int,
+) -> dict[str, str]:
+    env = dict(base_env)
+    if gpu_id is not None:
+        env["CUDA_VISIBLE_DEVICES"] = str(gpu_id)
+        env["RLPE_GPU_ID"] = str(gpu_id)
+        env["RLPE_HARDWARE_PROFILE"] = "gpu"
+    threads = str(max(1, int(torch_threads)))
+    env["OMP_NUM_THREADS"] = threads
+    env["MKL_NUM_THREADS"] = threads
+    env["OPENBLAS_NUM_THREADS"] = threads
+    return env
+```
+
+In `_process_one_pdf_in_subprocess`, replace `env = os.environ.copy()` with:
+
+```python
+profile = runtime_profile or self.config.extra
+env = _build_worker_env(
+    os.environ.copy(),
+    gpu_id=gpu_id,
+    torch_threads=int(profile.get("torch_threads", 1)),
+)
 ```
 
 Add `--gpu-id` to the worker command only when `gpu_id is not None`.
+
+Add behavior regressions that call `run_streaming()` with mocked `_dump_worker_config` and `_process_one_pdf_in_subprocess` for both no-GPU and `gpu_ids=(0,)` subprocess paths. Assert the worker is called, no `UnboundLocalError` occurs, and the GPU path receives `gpu_id=0`.
 
 In `worker.py`:
 
@@ -943,7 +1269,7 @@ if args.gpu_id is not None:
 
 - [ ] **Step 6: Run scheduler tests**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_gpu_scheduler.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_gpu_scheduler.py -q`
 Expected: PASS.
 
 - [ ] **Step 7: Commit**
@@ -961,6 +1287,7 @@ git commit -m "feat: schedule PDF workers across available GPUs"
 - Modify: `src/rlpe/_segmentation/config.py`
 - Modify: `src/rlpe/_segmentation/segmenter.py`
 - Modify: `src/rlpe/_pipeline/runtime_init.py`
+- Modify: `src/rlpe/worker.py`
 - Test: `tests/test_sam2_device.py`
 
 **Interfaces:**
@@ -974,37 +1301,52 @@ git commit -m "feat: schedule PDF workers across available GPUs"
 - [ ] **Step 1: Write failing SAM2 device tests**
 
 ```python
-from unittest.mock import patch
+import sys
+import types
+from unittest.mock import MagicMock
+
 from rlpe._segmentation.config import SegmentationConfig
 from rlpe._segmentation.segmenter import PanelSegmenter
 
 
-def test_sam2_explicit_cpu_device():
+def _install_fake_sam2(monkeypatch):
+    sam2 = types.ModuleType("sam2")
+    sam2.__path__ = []
+    build_module = types.ModuleType("sam2.build_sam")
+    build_module.build_sam2 = MagicMock()
+    predictor_module = types.ModuleType("sam2.sam2_image_predictor")
+    predictor_module.SAM2ImagePredictor = MagicMock()
+    monkeypatch.setitem(sys.modules, "sam2", sam2)
+    monkeypatch.setitem(sys.modules, "sam2.build_sam", build_module)
+    monkeypatch.setitem(sys.modules, "sam2.sam2_image_predictor", predictor_module)
+    return build_module.build_sam2
+
+
+def test_sam2_explicit_cpu_device(monkeypatch):
+    build = _install_fake_sam2(monkeypatch)
     seg = PanelSegmenter(config=SegmentationConfig(use_sam2=True, sam2_device="cpu"))
-    with patch("sam2.build_sam.build_sam2") as build, patch(
-        "sam2.sam2_image_predictor.SAM2ImagePredictor"
-    ):
-        seg._lazy_init_sam2()
-        assert build.call_args.kwargs["device"] == "cpu"
+    seg._lazy_init_sam2()
+    assert build.call_args.kwargs["device"] == "cpu"
 
 
-def test_sam2_auto_uses_cuda_when_available():
+def test_sam2_auto_uses_cuda_when_available(monkeypatch):
+    build = _install_fake_sam2(monkeypatch)
+    fake_torch = types.ModuleType("torch")
+    fake_torch.cuda = types.SimpleNamespace(is_available=lambda: True)
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
     seg = PanelSegmenter(config=SegmentationConfig(use_sam2=True, sam2_device="auto"))
-    with patch("torch.cuda.is_available", return_value=True), patch(
-        "sam2.build_sam.build_sam2"
-    ) as build, patch("sam2.sam2_image_predictor.SAM2ImagePredictor"):
-        seg._lazy_init_sam2()
-        assert build.call_args.kwargs["device"] == "cuda"
+    seg._lazy_init_sam2()
+    assert build.call_args.kwargs["device"] == "cuda"
 ```
 
 - [ ] **Step 2: Run tests and verify failure**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_sam2_device.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_sam2_device.py -q`
 Expected: FAIL because `SegmentationConfig` has no `sam2_device`.
 
 - [ ] **Step 3: Implement device selection**
 
-Add to `SegmentationConfig`:
+Append to the end of `SegmentationConfig` so existing positional constructor arguments keep their order:
 
 ```python
 sam2_device: str = "auto"
@@ -1061,13 +1403,13 @@ For OCR and Gemma, the scheduler tests assert that the child environment contain
 
 - [ ] **Step 5: Run device tests**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_sam2_device.py tests/test_gpu_scheduler.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_sam2_device.py tests/test_gpu_scheduler.py -q`
 Expected: PASS.
 
 - [ ] **Step 6: Commit**
 
 ```bash
-git add src/rlpe/_segmentation/config.py src/rlpe/_segmentation/segmenter.py src/rlpe/_pipeline/runtime_init.py tests/test_sam2_device.py
+git add src/rlpe/_segmentation/config.py src/rlpe/_segmentation/segmenter.py src/rlpe/_pipeline/runtime_init.py src/rlpe/worker.py tests/test_sam2_device.py
 git commit -m "fix: make SAM2 device configurable with CPU fallback"
 ```
 
@@ -1078,7 +1420,10 @@ git commit -m "fix: make SAM2 device configurable with CPU fallback"
 **Files:**
 - Modify: `src/rlpe/_pipeline/runtime_init.py`
 - Modify: `src/rlpe/_pipeline/runtime_streaming.py`
+- Modify: `src/rlpe/hardware.py`
+- Modify: `src/rlpe/_cli/config.py`
 - Test: `tests/test_hardware_runtime.py`
+- Test: `tests/test_hardware_cli.py`
 
 **Interfaces:**
 - Consumes: `config.extra["torch_threads"]`, `config.extra["cv2_threads"]`, `config.image_decode_cache_mb`.
@@ -1092,18 +1437,86 @@ from rlpe.config import PipelineConfig
 
 
 def test_runtime_applies_torch_and_cv2_threads(tmp_path):
-    cfg = PipelineConfig(pdf_dir=tmp_path, work_dir=tmp_path / "w", hardware_profile="off")
-    cfg.extra.update({"torch_threads": 4, "cv2_threads": 2})
+    cfg = PipelineConfig(
+        pdf_dir=tmp_path,
+        work_dir=tmp_path / "w",
+        hardware_profile="off",
+        extra={"torch_threads": 4, "cv2_threads": 2, "clamp_torch_threads": False},
+    )
     with patch("torch.set_num_threads") as torch_threads, patch("cv2.setNumThreads") as cv2_threads:
         from rlpe.pipeline import RadiolarianPipeline
         RadiolarianPipeline(cfg)
         torch_threads.assert_called_once_with(4)
         cv2_threads.assert_called_once_with(2)
+
+
+def test_runtime_off_without_thread_overrides_preserves_legacy_clamp(tmp_path):
+    cfg = PipelineConfig(
+        pdf_dir=tmp_path,
+        work_dir=tmp_path / "w",
+        hardware_profile="off",
+        extra={"clamp_torch_threads": 3},
+    )
+    with patch("torch.set_num_threads") as torch_threads, patch("cv2.setNumThreads") as cv2_threads:
+        from rlpe.pipeline import RadiolarianPipeline
+        RadiolarianPipeline(cfg)
+        torch_threads.assert_called_once_with(3)
+        cv2_threads.assert_not_called()
+
+
+def test_runtime_memory_guard_uses_resolved_profile(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    from rlpe.pipeline import RadiolarianPipeline
+
+    pdf = tmp_path / "paper.pdf"
+    pdf.write_bytes(b"%PDF-1.4 stub")
+    cfg = PipelineConfig(
+        pdf_dir=tmp_path,
+        work_dir=tmp_path / "w",
+        num_workers=8,
+        extra={
+            "gpu_ids": [],
+            "workers_per_gpu": 1,
+            "batch_isolation": "subprocess",
+            "batch_worker_memory_mb": 4096,
+            "batch_spawn_stagger_sec": 0,
+        },
+    )
+    pipe = RadiolarianPipeline(cfg)
+    dump = Mock(return_value=tmp_path / "worker.json")
+    monkeypatch.setattr(pipe, "_dump_worker_config", dump)
+    monkeypatch.setattr(pipe, "_process_one_pdf_in_subprocess", lambda *args, **kwargs: [])
+    capped = Mock(return_value=3)
+    monkeypatch.setattr("rlpe._pipeline.runtime_streaming._compat._memory_capped_workers", capped)
+    monkeypatch.setattr(
+        "rlpe._pipeline.runtime_streaming._compat._total_physical_memory_mb", lambda: 251 * 1024
+    )
+    assert list(pipe.run_streaming()) == []
+    capped.assert_called_once_with(8, 251 * 1024, 4096)
+    dump.assert_called_once_with(effective_workers=3)
+
+
+def test_runtime_warns_when_cv2_import_fails(tmp_path):
+    import sys
+    from unittest.mock import patch
+    from rlpe.pipeline import RadiolarianPipeline
+
+    cfg = PipelineConfig(
+        pdf_dir=tmp_path,
+        work_dir=tmp_path / "w",
+        extra={"cv2_threads": 2, "clamp_torch_threads": False},
+    )
+    with (
+        patch.dict(sys.modules, {"cv2": None}),
+        patch("rlpe._pipeline.runtime_init._compat.logger.warning") as warning,
+    ):
+        RadiolarianPipeline(cfg)
+    assert any("OpenCV thread limit not applied" in str(call) for call in warning.call_args_list)
 ```
 
 - [ ] **Step 2: Run tests and verify failure**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_hardware_runtime.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_hardware_runtime.py -q`
 Expected: FAIL because current runtime only reads `clamp_torch_threads`.
 
 - [ ] **Step 3: Apply thread settings before model initialization**
@@ -1111,22 +1524,53 @@ Expected: FAIL because current runtime only reads `clamp_torch_threads`.
 In `runtime_init.py`, replace the `clamp_torch_threads` block with:
 
 ```python
-torch_threads = int(self.config.extra.get("torch_threads", 1))
-cv2_threads = int(self.config.extra.get("cv2_threads", 1))
-if torch_threads > 0:
+torch_threads = self.config.extra.get("torch_threads")
+cv2_threads = self.config.extra.get("cv2_threads")
+if torch_threads is None:
+    clamp = self.config.extra.get("clamp_torch_threads", True)
+    torch_threads = 1 if clamp is True else int(clamp or 0)
+if torch_threads is not None and int(torch_threads) > 0:
     try:
         import torch
-        torch.set_num_threads(torch_threads)
+        torch.set_num_threads(int(torch_threads))
     except Exception:
         pass
-if cv2_threads > 0:
+if cv2_threads is not None and int(cv2_threads) > 0:
     try:
-        cv2.setNumThreads(cv2_threads)
-    except Exception:
-        pass
+        import cv2
+    except Exception as exc:
+        _compat.logger.warning("OpenCV thread limit not applied: %s", exc)
+    else:
+        try:
+            cv2.setNumThreads(int(cv2_threads))
+        except Exception as exc:
+            _compat.logger.warning("OpenCV thread limit not applied: %s", exc)
 ```
 
-Keep `clamp_torch_threads` as a backward-compatible fallback when `torch_threads` is absent.
+Keep `clamp_torch_threads` as a backward-compatible fallback when `torch_threads` is absent. When `cv2_threads` is absent (including `hardware_profile="off"`), leave OpenCV's existing thread setting unchanged rather than forcing one thread.
+
+In `hardware.py`, the `mode == "off"` branch must preserve explicit/environment thread overrides while clearing stale resolved metadata when no override exists. Validate overrides with the same 1..64 bounds as other modes, store them in both `RuntimeProfile` and `config.extra`, and use `None` in the profile when the legacy runtime behavior should remain in effect:
+
+```python
+_validate_override("torch_threads", torch_threads, 1, 64)
+_validate_override("cv2_threads", cv2_threads, 1, 64)
+profile = RuntimeProfile(
+    "cpu", int(workers), 1, torch_threads, cv2_threads,
+    int(config.image_decode_cache_mb), 4096, 32, (),
+)
+if torch_threads is None:
+    config.extra.pop("torch_threads", None)
+else:
+    config.extra["torch_threads"] = torch_threads
+if cv2_threads is None:
+    config.extra.pop("cv2_threads", None)
+else:
+    config.extra["cv2_threads"] = cv2_threads
+```
+
+Update `test_off_mode_clears_stale_gpu_metadata_but_preserves_resource_guards` to assert both thread keys are absent and both profile thread fields are `None`. Add a real CLI regression using `--hardware-profile off --torch-threads 4 --cv2-threads 2 --dry-run` and assert the output reports `4` and `2`.
+
+In `_cli/config.py`, render absent profile thread values as `legacy-clamp` for torch and `unchanged` for OpenCV instead of printing a false fixed value.
 
 - [ ] **Step 4: Ensure memory guard uses resolved profile**
 
@@ -1142,13 +1586,13 @@ The resolved profile writes `batch_worker_memory_mb=4096`; explicit user values 
 
 - [ ] **Step 5: Run runtime tests**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_hardware_runtime.py tests/test_high_parallelism_2026_09_13.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_hardware_runtime.py tests/test_hardware_cli.py tests/test_high_parallelism_2026_09_13.py -q`
 Expected: PASS.
 
 - [ ] **Step 6: Commit**
 
 ```bash
-git add src/rlpe/_pipeline/runtime_init.py src/rlpe/_pipeline/runtime_streaming.py tests/test_hardware_runtime.py
+git add src/rlpe/_pipeline/runtime_init.py src/rlpe/_pipeline/runtime_streaming.py src/rlpe/hardware.py src/rlpe/_cli/config.py tests/test_hardware_runtime.py tests/test_hardware_cli.py
 git commit -m "perf: apply hardware-aware thread and memory limits"
 ```
 
@@ -1175,6 +1619,7 @@ git commit -m "perf: apply hardware-aware thread and memory limits"
 - [ ] **Step 1: Write failing CLI tests**
 
 ```python
+import pytest
 from rlpe.hardware import main
 
 
@@ -1190,11 +1635,35 @@ def test_hardware_check_output(capsys):
     output = capsys.readouterr().out
     assert "CPU" in output
     assert "Memory" in output
+
+
+def test_hardware_check_honors_env_overrides(monkeypatch, capsys):
+    from rlpe.hardware import GpuDevice, HardwareProfile
+
+    hardware = HardwareProfile(
+        96, 48, 96, 251 * 1024, None,
+        (GpuDevice(0, "NVIDIA GeForce RTX 4090", 24564, "570.195.03"),),
+        "12.4", "test",
+    )
+    monkeypatch.setattr("rlpe.hardware.detect_hardware", lambda: hardware)
+    monkeypatch.setenv("RLPE_HARDWARE_PROFILE", "cpu")
+    monkeypatch.setenv("RLPE_NUM_WORKERS", "7")
+    monkeypatch.setenv("RLPE_TORCH_THREADS", "3")
+    assert main(["--check"]) == 0
+    output = capsys.readouterr().out
+    assert "workers=7" in output
+    assert "torch_threads=3" in output
+
+
+def test_hardware_check_rejects_zero_workers_per_gpu(monkeypatch):
+    monkeypatch.setenv("RLPE_WORKERS_PER_GPU", "0")
+    with pytest.raises(ValueError, match="workers_per_gpu"):
+        main(["--check"])
 ```
 
 - [ ] **Step 2: Run tests and verify failure**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_hardware_check_cli.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_hardware_check_cli.py -q`
 Expected: FAIL because `main` does not exist.
 
 - [ ] **Step 3: Implement hardware CLI**
@@ -1208,7 +1677,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args(argv)
     hardware = detect_hardware()
-    profile = resolve_runtime_profile(hardware)
+    workers_per_gpu = _env_optional_int("RLPE_WORKERS_PER_GPU")
+    profile = resolve_runtime_profile(
+        hardware,
+        mode=os.environ.get("RLPE_HARDWARE_PROFILE", "auto"),
+        num_workers=_env_optional_int("RLPE_NUM_WORKERS"),
+        gpu_workers=_env_optional_int("RLPE_GPU_WORKERS"),
+        workers_per_gpu=workers_per_gpu if workers_per_gpu is not None else 1,
+        torch_threads=_env_optional_int("RLPE_TORCH_THREADS"),
+        cv2_threads=_env_optional_int("RLPE_CV2_THREADS"),
+        decode_cache_mb=_env_optional_int("RLPE_DECODE_CACHE_MB"),
+    )
     if args.json:
         print(json.dumps({"hardware": asdict(hardware), "runtime": asdict(profile)},
                          ensure_ascii=False, indent=2))
@@ -1241,8 +1720,8 @@ Wants=docker.service
 
 [Service]
 Type=simple
-User=rlpe
-Group=rlpe
+User=root
+Group=root
 WorkingDirectory=/opt/rlpe
 EnvironmentFile=-/etc/rlpe-hardware.env
 Environment="RLPE_HARDWARE_PROFILE=auto"
@@ -1253,7 +1732,7 @@ Environment="RLPE_CV2_THREADS=2"
 Environment="RLPE_DECODE_CACHE_MB=1024"
 Environment="RLPE_BATCH_WORKER_MEMORY_MB=4096"
 Environment="RLPE_LLM_GLOBAL_MAX_CONCURRENT=32"
-ExecStart=/home/rlpe/miniconda3/envs/rlpe/bin/python -m uvicorn rlpe.api.app:app --host 0.0.0.0 --port 8000 --workers 1
+ExecStart=/root/miniconda3/envs/rlpe/bin/python -m uvicorn rlpe.api.app:app --host 0.0.0.0 --port 8000 --workers 1
 Restart=always
 RestartSec=10
 
@@ -1298,7 +1777,7 @@ In `docs/guides/UBUNTU_DEPLOY.md`, replace the two-worker API recommendation wit
 
 - [ ] **Step 7: Run CLI tests**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_hardware_check_cli.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_hardware_check_cli.py -q`
 Expected: PASS.
 
 - [ ] **Step 8: Commit**
@@ -1323,7 +1802,7 @@ git commit -m "docs: add Ubuntu GPU-aware deployment templates"
 - [ ] **Step 1: Run focused hardware tests**
 
 ```bash
-D:/Program Files/ananconda3/envs/dev/python.exe -m pytest \
+D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest \
   tests/test_hardware_detection.py \
   tests/test_hardware_profile.py \
   tests/test_hardware_cli.py \
@@ -1339,7 +1818,7 @@ Expected: all PASS.
 - [ ] **Step 2: Run existing concurrency and worker regressions**
 
 ```bash
-D:/Program Files/ananconda3/envs/dev/python.exe -m pytest \
+D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest \
   tests/test_high_parallelism_2026_09_13.py \
   tests/test_phase59_cancel_fast.py \
   tests/test_phase69_sam2_unload.py \
@@ -1352,8 +1831,8 @@ Expected: all PASS.
 - [ ] **Step 3: Run ruff and format checks**
 
 ```bash
-D:/tmp/ruff013/Scripts/ruff.exe check src tests scripts production
-D:/tmp/ruff013/Scripts/ruff.exe format --check src tests scripts
+D:/Program Files/ananconda3/envs/rlpe/Scripts/ruff.exe check src tests scripts production
+D:/Program Files/ananconda3/envs/rlpe/Scripts/ruff.exe format --check src tests scripts
 ```
 
 Expected: all checks pass.
@@ -1361,22 +1840,24 @@ Expected: all checks pass.
 - [ ] **Step 4: Run mypy**
 
 ```bash
-D:/tmp/mypy114ci/Scripts/python.exe -m mypy src/rlpe/ --ignore-missing-imports --no-strict-optional --platform linux
+D:/Program Files/ananconda3/envs/rlpe/python.exe -m mypy src/rlpe/ --ignore-missing-imports --no-strict-optional --platform linux
 ```
 
 Expected: `Success: no issues found`.
 
 - [ ] **Step 5: Run full coverage in a clean worktree**
 
-Use the existing clean-worktree coverage procedure. Do not use the main working directory because the annotation session has parallel changes.
+Use the existing clean-worktree coverage procedure. Do not use the main working directory because the annotation session has parallel changes. Before validation, align the local `rlpe` environment with the CI pins `fastapi==0.136.3` and `starlette==1.0.0`; otherwise route/OpenAPI snapshot failures are environment drift rather than branch regressions.
 
 Expected: line coverage >= 70%, branch coverage >= 60%; all four shards pass.
 
 - [ ] **Step 6: Add server acceptance commands to the guide**
 
 ```bash
-python -m rlpe.hardware --check
-python -m rlpe.hardware --json
+RLPE_HARDWARE_PROFILE=cpu python -m rlpe.hardware --check
+RLPE_HARDWARE_PROFILE=cpu python -m rlpe.hardware --json
+RLPE_HARDWARE_PROFILE=gpu python -m rlpe.hardware --check
+RLPE_HARDWARE_PROFILE=gpu python -m rlpe.hardware --json
 
 nvidia-smi --query-gpu=index,name,memory.total,driver_version --format=csv
 
@@ -1389,13 +1870,14 @@ print("devices", torch.cuda.device_count())
 PY
 
 # CPU baseline
-rlpe run --pdf-dir /data/pdfs --work-dir /data/rlpe-cpu --hardware-profile cpu
+python -m rlpe --pdf-dir /data/pdfs --work-dir /data/rlpe-cpu --hardware-profile cpu
 
 # GPU profile
-rlpe run --pdf-dir /data/pdfs --work-dir /data/rlpe-gpu --hardware-profile gpu --gpu-workers 4 --workers-per-gpu 1 --torch-threads 4 --cv2-threads 2
+python -m rlpe --pdf-dir /data/pdfs --work-dir /data/rlpe-gpu --hardware-profile gpu --gpu-workers 4 --workers-per-gpu 1 --torch-threads 4 --cv2-threads 2
 
-# Observe per-card placement
-watch -n 1 nvidia-smi
+# Before starting the GPU benchmark, open another terminal and run:
+# watch -n 1 nvidia-smi
+# Keep it running while the four PDF workers are in flight.
 ```
 
 - [ ] **Step 7: Verify acceptance criteria**
@@ -1416,7 +1898,7 @@ git diff --name-only
 # Stage only this implementation's files; never use git add . or git add -A.
 git add -- \
   src/rlpe/hardware.py src/rlpe/config.py src/rlpe/config_io.py \
-  src/rlpe/_cli/_parser_build.py src/rlpe/_cli/runtime.py \
+  src/rlpe/_cli/_parser_build.py src/rlpe/_cli/config.py src/rlpe/_cli/runtime.py \
   src/rlpe/api/schemas.py src/rlpe/api/job_execution.py \
   src/rlpe/gui/constants.py src/rlpe/gui/pipeline_worker.py \
   src/rlpe/_pipeline/gpu_scheduler.py src/rlpe/_pipeline/runtime_streaming.py \

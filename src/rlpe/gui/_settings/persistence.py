@@ -13,6 +13,7 @@ from ..constants import (
     DEFAULT_GROBID_MAX_RETRIES,
     DEFAULT_GROBID_TIMEOUT,
     DEFAULT_GROBID_URL,
+    DEFAULT_HARDWARE_PROFILE,
     DEFAULT_LLM_BACKEND,
     DEFAULT_LLM_BUDGET,
     DEFAULT_LLM_MAX_RETRIES,
@@ -24,6 +25,7 @@ from ..constants import (
     DEFAULT_THEME,
     DEFAULT_YOLO_CONF,
     DEFAULT_YOLO_IOU,
+    HARDWARE_PROFILES,
     QS_KEY_LAST_DIR,
     QS_KEY_LAST_EXPORT_DIR,
     QS_KEY_THEME,
@@ -51,6 +53,7 @@ class _SettingsPersistenceMixin:
         _grobid_retries: Any
         _grobid_timeout: Any
         _grobid_url: Any
+        _hardware_profile: Any
         _lang_combo: Any
         _llm_backend: Any
         _llm_budget: Any
@@ -145,6 +148,17 @@ class _SettingsPersistenceMixin:
         self._ocr_lang.setText(self._qsettings.value("ocr_lang", DEFAULT_OCR_LANG))
         self._caption_window.setValue(_qint("caption_window", 2, RANGE_CAPTION_WINDOW))
         self._od_caption_window.setValue(_qint("od_caption_window", 5, RANGE_OD_CAPTION_WINDOW))
+
+        # Hardware profile — raw codes live in userData, friendly labels are display-only.
+        hardware_profile = str(
+            self._qsettings.value("hardware_profile", DEFAULT_HARDWARE_PROFILE)
+            or DEFAULT_HARDWARE_PROFILE
+        )
+        if hardware_profile not in HARDWARE_PROFILES:
+            hardware_profile = DEFAULT_HARDWARE_PROFILE
+        hardware_ix = self._hardware_profile.findData(hardware_profile)
+        if hardware_ix >= 0:
+            self._hardware_profile.setCurrentIndex(hardware_ix)
 
         # LLM
         llm_backend = str(self._qsettings.value("llm_backend", DEFAULT_LLM_BACKEND) or "")
@@ -349,6 +363,10 @@ class _SettingsPersistenceMixin:
         self._qsettings.setValue("caption_window", self._caption_window.value())
         self._qsettings.setValue("od_caption_window", self._od_caption_window.value())
 
+        # Hardware profile
+        hardware_code = self._hardware_profile.currentData() or self._hardware_profile.currentText()
+        self._qsettings.setValue("hardware_profile", hardware_code)
+
         # LLM (provider presets live in the API tab / shared file, F18)
         llm_backend_code = self._llm_backend.currentData() or self._llm_backend.currentText()
         self._qsettings.setValue("llm_backend", llm_backend_code)
@@ -514,6 +532,8 @@ class _SettingsPersistenceMixin:
                 "ocr_lang": self._ocr_lang.text() if self._ocr_lang.text() else DEFAULT_OCR_LANG,
                 "caption_window": self._caption_window.value(),
                 "od_caption_window": self._od_caption_window.value(),
+                "hardware_profile": self._hardware_profile.currentData()
+                or self._hardware_profile.currentText(),
                 "llm_backend": self._llm_backend.currentData() or self._llm_backend.currentText(),
                 "llm_prompt_lang": self._llm_prompt_lang.currentData()
                 or self._llm_prompt_lang.currentText(),

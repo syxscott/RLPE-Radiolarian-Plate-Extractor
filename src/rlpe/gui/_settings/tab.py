@@ -32,6 +32,7 @@ class SettingsTab(_SettingsFormMixin, _SettingsPersistenceMixin, QWidget):
         "ocr_lang",
         "caption_window",
         "od_caption_window",
+        "hardware_profile",
         "llm_backend",
         "data_outbound_policy",
         "llm_prompt_lang",

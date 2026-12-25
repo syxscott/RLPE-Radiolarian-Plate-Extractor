@@ -29,9 +29,10 @@ from typing import Any
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 
 from ..config import PipelineConfig
+from ..hardware import apply_hardware_profile
 from ..pipeline import RadiolarianPipeline
 from ..utils import stable_id
-from .constants import DEFAULT_LLM_BACKEND
+from .constants import DEFAULT_LLM_BACKEND, DEFAULT_NUM_WORKERS
 from .utils import get_gui_logger
 
 
@@ -338,8 +339,10 @@ class PipelineWorker(QThread):
         names without touching the CLI.
         """
         s = dict(self._settings)
+        hardware_raw = s.get("hardware_profile")
+        hardware_mode = None if hardware_raw in (None, "auto") else hardware_raw
         # Numeric coercion w/ defaults
-        num_workers = int(s.get("num_workers", 1))
+        num_workers = int(s.get("num_workers", DEFAULT_NUM_WORKERS))
         num_workers = max(1, min(num_workers, 32))
         min_panel_score = float(s.get("min_panel_score", 0.80))
         min_panel_score = max(0.0, min(min_panel_score, 1.0))
@@ -447,6 +450,24 @@ class PipelineWorker(QThread):
             yolo_conf_threshold=float(s.get("yolo_conf_threshold", 0.25)),
             yolo_iou_threshold=float(s.get("yolo_iou_threshold", 0.45)),
             extra=extra,
+        )
+        # The hardware-profile selector is authoritative in the GUI; the
+        # legacy Use-GPU checkbox must not create a contradictory profile.
+        cfg._explicit_fields.discard("use_gpu")
+        explicit_num_workers = (
+            None
+            if hardware_raw in (None, "auto") and num_workers == DEFAULT_NUM_WORKERS
+            else num_workers
+        )
+        apply_hardware_profile(
+            cfg,
+            mode=hardware_mode,
+            explicit_num_workers=explicit_num_workers,
+            gpu_workers=s.get("gpu_workers"),
+            workers_per_gpu=s.get("workers_per_gpu"),
+            torch_threads=s.get("torch_threads"),
+            cv2_threads=s.get("cv2_threads"),
+            decode_cache_mb=s.get("image_decode_cache_mb"),
         )
         # Ensure the single input PDF is in the work_dir's input/
         # so the pipeline's ``pdf_dir.glob("*.pdf")`` finds it.

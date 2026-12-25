@@ -296,6 +296,8 @@ STRINGS = {
     "settab.ocr.lang.placeholder": "English, 中文 (简体), 日本語…",
     "settab.ocr.caption_window": "Caption window (GROBID):",
     "settab.ocr.od_caption_window": "OD caption window:",
+    "settab.hardware": "Hardware Profile",
+    "settab.hardware.profile": "Hardware profile:",
     "settab.llm": "LLM API",
     "settab.llm.backend": "LLM backend:",
     "settab.llm.base_url": "API base URL:",

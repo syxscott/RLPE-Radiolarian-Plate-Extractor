@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import _compat
+from .gpu_scheduler import GpuSlotCancelled, shared_gpu_slot_pool
 
 if TYPE_CHECKING:
     pass
@@ -101,7 +102,21 @@ class RuntimeStreamingMixin:
                     mem_raw,
                 )
                 per_worker_mb = 2048
-            total_mb = _compat._total_physical_memory_mb()
+            total_mb = None
+            effective_raw = self.config.extra.get("effective_memory_mb")
+            if effective_raw is not None:
+                try:
+                    effective_mb = int(effective_raw)
+                except (TypeError, ValueError):
+                    _compat.logger.debug(
+                        "run: bad effective_memory_mb=%r — falling back to host RAM",
+                        effective_raw,
+                    )
+                else:
+                    if effective_mb > 0:
+                        total_mb = effective_mb
+            if total_mb is None:
+                total_mb = _compat._total_physical_memory_mb()
             capped = _compat._memory_capped_workers(pool_workers, total_mb, per_worker_mb)
             if capped < pool_workers:
                 _compat.logger.warning(
@@ -115,6 +130,7 @@ class RuntimeStreamingMixin:
                 )
                 pool_workers = capped
         pool = ThreadPoolExecutor(max_workers=pool_workers)
+        gpu_pool = None
         try:
             # Audit 2026-09-01 (architectural P0 #4): per-paper
             # checkpoint + --resume. Read each ``_checkpoints/<stem>.done``
@@ -214,13 +230,47 @@ class RuntimeStreamingMixin:
             # from every paper and writes the aggregate once.
             # (2026-09-13: ``isolation`` is now read before pool creation
             # for the memory guard; reused here.)
+            gpu_ids = tuple(int(item) for item in self.config.extra.get("gpu_ids", []))
+            workers_per_gpu = int(self.config.extra.get("workers_per_gpu", 1))
+            if gpu_ids and isolation != "subprocess":
+                gpu_count = int(self.config.extra.get("gpu_count", len(gpu_ids)))
+                if len(gpu_ids) > 1 or gpu_ids[0] != 0 or gpu_count > 1:
+                    raise ValueError(
+                        "in-process GPU execution requires a single physical GPU 0; "
+                        "use batch_isolation='subprocess' for multi-GPU or nonzero GPU ids"
+                    )
+                if self.config.yolo_device == "auto":
+                    self.config.yolo_device = "0"
+                if self.config.sam2_device == "auto":
+                    self.config.sam2_device = "cuda"
+            gpu_pool = shared_gpu_slot_pool(gpu_ids, workers_per_gpu)
             if isolation == "subprocess":
                 worker_config_path = self._dump_worker_config(effective_workers=pool_workers)
-                submit_fn = lambda p: self._process_one_pdf_in_subprocess(  # noqa: E731
-                    p, worker_config_path
-                )
-            else:
-                submit_fn = self._process_one_pdf
+
+            def _submit_with_gpu(pdf_path: Path) -> list[dict[str, Any]]:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise _compat.PipelineCancelledError("cancelled before GPU slot acquisition")
+                try:
+                    gpu_id = gpu_pool.acquire(cancel_event=cancel_event)
+                except GpuSlotCancelled as exc:
+                    raise _compat.PipelineCancelledError(
+                        "cancelled while waiting for GPU slot"
+                    ) from exc
+                try:
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise _compat.PipelineCancelledError("cancelled after GPU slot acquisition")
+                    if isolation == "subprocess":
+                        return self._process_one_pdf_in_subprocess(
+                            pdf_path,
+                            worker_config_path,
+                            gpu_id=gpu_id,
+                            runtime_profile=self.config.extra,
+                        )
+                    return self._process_one_pdf(pdf_path)
+                finally:
+                    gpu_pool.release(gpu_id)
+
+            submit_fn = _submit_with_gpu
             # 2026-09-13 (high-parallelism): stagger the initial wave of
             # subprocess spawns (auto: 15s at 8+ workers) so N workers
             # don't import torch / load OCR+SAM2 checkpoints at the same
@@ -395,6 +445,8 @@ class RuntimeStreamingMixin:
                 # shutdown may already have been called from the cancel
                 # branch — ignore the resulting RuntimeError.
                 pass
+            if gpu_pool is not None:
+                gpu_pool.close()
             if isolation == "subprocess":
                 # The worker config contains resolved credentials. It is
                 # only needed while child processes are running.

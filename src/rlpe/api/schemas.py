@@ -225,6 +225,11 @@ class JobOptions(BaseModel):
     grobid_url: str | None = None
     ocr_backend: str | None = None  # "paddleocr" | "easyocr"
     num_workers: int | None = None  # 1..32
+    hardware_profile: str | None = None
+    gpu_workers: int | None = None
+    workers_per_gpu: int | None = None
+    torch_threads: int | None = None
+    cv2_threads: int | None = None
     min_panel_score: float | None = None  # 0.0..1.0
     # ---- Phase 28 caption-pairing page-distance windows ----
     # caption_window: GROBID path lookup window (default 2). Increase
@@ -306,6 +311,22 @@ class JobOptions(BaseModel):
             return None
         if v not in {"subprocess", "inprocess"}:
             raise ValueError(f"batch_isolation must be 'subprocess' or 'inprocess', got {v!r}")
+        return v
+
+    @field_validator("hardware_profile")
+    @classmethod
+    def _validate_hardware_profile(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        if v not in {"auto", "gpu", "cpu", "off"}:
+            raise ValueError("hardware_profile must be auto, gpu, cpu, or off")
+        return v
+
+    @field_validator("gpu_workers", "workers_per_gpu", "torch_threads", "cv2_threads")
+    @classmethod
+    def _validate_positive_hardware_int(cls, v: int | None) -> int | None:
+        if v is not None and v < 1:
+            raise ValueError("hardware worker/thread values must be >= 1")
         return v
 
     @field_validator("llm_thinking_budget_tokens")

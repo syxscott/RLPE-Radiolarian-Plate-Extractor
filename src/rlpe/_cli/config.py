@@ -34,6 +34,20 @@ class UserError(Exception):
 EXAMPLE_CONFIG_FILENAME = "config.json"
 EXAMPLE_CONFIG_DIRNAME = ".rlpe"
 
+# Fields whose dataclass defaults are fallbacks, not explicit user choices.
+# Null/omitted values in a config file must not mask CLI/env auto-detection.
+_AUTO_CONFIG_FIELDS = {
+    "use_gpu",
+    "num_workers",
+    "hardware_profile",
+    "gpu_workers",
+    "workers_per_gpu",
+    "torch_threads",
+    "cv2_threads",
+    "sam2_device",
+    "image_decode_cache_mb",
+}
+
 
 EXAMPLE_CONFIG_BODY = json.dumps(
     {
@@ -50,7 +64,13 @@ EXAMPLE_CONFIG_BODY = json.dumps(
         "ocr_backend": "paddleocr",
         "ocr_lang": "en",
         "taxon_model": "en_eco",
-        "num_workers": 4,
+        "num_workers": None,
+        "hardware_profile": None,
+        "gpu_workers": None,
+        "workers_per_gpu": None,
+        "torch_threads": None,
+        "cv2_threads": None,
+        "sam2_device": None,
         "min_panel_score": 0.8,
         "render_dpi": 200,
         "save_intermediate": False,
@@ -302,6 +322,10 @@ def _maybe_load_config(args: argparse.Namespace) -> dict | None:
 
     payload: dict[str, object] = asdict(cfg)
     payload["_config_extra"] = dict(cfg.extra or {})
+    raw_payload = json.loads(config_path.read_text(encoding="utf-8"))
+    payload["_config_explicit_fields"] = {
+        key for key, value in raw_payload.items() if value is not None
+    }
     return payload
 
 
@@ -317,6 +341,8 @@ def _prepare_run(args: argparse.Namespace) -> int | None:
     # example on disk even if their CLI invocation has a typo.
     config_payload = _maybe_load_config(args)
     if config_payload is not None:
+        explicit_config_fields = set(config_payload.get("_config_explicit_fields", set()))
+        args._config_explicit_fields = explicit_config_fields
         # CLI flags always win, including an explicit value that happens
         # to equal the parser default. The parser records actual option
         # presence separately from the resolved Namespace values.
@@ -330,6 +356,8 @@ def _prepare_run(args: argparse.Namespace) -> int | None:
         }
         for key, value in config_payload.items():
             if key.startswith("_"):
+                continue
+            if key in _AUTO_CONFIG_FIELDS and key not in explicit_config_fields:
                 continue
             arg_name = arg_map.get(key, key)
             if not hasattr(args, arg_name):
@@ -357,12 +385,17 @@ def _prepare_run(args: argparse.Namespace) -> int | None:
     # CI smoke tests still exercise the parser, path expansion,
     # and config-loading code paths.
     if getattr(args, "dry_run", False):
-        _run_dry(args)
-        return 0
+        # Reuse the runtime config/profile path so dry-run reports the same
+        # resolved worker/thread/cache values a real run would use.
+        from .runtime import _run_pipeline
+
+        return _run_pipeline(args)
     return None
 
 
-def _run_dry(args: argparse.Namespace) -> None:
+def _run_dry(
+    args: argparse.Namespace, *, cfg: Any | None = None, profile: Any | None = None
+) -> None:
     """Audit 2026-08-19 Phase 6C (NIT-3): print a resolved-config
     snapshot and exit.
 
@@ -388,8 +421,67 @@ def _run_dry(args: argparse.Namespace) -> None:
     _flush_print(f"  --pdf-dir     : {args.pdf_dir}")
     _flush_print(f"  --work-dir    : {args.work_dir}")
     _flush_print(f"  --output-dir  : {args.output_dir}")
-    _flush_print(f"  --num-workers : {args.num_workers}")
-    _flush_print(f"  --use-gpu     : {args.use_gpu}")
+    num_workers = cfg.num_workers if cfg is not None else args.num_workers
+    use_gpu = cfg.use_gpu if cfg is not None else args.use_gpu
+    if profile is not None:
+        hardware_profile = profile.mode
+        gpu_workers = len(profile.gpu_ids) if profile.mode == "gpu" else None
+        workers_per_gpu = profile.workers_per_gpu
+        torch_threads = profile.torch_threads
+        cv2_threads = profile.cv2_threads
+        decode_cache_mb = profile.decode_cache_mb
+        gpu_ids = list(profile.gpu_ids)
+    else:
+        hardware_profile = getattr(args, "hardware_profile", None) or "auto"
+        gpu_workers = getattr(args, "gpu_workers", None)
+        workers_per_gpu = getattr(args, "workers_per_gpu", None)
+        if workers_per_gpu is None:
+            workers_per_gpu = 1
+        torch_threads = getattr(args, "torch_threads", None)
+        cv2_threads = getattr(args, "cv2_threads", None)
+        decode_cache_mb = getattr(args, "image_decode_cache_mb", None)
+        if decode_cache_mb is None:
+            decode_cache_mb = 256
+        gpu_ids = []
+    sam2_device = (
+        cfg.sam2_device if cfg is not None else (getattr(args, "sam2_device", None) or "auto")
+    )
+    batch_isolation = (
+        cfg.extra.get("batch_isolation")
+        if cfg is not None
+        else getattr(args, "batch_isolation", None)
+    )
+    batch_spawn_stagger_sec = (
+        cfg.extra.get("batch_spawn_stagger_sec", -1.0)
+        if cfg is not None
+        else getattr(args, "batch_spawn_stagger_sec", -1.0)
+    )
+    batch_worker_memory_mb = (
+        cfg.extra.get("batch_worker_memory_mb", 2048)
+        if cfg is not None
+        else getattr(args, "batch_worker_memory_mb", 2048)
+    )
+    llm_global_max_concurrent = (
+        cfg.extra.get("llm_global_max_concurrent", 0)
+        if cfg is not None
+        else getattr(args, "llm_global_max_concurrent", 0)
+    )
+    torch_threads_display = torch_threads if torch_threads is not None else "legacy-clamp"
+    cv2_threads_display = cv2_threads if cv2_threads is not None else "unchanged"
+    _flush_print(f"  --num-workers : {num_workers}")
+    _flush_print(f"  --use-gpu     : {use_gpu}")
+    _flush_print(f"  --hardware-profile : {hardware_profile}")
+    _flush_print(f"  --gpu-workers : {gpu_workers}")
+    _flush_print(f"  --workers-per-gpu : {workers_per_gpu}")
+    _flush_print(f"  --torch-threads : {torch_threads_display}")
+    _flush_print(f"  --cv2-threads : {cv2_threads_display}")
+    _flush_print(f"  --sam2-device : {sam2_device}")
+    _flush_print(f"  --image-decode-cache-mb : {decode_cache_mb}")
+    _flush_print(f"  --gpu-ids : {gpu_ids}")
+    _flush_print(f"  --batch-isolation : {batch_isolation}")
+    _flush_print(f"  --batch-spawn-stagger-sec : {batch_spawn_stagger_sec}")
+    _flush_print(f"  --batch-worker-memory-mb : {batch_worker_memory_mb}")
+    _flush_print(f"  --llm-global-max-concurrent : {llm_global_max_concurrent}")
     _flush_print(f"  --ocr-backend : {args.ocr_backend}")
     _flush_print(f"  --ocr-lang    : {args.ocr_lang}")
     _flush_print(f"  --llm-prompt-lang: {args.llm_prompt_lang}")

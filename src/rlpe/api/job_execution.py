@@ -121,6 +121,11 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
             "llm_base_url",
             "llm_model",
             "batch_isolation",
+            "hardware_profile",
+            "gpu_workers",
+            "workers_per_gpu",
+            "torch_threads",
+            "cv2_threads",
             "llm_enable_thinking",
             "llm_thinking_budget_tokens",
             "llm_max_output_tokens",
@@ -282,6 +287,28 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
         # second time. ``_apply_job_option_routes`` above owns them now, and
         # it runs before the coercion-sensitive ``PipelineConfig`` call.
         cfg = _compat.PipelineConfig(**pipeline_kwargs)
+        from ..config import AUTO_MANAGED_CONFIG_FIELDS
+
+        for _field in AUTO_MANAGED_CONFIG_FIELDS:
+            if options.get(_field) is not None:
+                cfg._explicit_fields.add(_field)
+            else:
+                cfg._explicit_fields.discard(_field)
+
+        from ..hardware import apply_hardware_profile
+
+        profile = apply_hardware_profile(
+            cfg,
+            mode=options.get("hardware_profile"),
+            explicit_num_workers=options.get("num_workers"),
+            gpu_workers=options.get("gpu_workers"),
+            workers_per_gpu=options.get("workers_per_gpu"),
+            torch_threads=options.get("torch_threads"),
+            cv2_threads=options.get("cv2_threads"),
+            decode_cache_mb=options.get("image_decode_cache_mb"),
+        )
+        if profile.mode == "gpu" and options.get("batch_isolation") is None:
+            cfg.extra["batch_isolation"] = "subprocess"
 
         # If using LLM, register a web-popup fallback handler.
         if str(extra.get("llm_backend", "")).lower() in {

@@ -75,18 +75,32 @@ class RuntimeInitMixin:
         # True → 1 thread (max stability, ~4x slower OCR), an integer
         # N → N threads (measured: 4 threads is 3.2x faster than 1 and
         # empirically stable on this machine), False → no clamp.
-        _clamp = self.config.extra.get("clamp_torch_threads", True)
-        _clamp_n = 1 if _clamp is True else int(_clamp or 0)
-        if _clamp_n > 0:
+        # Resolved hardware profiles may set explicit torch/OpenCV thread
+        # counts. Keep the legacy torch clamp as a fallback only when
+        # torch_threads is absent; leave OpenCV unchanged unless cv2_threads
+        # is explicitly resolved.
+        torch_threads = self.config.extra.get("torch_threads")
+        cv2_threads = self.config.extra.get("cv2_threads")
+        if torch_threads is None:
+            clamp = self.config.extra.get("clamp_torch_threads", True)
+            torch_threads = 1 if clamp is True else int(clamp or 0)
+        if torch_threads is not None and int(torch_threads) > 0:
             try:
-                import torch as _torch
+                import torch
 
-                _torch.set_num_threads(_clamp_n)
-                _compat.logger.info(
-                    "torch intra-op threads clamped to %d (Arrow Lake conv stability)", _clamp_n
-                )
-            except Exception:  # torch absent / clamp refused — proceed
+                torch.set_num_threads(int(torch_threads))
+            except Exception:
                 pass
+        if cv2_threads is not None and int(cv2_threads) > 0:
+            try:
+                import cv2
+            except Exception as exc:
+                _compat.logger.warning("OpenCV thread limit not applied: %s", exc)
+            else:
+                try:
+                    cv2.setNumThreads(int(cv2_threads))
+                except Exception as exc:
+                    _compat.logger.warning("OpenCV thread limit not applied: %s", exc)
         # Phase 29: forward retry + timeout knobs from the config
         # ``extra`` dict. Defaults match legacy behaviour (3 retries,
         # 300s timeout) — only operators who pass ``--grobid-max-retries``
@@ -147,6 +161,7 @@ class RuntimeInitMixin:
         self.segmenter = _compat.PanelSegmenter(
             config=_compat.SegmentationConfig(
                 score_threshold=config.min_panel_score,
+                sam2_device=config.sam2_device,
                 grid_size=int(config.extra.get("sam2_grid_size", 6)),
                 max_point_prompts=int(config.extra.get("sam2_max_point_prompts", 48)),
                 max_box_prompts=int(config.extra.get("sam2_max_box_prompts", 24)),

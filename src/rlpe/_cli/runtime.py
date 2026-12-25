@@ -72,14 +72,19 @@ def _run_pipeline(args: argparse.Namespace) -> int:
     # OCR / SAM2 / GROBID stack long before they help throughput. A user
     # typo (e.g. ``--num-workers 0``) would otherwise crash the pool
     # at submit time. Silently clamping matches what most CLI tools do.
-    args.num_workers = max(MIN_NUM_WORKERS, min(MAX_NUM_WORKERS, int(args.num_workers)))
-    # Resolve --use-gpu: explicit flag wins, else auto-detect CUDA.
+    dry_run = bool(getattr(args, "dry_run", False))
+    if args.num_workers is not None:
+        args.num_workers = max(MIN_NUM_WORKERS, min(MAX_NUM_WORKERS, int(args.num_workers)))
+    # Resolve --use-gpu without pre-empting the hardware profile. CPU/auto/GPU
+    # runs get their final value from apply_hardware_profile below; only "off"
+    # keeps the legacy CUDA auto-detection because it disables profile management.
+    requested_mode = args.hardware_profile or os.environ.get("RLPE_HARDWARE_PROFILE", "auto")
     if args.use_gpu is None:
-        try:
-            import torch
+        if requested_mode == "off":
+            from ..hardware import _cuda_runtime_available
 
-            use_gpu_flag = bool(torch.cuda.is_available())
-        except ImportError:
+            use_gpu_flag = _cuda_runtime_available()
+        else:
             use_gpu_flag = False
     else:
         use_gpu_flag = bool(args.use_gpu)
@@ -92,7 +97,13 @@ def _run_pipeline(args: argparse.Namespace) -> int:
         ocr_backend=args.ocr_backend,
         taxon_model=args.taxon_model,
         use_gpu=use_gpu_flag,
-        num_workers=args.num_workers,
+        num_workers=args.num_workers if args.num_workers is not None else 4,
+        hardware_profile=args.hardware_profile or "auto",
+        gpu_workers=args.gpu_workers,
+        workers_per_gpu=args.workers_per_gpu if args.workers_per_gpu is not None else 1,
+        torch_threads=args.torch_threads,
+        cv2_threads=args.cv2_threads,
+        sam2_device=args.sam2_device or "auto",
         min_panel_score=args.min_panel_score,
         render_dpi=args.render_dpi,
         save_intermediate=args.save_intermediate,
@@ -259,24 +270,72 @@ def _run_pipeline(args: argparse.Namespace) -> int:
             "fallback_llm_backend": args.fallback_llm_backend,
         },
     )
+    from ..config import AUTO_MANAGED_CONFIG_FIELDS
+
+    _explicit_run_fields = set(getattr(args, "_explicit_cli_args", set())) | set(
+        getattr(args, "_config_explicit_fields", set())
+    )
+    for _field in AUTO_MANAGED_CONFIG_FIELDS:
+        if _field in _explicit_run_fields:
+            cfg._explicit_fields.add(_field)
+        else:
+            cfg._explicit_fields.discard(_field)
+    # Leave the stagger unset when neither the CLI nor a config file set it,
+    # so apply_hardware_profile can apply RLPE_BATCH_SPAWN_STAGGER_SEC.
+    if (
+        args.batch_spawn_stagger_sec == -1.0
+        and "batch_spawn_stagger_sec" not in getattr(args, "_config_extra", {})
+        and "batch_spawn_stagger_sec" not in getattr(args, "_explicit_cli_args", set())
+    ):
+        cfg.extra.pop("batch_spawn_stagger_sec", None)
+    # Do not let parser defaults mask environment/profile fallbacks for the
+    # resource guards. Explicit CLI/config values (including 0) stay put.
+    config_extra = getattr(args, "_config_extra", {})
+    explicit_cli_args: set[str] = getattr(args, "_explicit_cli_args", set())
+    for guard_key, guard_default in (
+        ("batch_worker_memory_mb", 2048),
+        ("llm_global_max_concurrent", 0),
+    ):
+        if guard_key in config_extra and guard_key not in explicit_cli_args:
+            cfg.extra[guard_key] = config_extra[guard_key]
+        elif getattr(args, guard_key) == guard_default and guard_key not in explicit_cli_args:
+            cfg.extra.pop(guard_key, None)
+    from ..hardware import apply_hardware_profile
+
+    profile = apply_hardware_profile(
+        cfg,
+        mode=args.hardware_profile,
+        explicit_num_workers=args.num_workers,
+        gpu_workers=args.gpu_workers,
+        workers_per_gpu=args.workers_per_gpu,
+        torch_threads=args.torch_threads,
+        cv2_threads=args.cv2_threads,
+        decode_cache_mb=args.image_decode_cache_mb,
+        use_gpu=args.use_gpu,
+    )
+    if args.sam2_device is not None:
+        cfg.sam2_device = args.sam2_device
+    if dry_run:
+        _compat._run_dry(args, cfg=cfg, profile=profile)
+        return 0
     # F18: --llm-profile materializes a saved preset into this run's
     # extra WITHOUT mutating the saved active-preset pointer. Explicit
     # --llm-api-key/--llm-base-url/--llm-model flags win per-field.
     if getattr(args, "llm_profile", None):
         from ..llm_settings import list_providers
 
-        profile = next(
+        llm_profile = next(
             (pr for pr in list_providers() if pr.name == args.llm_profile.strip()),
             None,
         )
-        if profile is None:
+        if llm_profile is None:
             available = ", ".join(pr.name for pr in list_providers()) or "(none saved)"
             _compat._flush_print(
                 f"ERROR: --llm-profile {args.llm_profile!r} not found. Saved presets: {available}"
             )
             return 2
-        _compat._apply_llm_profile_to_extra(cfg.extra, profile)
-        _compat._flush_print(f"  --llm-profile  : {profile.name} ({profile.model or '?'})")
+        _compat._apply_llm_profile_to_extra(cfg.extra, llm_profile)
+        _compat._flush_print(f"  --llm-profile  : {llm_profile.name} ({llm_profile.model or '?'})")
 
     # Inject LLM engine config. We only set ``llm_enhanced_mode`` if the user
     # passed the flag explicitly; default-ON behavior lives in pipeline.py.

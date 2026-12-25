@@ -27,8 +27,20 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
+import os
 import sys
 from pathlib import Path
+from typing import Any
+
+
+def _apply_gpu_id(config: Any, gpu_id: int | None) -> None:
+    if gpu_id is None:
+        return
+    config.yolo_device = "0"
+    if config.sam2_device == "auto":
+        config.sam2_device = "cuda"
+    config.extra["gpu_id"] = gpu_id
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -40,13 +52,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--config", required=True, help="Path to the worker config JSON")
     parser.add_argument("--pdf", required=True, help="Path to the PDF to process")
     parser.add_argument("--out", required=True, help="Path to write the rows JSON array")
+    parser.add_argument("--gpu-id", type=int, default=None)
     args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
     from rlpe.config_io import load_worker_config
     from rlpe.llm_usage import collect_llm_usage, merge_llm_usage
     from rlpe.pipeline import RadiolarianPipeline
 
     config = load_worker_config(Path(args.config))
+    _apply_gpu_id(config, args.gpu_id)
+    logging.getLogger(__name__).info(
+        "worker placement: physical_gpu_id=%s CUDA_VISIBLE_DEVICES=%r",
+        args.gpu_id,
+        os.environ.get("CUDA_VISIBLE_DEVICES"),
+    )
     pipe = RadiolarianPipeline(config)
     rows = pipe._process_one_pdf(Path(args.pdf))
 
@@ -78,8 +98,6 @@ def main(argv: list[str] | None = None) -> int:
             usage_path = out_path.with_suffix(".llm_usage.json")
             usage_path.write_text(json.dumps(usage, ensure_ascii=False), encoding="utf-8")
     except Exception:  # usage reporting must never fail the worker
-        import logging
-
         logging.getLogger(__name__).debug("worker llm-usage sidecar write failed", exc_info=True)
     # 2026-12-20 live-test fix (Liang 2021 Fig. 9): the worker's paper-level
     # range-chart and knowledge-graph captures live on the pipeline instance
@@ -87,8 +105,6 @@ def main(argv: list[str] | None = None) -> int:
     # subprocess isolation. Persist them next to the rows file; the parent
     # merges them into its own accumulators before writing run_output.json.
     try:
-        import logging
-
         from .utils import _json_default, drain_warnings
 
         artifacts = {
@@ -106,8 +122,6 @@ def main(argv: list[str] | None = None) -> int:
                 encoding="utf-8",
             )
     except Exception:  # artifact sidecar must never fail the worker
-        import logging
-
         logging.getLogger(__name__).debug("worker artifacts sidecar write failed", exc_info=True)
     return 0
 
