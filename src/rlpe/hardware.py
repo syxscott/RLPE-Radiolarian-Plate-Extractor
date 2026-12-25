@@ -46,9 +46,15 @@ def _clamp(value: int, low: int, high: int) -> int:
     return max(low, min(high, value))
 
 
-def _validate_override(name: str, value: int | None, minimum: int) -> None:
-    if value is not None and value < minimum:
+def _validate_override(
+    name: str, value: int | None, minimum: int, maximum: int | None = None
+) -> None:
+    if value is None:
+        return
+    if value < minimum:
         raise ValueError(f"{name} must be >= {minimum}")
+    if maximum is not None and value > maximum:
+        raise ValueError(f"{name} must be <= {maximum}")
 
 
 def resolve_runtime_profile(
@@ -66,11 +72,11 @@ def resolve_runtime_profile(
         raise ValueError(f"hardware_profile must be auto, gpu, cpu, or off; got {mode!r}")
     if workers_per_gpu < 1:
         raise ValueError("workers_per_gpu must be >= 1")
-    _validate_override("num_workers", num_workers, 1)
-    _validate_override("gpu_workers", gpu_workers, 1)
-    _validate_override("torch_threads", torch_threads, 1)
-    _validate_override("cv2_threads", cv2_threads, 1)
-    _validate_override("decode_cache_mb", decode_cache_mb, 0)
+    _validate_override("num_workers", num_workers, 1, 32)
+    _validate_override("gpu_workers", gpu_workers, 1, len(hardware.gpus) if hardware.gpus else None)
+    _validate_override("torch_threads", torch_threads, 1, 64)
+    _validate_override("cv2_threads", cv2_threads, 1, 64)
+    _validate_override("decode_cache_mb", decode_cache_mb, 0, 8192)
 
     use_gpu = mode == "gpu" or (mode == "auto" and bool(hardware.gpus))
     if mode == "gpu" and not hardware.gpus:
@@ -78,9 +84,12 @@ def resolve_runtime_profile(
 
     if use_gpu:
         detected_gpu_workers = min(len(hardware.gpus), max(1, hardware.physical_cpus // 8))
-        gpu_count = detected_gpu_workers if gpu_workers is None else gpu_workers
-        gpu_count = _clamp(gpu_count, 1, len(hardware.gpus))
-        workers = gpu_count * workers_per_gpu if num_workers is None else num_workers
+        gpu_count = (
+            _clamp(detected_gpu_workers, 1, len(hardware.gpus))
+            if gpu_workers is None
+            else gpu_workers
+        )
+        workers = _clamp(gpu_count * workers_per_gpu, 1, 32) if num_workers is None else num_workers
         default_torch = _clamp(hardware.physical_cpus // (gpu_count * 3), 2, 8)
         gpu_ids = tuple(gpu.index for gpu in hardware.gpus[:gpu_count])
     else:
@@ -88,18 +97,16 @@ def resolve_runtime_profile(
         default_torch = 2
         gpu_ids = ()
 
-    workers = _clamp(int(workers), 1, 32)
+    workers = int(workers)
     total_mb = max(1, hardware.total_memory_mb)
     default_cache = _clamp(total_mb // max(1, workers * 32), 256, 1024)
     return RuntimeProfile(
         mode="gpu" if use_gpu else "cpu",
         num_workers=workers,
         workers_per_gpu=workers_per_gpu,
-        torch_threads=_clamp(int(default_torch if torch_threads is None else torch_threads), 1, 64),
-        cv2_threads=_clamp(int(2 if cv2_threads is None else cv2_threads), 1, 64),
-        decode_cache_mb=_clamp(
-            int(default_cache if decode_cache_mb is None else decode_cache_mb), 0, 8192
-        ),
+        torch_threads=int(default_torch if torch_threads is None else torch_threads),
+        cv2_threads=int(2 if cv2_threads is None else cv2_threads),
+        decode_cache_mb=int(default_cache if decode_cache_mb is None else decode_cache_mb),
         batch_worker_memory_mb=4096,
         llm_global_max_concurrent=32,
         gpu_ids=gpu_ids,

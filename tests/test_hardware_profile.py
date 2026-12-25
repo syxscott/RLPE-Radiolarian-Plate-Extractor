@@ -81,3 +81,18 @@ def test_gpu_mode_without_gpu_raises_clear_error():
 def test_invalid_values_raise_clear_errors(kwargs, message):
     with pytest.raises(ValueError, match=message):
         resolve_runtime_profile(_profile(_gpus()), **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"num_workers": 33}, "num_workers must be <= 32"),
+        ({"gpu_workers": 5}, "gpu_workers must be <= 4"),
+        ({"torch_threads": 65}, "torch_threads must be <= 64"),
+        ({"cv2_threads": 65}, "cv2_threads must be <= 64"),
+        ({"decode_cache_mb": 8193}, "decode_cache_mb must be <= 8192"),
+    ],
+)
+def test_explicit_values_above_maximum_raise_clear_errors(kwargs, message):
+    with pytest.raises(ValueError, match=message):
+        resolve_runtime_profile(_profile(_gpus()), **kwargs)
