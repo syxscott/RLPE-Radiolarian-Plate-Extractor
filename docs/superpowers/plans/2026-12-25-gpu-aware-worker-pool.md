@@ -1420,7 +1420,9 @@ git commit -m "fix: make SAM2 device configurable with CPU fallback"
 **Files:**
 - Modify: `src/rlpe/_pipeline/runtime_init.py`
 - Modify: `src/rlpe/_pipeline/runtime_streaming.py`
+- Modify: `src/rlpe/hardware.py`
 - Test: `tests/test_hardware_runtime.py`
+- Test: `tests/test_hardware_cli.py`
 
 **Interfaces:**
 - Consumes: `config.extra["torch_threads"]`, `config.extra["cv2_threads"]`, `config.image_decode_cache_mb`.
@@ -1434,13 +1436,63 @@ from rlpe.config import PipelineConfig
 
 
 def test_runtime_applies_torch_and_cv2_threads(tmp_path):
-    cfg = PipelineConfig(pdf_dir=tmp_path, work_dir=tmp_path / "w", hardware_profile="off")
-    cfg.extra.update({"torch_threads": 4, "cv2_threads": 2})
+    cfg = PipelineConfig(
+        pdf_dir=tmp_path,
+        work_dir=tmp_path / "w",
+        hardware_profile="off",
+        extra={"torch_threads": 4, "cv2_threads": 2, "clamp_torch_threads": False},
+    )
     with patch("torch.set_num_threads") as torch_threads, patch("cv2.setNumThreads") as cv2_threads:
         from rlpe.pipeline import RadiolarianPipeline
         RadiolarianPipeline(cfg)
         torch_threads.assert_called_once_with(4)
         cv2_threads.assert_called_once_with(2)
+
+
+def test_runtime_off_without_thread_overrides_preserves_legacy_clamp(tmp_path):
+    cfg = PipelineConfig(
+        pdf_dir=tmp_path,
+        work_dir=tmp_path / "w",
+        hardware_profile="off",
+        extra={"clamp_torch_threads": 3},
+    )
+    with patch("torch.set_num_threads") as torch_threads, patch("cv2.setNumThreads") as cv2_threads:
+        from rlpe.pipeline import RadiolarianPipeline
+        RadiolarianPipeline(cfg)
+        torch_threads.assert_called_once_with(3)
+        cv2_threads.assert_not_called()
+
+
+def test_runtime_memory_guard_uses_resolved_profile(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    from rlpe.pipeline import RadiolarianPipeline
+
+    pdf = tmp_path / "paper.pdf"
+    pdf.write_bytes(b"%PDF-1.4 stub")
+    cfg = PipelineConfig(
+        pdf_dir=tmp_path,
+        work_dir=tmp_path / "w",
+        num_workers=8,
+        extra={
+            "gpu_ids": [],
+            "workers_per_gpu": 1,
+            "batch_isolation": "subprocess",
+            "batch_worker_memory_mb": 4096,
+            "batch_spawn_stagger_sec": 0,
+        },
+    )
+    pipe = RadiolarianPipeline(cfg)
+    dump = Mock(return_value=tmp_path / "worker.json")
+    monkeypatch.setattr(pipe, "_dump_worker_config", dump)
+    monkeypatch.setattr(pipe, "_process_one_pdf_in_subprocess", lambda *args, **kwargs: [])
+    capped = Mock(return_value=3)
+    monkeypatch.setattr("rlpe._pipeline.runtime_streaming._compat._memory_capped_workers", capped)
+    monkeypatch.setattr(
+        "rlpe._pipeline.runtime_streaming._compat._total_physical_memory_mb", lambda: 251 * 1024
+    )
+    assert list(pipe.run_streaming()) == []
+    capped.assert_called_once_with(8, 251 * 1024, 4096)
+    dump.assert_called_once_with(effective_workers=3)
 ```
 
 - [ ] **Step 2: Run tests and verify failure**
@@ -1473,6 +1525,15 @@ if cv2_threads is not None and int(cv2_threads) > 0:
 
 Keep `clamp_torch_threads` as a backward-compatible fallback when `torch_threads` is absent. When `cv2_threads` is absent (including `hardware_profile="off"`), leave OpenCV's existing thread setting unchanged rather than forcing one thread.
 
+In `hardware.py`, the `mode == "off"` branch must clear stale thread metadata instead of writing fixed values:
+
+```python
+config.extra.pop("torch_threads", None)
+config.extra.pop("cv2_threads", None)
+```
+
+Update `test_off_mode_clears_stale_gpu_metadata_but_preserves_resource_guards` in `tests/test_hardware_cli.py` to assert both thread keys are absent after applying `off`.
+
 - [ ] **Step 4: Ensure memory guard uses resolved profile**
 
 In `runtime_streaming.py`, when `isolation == "subprocess"`:
@@ -1487,13 +1548,13 @@ The resolved profile writes `batch_worker_memory_mb=4096`; explicit user values 
 
 - [ ] **Step 5: Run runtime tests**
 
-Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_hardware_runtime.py tests/test_high_parallelism_2026_09_13.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_hardware_runtime.py tests/test_hardware_cli.py tests/test_high_parallelism_2026_09_13.py -q`
 Expected: PASS.
 
 - [ ] **Step 6: Commit**
 
 ```bash
-git add src/rlpe/_pipeline/runtime_init.py src/rlpe/_pipeline/runtime_streaming.py tests/test_hardware_runtime.py
+git add src/rlpe/_pipeline/runtime_init.py src/rlpe/_pipeline/runtime_streaming.py src/rlpe/hardware.py tests/test_hardware_runtime.py tests/test_hardware_cli.py
 git commit -m "perf: apply hardware-aware thread and memory limits"
 ```
 
