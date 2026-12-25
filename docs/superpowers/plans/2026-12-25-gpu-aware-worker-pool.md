@@ -1346,7 +1346,7 @@ Expected: FAIL because `SegmentationConfig` has no `sam2_device`.
 
 - [ ] **Step 3: Implement device selection**
 
-Add to `SegmentationConfig`:
+Append to the end of `SegmentationConfig` so existing positional constructor arguments keep their order:
 
 ```python
 sam2_device: str = "auto"
