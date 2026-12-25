@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import _compat
-from .gpu_scheduler import GpuSlotCancelled, GpuSlotPool
+from .gpu_scheduler import GpuSlotCancelled, shared_gpu_slot_pool
 
 if TYPE_CHECKING:
     pass
@@ -217,7 +217,7 @@ class RuntimeStreamingMixin:
             # for the memory guard; reused here.)
             gpu_ids = tuple(int(item) for item in self.config.extra.get("gpu_ids", []))
             workers_per_gpu = int(self.config.extra.get("workers_per_gpu", 1))
-            gpu_pool = GpuSlotPool(gpu_ids, workers_per_gpu) if gpu_ids else GpuSlotPool(())
+            gpu_pool = shared_gpu_slot_pool(gpu_ids, workers_per_gpu)
             if gpu_ids and isolation != "subprocess":
                 raise ValueError("multi-GPU scheduling requires batch_isolation='subprocess'")
             if isolation == "subprocess":

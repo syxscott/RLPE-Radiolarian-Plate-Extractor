@@ -37,6 +37,28 @@ def test_empty_gpu_pool_returns_none():
     pool.release(None)
 
 
+def test_shared_gpu_pool_reuses_process_wide_capacity():
+    from rlpe._pipeline.gpu_scheduler import shared_gpu_slot_pool
+
+    first = shared_gpu_slot_pool((0, 1), workers_per_gpu=1)
+    second = shared_gpu_slot_pool((0, 1), workers_per_gpu=1)
+    assert first is second
+    assert first.acquire() == 0
+    assert second.acquire() == 1
+    first.release(0)
+    second.release(1)
+
+
+def test_shared_gpu_pool_rejects_conflicting_capacity():
+    import pytest
+
+    from rlpe._pipeline.gpu_scheduler import shared_gpu_slot_pool
+
+    shared_gpu_slot_pool((2,), workers_per_gpu=1)
+    with pytest.raises(ValueError, match="workers_per_gpu"):
+        shared_gpu_slot_pool((2,), workers_per_gpu=2)
+
+
 def test_acquire_can_be_cancelled_while_all_gpus_are_busy():
     import threading
 
