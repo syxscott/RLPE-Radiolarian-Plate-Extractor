@@ -15,8 +15,6 @@ defaulting to "other" (backward-compatible), and:
 
 from __future__ import annotations
 
-import pytest
-
 from rlpe.ocr import OCRBackend, OCRToken, extract_species_tokens
 
 
@@ -29,26 +27,12 @@ def test_ocr_token_has_type_field():
     assert t2.token_type == "label"
 
 
-def test_recognize_panel_label_stamps_label_type():
+def test_recognize_panel_label_stamps_label_type(monkeypatch):
     """recognize_panel_label() must stamp token_type='label' on output."""
-    # We don't want to spin up PaddleOCR / EasyOCR — patch the
-    # internal _ocr_array to return one synthetic token per corner band.
+    # This test covers token stamping, not engine startup. Stub both the
+    # lazy initializer and OCR helper so no native model is constructed.
     backend = OCRBackend(backend="easyocr")
-    # Audit 2026-08-18: ``recognize_panel_label`` calls
-    # ``self._lazy_init()`` first; if the chosen backend can't
-    # import its engine (e.g. CI runners without easyocr / paddleocr
-    # installed), ``_lazy_init`` returns None and the function exits
-    # early with ``[]`` — the patched ``_ocr_array`` never runs.
-    # Skip the test in that environment rather than failing.
-    try:
-        engine = backend._lazy_init()
-    except Exception:
-        engine = None
-    if engine is None:
-        pytest.skip(
-            "OCR backend 'easyocr' is not installed; "
-            "recognize_panel_label cannot be exercised without it"
-        )
+    monkeypatch.setattr(backend, "_lazy_init", lambda: object())
 
     # Stub the internal helper so we don't need a real OCR engine.
     def _fake_ocr_array(img):

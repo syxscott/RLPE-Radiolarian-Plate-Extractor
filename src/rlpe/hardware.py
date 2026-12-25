@@ -279,6 +279,9 @@ def _available_cpus() -> int:
 
 
 def _windows_total_memory_mb() -> int:
+    # Keep Windows-only ctypes APIs out of non-Windows type checking.
+    if sys.platform != "win32":
+        return 0
     try:
         import ctypes
         from ctypes import wintypes

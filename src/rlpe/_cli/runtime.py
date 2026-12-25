@@ -282,7 +282,7 @@ def _run_pipeline(args: argparse.Namespace) -> int:
     # Do not let parser defaults mask environment/profile fallbacks for the
     # resource guards. Explicit CLI/config values (including 0) stay put.
     config_extra = getattr(args, "_config_extra", {})
-    explicit_cli_args = getattr(args, "_explicit_cli_args", set())
+    explicit_cli_args: set[str] = getattr(args, "_explicit_cli_args", set())
     for guard_key, guard_default in (
         ("batch_worker_memory_mb", 2048),
         ("llm_global_max_concurrent", 0),
@@ -316,18 +316,18 @@ def _run_pipeline(args: argparse.Namespace) -> int:
     if getattr(args, "llm_profile", None):
         from ..llm_settings import list_providers
 
-        profile = next(
+        llm_profile = next(
             (pr for pr in list_providers() if pr.name == args.llm_profile.strip()),
             None,
         )
-        if profile is None:
+        if llm_profile is None:
             available = ", ".join(pr.name for pr in list_providers()) or "(none saved)"
             _compat._flush_print(
                 f"ERROR: --llm-profile {args.llm_profile!r} not found. Saved presets: {available}"
             )
             return 2
-        _compat._apply_llm_profile_to_extra(cfg.extra, profile)
-        _compat._flush_print(f"  --llm-profile  : {profile.name} ({profile.model or '?'})")
+        _compat._apply_llm_profile_to_extra(cfg.extra, llm_profile)
+        _compat._flush_print(f"  --llm-profile  : {llm_profile.name} ({llm_profile.model or '?'})")
 
     # Inject LLM engine config. We only set ``llm_enhanced_mode`` if the user
     # passed the flag explicitly; default-ON behavior lives in pipeline.py.
