@@ -1038,6 +1038,16 @@ if gpu_ids and isolation != "subprocess":
     raise ValueError("multi-GPU scheduling requires batch_isolation='subprocess'")
 ```
 
+Before defining the closure, restore the worker config handoff:
+
+```python
+worker_config_path = (
+    self._dump_worker_config(effective_workers=pool_workers)
+    if isolation == "subprocess"
+    else None
+)
+```
+
 Replace the `submit_fn` block with:
 
 ```python
@@ -1115,6 +1125,8 @@ env = _build_worker_env(
 ```
 
 Add `--gpu-id` to the worker command only when `gpu_id is not None`.
+
+Add behavior regressions that call `run_streaming()` with mocked `_dump_worker_config` and `_process_one_pdf_in_subprocess` for both no-GPU and `gpu_ids=(0,)` subprocess paths. Assert the worker is called, no `UnboundLocalError` occurs, and the GPU path receives `gpu_id=0`.
 
 In `worker.py`:
 
