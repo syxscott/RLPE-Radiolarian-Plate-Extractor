@@ -558,14 +558,14 @@ if args.num_workers is not None:
     args.num_workers = max(MIN_NUM_WORKERS, min(MAX_NUM_WORKERS, int(args.num_workers)))
 ```
 
-`_prepare_run` already merges config-file fields into `args` unless the CLI flag was explicit, so a non-`None` value here means “CLI or config file explicitly set it”. After building `cfg` and before constructing `RadiolarianPipeline`:
+Because `_coerce(None)` returns the dataclass default, `_maybe_load_config` must also read the raw JSON and attach `_config_explicit_fields = {key for key, value in raw_payload.items() if value is not None}`. In `_prepare_run`, merge the auto-managed fields `{num_workers, hardware_profile, gpu_workers, workers_per_gpu, torch_threads, cv2_threads, sam2_device}` into `args` only when the key is in `_config_explicit_fields`; otherwise leave the parser's `None` intact so environment variables can apply. A non-`None` value here therefore means “CLI or config file explicitly set it”. After building `cfg` and before constructing `RadiolarianPipeline`:
 
 ```python
 from ..hardware import apply_hardware_profile
 
 profile = apply_hardware_profile(
     cfg,
-    mode=args.hardware_profile or "auto",
+    mode=args.hardware_profile,
     explicit_num_workers=args.num_workers,
     gpu_workers=args.gpu_workers,
     workers_per_gpu=args.workers_per_gpu,
@@ -577,7 +577,7 @@ if args.sam2_device is not None:
     cfg.sam2_device = args.sam2_device
 ```
 
-Update `EXAMPLE_CONFIG_BODY` in `_cli/config.py` with `hardware_profile`, `gpu_workers`, `workers_per_gpu`, `torch_threads`, `cv2_threads`, and `sam2_device`. Update the dry-run print to show the resolved values after `_run_pipeline` applies the profile.
+Update `EXAMPLE_CONFIG_BODY` in `_cli/config.py` so auto-managed fields are JSON `null`: `num_workers`, `hardware_profile`, `gpu_workers`, `workers_per_gpu`, `torch_threads`, `cv2_threads`, and `sam2_device`. This prevents the generated default config from masking `RLPE_HARDWARE_PROFILE` / `RLPE_NUM_WORKERS`. Add a regression test that loads the generated default config with `RLPE_HARDWARE_PROFILE=off` and `RLPE_NUM_WORKERS=2` and asserts CPU/off profile with two workers. Update the dry-run print to show the resolved values after `_run_pipeline` applies the profile.
 
 Implement `apply_hardware_profile` in `hardware.py`:
 
@@ -627,8 +627,14 @@ def apply_hardware_profile(
     config.extra["workers_per_gpu"] = profile.workers_per_gpu
     config.extra["torch_threads"] = profile.torch_threads
     config.extra["cv2_threads"] = profile.cv2_threads
-    config.extra["batch_worker_memory_mb"] = _env_optional_int("RLPE_BATCH_WORKER_MEMORY_MB") or profile.batch_worker_memory_mb
-    config.extra["llm_global_max_concurrent"] = _env_optional_int("RLPE_LLM_GLOBAL_MAX_CONCURRENT") or profile.llm_global_max_concurrent
+    if config.extra.get("batch_worker_memory_mb") is None:
+        config.extra["batch_worker_memory_mb"] = _env_optional_int("RLPE_BATCH_WORKER_MEMORY_MB")
+    if config.extra["batch_worker_memory_mb"] is None:
+        config.extra["batch_worker_memory_mb"] = profile.batch_worker_memory_mb
+    if config.extra.get("llm_global_max_concurrent") is None:
+        config.extra["llm_global_max_concurrent"] = _env_optional_int("RLPE_LLM_GLOBAL_MAX_CONCURRENT")
+    if config.extra["llm_global_max_concurrent"] is None:
+        config.extra["llm_global_max_concurrent"] = profile.llm_global_max_concurrent
     if "batch_spawn_stagger_sec" not in config.extra and os.environ.get("RLPE_BATCH_SPAWN_STAGGER_SEC"):
         config.extra["batch_spawn_stagger_sec"] = float(os.environ["RLPE_BATCH_SPAWN_STAGGER_SEC"])
     if profile.mode == "gpu" and config.extra.get("batch_isolation") is None:
@@ -662,9 +668,9 @@ git commit -m "feat: wire hardware profiles into config and CLI"
 **Interfaces:**
 - Consumes: `apply_hardware_profile()` from Task 3.
 - Produces:
-  - `JobOptions.hardware_profile: str = "auto"`
+  - `JobOptions.hardware_profile: str | None = None`
   - `JobOptions.gpu_workers: int | None = None`
-  - `JobOptions.workers_per_gpu: int = 1`
+  - `JobOptions.workers_per_gpu: int | None = None`
   - `JobOptions.torch_threads: int | None = None`
   - `JobOptions.cv2_threads: int | None = None`
   - GUI setting `hardware_profile` with values `auto|cpu|gpu|off`.
@@ -712,8 +718,59 @@ def test_default_job_options_gpu_profile_uses_subprocess(monkeypatch, tmp_path):
     opts = JobOptions()
     cfg = PipelineConfig(pdf_dir=tmp_path, work_dir=tmp_path / "work")
     cfg.extra["batch_isolation"] = opts.batch_isolation
-    apply_hardware_profile(cfg, mode=opts.hardware_profile, explicit_num_workers=opts.num_workers)
+    apply_hardware_profile(
+        cfg,
+        mode=opts.hardware_profile,
+        explicit_num_workers=opts.num_workers,
+        workers_per_gpu=opts.workers_per_gpu,
+        decode_cache_mb=opts.image_decode_cache_mb,
+    )
     assert cfg.extra["batch_isolation"] == "subprocess"
+
+
+def test_default_job_options_honors_env_off(monkeypatch, tmp_path):
+    from rlpe.config import PipelineConfig
+    from rlpe.hardware import apply_hardware_profile
+
+    monkeypatch.setenv("RLPE_HARDWARE_PROFILE", "off")
+    opts = JobOptions()
+    cfg = PipelineConfig(pdf_dir=tmp_path, work_dir=tmp_path / "work")
+    profile = apply_hardware_profile(
+        cfg,
+        mode=opts.hardware_profile,
+        explicit_num_workers=opts.num_workers,
+        workers_per_gpu=opts.workers_per_gpu,
+        decode_cache_mb=opts.image_decode_cache_mb,
+    )
+    assert profile.mode == "cpu"
+    assert profile.gpu_ids == ()
+
+
+def test_explicit_zero_decode_cache_survives_api_profile(monkeypatch, tmp_path):
+    from rlpe.config import PipelineConfig
+    from rlpe.hardware import GpuDevice, HardwareProfile, apply_hardware_profile
+
+    hardware = HardwareProfile(
+        logical_cpus=96,
+        physical_cpus=48,
+        available_cpus=96,
+        total_memory_mb=251 * 1024,
+        memory_limit_mb=None,
+        gpus=tuple(GpuDevice(i, "NVIDIA GeForce RTX 4090", 24564, "570.195.03") for i in range(4)),
+        cuda_toolkit_version="12.4",
+        source="test",
+    )
+    monkeypatch.setattr("rlpe.hardware.detect_hardware", lambda: hardware)
+    opts = JobOptions(image_decode_cache_mb=0)
+    cfg = PipelineConfig(pdf_dir=tmp_path, work_dir=tmp_path / "work")
+    apply_hardware_profile(
+        cfg,
+        mode=opts.hardware_profile,
+        explicit_num_workers=opts.num_workers,
+        workers_per_gpu=opts.workers_per_gpu,
+        decode_cache_mb=opts.image_decode_cache_mb,
+    )
+    assert cfg.image_decode_cache_mb == 0
 ```
 
 - [ ] **Step 2: Run tests and verify failure**
@@ -726,9 +783,9 @@ Expected: FAIL because JobOptions does not declare the fields.
 In `JobOptions`:
 
 ```python
-hardware_profile: str = "auto"
+hardware_profile: str | None = None
 gpu_workers: int | None = None
-workers_per_gpu: int = 1
+workers_per_gpu: int | None = None
 torch_threads: int | None = None
 cv2_threads: int | None = None
 ```
@@ -738,7 +795,9 @@ Add validators:
 ```python
 @field_validator("hardware_profile")
 @classmethod
-def _validate_hardware_profile(cls, v: str) -> str:
+def _validate_hardware_profile(cls, v: str | None) -> str | None:
+    if v is None:
+        return None
     if v not in {"auto", "gpu", "cpu", "off"}:
         raise ValueError("hardware_profile must be auto, gpu, cpu, or off")
     return v
@@ -760,12 +819,13 @@ from ..hardware import apply_hardware_profile
 
 profile = apply_hardware_profile(
     cfg,
-    mode=options.get("hardware_profile") or "auto",
+    mode=options.get("hardware_profile"),
     explicit_num_workers=options.get("num_workers"),
     gpu_workers=options.get("gpu_workers"),
-    workers_per_gpu=options.get("workers_per_gpu") or 1,
+    workers_per_gpu=options.get("workers_per_gpu"),
     torch_threads=options.get("torch_threads"),
     cv2_threads=options.get("cv2_threads"),
+    decode_cache_mb=options.get("image_decode_cache_mb"),
 )
 if profile.mode == "gpu" and options.get("batch_isolation") is None:
     cfg.extra["batch_isolation"] = "subprocess"
@@ -780,7 +840,7 @@ DEFAULT_HARDWARE_PROFILE: Final[str] = "auto"
 HARDWARE_PROFILES: Final[tuple[str, ...]] = ("auto", "gpu", "cpu", "off")
 ```
 
-In `gui/pipeline_worker.py`, read `hardware_profile = str(s.get("hardware_profile", "auto"))`. If the value is `auto` and the stored `num_workers` equals `DEFAULT_NUM_WORKERS`, pass `explicit_num_workers=None`; otherwise pass the stored value. Call `apply_hardware_profile` after constructing `cfg`.
+In `gui/pipeline_worker.py`, read `hardware_raw = s.get("hardware_profile")` and convert `None` or `"auto"` to `None` before calling `apply_hardware_profile`, so environment variables can apply. If the value is `auto` and the stored `num_workers` equals `DEFAULT_NUM_WORKERS`, pass `explicit_num_workers=None`; otherwise pass the stored value. Pass `workers_per_gpu=s.get("workers_per_gpu")` and `decode_cache_mb=s.get("image_decode_cache_mb")` without replacing `None` with defaults. Call `apply_hardware_profile` after constructing `cfg`.
 
 - [ ] **Step 6: Run API/GUI tests**
 
@@ -812,6 +872,7 @@ git commit -m "feat: expose hardware profiles through API and GUI"
   - `GpuSlotPool(gpu_ids: tuple[int, ...], workers_per_gpu: int = 1)`
   - `GpuSlotPool.acquire(cancel_event: threading.Event | None = None) -> int | None`
   - `GpuSlotPool.release(gpu_id: int | None) -> None`
+  - `_build_worker_env(base_env: dict[str, str], *, gpu_id: int | None, torch_threads: int) -> dict[str, str]`
   - `RadiolarianPipeline._process_one_pdf_in_subprocess(pdf_path, worker_config_path, *, gpu_id=None, runtime_profile=None)`
   - `rlpe.worker --gpu-id`
 
@@ -875,6 +936,27 @@ def test_acquire_can_be_cancelled_while_all_gpus_are_busy():
     thread.join(timeout=2)
     assert not thread.is_alive()
     assert len(errors) == 1
+
+
+def test_build_worker_env_masks_gpu_and_threads():
+    from rlpe._pipeline.batch import _build_worker_env
+
+    env = _build_worker_env({}, gpu_id=2, torch_threads=4)
+    assert env["CUDA_VISIBLE_DEVICES"] == "2"
+    assert env["RLPE_GPU_ID"] == "2"
+    assert env["RLPE_HARDWARE_PROFILE"] == "gpu"
+    assert env["OMP_NUM_THREADS"] == "4"
+    assert env["MKL_NUM_THREADS"] == "4"
+    assert env["OPENBLAS_NUM_THREADS"] == "4"
+
+
+def test_build_worker_env_cpu_path_keeps_base_env():
+    from rlpe._pipeline.batch import _build_worker_env
+
+    env = _build_worker_env({"KEEP": "yes"}, gpu_id=None, torch_threads=2)
+    assert env["KEEP"] == "yes"
+    assert "CUDA_VISIBLE_DEVICES" not in env
+    assert env["OMP_NUM_THREADS"] == "2"
 ```
 
 - [ ] **Step 2: Run tests and verify failure**
@@ -963,7 +1045,7 @@ def _submit_with_gpu(pdf_path: Path) -> list[dict[str, Any]]:
                 pdf_path,
                 worker_config_path,
                 gpu_id=gpu_id,
-                runtime_profile=self.config.extra.get("_runtime_profile"),
+                runtime_profile=self.config.extra,
             )
         return self._process_one_pdf(pdf_path)
     finally:
@@ -989,18 +1071,36 @@ def _process_one_pdf_in_subprocess(
 ) -> list[dict[str, Any]]:
 ```
 
-After `env = os.environ.copy()`:
+Add a module-level pure helper in `batch.py`:
 
 ```python
-if gpu_id is not None:
-    env["CUDA_VISIBLE_DEVICES"] = str(gpu_id)
-    env["RLPE_GPU_ID"] = str(gpu_id)
-    env["RLPE_HARDWARE_PROFILE"] = "gpu"
-profile = runtime_profile or {}
-threads = str(profile.get("torch_threads", self.config.extra.get("torch_threads", 1)))
-env["OMP_NUM_THREADS"] = threads
-env["MKL_NUM_THREADS"] = threads
-env["OPENBLAS_NUM_THREADS"] = threads
+def _build_worker_env(
+    base_env: dict[str, str],
+    *,
+    gpu_id: int | None,
+    torch_threads: int,
+) -> dict[str, str]:
+    env = dict(base_env)
+    if gpu_id is not None:
+        env["CUDA_VISIBLE_DEVICES"] = str(gpu_id)
+        env["RLPE_GPU_ID"] = str(gpu_id)
+        env["RLPE_HARDWARE_PROFILE"] = "gpu"
+    threads = str(max(1, int(torch_threads)))
+    env["OMP_NUM_THREADS"] = threads
+    env["MKL_NUM_THREADS"] = threads
+    env["OPENBLAS_NUM_THREADS"] = threads
+    return env
+```
+
+In `_process_one_pdf_in_subprocess`, replace `env = os.environ.copy()` with:
+
+```python
+profile = runtime_profile or self.config.extra
+env = _build_worker_env(
+    os.environ.copy(),
+    gpu_id=gpu_id,
+    torch_threads=int(profile.get("torch_threads", 1)),
+)
 ```
 
 Add `--gpu-id` to the worker command only when `gpu_id is not None`.
@@ -1036,6 +1136,7 @@ git commit -m "feat: schedule PDF workers across available GPUs"
 - Modify: `src/rlpe/_segmentation/config.py`
 - Modify: `src/rlpe/_segmentation/segmenter.py`
 - Modify: `src/rlpe/_pipeline/runtime_init.py`
+- Modify: `src/rlpe/worker.py`
 - Test: `tests/test_sam2_device.py`
 
 **Interfaces:**
@@ -1049,27 +1150,42 @@ git commit -m "feat: schedule PDF workers across available GPUs"
 - [ ] **Step 1: Write failing SAM2 device tests**
 
 ```python
-from unittest.mock import patch
+import sys
+import types
+from unittest.mock import MagicMock
+
 from rlpe._segmentation.config import SegmentationConfig
 from rlpe._segmentation.segmenter import PanelSegmenter
 
 
-def test_sam2_explicit_cpu_device():
+def _install_fake_sam2(monkeypatch):
+    sam2 = types.ModuleType("sam2")
+    sam2.__path__ = []
+    build_module = types.ModuleType("sam2.build_sam")
+    build_module.build_sam2 = MagicMock()
+    predictor_module = types.ModuleType("sam2.sam2_image_predictor")
+    predictor_module.SAM2ImagePredictor = MagicMock()
+    monkeypatch.setitem(sys.modules, "sam2", sam2)
+    monkeypatch.setitem(sys.modules, "sam2.build_sam", build_module)
+    monkeypatch.setitem(sys.modules, "sam2.sam2_image_predictor", predictor_module)
+    return build_module.build_sam2
+
+
+def test_sam2_explicit_cpu_device(monkeypatch):
+    build = _install_fake_sam2(monkeypatch)
     seg = PanelSegmenter(config=SegmentationConfig(use_sam2=True, sam2_device="cpu"))
-    with patch("sam2.build_sam.build_sam2") as build, patch(
-        "sam2.sam2_image_predictor.SAM2ImagePredictor"
-    ):
-        seg._lazy_init_sam2()
-        assert build.call_args.kwargs["device"] == "cpu"
+    seg._lazy_init_sam2()
+    assert build.call_args.kwargs["device"] == "cpu"
 
 
-def test_sam2_auto_uses_cuda_when_available():
+def test_sam2_auto_uses_cuda_when_available(monkeypatch):
+    build = _install_fake_sam2(monkeypatch)
+    fake_torch = types.ModuleType("torch")
+    fake_torch.cuda = types.SimpleNamespace(is_available=lambda: True)
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
     seg = PanelSegmenter(config=SegmentationConfig(use_sam2=True, sam2_device="auto"))
-    with patch("torch.cuda.is_available", return_value=True), patch(
-        "sam2.build_sam.build_sam2"
-    ) as build, patch("sam2.sam2_image_predictor.SAM2ImagePredictor"):
-        seg._lazy_init_sam2()
-        assert build.call_args.kwargs["device"] == "cuda"
+    seg._lazy_init_sam2()
+    assert build.call_args.kwargs["device"] == "cuda"
 ```
 
 - [ ] **Step 2: Run tests and verify failure**
@@ -1142,7 +1258,7 @@ Expected: PASS.
 - [ ] **Step 6: Commit**
 
 ```bash
-git add src/rlpe/_segmentation/config.py src/rlpe/_segmentation/segmenter.py src/rlpe/_pipeline/runtime_init.py tests/test_sam2_device.py
+git add src/rlpe/_segmentation/config.py src/rlpe/_segmentation/segmenter.py src/rlpe/_pipeline/runtime_init.py src/rlpe/worker.py tests/test_sam2_device.py
 git commit -m "fix: make SAM2 device configurable with CPU fallback"
 ```
 
@@ -1283,7 +1399,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args(argv)
     hardware = detect_hardware()
-    profile = resolve_runtime_profile(hardware)
+    profile = resolve_runtime_profile(
+        hardware,
+        mode=os.environ.get("RLPE_HARDWARE_PROFILE", "auto"),
+        num_workers=_env_optional_int("RLPE_NUM_WORKERS"),
+        gpu_workers=_env_optional_int("RLPE_GPU_WORKERS"),
+        workers_per_gpu=_env_optional_int("RLPE_WORKERS_PER_GPU") or 1,
+        torch_threads=_env_optional_int("RLPE_TORCH_THREADS"),
+        cv2_threads=_env_optional_int("RLPE_CV2_THREADS"),
+        decode_cache_mb=_env_optional_int("RLPE_DECODE_CACHE_MB"),
+    )
     if args.json:
         print(json.dumps({"hardware": asdict(hardware), "runtime": asdict(profile)},
                          ensure_ascii=False, indent=2))
@@ -1464,10 +1589,10 @@ print("devices", torch.cuda.device_count())
 PY
 
 # CPU baseline
-rlpe run --pdf-dir /data/pdfs --work-dir /data/rlpe-cpu --hardware-profile cpu
+python -m rlpe --pdf-dir /data/pdfs --work-dir /data/rlpe-cpu --hardware-profile cpu
 
 # GPU profile
-rlpe run --pdf-dir /data/pdfs --work-dir /data/rlpe-gpu --hardware-profile gpu --gpu-workers 4 --workers-per-gpu 1 --torch-threads 4 --cv2-threads 2
+python -m rlpe --pdf-dir /data/pdfs --work-dir /data/rlpe-gpu --hardware-profile gpu --gpu-workers 4 --workers-per-gpu 1 --torch-threads 4 --cv2-threads 2
 
 # Observe per-card placement
 watch -n 1 nvidia-smi

@@ -69,7 +69,7 @@ ResolvedRuntimeProfile
       |
       v
 BatchScheduler
-  - round-robin GPU slot assignment
+  - any-free GPU slot assignment with round-robin preference
   - per-GPU semaphore
   - subprocess-only for multi-GPU
   - spawn staggering
@@ -178,7 +178,7 @@ def resolve_runtime_profile(
   - 继续使用 `effective_workers = min(num_workers, 0.8 * memory_limit_mb / batch_worker_memory_mb)`
 - 解码缓存：
   - `decode_cache_mb = clamp(total_memory_mb // (num_workers * 32), 256, 1024)`
-- 显式 CLI/API/配置文件值始终覆盖自动推荐值。
+- 配置优先级为：显式 CLI/API/配置文件值 > 环境变量 > 自动推荐值；显式 `0` 值必须保留。
 
 ## 5. 配置与 CLI
 
@@ -247,7 +247,7 @@ def resolve_runtime_profile(
 
 - 保留 `batch_spawn_stagger_sec`。
 - 4 卡服务器默认初始 wave 错峰 2 秒，避免同时导入 torch、加载 OCR/SAM2 造成 RAM 和 CPU 尖峰。
-- 取消任务时释放 GPU 信号量并终止对应子进程。
+- 取消任务时唤醒正在等待 GPU 槽位的线程、释放已获取槽位，并终止对应子进程；取消后不得再启动新 worker。
 
 ## 7. 内存策略
 
@@ -298,7 +298,7 @@ Environment="RLPE_LLM_GLOBAL_MAX_CONCURRENT=32"
 - GPU profile：4 workers、4 torch threads、1024 MiB cache。
 - 显式覆盖优先级。
 - 非法 `workers_per_gpu`、`gpu_workers`、线程数校验。
-- CUDA_VISIBLE_DEVICES 过滤与 GPU 槽位 round-robin。
+- CUDA_VISIBLE_DEVICES 过滤、GPU 槽位轮询偏好、任一空闲卡复用和取消唤醒。
 - 每卡信号量在 `workers_per_gpu=2` 时限制同卡并发。
 - 无 GPU、nvidia-smi 缺失、CUDA 不可用时的回退。
 
