@@ -14,7 +14,7 @@
 - Target GPUs: 4 × NVIDIA GeForce RTX 4090, 24564 MiB VRAM each.
 - NVIDIA driver 570.195.03; driver supports CUDA 12.8; installed CUDA Toolkit is 12.4.131.
 - Local validation uses conda environment `rlpe` because the user authorized repairing torch only there: `D:/Program Files/ananconda3/envs/rlpe/python.exe`. Do not modify `dev`.
-- Ruff must be 0.13.0: `D:/tmp/ruff013/Scripts/ruff.exe`.
+- Ruff must be 0.13.0: `D:/Program Files/ananconda3/envs/rlpe/Scripts/ruff.exe`.
 - Coverage gates remain line >= 70% and branch >= 60%; do not lower them.
 - Preserve existing public imports, function signatures, config compatibility, and CLI behavior under `hardware_profile="off"`.
 - Do not touch the parallel annotation changes in README, pyproject, api/app.py, api/security.py, annotation modules, annotation tests, or web annotation assets.
@@ -883,6 +883,7 @@ git commit -m "feat: expose hardware profiles through API and GUI"
   - `GpuSlotPool(gpu_ids: tuple[int, ...], workers_per_gpu: int = 1)`
   - `GpuSlotPool.acquire(cancel_event: threading.Event | None = None) -> int | None`
   - `GpuSlotPool.release(gpu_id: int | None) -> None`
+  - `shared_gpu_slot_pool(gpu_ids: tuple[int, ...], workers_per_gpu: int = 1) -> GpuSlotPool`
   - `_build_worker_env(base_env: dict[str, str], *, gpu_id: int | None, torch_threads: int) -> dict[str, str]`
   - `RadiolarianPipeline._process_one_pdf_in_subprocess(pdf_path, worker_config_path, *, gpu_id=None, runtime_profile=None)`
   - `rlpe.worker --gpu-id`
@@ -968,6 +969,27 @@ def test_build_worker_env_cpu_path_keeps_base_env():
     assert env["KEEP"] == "yes"
     assert "CUDA_VISIBLE_DEVICES" not in env
     assert env["OMP_NUM_THREADS"] == "2"
+
+
+def test_shared_gpu_pool_reuses_process_wide_capacity():
+    from rlpe._pipeline.gpu_scheduler import shared_gpu_slot_pool
+
+    first = shared_gpu_slot_pool((0, 1), workers_per_gpu=1)
+    second = shared_gpu_slot_pool((0, 1), workers_per_gpu=1)
+    assert first is second
+    assert first.acquire() == 0
+    assert second.acquire() == 1
+    first.release(0)
+    second.release(1)
+
+
+def test_shared_gpu_pool_rejects_conflicting_capacity():
+    import pytest
+    from rlpe._pipeline.gpu_scheduler import shared_gpu_slot_pool
+
+    shared_gpu_slot_pool((2,), workers_per_gpu=1)
+    with pytest.raises(ValueError, match="workers_per_gpu"):
+        shared_gpu_slot_pool((2,), workers_per_gpu=2)
 ```
 
 - [ ] **Step 2: Run tests and verify failure**
@@ -987,12 +1009,33 @@ class GpuSlotCancelled(RuntimeError):
     pass
 
 
+_POOLS: dict[tuple[int, ...], "GpuSlotPool"] = {}
+_POOLS_LOCK = threading.Lock()
+
+
+def shared_gpu_slot_pool(
+    gpu_ids: tuple[int, ...], workers_per_gpu: int = 1
+) -> "GpuSlotPool":
+    key = tuple(gpu_ids)
+    with _POOLS_LOCK:
+        pool = _POOLS.get(key)
+        if pool is None:
+            pool = GpuSlotPool(key, workers_per_gpu)
+            _POOLS[key] = pool
+        elif pool.workers_per_gpu != workers_per_gpu:
+            raise ValueError(
+                f"GPU pool for {key} already exists with workers_per_gpu="
+                f"{pool.workers_per_gpu}; requested {workers_per_gpu}"
+            )
+        return pool
+
+
 class GpuSlotPool:
     def __init__(self, gpu_ids: tuple[int, ...], workers_per_gpu: int = 1) -> None:
         if workers_per_gpu < 1:
             raise ValueError("workers_per_gpu must be >= 1")
         self._gpu_ids = gpu_ids
-        self._workers_per_gpu = workers_per_gpu
+        self.workers_per_gpu = workers_per_gpu
         self._condition = threading.Condition()
         self._next = 0
         self._in_use = {gpu_id: 0 for gpu_id in gpu_ids}
@@ -1010,7 +1053,7 @@ class GpuSlotPool:
                 for offset in range(count):
                     index = (self._next + offset) % count
                     gpu_id = self._gpu_ids[index]
-                    if self._in_use[gpu_id] < self._workers_per_gpu:
+                    if self._in_use[gpu_id] < self.workers_per_gpu:
                         self._in_use[gpu_id] += 1
                         self._next = (index + 1) % count
                         return gpu_id
@@ -1029,11 +1072,11 @@ class GpuSlotPool:
 In `runtime_streaming.py`, after resolving `isolation` and `pool_workers`:
 
 ```python
-from .gpu_scheduler import GpuSlotCancelled, GpuSlotPool
+from .gpu_scheduler import GpuSlotCancelled, shared_gpu_slot_pool
 
 gpu_ids = tuple(int(item) for item in self.config.extra.get("gpu_ids", []))
 workers_per_gpu = int(self.config.extra.get("workers_per_gpu", 1))
-gpu_pool = GpuSlotPool(gpu_ids, workers_per_gpu) if gpu_ids else GpuSlotPool(())
+gpu_pool = shared_gpu_slot_pool(gpu_ids, workers_per_gpu)
 if gpu_ids and isolation != "subprocess":
     raise ValueError("multi-GPU scheduling requires batch_isolation='subprocess'")
 ```
@@ -1325,22 +1368,25 @@ Expected: FAIL because current runtime only reads `clamp_torch_threads`.
 In `runtime_init.py`, replace the `clamp_torch_threads` block with:
 
 ```python
-torch_threads = int(self.config.extra.get("torch_threads", 1))
-cv2_threads = int(self.config.extra.get("cv2_threads", 1))
-if torch_threads > 0:
+torch_threads = self.config.extra.get("torch_threads")
+cv2_threads = self.config.extra.get("cv2_threads")
+if torch_threads is None:
+    clamp = self.config.extra.get("clamp_torch_threads", True)
+    torch_threads = 1 if clamp is True else int(clamp or 0)
+if torch_threads is not None and int(torch_threads) > 0:
     try:
         import torch
-        torch.set_num_threads(torch_threads)
+        torch.set_num_threads(int(torch_threads))
     except Exception:
         pass
-if cv2_threads > 0:
+if cv2_threads is not None and int(cv2_threads) > 0:
     try:
-        cv2.setNumThreads(cv2_threads)
+        cv2.setNumThreads(int(cv2_threads))
     except Exception:
         pass
 ```
 
-Keep `clamp_torch_threads` as a backward-compatible fallback when `torch_threads` is absent.
+Keep `clamp_torch_threads` as a backward-compatible fallback when `torch_threads` is absent. When `cv2_threads` is absent (including `hardware_profile="off"`), leave OpenCV's existing thread setting unchanged rather than forcing one thread.
 
 - [ ] **Step 4: Ensure memory guard uses resolved profile**
 
@@ -1422,12 +1468,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args(argv)
     hardware = detect_hardware()
+    workers_per_gpu = _env_optional_int("RLPE_WORKERS_PER_GPU")
     profile = resolve_runtime_profile(
         hardware,
         mode=os.environ.get("RLPE_HARDWARE_PROFILE", "auto"),
         num_workers=_env_optional_int("RLPE_NUM_WORKERS"),
         gpu_workers=_env_optional_int("RLPE_GPU_WORKERS"),
-        workers_per_gpu=_env_optional_int("RLPE_WORKERS_PER_GPU") or 1,
+        workers_per_gpu=workers_per_gpu if workers_per_gpu is not None else 1,
         torch_threads=_env_optional_int("RLPE_TORCH_THREADS"),
         cv2_threads=_env_optional_int("RLPE_CV2_THREADS"),
         decode_cache_mb=_env_optional_int("RLPE_DECODE_CACHE_MB"),
@@ -1464,8 +1511,8 @@ Wants=docker.service
 
 [Service]
 Type=simple
-User=rlpe
-Group=rlpe
+User=root
+Group=root
 WorkingDirectory=/opt/rlpe
 EnvironmentFile=-/etc/rlpe-hardware.env
 Environment="RLPE_HARDWARE_PROFILE=auto"
@@ -1476,7 +1523,7 @@ Environment="RLPE_CV2_THREADS=2"
 Environment="RLPE_DECODE_CACHE_MB=1024"
 Environment="RLPE_BATCH_WORKER_MEMORY_MB=4096"
 Environment="RLPE_LLM_GLOBAL_MAX_CONCURRENT=32"
-ExecStart=/home/rlpe/miniconda3/envs/rlpe/bin/python -m uvicorn rlpe.api.app:app --host 0.0.0.0 --port 8000 --workers 1
+ExecStart=/root/miniconda3/envs/rlpe/bin/python -m uvicorn rlpe.api.app:app --host 0.0.0.0 --port 8000 --workers 1
 Restart=always
 RestartSec=10
 
@@ -1575,8 +1622,8 @@ Expected: all PASS.
 - [ ] **Step 3: Run ruff and format checks**
 
 ```bash
-D:/tmp/ruff013/Scripts/ruff.exe check src tests scripts production
-D:/tmp/ruff013/Scripts/ruff.exe format --check src tests scripts
+D:/Program Files/ananconda3/envs/rlpe/Scripts/ruff.exe check src tests scripts production
+D:/Program Files/ananconda3/envs/rlpe/Scripts/ruff.exe format --check src tests scripts
 ```
 
 Expected: all checks pass.
