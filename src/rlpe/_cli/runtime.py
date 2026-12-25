@@ -279,11 +279,23 @@ def _run_pipeline(args: argparse.Namespace) -> int:
         and "batch_spawn_stagger_sec" not in getattr(args, "_explicit_cli_args", set())
     ):
         cfg.extra.pop("batch_spawn_stagger_sec", None)
+    # Do not let parser defaults mask environment/profile fallbacks for the
+    # resource guards. Explicit CLI/config values (including 0) stay put.
+    config_extra = getattr(args, "_config_extra", {})
+    explicit_cli_args = getattr(args, "_explicit_cli_args", set())
+    for guard_key, guard_default in (
+        ("batch_worker_memory_mb", 2048),
+        ("llm_global_max_concurrent", 0),
+    ):
+        if guard_key in config_extra and guard_key not in explicit_cli_args:
+            cfg.extra[guard_key] = config_extra[guard_key]
+        elif getattr(args, guard_key) == guard_default and guard_key not in explicit_cli_args:
+            cfg.extra.pop(guard_key, None)
     from ..hardware import apply_hardware_profile
 
     profile = apply_hardware_profile(
         cfg,
-        mode=args.hardware_profile or "auto",
+        mode=args.hardware_profile,
         explicit_num_workers=args.num_workers,
         gpu_workers=args.gpu_workers,
         workers_per_gpu=args.workers_per_gpu,

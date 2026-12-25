@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -288,3 +289,245 @@ def test_config_file_hardware_fields_reach_dry_run(tmp_path, monkeypatch, capsys
     assert "--torch-threads : 3" in out
     assert "--cv2-threads : 1" in out
     assert "--sam2-device : cuda" in out
+
+
+@pytest.mark.parametrize(
+    ("env_mode", "expected_workers"),
+    [("off", 4), ("cpu", 24)],
+)
+def test_cli_hardware_profile_env_fallback_without_flag(
+    tmp_path, monkeypatch, capsys, env_mode, expected_workers
+):
+    from rlpe._cli.config import _prepare_run
+
+    pdf_dir = tmp_path / "pdfs"
+    pdf_dir.mkdir()
+    (pdf_dir / "stub.pdf").write_bytes(b"%PDF-1.4 stub")
+    monkeypatch.setattr("rlpe.hardware.detect_hardware", _gpu_hardware)
+    monkeypatch.setenv("RLPE_HARDWARE_PROFILE", env_mode)
+    args = build_parser().parse_args(
+        [
+            "--pdf-dir",
+            str(pdf_dir),
+            "--work-dir",
+            str(tmp_path / "work"),
+            "--config",
+            str(tmp_path / "missing-config.json"),
+            "--dry-run",
+        ]
+    )
+
+    assert _prepare_run(args) == 0
+
+    out = capsys.readouterr().out
+    assert "--hardware-profile : cpu" in out
+    assert f"--num-workers : {expected_workers}" in out
+
+
+@pytest.mark.parametrize(
+    ("memory_mb", "max_concurrent"),
+    [(0, 0), (3072, 12)],
+)
+def test_apply_hardware_profile_preserves_explicit_resource_guards(
+    tmp_path, monkeypatch, memory_mb, max_concurrent
+):
+    monkeypatch.setattr("rlpe.hardware.detect_hardware", _gpu_hardware)
+    monkeypatch.setenv("RLPE_BATCH_WORKER_MEMORY_MB", "8192")
+    monkeypatch.setenv("RLPE_LLM_GLOBAL_MAX_CONCURRENT", "64")
+    cfg = _cfg(
+        tmp_path,
+        extra={
+            "batch_worker_memory_mb": memory_mb,
+            "llm_global_max_concurrent": max_concurrent,
+        },
+    )
+
+    apply_hardware_profile(cfg, mode="cpu")
+
+    assert cfg.extra["batch_worker_memory_mb"] == memory_mb
+    assert cfg.extra["llm_global_max_concurrent"] == max_concurrent
+
+
+def test_apply_hardware_profile_preserves_zero_resource_guard_env(tmp_path, monkeypatch):
+    monkeypatch.setattr("rlpe.hardware.detect_hardware", _gpu_hardware)
+    monkeypatch.setenv("RLPE_BATCH_WORKER_MEMORY_MB", "0")
+    monkeypatch.setenv("RLPE_LLM_GLOBAL_MAX_CONCURRENT", "0")
+    cfg = _cfg(tmp_path)
+
+    apply_hardware_profile(cfg, mode="cpu")
+
+    assert cfg.extra["batch_worker_memory_mb"] == 0
+    assert cfg.extra["llm_global_max_concurrent"] == 0
+
+
+def test_cli_resource_guard_env_zero_fallback(tmp_path, monkeypatch, capsys):
+    from rlpe._cli.config import _prepare_run
+
+    pdf_dir = tmp_path / "pdfs"
+    pdf_dir.mkdir()
+    (pdf_dir / "stub.pdf").write_bytes(b"%PDF-1.4 stub")
+    monkeypatch.setenv("RLPE_HARDWARE_PROFILE", "cpu")
+    monkeypatch.setenv("RLPE_BATCH_WORKER_MEMORY_MB", "0")
+    monkeypatch.setenv("RLPE_LLM_GLOBAL_MAX_CONCURRENT", "0")
+    args = build_parser().parse_args(
+        [
+            "--pdf-dir",
+            str(pdf_dir),
+            "--work-dir",
+            str(tmp_path / "work"),
+            "--config",
+            str(tmp_path / "missing-config.json"),
+            "--dry-run",
+        ]
+    )
+
+    assert _prepare_run(args) == 0
+
+    out = capsys.readouterr().out
+    assert "--batch-worker-memory-mb : 0" in out
+    assert "--llm-global-max-concurrent : 0" in out
+
+
+def test_cli_explicit_resource_guards_win_over_zero_env(tmp_path, monkeypatch, capsys):
+    from rlpe._cli.config import _prepare_run
+
+    pdf_dir = tmp_path / "pdfs"
+    pdf_dir.mkdir()
+    (pdf_dir / "stub.pdf").write_bytes(b"%PDF-1.4 stub")
+    monkeypatch.setenv("RLPE_HARDWARE_PROFILE", "cpu")
+    monkeypatch.setenv("RLPE_BATCH_WORKER_MEMORY_MB", "0")
+    monkeypatch.setenv("RLPE_LLM_GLOBAL_MAX_CONCURRENT", "0")
+    args = build_parser().parse_args(
+        [
+            "--pdf-dir",
+            str(pdf_dir),
+            "--work-dir",
+            str(tmp_path / "work"),
+            "--config",
+            str(tmp_path / "missing-config.json"),
+            "--dry-run",
+            "--batch-worker-memory-mb",
+            "3072",
+            "--llm-global-max-concurrent",
+            "12",
+        ]
+    )
+
+    assert _prepare_run(args) == 0
+
+    out = capsys.readouterr().out
+    assert "--batch-worker-memory-mb : 3072" in out
+    assert "--llm-global-max-concurrent : 12" in out
+
+
+def test_config_file_zero_resource_guards_win_over_env(tmp_path, monkeypatch, capsys):
+    from rlpe._cli.config import _prepare_run
+
+    pdf_dir = tmp_path / "pdfs"
+    pdf_dir.mkdir()
+    (pdf_dir / "stub.pdf").write_bytes(b"%PDF-1.4 stub")
+    cfg = _cfg(
+        pdf_dir,
+        hardware_profile="cpu",
+        extra={"batch_worker_memory_mb": 0, "llm_global_max_concurrent": 0},
+    )
+    config_path = tmp_path / "config.json"
+    save_config(cfg, config_path)
+    monkeypatch.setenv("RLPE_BATCH_WORKER_MEMORY_MB", "8192")
+    monkeypatch.setenv("RLPE_LLM_GLOBAL_MAX_CONCURRENT", "64")
+    args = build_parser().parse_args(
+        [
+            "--pdf-dir",
+            str(pdf_dir),
+            "--work-dir",
+            str(tmp_path / "work"),
+            "--config",
+            str(config_path),
+            "--dry-run",
+        ]
+    )
+
+    assert _prepare_run(args) == 0
+
+    out = capsys.readouterr().out
+    assert "--batch-worker-memory-mb : 0" in out
+    assert "--llm-global-max-concurrent : 0" in out
+
+
+def test_config_file_without_hardware_profile_uses_env(tmp_path, monkeypatch, capsys):
+    from rlpe._cli.config import _prepare_run
+
+    pdf_dir = tmp_path / "pdfs"
+    pdf_dir.mkdir()
+    (pdf_dir / "stub.pdf").write_bytes(b"%PDF-1.4 stub")
+    config_path = tmp_path / "config.json"
+    config_path.write_text(
+        json.dumps({"pdf_dir": str(pdf_dir), "work_dir": str(tmp_path / "work")}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("rlpe.hardware.detect_hardware", _gpu_hardware)
+    monkeypatch.setenv("RLPE_HARDWARE_PROFILE", "cpu")
+    args = build_parser().parse_args(
+        [
+            "--pdf-dir",
+            str(pdf_dir),
+            "--work-dir",
+            str(tmp_path / "work"),
+            "--config",
+            str(config_path),
+            "--dry-run",
+        ]
+    )
+
+    assert _prepare_run(args) == 0
+
+    out = capsys.readouterr().out
+    assert "--hardware-profile : cpu" in out
+    assert "--num-workers : 24" in out
+
+
+def test_generated_default_config_allows_hardware_env(tmp_path, monkeypatch, capsys):
+    from rlpe._cli.config import _prepare_run, ensure_default_config
+
+    pdf_dir = tmp_path / "pdfs"
+    pdf_dir.mkdir()
+    (pdf_dir / "stub.pdf").write_bytes(b"%PDF-1.4 stub")
+    config_path = tmp_path / "config.json"
+    ensure_default_config(config_path)
+    payload = json.loads(config_path.read_text(encoding="utf-8"))
+    payload["pdf_dir"] = str(pdf_dir)
+    payload["work_dir"] = str(tmp_path / "work")
+    config_path.write_text(json.dumps(payload), encoding="utf-8")
+    monkeypatch.setattr("rlpe.hardware.detect_hardware", _gpu_hardware)
+    monkeypatch.setenv("RLPE_HARDWARE_PROFILE", "off")
+    monkeypatch.setenv("RLPE_NUM_WORKERS", "2")
+    args = build_parser().parse_args(["--config", str(config_path), "--dry-run"])
+
+    assert _prepare_run(args) == 0
+
+    out = capsys.readouterr().out
+    assert "--hardware-profile : cpu" in out
+    assert "--num-workers : 2" in out
+
+
+def test_explicit_config_hardware_fields_override_env(tmp_path, monkeypatch, capsys):
+    from rlpe._cli.config import _prepare_run
+
+    pdf_dir = tmp_path / "pdfs"
+    pdf_dir.mkdir()
+    (pdf_dir / "stub.pdf").write_bytes(b"%PDF-1.4 stub")
+    cfg = _cfg(pdf_dir, hardware_profile="gpu", num_workers=6, gpu_workers=2)
+    config_path = tmp_path / "config.json"
+    save_config(cfg, config_path)
+    monkeypatch.setattr("rlpe.hardware.detect_hardware", _gpu_hardware)
+    monkeypatch.setenv("RLPE_HARDWARE_PROFILE", "off")
+    monkeypatch.setenv("RLPE_NUM_WORKERS", "2")
+    args = build_parser().parse_args(["--config", str(config_path), "--dry-run"])
+
+    assert _prepare_run(args) == 0
+
+    assert "hardware_profile" in args._config_explicit_fields
+    assert "num_workers" in args._config_explicit_fields
+    out = capsys.readouterr().out
+    assert "--hardware-profile : gpu" in out
+    assert "--num-workers : 6" in out

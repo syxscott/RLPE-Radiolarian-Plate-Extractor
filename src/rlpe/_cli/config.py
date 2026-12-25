@@ -34,6 +34,18 @@ class UserError(Exception):
 EXAMPLE_CONFIG_FILENAME = "config.json"
 EXAMPLE_CONFIG_DIRNAME = ".rlpe"
 
+# Fields whose dataclass defaults are fallbacks, not explicit user choices.
+# Null/omitted values in a config file must not mask CLI/env auto-detection.
+_AUTO_CONFIG_FIELDS = {
+    "num_workers",
+    "hardware_profile",
+    "gpu_workers",
+    "workers_per_gpu",
+    "torch_threads",
+    "cv2_threads",
+    "sam2_device",
+}
+
 
 EXAMPLE_CONFIG_BODY = json.dumps(
     {
@@ -50,13 +62,13 @@ EXAMPLE_CONFIG_BODY = json.dumps(
         "ocr_backend": "paddleocr",
         "ocr_lang": "en",
         "taxon_model": "en_eco",
-        "num_workers": 4,
-        "hardware_profile": "auto",
+        "num_workers": None,
+        "hardware_profile": None,
         "gpu_workers": None,
-        "workers_per_gpu": 1,
+        "workers_per_gpu": None,
         "torch_threads": None,
         "cv2_threads": None,
-        "sam2_device": "auto",
+        "sam2_device": None,
         "min_panel_score": 0.8,
         "render_dpi": 200,
         "save_intermediate": False,
@@ -308,6 +320,10 @@ def _maybe_load_config(args: argparse.Namespace) -> dict | None:
 
     payload: dict[str, object] = asdict(cfg)
     payload["_config_extra"] = dict(cfg.extra or {})
+    raw_payload = json.loads(config_path.read_text(encoding="utf-8"))
+    payload["_config_explicit_fields"] = {
+        key for key, value in raw_payload.items() if value is not None
+    }
     return payload
 
 
@@ -323,6 +339,8 @@ def _prepare_run(args: argparse.Namespace) -> int | None:
     # example on disk even if their CLI invocation has a typo.
     config_payload = _maybe_load_config(args)
     if config_payload is not None:
+        explicit_config_fields = set(config_payload.get("_config_explicit_fields", set()))
+        args._config_explicit_fields = explicit_config_fields
         # CLI flags always win, including an explicit value that happens
         # to equal the parser default. The parser records actual option
         # presence separately from the resolved Namespace values.
@@ -336,6 +354,8 @@ def _prepare_run(args: argparse.Namespace) -> int | None:
         }
         for key, value in config_payload.items():
             if key.startswith("_"):
+                continue
+            if key in _AUTO_CONFIG_FIELDS and key not in explicit_config_fields:
                 continue
             arg_name = arg_map.get(key, key)
             if not hasattr(args, arg_name):
@@ -434,6 +454,16 @@ def _run_dry(
         if cfg is not None
         else getattr(args, "batch_spawn_stagger_sec", -1.0)
     )
+    batch_worker_memory_mb = (
+        cfg.extra.get("batch_worker_memory_mb", 2048)
+        if cfg is not None
+        else getattr(args, "batch_worker_memory_mb", 2048)
+    )
+    llm_global_max_concurrent = (
+        cfg.extra.get("llm_global_max_concurrent", 0)
+        if cfg is not None
+        else getattr(args, "llm_global_max_concurrent", 0)
+    )
     _flush_print(f"  --num-workers : {num_workers}")
     _flush_print(f"  --use-gpu     : {use_gpu}")
     _flush_print(f"  --hardware-profile : {hardware_profile}")
@@ -446,6 +476,8 @@ def _run_dry(
     _flush_print(f"  --gpu-ids : {gpu_ids}")
     _flush_print(f"  --batch-isolation : {batch_isolation}")
     _flush_print(f"  --batch-spawn-stagger-sec : {batch_spawn_stagger_sec}")
+    _flush_print(f"  --batch-worker-memory-mb : {batch_worker_memory_mb}")
+    _flush_print(f"  --llm-global-max-concurrent : {llm_global_max_concurrent}")
     _flush_print(f"  --ocr-backend : {args.ocr_backend}")
     _flush_print(f"  --ocr-lang    : {args.ocr_lang}")
     _flush_print(f"  --llm-prompt-lang: {args.llm_prompt_lang}")

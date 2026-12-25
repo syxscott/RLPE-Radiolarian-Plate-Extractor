@@ -157,9 +157,12 @@ def apply_hardware_profile(
         else _env_optional_int("RLPE_DECODE_CACHE_MB")
     )
     if mode == "off":
-        return RuntimeProfile(
+        if explicit_num_workers is not None:
+            _validate_override("num_workers", explicit_num_workers, 1, 32)
+        workers = explicit_num_workers if explicit_num_workers is not None else config.num_workers
+        profile = RuntimeProfile(
             "cpu",
-            int(config.num_workers),
+            int(workers),
             1,
             1,
             1,
@@ -168,6 +171,8 @@ def apply_hardware_profile(
             32,
             (),
         )
+        config.num_workers = profile.num_workers
+        return profile
     hardware = detect_hardware()
     profile = resolve_runtime_profile(
         hardware,
@@ -186,12 +191,20 @@ def apply_hardware_profile(
     config.extra["workers_per_gpu"] = profile.workers_per_gpu
     config.extra["torch_threads"] = profile.torch_threads
     config.extra["cv2_threads"] = profile.cv2_threads
-    config.extra["batch_worker_memory_mb"] = (
-        _env_optional_int("RLPE_BATCH_WORKER_MEMORY_MB") or profile.batch_worker_memory_mb
-    )
-    config.extra["llm_global_max_concurrent"] = (
-        _env_optional_int("RLPE_LLM_GLOBAL_MAX_CONCURRENT") or profile.llm_global_max_concurrent
-    )
+    for key, env_name, default in (
+        ("batch_worker_memory_mb", "RLPE_BATCH_WORKER_MEMORY_MB", profile.batch_worker_memory_mb),
+        (
+            "llm_global_max_concurrent",
+            "RLPE_LLM_GLOBAL_MAX_CONCURRENT",
+            profile.llm_global_max_concurrent,
+        ),
+    ):
+        value = config.extra.get(key)
+        if value is None:
+            value = _env_optional_int(env_name)
+        if value is None:
+            value = default
+        config.extra[key] = value
     if "batch_spawn_stagger_sec" not in config.extra and os.environ.get(
         "RLPE_BATCH_SPAWN_STAGGER_SEC"
     ):
