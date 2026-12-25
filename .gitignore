@@ -145,3 +145,6 @@ replay_pid*.log
 .coverage.*
 /htmlcov/
 /coverage.xml
+
+# Local git worktrees for isolated agent tasks
+/.worktrees/
