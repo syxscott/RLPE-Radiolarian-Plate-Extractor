@@ -7,34 +7,22 @@ class GpuSlotCancelled(RuntimeError):
     pass
 
 
-_POOLS: dict[tuple[int, ...], GpuSlotPool] = {}
-_POOLS_LOCK = threading.Lock()
-
-
-def shared_gpu_slot_pool(gpu_ids: tuple[int, ...], workers_per_gpu: int = 1) -> GpuSlotPool:
-    key = tuple(gpu_ids)
-    with _POOLS_LOCK:
-        pool = _POOLS.get(key)
-        if pool is None:
-            pool = GpuSlotPool(key, workers_per_gpu)
-            _POOLS[key] = pool
-        elif pool.workers_per_gpu != workers_per_gpu:
-            raise ValueError(
-                f"GPU pool for {key} already exists with workers_per_gpu="
-                f"{pool.workers_per_gpu}; requested {workers_per_gpu}"
-            )
-        return pool
-
-
 class GpuSlotPool:
-    def __init__(self, gpu_ids: tuple[int, ...], workers_per_gpu: int = 1) -> None:
+    def __init__(
+        self,
+        gpu_ids: tuple[int, ...],
+        workers_per_gpu: int = 1,
+        *,
+        _condition: threading.Condition | None = None,
+        _in_use: dict[int, int] | None = None,
+    ) -> None:
         if workers_per_gpu < 1:
             raise ValueError("workers_per_gpu must be >= 1")
-        self._gpu_ids = gpu_ids
+        self._gpu_ids = tuple(gpu_ids)
         self.workers_per_gpu = workers_per_gpu
-        self._condition = threading.Condition()
+        self._condition = _condition or threading.Condition()
         self._next = 0
-        self._in_use = {gpu_id: 0 for gpu_id in gpu_ids}
+        self._in_use = _in_use if _in_use is not None else {gpu_id: 0 for gpu_id in self._gpu_ids}
 
     def acquire(self, cancel_event: threading.Event | None = None) -> int | None:
         if cancel_event is not None and cancel_event.is_set():
@@ -61,3 +49,40 @@ class GpuSlotPool:
         with self._condition:
             self._in_use[gpu_id] -= 1
             self._condition.notify_all()
+
+
+_EMPTY_POOL = GpuSlotPool(())
+_POOLS: dict[tuple[int, ...], GpuSlotPool] = {}
+_GPU_CAPACITIES: dict[int, int] = {}
+_GPU_IN_USE: dict[int, int] = {}
+_GPU_CONDITION = threading.Condition()
+_POOLS_LOCK = threading.Lock()
+
+
+def shared_gpu_slot_pool(gpu_ids: tuple[int, ...], workers_per_gpu: int = 1) -> GpuSlotPool:
+    if workers_per_gpu < 1:
+        raise ValueError("workers_per_gpu must be >= 1")
+    key = tuple(sorted(set(gpu_ids)))
+    if not key:
+        return _EMPTY_POOL
+    with _POOLS_LOCK:
+        for gpu_id in key:
+            existing = _GPU_CAPACITIES.get(gpu_id)
+            if existing is not None and existing != workers_per_gpu:
+                raise ValueError(
+                    f"GPU {gpu_id} already has workers_per_gpu={existing}; "
+                    f"requested {workers_per_gpu}"
+                )
+        pool = _POOLS.get(key)
+        if pool is None:
+            for gpu_id in key:
+                _GPU_CAPACITIES[gpu_id] = workers_per_gpu
+                _GPU_IN_USE.setdefault(gpu_id, 0)
+            pool = GpuSlotPool(
+                key,
+                workers_per_gpu,
+                _condition=_GPU_CONDITION,
+                _in_use=_GPU_IN_USE,
+            )
+            _POOLS[key] = pool
+        return pool

@@ -59,6 +59,104 @@ def test_shared_gpu_pool_rejects_conflicting_capacity():
         shared_gpu_slot_pool((2,), workers_per_gpu=2)
 
 
+def test_shared_gpu_pool_canonicalizes_gpu_order():
+    from rlpe._pipeline.gpu_scheduler import shared_gpu_slot_pool
+
+    first = shared_gpu_slot_pool((3, 4), workers_per_gpu=1)
+    second = shared_gpu_slot_pool((4, 3), workers_per_gpu=1)
+    assert first is second
+
+
+def test_shared_gpu_pool_overlap_shares_physical_capacity():
+    import threading
+
+    from rlpe._pipeline.gpu_scheduler import shared_gpu_slot_pool
+
+    first = shared_gpu_slot_pool((5, 6), workers_per_gpu=1)
+    second = shared_gpu_slot_pool((6, 7), workers_per_gpu=1)
+    assert first.acquire() == 5
+    assert first.acquire() == 6
+    assert second.acquire() == 7
+    acquired = []
+    started = threading.Event()
+
+    def waiter():
+        started.set()
+        acquired.append(second.acquire())
+
+    thread = threading.Thread(target=waiter, daemon=True)
+    thread.start()
+    assert started.wait(timeout=2)
+    thread.join(timeout=0.1)
+    blocked = thread.is_alive()
+    first.release(6)
+    thread.join(timeout=2)
+    assert blocked
+    assert not thread.is_alive()
+    assert acquired == [6]
+    first.release(5)
+    second.release(7)
+    second.release(6)
+
+
+def test_shared_gpu_pool_rejects_conflicting_capacity_on_overlap():
+    import pytest
+
+    from rlpe._pipeline.gpu_scheduler import shared_gpu_slot_pool
+
+    shared_gpu_slot_pool((8, 9), workers_per_gpu=1)
+    with pytest.raises(ValueError, match="workers_per_gpu"):
+        shared_gpu_slot_pool((9, 10), workers_per_gpu=2)
+
+
+def test_shared_gpu_pool_allows_disjoint_capacities():
+    from rlpe._pipeline.gpu_scheduler import shared_gpu_slot_pool
+
+    shared_gpu_slot_pool((11,), workers_per_gpu=1)
+    shared_gpu_slot_pool((12,), workers_per_gpu=2)
+
+
+def test_shared_empty_pool_ignores_capacity():
+    import pytest
+
+    from rlpe._pipeline.gpu_scheduler import shared_gpu_slot_pool
+
+    first = shared_gpu_slot_pool((), workers_per_gpu=1)
+    second = shared_gpu_slot_pool((), workers_per_gpu=2)
+    assert first is second
+    assert first.acquire() is None
+    with pytest.raises(ValueError, match="workers_per_gpu"):
+        shared_gpu_slot_pool((), workers_per_gpu=0)
+
+
+def test_inprocess_gpu_rejection_does_not_register_pool(tmp_path):
+    import pytest
+
+    from rlpe._pipeline.gpu_scheduler import shared_gpu_slot_pool
+    from rlpe.config import PipelineConfig
+    from rlpe.pipeline import RadiolarianPipeline
+
+    pdf = tmp_path / "paper.pdf"
+    pdf.write_bytes(b"%PDF-1.4 stub")
+    pipe = RadiolarianPipeline(
+        PipelineConfig(
+            pdf_dir=tmp_path,
+            work_dir=tmp_path / "w",
+            extra={
+                "gpu_ids": [13],
+                "workers_per_gpu": 2,
+                "batch_isolation": "inprocess",
+                "batch_spawn_stagger_sec": 0,
+            },
+        )
+    )
+    with pytest.raises(ValueError, match="subprocess"):
+        list(pipe.run_streaming())
+    pool = shared_gpu_slot_pool((13,), workers_per_gpu=1)
+    assert pool.acquire() == 13
+    pool.release(13)
+
+
 def test_acquire_can_be_cancelled_while_all_gpus_are_busy():
     import threading
 

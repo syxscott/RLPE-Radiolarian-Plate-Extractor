@@ -217,9 +217,9 @@ class RuntimeStreamingMixin:
             # for the memory guard; reused here.)
             gpu_ids = tuple(int(item) for item in self.config.extra.get("gpu_ids", []))
             workers_per_gpu = int(self.config.extra.get("workers_per_gpu", 1))
-            gpu_pool = shared_gpu_slot_pool(gpu_ids, workers_per_gpu)
             if gpu_ids and isolation != "subprocess":
                 raise ValueError("multi-GPU scheduling requires batch_isolation='subprocess'")
+            gpu_pool = shared_gpu_slot_pool(gpu_ids, workers_per_gpu)
             if isolation == "subprocess":
                 worker_config_path = self._dump_worker_config(effective_workers=pool_workers)
 
