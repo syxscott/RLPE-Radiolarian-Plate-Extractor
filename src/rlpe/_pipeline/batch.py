@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import _compat
 from ._batch_resume import _merge_resume_rows as _impl_merge_resume_rows
+from .workers import WorkerCancelled, _build_worker_env
 
 # The batch worker runs as a child process. It needs the directory that
 # contains the ``rlpe`` package on PYTHONPATH (so the child can import it
@@ -14,32 +15,6 @@ from ._batch_resume import _merge_resume_rows as _impl_merge_resume_rows
 # This module lives at ``<root>/src/rlpe/_pipeline/batch.py``.
 _RLPE_PARENT_DIR = str(Path(__file__).resolve().parents[2])
 _REPO_ROOT_DIR = str(Path(__file__).resolve().parents[3])
-
-
-def _build_worker_env(
-    base_env: dict[str, str],
-    *,
-    gpu_id: int | None,
-    torch_threads: int,
-    hardware_profile: str | None = None,
-) -> dict[str, str]:
-    env = dict(base_env)
-    if gpu_id is not None:
-        env["CUDA_VISIBLE_DEVICES"] = str(gpu_id)
-        env["RLPE_GPU_ID"] = str(gpu_id)
-        env["RLPE_HARDWARE_PROFILE"] = "gpu"
-    elif hardware_profile != "off":
-        # A CPU worker must not inherit a parent CUDA mask that makes every
-        # GPU visible. Empty CUDA_VISIBLE_DEVICES is the portable CUDA opt-out.
-        # "off" deliberately preserves legacy device selection.
-        env["CUDA_VISIBLE_DEVICES"] = ""
-        env.pop("RLPE_GPU_ID", None)
-        env["RLPE_HARDWARE_PROFILE"] = "cpu"
-    threads = str(max(1, int(torch_threads)))
-    env["OMP_NUM_THREADS"] = threads
-    env["MKL_NUM_THREADS"] = threads
-    env["OPENBLAS_NUM_THREADS"] = threads
-    return env
 
 
 class BatchMixin:
@@ -464,11 +439,20 @@ class BatchMixin:
         ]
         if gpu_id is not None:
             cmd.extend(["--gpu-id", str(gpu_id)])
-        profile = runtime_profile or self.config.extra
+        # An explicitly supplied (even empty) profile wins: the empty dict
+        # is falsy, so the old 'or' fallback silently ignored it.
+        profile = self.config.extra if runtime_profile is None else runtime_profile
+        # 2026-12-26 (review fix 3): torch_threads is the count the parent
+        # process already resolved; 0 means "unlimited" and leaves the
+        # child's thread limits to the parent environment.
+        try:
+            resolved_threads = int(profile.get("torch_threads", 0) or 0)
+        except (TypeError, ValueError):
+            resolved_threads = 0
         env = _build_worker_env(
             os.environ.copy(),
             gpu_id=gpu_id,
-            torch_threads=int(profile.get("torch_threads", 1)),
+            torch_threads=resolved_threads,
             hardware_profile=str(profile.get("hardware_profile", "cpu")),
         )
         # Make the CURRENT rlpe importable in the child (dev checkouts
@@ -487,6 +471,17 @@ class BatchMixin:
                 timeout,
             )
         _worker_log_dir = Path(self.config.work_dir) / "logs"
+
+        # 2026-12-26 (review fix 2): the worker must be killable while it
+        # runs. Without the cancel event a cancelled job left the child
+        # holding its physical GPU until the (up to 4 h) worker timeout
+        # expired, and the parent's gpu_pool.release(gpu_id) never ran, so
+        # every later job on that card waited in acquire() forever.
+        cancel_event = getattr(self, "_cancel_event", None)
+        if cancel_event is not None and cancel_event.is_set():
+            raise _compat.PipelineCancelledError(
+                f"cancelled before starting the worker for {pdf_path.name}"
+            )
 
         def _persist_worker_log(proc_obj: Any) -> None:
             """Keep the worker's stdout/stderr so LLM failures are diagnosable.
@@ -512,6 +507,7 @@ class BatchMixin:
                 encoding="utf-8",
                 errors="replace",
                 timeout=timeout,
+                cancel_event=cancel_event,
                 env=env,
                 cwd=_REPO_ROOT_DIR,
             )
@@ -522,6 +518,17 @@ class BatchMixin:
                 pdf_path.name,
             )
             return self._worker_crash_stub(pdf_path, stem, f"timeout after {timeout}s")
+        except WorkerCancelled as exc:
+            # 2026-12-26 (review fix 2): a cancelled worker is NOT a
+            # crash. Report it with the pipeline cancellation semantics
+            # so the caller releases the GPU slot and stops the batch.
+            _compat.logger.info(
+                "worker subprocess for %s cancelled — it was killed",
+                pdf_path.name,
+            )
+            raise _compat.PipelineCancelledError(
+                f"worker subprocess for {pdf_path.name} was cancelled"
+            ) from exc
         _persist_worker_log(proc)
         if proc.returncode != 0 or not out_path.exists():
             tail = (proc.stderr or proc.stdout or "")[-400:]
@@ -561,11 +568,16 @@ class BatchMixin:
                         encoding="utf-8",
                         errors="replace",
                         timeout=timeout,
+                        cancel_event=cancel_event,
                         env=env,
                         cwd=_REPO_ROOT_DIR,
                     )
                 except _subprocess.TimeoutExpired:
                     break  # timeout → fall through to the stub below
+                except WorkerCancelled as exc:
+                    raise _compat.PipelineCancelledError(
+                        f"worker subprocess for {pdf_path.name} was cancelled"
+                    ) from exc
                 _persist_worker_log(proc)
                 if proc.returncode == 0 and out_path.exists():
                     break

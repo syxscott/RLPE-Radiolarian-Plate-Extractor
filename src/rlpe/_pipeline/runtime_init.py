@@ -11,6 +11,92 @@ if TYPE_CHECKING:
     pass
 
 
+def _parse_thread_count(raw: object) -> int | None:
+    """Best-effort integer parse for a configured thread count.
+
+    Returns None when the value cannot be read as an integer so the caller
+    can treat the setting as "not configured" instead of raising during
+    pipeline init (extra is user-writable JSON).
+    """
+    if raw is None:
+        return None
+    if isinstance(raw, bool):
+        return int(raw)
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+def _resolve_torch_threads(extra: dict) -> tuple[int, str]:
+    """Resolve the effective torch intra-op thread count.
+
+    Returns (count, source) where count is the number of threads to apply
+    (0 means "unlimited") and source names where the value came from:
+    "resolved" for an explicitly configured torch_threads value,
+    "legacy clamp fallback" for the legacy clamp_torch_threads knob.
+    """
+    raw = extra.get("torch_threads")
+    if raw is not None:
+        parsed = _parse_thread_count(raw)
+        if parsed is not None:
+            if parsed < 0:
+                _compat.logger.warning(
+                    "Invalid torch_threads value %r: expected a non-negative integer; "
+                    "treating it as 0 (unlimited)",
+                    raw,
+                )
+                return 0, "resolved"
+            return parsed, "resolved"
+        _compat.logger.warning(
+            "Invalid torch_threads value %r: expected an integer; ignoring the setting",
+            raw,
+        )
+    # No usable explicit value: the legacy clamp knob decides.
+    clamp = extra.get("clamp_torch_threads", True)
+    if clamp is True:
+        return 1, "legacy clamp fallback"
+    if not clamp:
+        return 0, "legacy clamp fallback"
+    parsed = _parse_thread_count(clamp)
+    if parsed is None or parsed < 0:
+        _compat.logger.warning(
+            "Invalid clamp_torch_threads value %r: expected an integer; "
+            "falling back to the default clamp of 1 thread",
+            clamp,
+        )
+        return 1, "legacy clamp fallback"
+    return parsed, "legacy clamp fallback"
+
+
+def _resolve_cv2_threads(extra: dict) -> int | None:
+    """Resolve the configured OpenCV thread limit.
+
+    Returns None when no usable limit is configured (OpenCV is left
+    untouched). An invalid value is reported and treated as "not
+    configured"; the stale key is dropped so no later consumer sees it.
+    """
+    raw = extra.get("cv2_threads")
+    if raw is None:
+        return None
+    parsed = _parse_thread_count(raw)
+    if parsed is None:
+        _compat.logger.warning(
+            "Invalid cv2_threads value %r: expected an integer; ignoring the setting",
+            raw,
+        )
+        extra.pop("cv2_threads", None)
+        return None
+    if parsed < 0:
+        _compat.logger.warning(
+            "Invalid cv2_threads value %r: expected a non-negative integer; "
+            "treating it as 0 (unlimited)",
+            raw,
+        )
+        return 0
+    return parsed
+
+
 class RuntimeInitMixin:
     if TYPE_CHECKING:
         _services: Any
@@ -79,28 +165,49 @@ class RuntimeInitMixin:
         # counts. Keep the legacy torch clamp as a fallback only when
         # torch_threads is absent; leave OpenCV unchanged unless cv2_threads
         # is explicitly resolved.
-        torch_threads = self.config.extra.get("torch_threads")
-        cv2_threads = self.config.extra.get("cv2_threads")
-        if torch_threads is None:
-            clamp = self.config.extra.get("clamp_torch_threads", True)
-            torch_threads = 1 if clamp is True else int(clamp or 0)
-        if torch_threads is not None and int(torch_threads) > 0:
+        # 2026-12-26 (review fix): resolve the thread limits defensively and
+        # PUBLISH the effective torch count back into config.extra. The
+        # subprocess batch workers read extra["torch_threads"]
+        # (batch._build_worker_env) to set OMP/MKL/OPENBLAS_NUM_THREADS and
+        # fell back to 1 thread whenever the key was absent - so a parent
+        # running with N threads spawned single-threaded workers. A
+        # published count of 0 means "unlimited".
+        torch_threads, torch_source = _resolve_torch_threads(self.config.extra)
+        cv2_threads = _resolve_cv2_threads(self.config.extra)
+        self.config.extra["torch_threads"] = torch_threads
+        if cv2_threads is not None:
+            self.config.extra["cv2_threads"] = cv2_threads
+        if torch_threads > 0:
             try:
                 import torch
 
-                torch.set_num_threads(int(torch_threads))
-            except Exception:
-                pass
-        if cv2_threads is not None and int(cv2_threads) > 0:
+                torch.set_num_threads(torch_threads)
+            except Exception as exc:
+                _compat.logger.warning("Torch thread limit not applied: %s", exc)
+            else:
+                _compat.logger.info(
+                    "torch intra-op threads set to %d (source: %s)",
+                    torch_threads,
+                    torch_source,
+                )
+        else:
+            _compat.logger.info(
+                "torch intra-op threads unlimited (count=%d, source: %s)",
+                torch_threads,
+                torch_source,
+            )
+        if cv2_threads is not None and cv2_threads > 0:
             try:
                 import cv2
             except Exception as exc:
                 _compat.logger.warning("OpenCV thread limit not applied: %s", exc)
             else:
                 try:
-                    cv2.setNumThreads(int(cv2_threads))
+                    cv2.setNumThreads(cv2_threads)
                 except Exception as exc:
                     _compat.logger.warning("OpenCV thread limit not applied: %s", exc)
+                else:
+                    _compat.logger.info("OpenCV intra-op threads set to %d", cv2_threads)
         # Phase 29: forward retry + timeout knobs from the config
         # ``extra`` dict. Defaults match legacy behaviour (3 retries,
         # 300s timeout) — only operators who pass ``--grobid-max-retries``

@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Any
 
 
@@ -19,6 +20,7 @@ class GpuDevice:
     name: str
     memory_total_mb: int
     driver_version: str | None = None
+    uuid: str | None = None
 
 
 @dataclass(frozen=True)
@@ -128,7 +130,10 @@ def resolve_runtime_profile(
         default_torch = _clamp(hardware.physical_cpus // (gpu_count * 3), 2, 8)
         gpu_ids = tuple(gpu.index for gpu in hardware.gpus[:gpu_count])
     else:
-        workers = _clamp(hardware.physical_cpus // 2, 4, 32) if num_workers is None else num_workers
+        # The process may only be allowed to use a subset of the machine
+        # (CPU affinity, cgroup quota); never oversubscribe it.
+        usable_cpus = max(1, min(hardware.physical_cpus, hardware.available_cpus))
+        workers = _clamp(usable_cpus // 2, 4, 32) if num_workers is None else num_workers
         default_torch = 2
         gpu_ids = ()
 
@@ -247,19 +252,30 @@ def apply_hardware_profile(
         config.extra["cv2_threads"] = profile.cv2_threads
     if hardware is not None:
         config.extra["effective_memory_mb"] = int(hardware.total_memory_mb)
-        config.extra["gpu_count"] = len(hardware.gpus)
+        # "gpu_count" is the number of GPUs THIS run was assigned (the
+        # length of gpu_ids), not how many cards the host happens to have.
+        # The host total is kept separately so the two can never be
+        # confused again.
+        config.extra["gpu_count"] = len(profile.gpu_ids)
+        config.extra["gpu_detected_count"] = len(hardware.gpus)
     else:
         config.extra.pop("effective_memory_mb", None)
         config.extra.pop("gpu_count", None)
+        config.extra.pop("gpu_detected_count", None)
 
-    # The selected hardware profile is authoritative for automatic device
-    # selection. Explicit CPU device choices remain CPU; CPU/off never inherit
-    # a CUDA-visible parent environment.
-    if mode == "cpu" or (mode == "auto" and profile.mode == "cpu"):
+    # The resolved profile is authoritative for the automatic device
+    # selection: a profile that resolved to GPUs must not leave the OCR
+    # backend on the CPU. "off" keeps the legacy device selection, and a
+    # CPU profile never inherits a CUDA-visible parent environment.
+    if mode == "off":
+        # "off" keeps the legacy device selection untouched.
+        pass
+    elif profile.mode == "cpu":
         config.use_gpu = False
         config.yolo_device = "cpu"
         config.sam2_device = "cpu"
-    elif mode == "gpu":
+    else:
+        # The profile resolved to GPUs, so OCR must not stay on the CPU.
         config.use_gpu = True
 
     for key, env_name, default in (
@@ -285,9 +301,11 @@ def apply_hardware_profile(
 
     # Auto-resolution mutates values but must not make them explicit overrides
     # when the config is saved again.
-    for key in AUTO_MANAGED_CONFIG_FIELDS:
-        if key not in explicit_before:
-            config._explicit_fields.discard(key)
+    explicit_fields = getattr(config, "_explicit_fields", None)
+    if explicit_fields is not None and hasattr(explicit_fields, "discard"):
+        for key in AUTO_MANAGED_CONFIG_FIELDS:
+            if key not in explicit_before:
+                explicit_fields.discard(key)
     return profile
 
 
@@ -313,8 +331,39 @@ def _parse_nvidia_smi(output: str) -> tuple[GpuDevice, ...]:
             memory_mb = int(memory_value)
         except (ValueError, OverflowError):
             continue
-        devices.append(GpuDevice(index, parts[1], memory_mb, parts[3] if len(parts) > 3 else None))
+        driver_version = parts[3] if len(parts) > 3 else None
+        uuid = parts[4] if len(parts) > 4 and parts[4] not in ("", "N/A") else None
+        devices.append(GpuDevice(index, parts[1], memory_mb, driver_version, uuid))
     return tuple(devices)
+
+
+def _parse_cuda_visible_devices(value: str) -> tuple[set[int], set[str]]:
+    """Split a CUDA_VISIBLE_DEVICES mask into index and UUID selectors.
+
+    Entries that are neither a device index nor a GPU-UUID are ignored
+    instead of raising: a typo must not break hardware detection.
+    """
+    indexes: set[int] = set()
+    uuids: set[str] = set()
+    for item in value.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        if item.isdigit():
+            indexes.add(int(item))
+        elif item.startswith("GPU-"):
+            uuids.add(item)
+    return indexes, uuids
+
+
+def _filter_gpus_by_visible_devices(
+    gpus: tuple[GpuDevice, ...], mask: str
+) -> tuple[GpuDevice, ...]:
+    """Keep only the GPUs selected by a CUDA_VISIBLE_DEVICES mask."""
+    indexes, uuids = _parse_cuda_visible_devices(mask)
+    return tuple(
+        gpu for gpu in gpus if gpu.index in indexes or (gpu.uuid is not None and gpu.uuid in uuids)
+    )
 
 
 def _parse_proc_cpuinfo(text: str) -> tuple[int, int]:
@@ -338,9 +387,13 @@ def _parse_proc_cpuinfo(text: str) -> tuple[int, int]:
 
 def _available_cpus() -> int:
     try:
-        return len(os.sched_getaffinity(0))
+        available = len(os.sched_getaffinity(0))
     except (AttributeError, OSError):
-        return os.cpu_count() or 1
+        available = os.cpu_count() or 1
+    quota = _cgroup_cpu_quota_cores()
+    if quota is not None:
+        available = min(available, quota)
+    return max(1, available)
 
 
 def _windows_total_memory_mb() -> int:
@@ -386,7 +439,159 @@ def _total_memory_mb() -> int:
     return 0
 
 
+def _read_text_file(path: Path) -> str | None:
+    """Best-effort read of a small text file.
+
+    /proc and /sys/fs/cgroup are pseudo filesystems: a read can fail for
+    many reasons (missing entry, permission, unreadable content). Hardware
+    detection must never break because of them, so every failure is
+    reported as "not available".
+    """
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return handle.read().strip()
+    except Exception:
+        return None
+
+
+def _parse_proc_self_cgroup(text: str) -> tuple[str | None, str | None, str | None]:
+    """Return (v2 path, v1 memory path, v1 cpu path) from /proc/self/cgroup.
+
+    Each line reads "hierarchy-ID:controller-list:cgroup-path". An empty
+    controller list means the unified hierarchy (cgroup v2).
+    """
+    v2_path: str | None = None
+    memory_path: str | None = None
+    cpu_path: str | None = None
+    for line in text.splitlines():
+        parts = line.split(":", 2)
+        if len(parts) < 3:
+            continue
+        controllers = [item for item in parts[1].split(",") if item]
+        cgroup_path = parts[2].strip()
+        if not controllers:
+            if v2_path is None:
+                v2_path = cgroup_path
+        elif "memory" in controllers and memory_path is None:
+            memory_path = cgroup_path
+        elif "cpu" in controllers and cpu_path is None:
+            cpu_path = cgroup_path
+    return v2_path, memory_path, cpu_path
+
+
+def _parse_proc_mounts(text: str) -> tuple[str | None, str | None, str | None]:
+    """Return (cgroup2 mount point, cgroup memory mount, cgroup cpu mount)."""
+    v2_mount: str | None = None
+    memory_mount: str | None = None
+    cpu_mount: str | None = None
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) < 4:
+            continue
+        mount_point, fstype, options = fields[1], fields[2], fields[3]
+        if fstype == "cgroup2" and v2_mount is None:
+            v2_mount = mount_point
+        elif fstype == "cgroup":
+            controller_names = options.split(",")
+            if "memory" in controller_names and memory_mount is None:
+                memory_mount = mount_point
+            elif "cpu" in controller_names and cpu_mount is None:
+                cpu_mount = mount_point
+    return v2_mount, memory_mount, cpu_mount
+
+
+def _parse_cgroup_bytes(raw: str) -> int | None:
+    """Parse a cgroup byte limit; "max" and huge sentinels mean unlimited."""
+    if not raw.isdigit():
+        return None
+    value = int(raw)
+    return value if value < 2**60 else None
+
+
+def _parse_cgroup_v2_cpu_max(raw: str) -> int | None:
+    """Parse a cgroup v2 cpu.max value ("200000 100000" means 2 CPUs)."""
+    fields = raw.split()
+    if not fields or fields[0] == "max":
+        return None
+    try:
+        quota = int(fields[0])
+        period = int(fields[1]) if len(fields) > 1 else 100000
+    except ValueError:
+        return None
+    if quota <= 0 or period <= 0:
+        return None
+    return max(1, quota // period)
+
+
+def _parse_cgroup_v1_cpu_quota(quota_raw: str | None, period_raw: str | None) -> int | None:
+    """Parse the cgroup v1 cpu.cfs_quota_us / cpu.cfs_period_us pair."""
+    if quota_raw is None or not quota_raw.lstrip("-").isdigit():
+        return None
+    quota = int(quota_raw)
+    if quota <= 0:
+        return None
+    if period_raw is None or not period_raw.isdigit():
+        return None
+    period = int(period_raw)
+    if period <= 0:
+        return None
+    return max(1, quota // period)
+
+
+def _read_cgroup_limits(root: Path = Path("/")) -> tuple[int | None, int | None]:
+    """Return (memory limit in bytes, CPU quota in cores) for this process.
+
+    root is the filesystem root used to look up the procfs and cgroupfs
+    entries; tests pass a temporary directory holding a fake file tree.
+    """
+    cgroup_text = _read_text_file(root / "proc" / "self" / "cgroup")
+    mounts_text = _read_text_file(root / "proc" / "self" / "mounts")
+    if not cgroup_text or not mounts_text:
+        return None, None
+
+    v2_path, memory_path, cpu_path = _parse_proc_self_cgroup(cgroup_text)
+    v2_mount, memory_mount, cpu_mount = _parse_proc_mounts(mounts_text)
+
+    memory_bytes: int | None = None
+    cpu_cores: int | None = None
+
+    if v2_mount and v2_path is not None:
+        base = Path(v2_mount) / v2_path.lstrip("/")
+        raw_memory = _read_text_file(base / "memory.max")
+        if raw_memory is not None:
+            memory_bytes = _parse_cgroup_bytes(raw_memory)
+        raw_cpu = _read_text_file(base / "cpu.max")
+        if raw_cpu is not None:
+            cpu_cores = _parse_cgroup_v2_cpu_max(raw_cpu)
+
+    if memory_bytes is None and memory_mount and memory_path is not None:
+        base = Path(memory_mount) / memory_path.lstrip("/")
+        raw_memory = _read_text_file(base / "memory.limit_in_bytes")
+        if raw_memory is not None:
+            memory_bytes = _parse_cgroup_bytes(raw_memory)
+
+    if cpu_cores is None and cpu_mount and cpu_path is not None:
+        base = Path(cpu_mount) / cpu_path.lstrip("/")
+        cpu_cores = _parse_cgroup_v1_cpu_quota(
+            _read_text_file(base / "cpu.cfs_quota_us"),
+            _read_text_file(base / "cpu.cfs_period_us"),
+        )
+
+    return memory_bytes, cpu_cores
+
+
+def _cgroup_cpu_quota_cores() -> int | None:
+    """CPU quota (in cores) that the cgroup imposes on this process."""
+    _memory_bytes, cpu_cores = _read_cgroup_limits()
+    return cpu_cores
+
+
 def _cgroup_memory_limit_mb() -> int | None:
+    limit_bytes, _cpu_cores = _read_cgroup_limits()
+    if limit_bytes is not None:
+        return limit_bytes // (1024 * 1024)
+    # Fall back to the cgroup root: the process cgroup path cannot always
+    # be resolved (no procfs, unusual mount layout).
     for path in ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"):
         try:
             with open(path, encoding="utf-8") as handle:
@@ -413,11 +618,18 @@ def detect_hardware() -> HardwareProfile:
     gpu_output = _run_capture(
         [
             "nvidia-smi",
-            "--query-gpu=index,name,memory.total,driver_version",
+            "--query-gpu=index,name,memory.total,driver_version,uuid",
             "--format=csv,noheader,nounits",
         ]
     )
     gpus = _parse_nvidia_smi(gpu_output)
+    # A shared host pins the usable GPUs through CUDA_VISIBLE_DEVICES.
+    # An unset variable means "no restriction", an empty value means
+    # "no GPU at all". Ignoring the mask would dispatch work to the
+    # cards the operator explicitly hid.
+    visible_devices = os.environ.get("CUDA_VISIBLE_DEVICES")
+    if visible_devices is not None:
+        gpus = _filter_gpus_by_visible_devices(gpus, visible_devices)
     allowed = os.environ.get("RLPE_GPU_IDS", "").strip()
     if allowed:
         wanted = {int(item) for item in allowed.split(",") if item.strip().isdigit()}
@@ -449,19 +661,35 @@ def main(argv: list[str] | None = None) -> int:
     mode = os.environ.get("RLPE_HARDWARE_PROFILE", "auto")
     cuda_available = _cuda_runtime_available() if mode in {"auto", "gpu"} else None
     workers_per_gpu = _env_optional_int("RLPE_WORKERS_PER_GPU")
-    profile = resolve_runtime_profile(
-        hardware,
-        mode=mode,
-        cuda_available=cuda_available,
-        num_workers=_env_optional_int("RLPE_NUM_WORKERS"),
-        gpu_workers=_env_optional_int("RLPE_GPU_WORKERS"),
-        workers_per_gpu=workers_per_gpu if workers_per_gpu is not None else 1,
-        torch_threads=_env_optional_int("RLPE_TORCH_THREADS"),
-        cv2_threads=_env_optional_int("RLPE_CV2_THREADS"),
-        decode_cache_mb=_env_optional_int("RLPE_DECODE_CACHE_MB"),
-        default_num_workers=4,
-        default_decode_cache_mb=256,
+    # A broken hardware profile is an operator error: report it instead
+    # of dumping a traceback. Invalid worker counts, thread limits or
+    # malformed environment values keep raising (documented behaviour).
+    profile_error = (
+        mode not in {"auto", "gpu", "cpu", "off"}
+        or (mode == "gpu" and not hardware.gpus)
+        or (mode == "gpu" and cuda_available is False)
     )
+    try:
+        profile = resolve_runtime_profile(
+            hardware,
+            mode=mode,
+            cuda_available=cuda_available,
+            num_workers=_env_optional_int("RLPE_NUM_WORKERS"),
+            gpu_workers=_env_optional_int("RLPE_GPU_WORKERS"),
+            workers_per_gpu=workers_per_gpu if workers_per_gpu is not None else 1,
+            torch_threads=_env_optional_int("RLPE_TORCH_THREADS"),
+            cv2_threads=_env_optional_int("RLPE_CV2_THREADS"),
+            decode_cache_mb=_env_optional_int("RLPE_DECODE_CACHE_MB"),
+            default_num_workers=4,
+            default_decode_cache_mb=256,
+        )
+    except ValueError as exc:
+        if not profile_error:
+            raise
+        # This is an operations diagnostic command: report the problem
+        # instead of dumping a traceback on the operator console.
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     if args.json:
         print(
             json.dumps(

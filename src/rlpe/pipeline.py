@@ -57,6 +57,7 @@ from ._pipeline.runtime import RuntimeMixin
 from ._pipeline.semantic import SemanticMixin
 from ._pipeline.services import PipelineServices
 from ._pipeline.workers import (
+    WorkerCancelled,
     _drain_pool_writers,
     _effective_spawn_stagger,
     _memory_capped_workers,

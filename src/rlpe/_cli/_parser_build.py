@@ -215,7 +215,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=None,
         help="Number of PDFs to process in parallel. Automatic when omitted; "
-        "explicit values are clamped to [1, 32].",
+        "explicit values must be within [1, 32]; out-of-range values are rejected.",
     )
     p.add_argument("--hardware-profile", choices=("auto", "gpu", "cpu", "off"), default=None)
     p.add_argument("--gpu-workers", type=int, default=None)

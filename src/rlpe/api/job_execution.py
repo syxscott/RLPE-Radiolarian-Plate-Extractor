@@ -31,6 +31,30 @@ from . import _compat
 
 logger = logging.getLogger("rlpe.api")
 
+# Attributes the hardware resolver reads (or writes) on the config
+# object. ``_explicit_fields`` is part of the list because
+# ``apply_hardware_profile`` discards the auto-managed keys from it at
+# the end of the call.
+_HARDWARE_PROFILE_FIELDS = (
+    "use_gpu",
+    "num_workers",
+    "image_decode_cache_mb",
+    "extra",
+    "_explicit_fields",
+)
+
+
+def _supports_hardware_profile(cfg: Any) -> bool:
+    """Return True when *cfg* carries everything the hardware resolver needs.
+
+    ``apply_hardware_profile`` reads ``cfg.use_gpu`` / ``cfg.num_workers`` /
+    ``cfg.image_decode_cache_mb`` / ``cfg.extra`` and updates
+    ``cfg._explicit_fields``. A config object without them (a test double
+    patched onto the facade) cannot be resolved, so the caller must skip
+    that step instead of letting the job crash.
+    """
+    return all(hasattr(cfg, name) for name in _HARDWARE_PROFILE_FIELDS)
+
 
 def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None) -> None:
     options = options or {}
@@ -287,28 +311,45 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
         # second time. ``_apply_job_option_routes`` above owns them now, and
         # it runs before the coercion-sensitive ``PipelineConfig`` call.
         cfg = _compat.PipelineConfig(**pipeline_kwargs)
-        from ..config import AUTO_MANAGED_CONFIG_FIELDS
+        # 2026-12-26 (review fix): cfg is whatever object the _compat
+        # bridge currently exposes, i.e. callers may have patched the
+        # facade (monkeypatch.setattr(app_module, "PipelineConfig",
+        # FakeConfig)) with a stub that only carries the constructor
+        # kwargs. The previous code dereferenced cfg._explicit_fields
+        # unconditionally and then let apply_hardware_profile touch
+        # cfg.num_workers / cfg.image_decode_cache_mb / cfg.use_gpu /
+        # cfg.extra, so every patched job died with
+        # "'FakeConfig' object has no attribute '_explicit_fields'" and
+        # ended as status="failed".
+        #
+        # Both steps therefore run only when the object actually supports
+        # them; otherwise the job keeps its pre-hardware-profile behaviour
+        # instead of crashing.
+        explicit_fields = getattr(cfg, "_explicit_fields", None)
+        if explicit_fields is not None and hasattr(explicit_fields, "add"):
+            from ..config import AUTO_MANAGED_CONFIG_FIELDS
 
-        for _field in AUTO_MANAGED_CONFIG_FIELDS:
-            if options.get(_field) is not None:
-                cfg._explicit_fields.add(_field)
-            else:
-                cfg._explicit_fields.discard(_field)
+            for _field in AUTO_MANAGED_CONFIG_FIELDS:
+                if options.get(_field) is not None:
+                    explicit_fields.add(_field)
+                else:
+                    explicit_fields.discard(_field)
 
-        from ..hardware import apply_hardware_profile
+        if _supports_hardware_profile(cfg):
+            from ..hardware import apply_hardware_profile
 
-        profile = apply_hardware_profile(
-            cfg,
-            mode=options.get("hardware_profile"),
-            explicit_num_workers=options.get("num_workers"),
-            gpu_workers=options.get("gpu_workers"),
-            workers_per_gpu=options.get("workers_per_gpu"),
-            torch_threads=options.get("torch_threads"),
-            cv2_threads=options.get("cv2_threads"),
-            decode_cache_mb=options.get("image_decode_cache_mb"),
-        )
-        if profile.mode == "gpu" and options.get("batch_isolation") is None:
-            cfg.extra["batch_isolation"] = "subprocess"
+            profile = apply_hardware_profile(
+                cfg,
+                mode=options.get("hardware_profile"),
+                explicit_num_workers=options.get("num_workers"),
+                gpu_workers=options.get("gpu_workers"),
+                workers_per_gpu=options.get("workers_per_gpu"),
+                torch_threads=options.get("torch_threads"),
+                cv2_threads=options.get("cv2_threads"),
+                decode_cache_mb=options.get("image_decode_cache_mb"),
+            )
+            if profile.mode == "gpu" and options.get("batch_isolation") is None:
+                cfg.extra["batch_isolation"] = "subprocess"
 
         # If using LLM, register a web-popup fallback handler.
         if str(extra.get("llm_backend", "")).lower() in {

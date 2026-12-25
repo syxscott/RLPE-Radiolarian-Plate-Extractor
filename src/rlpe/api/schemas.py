@@ -322,11 +322,43 @@ class JobOptions(BaseModel):
             raise ValueError("hardware_profile must be auto, gpu, cpu, or off")
         return v
 
-    @field_validator("gpu_workers", "workers_per_gpu", "torch_threads", "cv2_threads")
+    # 2026-12-26 (review fix): the thread knobs also have an upper bound
+    # (64) in ``rlpe.hardware._validate_override``. The API boundary only
+    # checked the lower bound, so ``torch_threads=999`` was accepted here
+    # and only blew up inside the running job
+    # ("torch_threads must be <= 64") - after a job slot had been spent,
+    # with the client seeing a generic pipeline failure. Reject it at the
+    # boundary instead.
+    # ``gpu_workers`` keeps its lower-bound-only check: its ceiling
+    # depends on how many GPUs the host actually has, so that one stays a
+    # run-time check.
+    @field_validator("gpu_workers", "workers_per_gpu")
     @classmethod
     def _validate_positive_hardware_int(cls, v: int | None) -> int | None:
         if v is not None and v < 1:
             raise ValueError("hardware worker/thread values must be >= 1")
+        return v
+
+    @field_validator("torch_threads")
+    @classmethod
+    def _validate_torch_threads(cls, v: int | None) -> int | None:
+        if v is None:
+            return v
+        if v < 1:
+            raise ValueError("hardware worker/thread values must be >= 1")
+        if v > 64:
+            raise ValueError(f"torch_threads must be <= 64, got {v!r}")
+        return v
+
+    @field_validator("cv2_threads")
+    @classmethod
+    def _validate_cv2_threads(cls, v: int | None) -> int | None:
+        if v is None:
+            return v
+        if v < 1:
+            raise ValueError("hardware worker/thread values must be >= 1")
+        if v > 64:
+            raise ValueError(f"cv2_threads must be <= 64, got {v!r}")
         return v
 
     @field_validator("llm_thinking_budget_tokens")

@@ -9,6 +9,74 @@ from typing import Any
 from . import _compat
 
 
+class WorkerCancelled(RuntimeError):
+    """Raised when a worker subprocess is killed because the run was cancelled.
+
+    2026-12-26 (review fix 2): cancelling a batch used to leave the worker
+    subprocess running until its natural end (or the 3600-14400 s worker
+    timeout). The child kept holding its physical GPU and the parent's
+    gpu_pool.release(gpu_id) never ran, so the slot stayed busy forever and
+    later jobs waited in acquire() without any timeout. The parent
+    translates this into the pipeline-level cancellation error.
+    """
+
+
+def _build_worker_env(
+    base_env: dict[str, str],
+    *,
+    gpu_id: int | None,
+    torch_threads: int = 0,
+    hardware_profile: str | None = None,
+) -> dict[str, str]:
+    """Build the environment for one batch worker subprocess.
+
+    GPU placement (2026-12-26 review fix 3): ``CUDA_VISIBLE_DEVICES`` is
+    addressed with the nvidia-smi index, but CUDA's default enumeration
+    order is FASTEST_FIRST, which is NOT necessarily the driver's PCI
+    order. Pinning ``CUDA_DEVICE_ORDER=PCI_BUS_ID`` makes the CUDA
+    enumeration match the nvidia-smi index RLPE scheduled on, so a worker
+    told to use "physical GPU 2" really lands on that card instead of
+    sharing one with another worker.
+
+    ``torch_threads`` is the EFFECTIVE thread count the parent process
+    already resolved. ``0`` means "unlimited": the three thread-limit
+    variables are then removed from the child environment so the child
+    inherits the parent's settings instead of being pinned to a hardcoded
+    ``"1"``.
+    """
+    env = dict(base_env)
+    if gpu_id is not None:
+        env["CUDA_VISIBLE_DEVICES"] = str(gpu_id)
+        # Align the CUDA enumeration with the nvidia-smi PCI order (see
+        # the docstring) so the scheduler's physical GPU id is honoured.
+        env["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
+        env["RLPE_GPU_ID"] = str(gpu_id)
+        env["RLPE_HARDWARE_PROFILE"] = "gpu"
+    elif hardware_profile != "off":
+        # A CPU worker must not inherit a parent CUDA mask that makes every
+        # GPU visible. Empty CUDA_VISIBLE_DEVICES is the portable CUDA opt-out.
+        # "off" deliberately preserves legacy device selection.
+        env["CUDA_VISIBLE_DEVICES"] = ""
+        env.pop("RLPE_GPU_ID", None)
+        env["RLPE_HARDWARE_PROFILE"] = "cpu"
+    try:
+        resolved_threads = int(torch_threads)
+    except (TypeError, ValueError):
+        resolved_threads = 0
+    if resolved_threads > 0:
+        limit = str(resolved_threads)
+        env["OMP_NUM_THREADS"] = limit
+        env["MKL_NUM_THREADS"] = limit
+        env["OPENBLAS_NUM_THREADS"] = limit
+    else:
+        # 0 == unlimited: let the child inherit the parent's thread setup
+        # instead of forcing a single thread.
+        env.pop("OMP_NUM_THREADS", None)
+        env.pop("MKL_NUM_THREADS", None)
+        env.pop("OPENBLAS_NUM_THREADS", None)
+    return env
+
+
 def _pending_futures(futures) -> int:
     return sum(1 for f in futures if not f.done())
 
@@ -139,15 +207,82 @@ def _effective_spawn_stagger(stagger_sec: float, isolation: str, pool_workers: i
     return 15.0 if (isolation == "subprocess" and pool_workers >= 8) else 0.0
 
 
-def _run_worker_process(cmd: list[str], *, timeout: float, **kwargs) -> Any:
-    """Run a worker and kill its whole process tree on timeout.
+def _kill_process_tree(proc: Any) -> None:
+    """Kill a worker subprocess AND its whole process tree.
+
+    RLPE workers spawn Java/Python grandchildren (OpenDataLoader, rescue
+    OCR). Killing only the direct child leaves those grandchildren
+    consuming CPU and writing output after the parent gave up on the
+    worker. POSIX uses a new session + killpg; Windows uses taskkill /T.
+    """
+    import signal
+    import subprocess
+
+    try:
+        if sys.platform == "win32":
+            subprocess.run(
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                capture_output=True,
+                check=False,
+            )
+        else:
+            os.killpg(proc.pid, getattr(signal, "SIGKILL", 9))
+    except (OSError, ProcessLookupError):
+        pass
+    try:
+        proc.communicate(timeout=5)
+    except Exception:
+        pass
+
+
+def _communicate_until_done(
+    proc: Any,
+    cmd: list[str],
+    timeout: float,
+    cancel_event: Any = None,
+) -> tuple[Any, Any]:
+    """Wait for the worker, honouring the cancel event.
+
+    ``proc.communicate(timeout=...)`` is polled in short slices so a cancel
+    is noticed within a fraction of a second instead of after the full
+    (up to 4 h) worker timeout. Re-calling communicate() after a
+    TimeoutExpired keeps the already-read output, so nothing is lost.
+    """
+    import subprocess
+    import time
+
+    deadline = time.monotonic() + timeout
+    while True:
+        if cancel_event is not None and cancel_event.is_set():
+            raise WorkerCancelled("worker subprocess cancelled")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        try:
+            return proc.communicate(timeout=min(0.2, remaining))
+        except subprocess.TimeoutExpired:
+            continue
+
+
+def _run_worker_process(
+    cmd: list[str],
+    *,
+    timeout: float,
+    cancel_event: Any = None,
+    **kwargs,
+) -> Any:
+    """Run a worker and kill its whole process tree on timeout or cancel.
 
     ``subprocess.run(timeout=...)`` kills only the direct child. RLPE workers
     spawn Java/Python grandchildren (OpenDataLoader, rescue OCR), which would
     otherwise keep consuming CPU and writing after the parent records a
     timeout. POSIX uses a new session + killpg; Windows uses taskkill /T.
+
+    ``cancel_event`` (2026-12-26 review fix 2): when it is set the worker
+    is killed through the very same tree-kill path and WorkerCancelled is
+    raised, so a cancelled batch frees its GPU slot right away instead of
+    after the worker timeout.
     """
-    import signal
     import subprocess
 
     popen_kwargs = dict(kwargs)
@@ -160,22 +295,11 @@ def _run_worker_process(cmd: list[str], *, timeout: float, **kwargs) -> Any:
         popen_kwargs["start_new_session"] = True
     proc = subprocess.Popen(cmd, **popen_kwargs)
     try:
-        stdout, stderr = proc.communicate(timeout=timeout)
+        stdout, stderr = _communicate_until_done(proc, cmd, timeout, cancel_event)
     except subprocess.TimeoutExpired:
-        try:
-            if sys.platform == "win32":
-                subprocess.run(
-                    ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-                    capture_output=True,
-                    check=False,
-                )
-            else:
-                os.killpg(proc.pid, getattr(signal, "SIGKILL", 9))
-        except (OSError, ProcessLookupError):
-            pass
-        try:
-            proc.communicate(timeout=5)
-        except Exception:
-            pass
+        _kill_process_tree(proc)
+        raise
+    except WorkerCancelled:
+        _kill_process_tree(proc)
         raise
     return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
