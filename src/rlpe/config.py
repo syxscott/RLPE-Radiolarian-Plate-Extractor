@@ -20,6 +20,7 @@ AUTO_MANAGED_CONFIG_FIELDS = frozenset(
         "torch_threads",
         "cv2_threads",
         "sam2_device",
+        "yolo_device",
         "image_decode_cache_mb",
     }
 )

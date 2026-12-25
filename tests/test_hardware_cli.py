@@ -899,12 +899,55 @@ def test_save_config_persists_implicit_auto_fields_as_null(tmp_path):
         "hardware_profile",
         "workers_per_gpu",
         "sam2_device",
+        "yolo_device",
         "image_decode_cache_mb",
     ):
         assert payload[key] is None
     loaded = load_config(path)
     assert "num_workers" not in loaded._explicit_fields
     assert "hardware_profile" not in loaded._explicit_fields
+    assert "yolo_device" not in loaded._explicit_fields
+
+
+def test_cpu_auto_yolo_device_round_trip_stays_auto_for_gpu(tmp_path, monkeypatch):
+    monkeypatch.setattr("rlpe.hardware.detect_hardware", _gpu_hardware)
+    cfg = _cfg(tmp_path)
+    apply_hardware_profile(cfg, mode="cpu")
+    assert cfg.yolo_device == "cpu"
+    path = tmp_path / "config.json"
+
+    save_config(cfg, path)
+
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert payload["yolo_device"] is None
+    loaded = load_config(path)
+    assert loaded.yolo_device == "auto"
+    assert "yolo_device" not in loaded._explicit_fields
+
+    import sys
+    import types
+
+    fake_torch = types.ModuleType("torch")
+    fake_torch.set_num_threads = lambda _value: None
+    fake_torch.cuda = types.SimpleNamespace(is_available=lambda: True)
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    loaded.extra.update(
+        {
+            "gpu_ids": [0],
+            "gpu_count": 1,
+            "workers_per_gpu": 1,
+            "batch_isolation": "inprocess",
+            "batch_spawn_stagger_sec": 0,
+            "clamp_torch_threads": False,
+        }
+    )
+    (tmp_path / "stub.pdf").write_bytes(b"%PDF-1.4 stub")
+    from rlpe.pipeline import RadiolarianPipeline
+
+    pipe = RadiolarianPipeline(loaded)
+    monkeypatch.setattr(pipe, "_process_one_pdf", lambda _pdf: [])
+    assert list(pipe.run_streaming()) == []
+    assert loaded.yolo_device == "0"
 
 
 def test_worker_dump_preserves_resolved_auto_values(tmp_path, monkeypatch):
@@ -928,6 +971,7 @@ def test_save_config_preserves_explicit_auto_defaults(tmp_path):
         hardware_profile="auto",
         workers_per_gpu=1,
         sam2_device="auto",
+        yolo_device="auto",
         image_decode_cache_mb=256,
     )
     path = tmp_path / "config.json"
@@ -939,10 +983,12 @@ def test_save_config_preserves_explicit_auto_defaults(tmp_path):
     assert payload["hardware_profile"] == "auto"
     assert payload["workers_per_gpu"] == 1
     assert payload["sam2_device"] == "auto"
+    assert payload["yolo_device"] == "auto"
     assert payload["image_decode_cache_mb"] == 256
     loaded = load_config(path)
     assert "num_workers" in loaded._explicit_fields
     assert "workers_per_gpu" in loaded._explicit_fields
+    assert "yolo_device" in loaded._explicit_fields
 
 
 def test_saved_default_config_allows_env_precedence(tmp_path, monkeypatch, capsys):

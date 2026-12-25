@@ -42,13 +42,208 @@ def test_shared_gpu_pool_reuses_process_wide_capacity():
 
     first = shared_gpu_slot_pool((0, 1), workers_per_gpu=1)
     second = shared_gpu_slot_pool((0, 1), workers_per_gpu=1)
-    assert first is second
+    assert first.pool is second.pool
     assert first.acquire() == 0
     assert second.acquire() == 1
     first.release(0)
     second.release(1)
     first.close()
     second.close()
+
+
+def test_closing_lease_wakes_blocked_acquire_without_closing_shared_pool(monkeypatch):
+    import threading
+
+    from rlpe._pipeline.gpu_scheduler import GpuSlotCancelled, shared_gpu_slot_pool
+
+    first = shared_gpu_slot_pool((23,), workers_per_gpu=1)
+    second = shared_gpu_slot_pool((23,), workers_per_gpu=1)
+    waiting = threading.Event()
+    outcomes = []
+    original_wait = first.pool._condition.wait
+
+    def observed_wait(timeout=None):
+        waiting.set()
+        return original_wait(timeout)
+
+    monkeypatch.setattr(first.pool._condition, "wait", observed_wait)
+
+    def blocked_acquire():
+        try:
+            second.acquire()
+        except BaseException as exc:
+            outcomes.append(exc)
+        else:
+            outcomes.append("unexpected acquisition")
+
+    assert first.acquire() == 23
+    thread = threading.Thread(target=blocked_acquire, daemon=True)
+    try:
+        thread.start()
+        assert waiting.wait(timeout=2)
+        second.close()
+        thread.join(timeout=1)
+
+        assert not thread.is_alive()
+        assert len(outcomes) == 1
+        assert isinstance(outcomes[0], GpuSlotCancelled)
+        assert first.pool._in_use[23] == 1
+        first.release(23)
+        assert first.acquire() == 23
+        first.release(23)
+    finally:
+        second.close()
+        first.close()
+        thread.join(timeout=1)
+
+
+def test_shared_gpu_pool_lease_close_is_idempotent():
+    from rlpe._pipeline import gpu_scheduler
+    from rlpe._pipeline.gpu_scheduler import GpuSlotCancelled, shared_gpu_slot_pool
+
+    first = shared_gpu_slot_pool((22,), workers_per_gpu=1)
+    second = shared_gpu_slot_pool((22,), workers_per_gpu=1)
+    assert first.pool is second.pool
+    try:
+        first.close()
+        first.close()
+
+        assert second.acquire() == 22
+        second.release(22)
+        second.close()
+
+        with pytest.raises(GpuSlotCancelled, match="closed"):
+            second.acquire()
+        assert (22,) not in gpu_scheduler._POOLS
+        assert (22,) not in gpu_scheduler._POOL_REGISTRATIONS
+        assert 22 not in gpu_scheduler._GPU_REGISTRATIONS
+        assert 22 not in gpu_scheduler._GPU_CAPACITIES
+        assert 22 not in gpu_scheduler._GPU_IN_USE
+
+        third = shared_gpu_slot_pool((22,), workers_per_gpu=2)
+        try:
+            assert third.acquire() == 22
+            third.release(22)
+        finally:
+            third.close()
+    finally:
+        first.close()
+        second.close()
+
+
+@pytest.mark.parametrize(
+    ("initial_ids", "registered_ids"),
+    [((77,), (77,)), ((77, 78), (78, 79))],
+    ids=["same-pool", "overlapping-pools"],
+)
+def test_close_register_race_preserves_leases_and_cleans_capacity(initial_ids, registered_ids):
+    import dis
+    import sys
+    import threading
+
+    from rlpe._pipeline import gpu_scheduler
+
+    initial = gpu_scheduler.shared_gpu_slot_pool(initial_ids, workers_per_gpu=1)
+    initial_key = tuple(sorted(set(initial_ids)))
+    registered_key = tuple(sorted(set(registered_ids)))
+    paused = threading.Event()
+    resume = threading.Event()
+    registered = threading.Event()
+    errors = []
+    active_store_offsets = {
+        instruction.offset
+        for instruction in dis.get_instructions(GpuSlotPool.close)
+        if instruction.opname == "STORE_ATTR" and instruction.argval == "_active_registrations"
+    }
+
+    # Pause close() after it has computed the decrement but before it stores
+    # _active_registrations. A concurrent registration can then expose the
+    # old cross-lock read/modify/write race without relying on scheduler luck.
+    def trace(frame, event, arg):
+        if frame.f_code is GpuSlotPool.close.__code__:
+            if event == "call":
+                frame.f_trace_opcodes = True
+            elif event == "opcode" and frame.f_lasti in active_store_offsets:
+                paused.set()
+                if not resume.wait(timeout=2):
+                    errors.append("close trace was not resumed")
+        return trace
+
+    def close_initial():
+        sys.settrace(trace)
+        try:
+            initial.close()
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            sys.settrace(None)
+
+    closer = threading.Thread(target=close_initial, daemon=True)
+    extra = None
+    register_thread = None
+    try:
+        closer.start()
+        if paused.wait(timeout=0.5):
+
+            def register():
+                nonlocal extra
+                try:
+                    extra = gpu_scheduler.shared_gpu_slot_pool(registered_ids, workers_per_gpu=1)
+                except BaseException as exc:
+                    errors.append(exc)
+                finally:
+                    registered.set()
+
+            register_thread = threading.Thread(target=register, daemon=True)
+            register_thread.start()
+            # A correct lock discipline blocks this registration until close()
+            # finishes. The old discipline lets it finish and loses the count.
+            registered.wait(timeout=0.2)
+            resume.set()
+        else:
+            closer.join(timeout=2)
+            extra = gpu_scheduler.shared_gpu_slot_pool(registered_ids, workers_per_gpu=1)
+
+        closer.join(timeout=2)
+        if register_thread is not None:
+            register_thread.join(timeout=2)
+        assert not closer.is_alive()
+        assert register_thread is None or not register_thread.is_alive()
+        assert not errors
+        assert extra is not None
+        assert extra.pool._active_registrations == 1
+        assert not extra.pool._closed
+        assert gpu_scheduler._POOL_REGISTRATIONS[registered_key] == 1
+        for gpu_id in registered_key:
+            assert gpu_scheduler._GPU_REGISTRATIONS[gpu_id] == 1
+
+        gpu_id = extra.acquire()
+        assert gpu_id in registered_ids
+        extra.release(gpu_id)
+        extra.close()
+
+        assert initial_key not in gpu_scheduler._POOLS
+        assert registered_key not in gpu_scheduler._POOL_REGISTRATIONS
+        for gpu_id in set(initial_ids) | set(registered_ids):
+            assert gpu_id not in gpu_scheduler._GPU_REGISTRATIONS
+            assert gpu_id not in gpu_scheduler._GPU_CAPACITIES
+            assert gpu_id not in gpu_scheduler._GPU_IN_USE
+    finally:
+        resume.set()
+        closer.join(timeout=2)
+        if register_thread is not None:
+            register_thread.join(timeout=2)
+        if extra is not None:
+            extra.close()
+        for registry in (
+            gpu_scheduler._POOLS,
+            gpu_scheduler._POOL_REGISTRATIONS,
+            gpu_scheduler._GPU_REGISTRATIONS,
+            gpu_scheduler._GPU_CAPACITIES,
+            gpu_scheduler._GPU_IN_USE,
+        ):
+            for key in (initial_key, registered_key, *initial_ids, *registered_ids):
+                registry.pop(key, None)
 
 
 def test_shared_gpu_pool_rejects_conflicting_capacity():
@@ -67,7 +262,7 @@ def test_shared_gpu_pool_canonicalizes_gpu_order():
 
     first = shared_gpu_slot_pool((3, 4), workers_per_gpu=1)
     second = shared_gpu_slot_pool((4, 3), workers_per_gpu=1)
-    assert first is second
+    assert first.pool is second.pool
     first.close()
     second.close()
 
@@ -84,13 +279,13 @@ def test_shared_gpu_pool_overlap_shares_physical_capacity(monkeypatch):
     assert second.acquire() == 7
     acquired = []
     blocking = threading.Event()
-    original_wait = second._condition.wait
+    original_wait = second.pool._condition.wait
 
     def observed_wait(timeout=None):
         blocking.set()
         return original_wait(timeout)
 
-    monkeypatch.setattr(second._condition, "wait", observed_wait)
+    monkeypatch.setattr(second.pool._condition, "wait", observed_wait)
 
     def waiter():
         acquired.append(second.acquire())
@@ -139,7 +334,7 @@ def test_shared_empty_pool_ignores_capacity():
 
     first = shared_gpu_slot_pool((), workers_per_gpu=1)
     second = shared_gpu_slot_pool((), workers_per_gpu=2)
-    assert first is second
+    assert first.pool is second.pool
     assert first.acquire() is None
     with pytest.raises(ValueError, match="workers_per_gpu"):
         shared_gpu_slot_pool((), workers_per_gpu=0)
@@ -299,7 +494,7 @@ def test_runtime_converts_gpu_slot_cancellation(tmp_path, monkeypatch):
         worker_started = True
         return []
 
-    def cancelled_acquire(self, cancel_event=None):
+    def cancelled_acquire(self, cancel_event=None, *, close_event=None):
         raise GpuSlotCancelled("cancelled while waiting for GPU slot")
 
     monkeypatch.setattr(pipe, "_process_one_pdf_in_subprocess", fake_subprocess)

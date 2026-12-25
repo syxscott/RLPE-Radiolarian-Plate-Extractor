@@ -54,6 +54,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", required=True, help="Path to write the rows JSON array")
     parser.add_argument("--gpu-id", type=int, default=None)
     args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
     from rlpe.config_io import load_worker_config
     from rlpe.llm_usage import collect_llm_usage, merge_llm_usage
