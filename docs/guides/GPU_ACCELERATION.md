@@ -167,9 +167,11 @@ systemd 部署则把 `/etc/rlpe-hardware.env` 中的 `RLPE_HARDWARE_PROFILE` 改
 cd /opt/rlpe
 conda activate rlpe
 
-# Save hardware and resolved runtime evidence before the benchmark.
-python -m rlpe.hardware --check
-python -m rlpe.hardware --json
+# Save separate CPU and GPU runtime evidence before the benchmark.
+RLPE_HARDWARE_PROFILE=cpu python -m rlpe.hardware --check
+RLPE_HARDWARE_PROFILE=cpu python -m rlpe.hardware --json
+RLPE_HARDWARE_PROFILE=gpu python -m rlpe.hardware --check
+RLPE_HARDWARE_PROFILE=gpu python -m rlpe.hardware --json
 nvidia-smi --query-gpu=index,name,memory.total,driver_version --format=csv
 
 python - <<'PY'
@@ -185,16 +187,16 @@ PY
 /usr/bin/time -v python -m rlpe \
   --pdf-dir /data/pdfs --work-dir /data/rlpe-cpu --hardware-profile cpu
 
+# In another terminal, before starting the GPU benchmark, run:
+# watch -n 1 nvidia-smi
+# Keep it running while the four PDF workers are in flight.
 # GPU profile
 /usr/bin/time -v python -m rlpe \
   --pdf-dir /data/pdfs --work-dir /data/rlpe-gpu --hardware-profile gpu \
   --gpu-workers 4 --workers-per-gpu 1 --torch-threads 4 --cv2-threads 2
-
-# Observe per-card placement while four PDFs are in flight.
-watch -n 1 nvidia-smi
 ```
 
-服务器验收需逐项确认：
+以下判据仍需在目标 Ubuntu / 4×RTX 4090 主机上实测；本地单测或模拟硬件检查不能替代真实 GPU 验收。服务器验收需逐项确认：
 
 - 硬件检查报告 48 物理 / 96 逻辑 CPU、约 251 GiB 内存和四张 GPU。
 - GPU profile 解析为 4 个 worker、4 个 torch 线程、1024 MiB 解码缓存；CPU profile 解析为 24 个 worker、2 个 torch 线程。
