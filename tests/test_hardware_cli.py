@@ -531,3 +531,45 @@ def test_explicit_config_hardware_fields_override_env(tmp_path, monkeypatch, cap
     out = capsys.readouterr().out
     assert "--hardware-profile : gpu" in out
     assert "--num-workers : 6" in out
+
+
+def test_off_mode_clears_stale_gpu_metadata_but_preserves_resource_guards(tmp_path):
+    cfg = _cfg(
+        tmp_path,
+        extra={
+            "hardware_profile": "gpu",
+            "gpu_ids": [0, 1, 2, 3],
+            "workers_per_gpu": 2,
+            "torch_threads": 8,
+            "cv2_threads": 4,
+            "batch_worker_memory_mb": 0,
+            "llm_global_max_concurrent": 0,
+        },
+    )
+
+    profile = apply_hardware_profile(cfg, mode="off")
+
+    assert profile.mode == "cpu"
+    assert profile.gpu_ids == ()
+    assert cfg.extra["hardware_profile"] == "off"
+    assert cfg.extra["gpu_ids"] == []
+    assert cfg.extra["workers_per_gpu"] == 1
+    assert cfg.extra["torch_threads"] == 1
+    assert cfg.extra["cv2_threads"] == 1
+    assert cfg.extra["batch_worker_memory_mb"] == 0
+    assert cfg.extra["llm_global_max_concurrent"] == 0
+
+
+@pytest.mark.parametrize("source", ["env", "explicit"])
+def test_workers_per_gpu_zero_is_rejected(tmp_path, monkeypatch, source):
+    monkeypatch.setattr("rlpe.hardware.detect_hardware", _gpu_hardware)
+    kwargs = {}
+    if source == "env":
+        monkeypatch.setenv("RLPE_WORKERS_PER_GPU", "0")
+    else:
+        monkeypatch.setenv("RLPE_WORKERS_PER_GPU", "2")
+        kwargs["workers_per_gpu"] = 0
+    cfg = _cfg(tmp_path)
+
+    with pytest.raises(ValueError, match="workers_per_gpu must be >= 1"):
+        apply_hardware_profile(cfg, mode="gpu", **kwargs)
