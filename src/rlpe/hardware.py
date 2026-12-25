@@ -175,8 +175,8 @@ def apply_hardware_profile(
         config.extra["hardware_profile"] = "off"
         config.extra["gpu_ids"] = []
         config.extra["workers_per_gpu"] = 1
-        config.extra["torch_threads"] = 1
-        config.extra["cv2_threads"] = 1
+        config.extra.pop("torch_threads", None)
+        config.extra.pop("cv2_threads", None)
         return profile
     hardware = detect_hardware()
     profile = resolve_runtime_profile(

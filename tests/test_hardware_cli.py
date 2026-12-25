@@ -554,8 +554,8 @@ def test_off_mode_clears_stale_gpu_metadata_but_preserves_resource_guards(tmp_pa
     assert cfg.extra["hardware_profile"] == "off"
     assert cfg.extra["gpu_ids"] == []
     assert cfg.extra["workers_per_gpu"] == 1
-    assert cfg.extra["torch_threads"] == 1
-    assert cfg.extra["cv2_threads"] == 1
+    assert "torch_threads" not in cfg.extra
+    assert "cv2_threads" not in cfg.extra
     assert cfg.extra["batch_worker_memory_mb"] == 0
     assert cfg.extra["llm_global_max_concurrent"] == 0
 
