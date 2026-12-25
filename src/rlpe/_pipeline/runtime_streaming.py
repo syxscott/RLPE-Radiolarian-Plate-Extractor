@@ -220,6 +220,8 @@ class RuntimeStreamingMixin:
             gpu_pool = GpuSlotPool(gpu_ids, workers_per_gpu) if gpu_ids else GpuSlotPool(())
             if gpu_ids and isolation != "subprocess":
                 raise ValueError("multi-GPU scheduling requires batch_isolation='subprocess'")
+            if isolation == "subprocess":
+                worker_config_path = self._dump_worker_config(effective_workers=pool_workers)
 
             def _submit_with_gpu(pdf_path: Path) -> list[dict[str, Any]]:
                 if cancel_event is not None and cancel_event.is_set():

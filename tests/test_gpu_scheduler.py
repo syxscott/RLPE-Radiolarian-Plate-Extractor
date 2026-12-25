@@ -1,3 +1,5 @@
+import pytest
+
 from rlpe._pipeline.gpu_scheduler import GpuSlotPool
 
 
@@ -121,8 +123,6 @@ def test_subprocess_receives_physical_gpu_and_thread_env(tmp_path, monkeypatch):
 
 
 def test_runtime_converts_gpu_slot_cancellation(tmp_path, monkeypatch):
-    import pytest
-
     from rlpe._pipeline.gpu_scheduler import GpuSlotCancelled, GpuSlotPool
     from rlpe.config import PipelineConfig
     from rlpe.grobid import PipelineCancelledError
@@ -211,3 +211,64 @@ def test_worker_gpu_id_normalizes_to_masked_local_zero(tmp_path, monkeypatch):
     assert config.yolo_device == "0"
     assert config.sam2_device == "cuda"
     assert config.extra["gpu_id"] == 2
+
+
+@pytest.mark.parametrize("gpu_ids", [[], [0]], ids=["cpu-subprocess", "gpu-subprocess"])
+def test_run_streaming_subprocess_with_and_without_gpu(tmp_path, monkeypatch, gpu_ids):
+    import json
+    from pathlib import Path
+    from unittest import mock
+
+    from rlpe.config import PipelineConfig
+    from rlpe.pipeline import RadiolarianPipeline
+
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    pdf = tmp_path / "paper.pdf"
+    pdf.write_bytes(b"%PDF-1.4 stub")
+    pipe = RadiolarianPipeline(
+        PipelineConfig(
+            pdf_dir=tmp_path,
+            work_dir=tmp_path / "w",
+            extra={
+                "gpu_ids": gpu_ids,
+                "workers_per_gpu": 1,
+                "torch_threads": 2,
+                "batch_isolation": "subprocess",
+                "batch_spawn_stagger_sec": 0,
+            },
+        )
+    )
+    worker_config_path = tmp_path / "worker.json"
+    dump_mock = mock.Mock(return_value=worker_config_path)
+    worker_mock = mock.Mock(wraps=pipe._process_one_pdf_in_subprocess)
+    monkeypatch.setattr(pipe, "_dump_worker_config", dump_mock)
+    monkeypatch.setattr(pipe, "_process_one_pdf_in_subprocess", worker_mock)
+    captured = {}
+
+    class DoneProc:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        captured["env"] = kwargs["env"]
+        out = Path(cmd[cmd.index("--out") + 1])
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps([]), encoding="utf-8")
+        return DoneProc()
+
+    run_mock = mock.Mock(side_effect=fake_run)
+    monkeypatch.setattr("rlpe.pipeline._run_worker_process", run_mock)
+
+    assert list(pipe.run_streaming()) == []
+    dump_mock.assert_called_once_with(effective_workers=pipe.config.num_workers)
+    worker_mock.assert_called_once()
+    run_mock.assert_called_once()
+    assert worker_mock.call_args.kwargs["gpu_id"] == (0 if gpu_ids else None)
+    if gpu_ids:
+        assert captured["cmd"][-2:] == ["--gpu-id", "0"]
+        assert captured["env"]["CUDA_VISIBLE_DEVICES"] == "0"
+    else:
+        assert "--gpu-id" not in captured["cmd"]
+        assert "CUDA_VISIBLE_DEVICES" not in captured["env"]
