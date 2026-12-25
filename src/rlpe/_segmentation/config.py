@@ -24,7 +24,6 @@ class SegmentationConfig:
     min_area: int = 2500
     score_threshold: float = 0.8
     use_sam2: bool = True
-    sam2_device: str = "auto"
     grid_size: int = 6
     max_point_prompts: int = 48
     max_box_prompts: int = 24
@@ -68,3 +67,4 @@ class SegmentationConfig:
     # are rejected so the splitter cannot manufacture specks.
     projection_split_min_side: int = 40
     projection_split_min_gap: int = 8
+    sam2_device: str = "auto"

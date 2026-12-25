@@ -21,6 +21,16 @@ def _install_fake_sam2(monkeypatch):
     return build_module.build_sam2
 
 
+def test_segmentation_config_preserves_legacy_positional_arguments():
+    cfg = SegmentationConfig(1000, 0.9, False, 4, 12, 8, 0.6)
+
+    assert cfg.grid_size == 4
+    assert cfg.max_point_prompts == 12
+    assert cfg.max_box_prompts == 8
+    assert cfg.dedup_iou_threshold == 0.6
+    assert cfg.sam2_device == "auto"
+
+
 def test_sam2_explicit_cpu_device(monkeypatch):
     build = _install_fake_sam2(monkeypatch)
     seg = PanelSegmenter(config=SegmentationConfig(use_sam2=True, sam2_device="cpu"))
