@@ -233,16 +233,31 @@ class RuntimeStreamingMixin:
             gpu_ids = tuple(int(item) for item in self.config.extra.get("gpu_ids", []))
             workers_per_gpu = int(self.config.extra.get("workers_per_gpu", 1))
             if gpu_ids and isolation != "subprocess":
-                gpu_count = int(self.config.extra.get("gpu_count", len(gpu_ids)))
-                if len(gpu_ids) > 1 or gpu_ids[0] != 0 or gpu_count > 1:
+                # 2026-12-26 (review fix 1): judge ONLY the GPUs THIS run
+                # was assigned. extra["gpu_count"] is the number of cards
+                # DETECTED on the host (4 on the reference box), not the
+                # number of cards this run uses, so consulting it rejected
+                # a legitimate single-GPU-0 in-process run.
+                if len(gpu_ids) > 1 or gpu_ids[0] != 0:
                     raise ValueError(
-                        "in-process GPU execution requires a single physical GPU 0; "
-                        "use batch_isolation='subprocess' for multi-GPU or nonzero GPU ids"
+                        "in-process GPU execution supports exactly one physical "
+                        f"GPU (GPU 0); this run was assigned {list(gpu_ids)} — "
+                        "use batch_isolation='subprocess' for multi-GPU or "
+                        "nonzero GPU ids"
                     )
                 if self.config.yolo_device == "auto":
                     self.config.yolo_device = "0"
                 if self.config.sam2_device == "auto":
                     self.config.sam2_device = "cuda"
+                    # 2026-12-26 (review fix 6): the segmenter was built
+                    # in RuntimeInitMixin.__init__ with its OWN copy of
+                    # sam2_device, so updating PipelineConfig alone never
+                    # reached the live segmenter. Sync it here, before any
+                    # segmentation call can lazy-init SAM2.
+                    segmenter = getattr(self, "segmenter", None)
+                    seg_config = getattr(segmenter, "config", None)
+                    if seg_config is not None and hasattr(seg_config, "sam2_device"):
+                        seg_config.sam2_device = "cuda"
             gpu_pool = shared_gpu_slot_pool(gpu_ids, workers_per_gpu)
             if isolation == "subprocess":
                 worker_config_path = self._dump_worker_config(effective_workers=pool_workers)

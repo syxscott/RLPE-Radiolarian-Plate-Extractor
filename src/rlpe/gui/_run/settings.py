@@ -81,6 +81,16 @@ class _RunSettingsMixin:
             "yolo_model_path": str(self._settings.get("yolo_model_path", "")),
             "yolo_conf_threshold": float(self._settings.get("yolo_conf_threshold", 0.25)),
             "yolo_iou_threshold": float(self._settings.get("yolo_iou_threshold", 0.45)),
+            # audit 2026-12-26 (review fix, defect 1): forward the
+            # Settings-tab hardware profile. The combo lives in the
+            # Settings tab, but this dict is the ONLY channel to the
+            # worker - the key was never emitted, so the worker's
+            # s.get("hardware_profile") was always None and every GUI
+            # run fell back to RLPE_HARDWARE_PROFILE / "auto". The combo
+            # was a dead control: picking GPU / CPU / Off changed nothing
+            # for a GUI-started run. Forward it like the other
+            # Settings-tab keys above.
+            "hardware_profile": str(self._settings.get("hardware_profile", "auto") or "auto"),
             "num_workers": self._workers.value(),
             "min_panel_score": self._panel_score.value(),
             "use_gpu": self._gpu_check.isChecked(),

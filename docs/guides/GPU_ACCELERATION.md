@@ -31,6 +31,8 @@
 
 如果机器运行在容器或 CPU affinity 受限的进程中，逻辑核数、可用核数和自动 worker 数可能不同；以 CLI 的实际输出为准。显式设置环境变量后，CLI 显示的是覆盖后的配置，不再是纯自动推荐值。
 
+`auto` 档解析为 GPU 时会同时启用 GPU 版 OCR（`use_gpu=True`），不会只把 SAM2/YOLO 放到卡上而让 OCR 留在 CPU；`cpu` 档则把 OCR、YOLO、SAM2 全部压回 CPU。若宿主设置了 `CUDA_VISIBLE_DEVICES`，硬件检测只统计掩码里可见的卡（空串表示完全禁用 GPU），`RLPE_GPU_IDS` 在此基础上再取一次交集。
+
 ## 2. CUDA 驱动、Toolkit 与 PyTorch wheel 不是同一件事
 
 - **NVIDIA 驱动**运行在内核态，由 Ubuntu 驱动包或系统安装器管理。`nvidia-smi` 报告的就是驱动版本；目标机器的 570.195.03 支持 CUDA 12.8。
@@ -76,7 +78,7 @@ sudo systemctl enable --now rlpe
 
 GPU 感知模板固定使用 **1 个 uvicorn API 进程 + 4 个内部 PDF worker**。`--workers 1` 是故意的：GPU 调度器和作业状态由这个 API 进程持有；不要把它改成 `--workers 4`，也不要启动多个 API 进程分担 GPU。四个内部 PDF worker 各自使用不同的 GPU 槽位，默认每卡一个 worker。
 
-`inprocess` GPU 执行仅允许“主机只有一张 GPU 且物理编号为 0”的安全边界；多 GPU 主机或非零物理编号必须使用 `subprocess`，以便用 `CUDA_VISIBLE_DEVICES` 精确掩码设备。传统 `deploy_ubuntu.sh` 分支固定为 `RLPE_HARDWARE_PROFILE=cpu` 且单个 uvicorn 进程，避免产生多个进程本地 GPU 注册表。
+`inprocess` GPU 执行仅允许“本次运行只分配到物理 GPU 0”的安全边界；分配到多张卡或非零物理编号必须使用 `subprocess`，以便用 `CUDA_VISIBLE_DEVICES` 精确掩码设备。判定依据是**本次分配的卡**而不是主机上的卡总数——4 卡机上用 `--gpu-workers 1` 只跑物理 GPU 0 时，`inprocess` 仍然允许。传统 `deploy_ubuntu.sh` 分支固定为 `RLPE_HARDWARE_PROFILE=cpu` 且单个 uvicorn 进程，避免产生多个进程本地 GPU 注册表。
 
 修改 `/etc/rlpe-hardware.env` 后执行：
 
@@ -108,6 +110,7 @@ python -m rlpe.hardware --json
 | `RLPE_TORCH_THREADS` | 每个 worker 的 PyTorch CPU 线程数 |
 | `RLPE_CV2_THREADS` | 每个 worker 的 OpenCV 线程数 |
 | `RLPE_DECODE_CACHE_MB` | 图像解码缓存上限，单位为 MiB |
+| `CUDA_VISIBLE_DEVICES` | 标准 CUDA 掩码；硬件检测只统计其中可见的卡，空串表示禁用 GPU |
 
 例如检查“只用前两张卡、每卡一个 worker”的配置：
 
@@ -117,6 +120,8 @@ RLPE_GPU_IDS=0,1 RLPE_GPU_WORKERS=2 RLPE_NUM_WORKERS=2 \
 ```
 
 `RLPE_WORKERS_PER_GPU=0` 是无效配置，CLI 会抛出包含 `workers_per_gpu` 的 `ValueError`，不会静默回退到 1。
+
+参数越界（`--num-workers 64`、`--torch-threads 999`、`--cv2-threads 999` 等）现在按**用法错误**处理：退出码 2 + 单行提示，不再静默夹紧到合法区间；`python -m rlpe.hardware` 在档位非法或请求了 `gpu` 但机器上没有 NVIDIA 卡时同样以退出码 2 报错。
 
 ## 5. nvidia-smi 验证
 
@@ -205,6 +210,8 @@ PY
 - 硬件检查报告 48 物理 / 96 逻辑 CPU、约 251 GiB 内存和四张 GPU。
 - GPU profile 解析为 4 个 worker、4 个 torch 线程、1024 MiB 解码缓存；CPU profile 解析为 24 个 worker、2 个 torch 线程。
 - 四个并发 PDF 的 worker 日志分别包含 `worker placement: physical_gpu_id=0 CUDA_VISIBLE_DEVICES='0'`（1–3 同理）；`workers_per_gpu=1` 时没有两个 PDF worker 占用同一张卡。
+- GPU profile 下 OCR 也跑在卡上（worker 配置中 `use_gpu` 为 true，而不是只有 SAM2/YOLO 上卡）；CPU profile 下 OCR/YOLO/SAM2 全部在 CPU。
+- 子进程环境含 `CUDA_DEVICE_ORDER=PCI_BUS_ID`，把 CUDA 枚举序与 nvidia-smi 的 PCI 序对齐，避免调度器以为分到物理卡 2、实际却与另一张卡重合。
 - 取消作业和 worker 崩溃后，对应 GPU 槽位均被释放，后续 PDF 可以继续调度。
 - 两个 profile 的 PDF 页数、抽取字段、失败清单和关键计数一致。
 
@@ -253,4 +260,4 @@ nvidia-smi --query-compute-apps=gpu_uuid,pid,process_name,used_memory \
   --format=csv,noheader,nounits
 ```
 
-停止多余的 RLPE API/CLI 或测试进程，确认 systemd 单元只有 `--workers 1`。必须与其他作业共享机器时，用 `RLPE_GPU_IDS` 给各作业分配互不重叠的 GPU 编号，或改为串行运行；不要把多个 RLPE API 进程当成横向扩容方案。
+停止多余的 RLPE API/CLI 或测试进程，确认 systemd 单元只有 `--workers 1`。必须与其他作业共享机器时，用 `RLPE_GPU_IDS` 给各作业分配互不重叠的 GPU 编号，或改为串行运行；不要把多个 RLPE API 进程当成横向扩容方案。宿主已设 `CUDA_VISIBLE_DEVICES` 时，硬件检测会尊重该掩码，调度器也不会越过掩码派发任务。

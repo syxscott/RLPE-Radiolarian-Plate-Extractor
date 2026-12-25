@@ -43,11 +43,50 @@ def main() -> int:
 
 
 # Phase F-3 NIT: hoist the magic ``32`` used by both the --num-workers
-# clamp and the argparse validator into a named constant. The previous
+# bound and the argparse validator into a named constant. The previous
 # inlined ``max(1, min(32, ...))`` was easy to drift out of sync with
-# the corresponding ``type=`` validator.
+# the corresponding ``type=`` validator. Since the 2026-12-26 review
+# fix the constants are validation bounds (an out-of-range value is a
+# usage error), not clamp targets.
 MAX_NUM_WORKERS = 32
 MIN_NUM_WORKERS = 1
+
+# Bounds for the explicit hardware knobs: (CLI attribute name, hardware
+# field name, minimum, maximum). They mirror
+# ``rlpe.hardware._validate_override`` / ``resolve_runtime_profile`` -
+# the hardware layer stays the single source of truth, this table only
+# lets the CLI reject a bad value before the pipeline is built.
+# ``gpu_workers`` has no ceiling here: its upper bound depends on how
+# many GPUs the host actually has, so the hardware layer checks it at
+# run time.
+_HARDWARE_OPTION_BOUNDS: tuple[tuple[str, str, int, int | None], ...] = (
+    ("gpu_workers", "gpu_workers", 1, None),
+    ("workers_per_gpu", "workers_per_gpu", 1, None),
+    ("torch_threads", "torch_threads", 1, 64),
+    ("cv2_threads", "cv2_threads", 1, 64),
+    ("image_decode_cache_mb", "decode_cache_mb", 0, 8192),
+)
+
+
+def _validate_hardware_cli_options(args: argparse.Namespace) -> None:
+    """Reject out-of-range explicit hardware options as usage errors.
+
+    2026-12-26 (review fix): these values used to reach
+    ``apply_hardware_profile`` (or ``PipelineConfig``) and blow up there,
+    so the CLI reported a usage mistake as a runtime failure: exit 1 plus
+    a full traceback, while ``--pdf-dir /typo`` was reported as exit 2.
+    Scheduling scripts that branch on the exit code therefore retried
+    invalid hardware settings instead of reporting them.
+    """
+    for attr, name, minimum, maximum in _HARDWARE_OPTION_BOUNDS:
+        value = getattr(args, attr, None)
+        if value is None:
+            continue
+        value = int(value)
+        if value < minimum:
+            raise _compat.UserError(f"{name} must be >= {minimum}, got {value}")
+        if maximum is not None and value > maximum:
+            raise _compat.UserError(f"{name} must be <= {maximum}, got {value}")
 
 
 def _run_pipeline(args: argparse.Namespace) -> int:
@@ -67,14 +106,25 @@ def _run_pipeline(args: argparse.Namespace) -> int:
             "(full payload will be sent to the LLM API)."
         )
 
-    # Clamp --num-workers to a sane range. ThreadPoolExecutor requires
-    # ``max_workers >= 1``; values above MAX_NUM_WORKERS saturate the
-    # OCR / SAM2 / GROBID stack long before they help throughput. A user
-    # typo (e.g. ``--num-workers 0``) would otherwise crash the pool
-    # at submit time. Silently clamping matches what most CLI tools do.
+    # 2026-12-26 (review fix): an EXPLICIT out-of-range --num-workers is
+    # a usage error, not a value to clamp silently. The very same knob
+    # through the environment (RLPE_NUM_WORKERS) already raised an error
+    # ("num_workers must be <= 32"), so the two entry points disagreed
+    # about the same setting. ThreadPoolExecutor also requires
+    # ``max_workers >= 1``, so 0 is invalid rather than "clamp me up".
+    # The default path (flag omitted) is untouched - the hardware profile
+    # still resolves the worker count automatically.
     dry_run = bool(getattr(args, "dry_run", False))
     if args.num_workers is not None:
-        args.num_workers = max(MIN_NUM_WORKERS, min(MAX_NUM_WORKERS, int(args.num_workers)))
+        _num_workers = int(args.num_workers)
+        if _num_workers < MIN_NUM_WORKERS or _num_workers > MAX_NUM_WORKERS:
+            raise _compat.UserError(
+                f"num_workers must be >= {MIN_NUM_WORKERS} and <= {MAX_NUM_WORKERS}, "
+                f"got {_num_workers}"
+            )
+        args.num_workers = _num_workers
+    # 2026-12-26 (review fix): the same treatment for the hardware knobs.
+    _validate_hardware_cli_options(args)
     # Resolve --use-gpu without pre-empting the hardware profile. CPU/auto/GPU
     # runs get their final value from apply_hardware_profile below; only "off"
     # keeps the legacy CUDA auto-detection because it disables profile management.
@@ -302,17 +352,27 @@ def _run_pipeline(args: argparse.Namespace) -> int:
             cfg.extra.pop(guard_key, None)
     from ..hardware import apply_hardware_profile
 
-    profile = apply_hardware_profile(
-        cfg,
-        mode=args.hardware_profile,
-        explicit_num_workers=args.num_workers,
-        gpu_workers=args.gpu_workers,
-        workers_per_gpu=args.workers_per_gpu,
-        torch_threads=args.torch_threads,
-        cv2_threads=args.cv2_threads,
-        decode_cache_mb=args.image_decode_cache_mb,
-        use_gpu=args.use_gpu,
-    )
+    # 2026-12-26 (review fix): the hardware layer reports an invalid
+    # knob with a ValueError. Left alone it escaped through main()'s
+    # generic "except Exception" branch, i.e. exit 1 plus a full
+    # traceback - a usage error reported as a runtime failure, while
+    # "--pdf-dir /typo" is reported as exit 2. Turn it into a UserError
+    # so the CLI's documented exit code 2 applies. The message is passed
+    # through unchanged - nothing is swallowed.
+    try:
+        profile = apply_hardware_profile(
+            cfg,
+            mode=args.hardware_profile,
+            explicit_num_workers=args.num_workers,
+            gpu_workers=args.gpu_workers,
+            workers_per_gpu=args.workers_per_gpu,
+            torch_threads=args.torch_threads,
+            cv2_threads=args.cv2_threads,
+            decode_cache_mb=args.image_decode_cache_mb,
+            use_gpu=args.use_gpu,
+        )
+    except ValueError as exc:
+        raise _compat.UserError(str(exc)) from exc
     if args.sam2_device is not None:
         cfg.sam2_device = args.sam2_device
     if dry_run:

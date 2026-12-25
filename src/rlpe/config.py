@@ -143,6 +143,7 @@ _KNOWN_EXTRA_KEYS = {
     "cv2_threads",
     "effective_memory_mb",
     "gpu_count",
+    "gpu_detected_count",
     # Legacy vendor-branded aliases of the llm_* keys above (F17
     # rename). Kept listed so old configs load without typo warnings;
     # the backend builders read them as fallbacks.

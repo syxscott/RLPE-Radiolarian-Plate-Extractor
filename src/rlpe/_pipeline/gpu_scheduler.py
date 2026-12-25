@@ -1,10 +1,24 @@
 from __future__ import annotations
 
 import threading
+from typing import Any
 
 
 class GpuSlotCancelled(RuntimeError):
     pass
+
+
+def _acquire(lock: Any, timeout: float | None) -> bool:
+    """Acquire a lock, optionally with a timeout.
+
+    ``timeout=None`` blocks forever; a finite timeout returns False instead
+    of waiting. The GC fallback needs the bounded variant so a finaliser
+    never blocks the interpreter.
+    """
+    if timeout is None:
+        lock.acquire()
+        return True
+    return bool(lock.acquire(timeout=timeout))
 
 
 class GpuSlotPool:
@@ -60,10 +74,26 @@ class GpuSlotPool:
                 self._condition.wait(timeout=0.1)
 
     def release(self, gpu_id: int | None) -> None:
+        """Give a slot back.
+
+        2026-12-26 (review fix 5a): the counter used to be decremented
+        unconditionally, so a double release drove it negative. A negative
+        count is never cleaned up (the registration cleanup only clears a
+        GPU whose count is exactly 0), so the card stayed permanently
+        oversold. Releasing an already-free slot is now a no-op instead
+        of a negative count.
+        """
         if gpu_id is None:
             return
         with self._condition:
-            self._in_use[gpu_id] -= 1
+            current = self._in_use.get(gpu_id, 0)
+            if current <= 0:
+                # Idempotent release: clamp at zero, never below it.
+                if gpu_id in self._in_use:
+                    self._in_use[gpu_id] = 0
+                self._condition.notify_all()
+                return
+            self._in_use[gpu_id] = current - 1
             self._condition.notify_all()
         _cleanup_orphan_gpu(gpu_id)
 
@@ -92,6 +122,16 @@ class GpuSlotLease:
         self._closed = False
         self._close_event = threading.Event()
         self._close_lock = threading.Lock()
+        # 2026-12-26 (review fix 5b): the pool registration is released
+        # exactly once. Tracked apart from _closed so a GC-time close
+        # that could not take the locks can be retried later instead of
+        # leaking the registration for the whole process lifetime.
+        self._registration_released = False
+        # 2026-12-26 (review fix, follow-up): the check-and-set of
+        # _registration_released needs its own lock. Sharing _close_lock
+        # for it would nest _close_lock -> pool condition, and the
+        # condition is taken by pool.acquire() while the lease is live.
+        self._registration_lock = threading.Lock()
 
     @property
     def pool(self) -> GpuSlotPool:
@@ -113,14 +153,69 @@ class GpuSlotLease:
         self._pool.release(gpu_id)
 
     def close(self) -> None:
-        with self._close_lock:
-            if self._closed:
-                return
+        """Release this registration. Idempotent."""
+        self._close(timeout=None)
+
+    def _close(self, timeout: float | None) -> bool:
+        """Close the lease, optionally bounding every lock acquisition.
+
+        ``timeout=None`` blocks (the explicit close path). A finite
+        timeout is used by the GC fallback so a finalisation pause can
+        never wedge the whole process on a contended lock.
+        """
+        if not _acquire(self._close_lock, timeout):
+            return False
+        try:
             self._closed = True
             self._close_event.set()
-        with self._pool._condition:
-            self._pool._condition.notify_all()
-        self._pool.close()
+        finally:
+            self._close_lock.release()
+        condition = self._pool._condition
+        if not _acquire(condition, timeout):
+            return False
+        try:
+            condition.notify_all()
+        finally:
+            condition.release()
+        # 2026-12-26 (review fix, follow-up): the registration release
+        # must happen EXACTLY once per lease. The check-and-set used to
+        # sit outside any lock, so two threads closing the same lease
+        # could both call pool.close() and consume the pool's
+        # registration count twice - which silently dropped the
+        # registration of a sibling lease and corrupted the capacity
+        # accounting for the rest of the process lifetime.
+        if not _acquire(self._registration_lock, timeout):
+            return False
+        try:
+            if self._registration_released:
+                return True
+            try:
+                self._pool.close()
+            except Exception:
+                return False
+            self._registration_released = True
+            return True
+        finally:
+            self._registration_lock.release()
+
+    def __enter__(self) -> GpuSlotLease:
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> bool:
+        self.close()
+        return False
+
+    def __del__(self) -> None:
+        # 2026-12-26 (review fix 5b): GC fallback. A lease dropped
+        # without close() keeps its registration alive, and the capacity
+        # conflict check then fails EVERY later job on that physical
+        # card. Best-effort close, bounded by a timeout so the
+        # finaliser can neither block the process nor deadlock during
+        # interpreter shutdown.
+        try:
+            self._close(timeout=0.5)
+        except Exception:
+            pass
 
 
 _EMPTY_POOL = GpuSlotPool(())

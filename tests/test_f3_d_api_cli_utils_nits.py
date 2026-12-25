@@ -132,15 +132,17 @@ class TestF3DCliNumWorkers:
         from rlpe.cli import _run_pipeline
 
         # Build a minimal namespace with the args _run_pipeline touches.
+        # 2026-12-26 (review fix, CLI defect 3): an explicit
+        # out-of-range --num-workers is a usage error, not a value that
+        # gets silently clamped. The CLI and the RLPE_NUM_WORKERS
+        # environment variable now agree.
         ns = argparse.Namespace(num_workers=999)
-        try:
+        from rlpe.cli import UserError
+
+        with pytest.raises(UserError) as excinfo:
             _run_pipeline(ns)
-        except Exception:
-            # We don't care if the rest of _run_pipeline crashes (it
-            # does a lot of setup); we just want to know the clamp
-            # ran first.
-            pass
-        assert ns.num_workers == 32, f"clamp should cap at MAX_NUM_WORKERS=32, got {ns.num_workers}"
+        assert "num_workers" in str(excinfo.value)
+        assert "32" in str(excinfo.value)
 
 
 # ============================================================

@@ -454,11 +454,16 @@ class PipelineWorker(QThread):
         # The hardware-profile selector is authoritative in the GUI; the
         # legacy Use-GPU checkbox must not create a contradictory profile.
         cfg._explicit_fields.discard("use_gpu")
-        explicit_num_workers = (
-            None
-            if hardware_raw in (None, "auto") and num_workers == DEFAULT_NUM_WORKERS
-            else num_workers
-        )
+        # audit 2026-12-26 (review fix, defect 2): "did the operator
+        # touch the Workers spin box?" must be answered by the spin box
+        # ALONE. The old condition ALSO required an "auto" profile, so
+        # any explicit profile (gpu / cpu / off) promoted the untouched
+        # default (1) to an explicit override: num_workers was pinned to
+        # 1 and RLPE_NUM_WORKERS was shadowed - the very "env var
+        # overwritten by the default" failure mode. An untouched spin box
+        # now forwards None, so the auto-detected count (and the env
+        # override) apply regardless of the selected profile.
+        explicit_num_workers = None if num_workers == DEFAULT_NUM_WORKERS else num_workers
         apply_hardware_profile(
             cfg,
             mode=hardware_mode,

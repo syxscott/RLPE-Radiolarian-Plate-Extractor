@@ -291,7 +291,13 @@ def test_gui_auto_profile_preserves_none_overrides(monkeypatch, tmp_path):
     assert cfg.image_decode_cache_mb == 0
 
 
-@pytest.mark.parametrize(("stored_workers", "expected"), [(None, 1), (3, 3)])
+# 2026-12-26 (review fix, GUI defect 2): an UNTOUCHED Workers spin box
+# is no longer promoted to an explicit override. ``stored_workers=None``
+# means the operator never changed the spin box, so the environment
+# variable RLPE_NUM_WORKERS=8 wins (the GUI default of 1 used to shadow
+# it). ``stored_workers=3`` is a real user choice and still wins over the
+# environment.
+@pytest.mark.parametrize(("stored_workers", "expected"), [(None, 8), (3, 3)])
 def test_gui_explicit_profile_and_workers_win_over_env(
     monkeypatch, tmp_path, stored_workers, expected
 ):

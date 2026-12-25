@@ -35,9 +35,19 @@ from typing import Any
 
 
 def _apply_gpu_id(config: Any, gpu_id: int | None) -> None:
+    """Place this worker on a single physical GPU.
+
+    The child process sees exactly ONE GPU through CUDA_VISIBLE_DEVICES,
+    so that card is logical device 0 inside the worker. Every yolo_device
+    value except an explicit "cpu" is therefore normalised to "0" — an
+    explicit CPU choice stays CPU, the same rule sam2_device already
+    follows (see also hardware.py: explicit CPU device choices remain
+    CPU).
+    """
     if gpu_id is None:
         return
-    config.yolo_device = "0"
+    if config.yolo_device != "cpu":
+        config.yolo_device = "0"
     if config.sam2_device == "auto":
         config.sam2_device = "cuda"
     config.extra["gpu_id"] = gpu_id

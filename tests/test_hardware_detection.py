@@ -137,6 +137,8 @@ def test_detect_hardware_parses_gpus_cuda_and_effective_memory(monkeypatch):
     assert profile.source == "nvidia-smi"
     assert commands[0] == [
         "nvidia-smi",
-        "--query-gpu=index,name,memory.total,driver_version",
+        # 2026-12-26 (review fix): the query also asks for the GPU UUID so
+        # a CUDA_VISIBLE_DEVICES mask may select cards by UUID.
+        "--query-gpu=index,name,memory.total,driver_version,uuid",
         "--format=csv,noheader,nounits",
     ]

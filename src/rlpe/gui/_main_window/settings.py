@@ -96,6 +96,12 @@ class _MainWindowSettingsMixin:
             "yolo_model_path": str(self._qsettings.value("yolo_model_path", "")),
             "yolo_conf_threshold": self._qfloat(self._qsettings, "yolo_conf_threshold", 0.25),
             "yolo_iou_threshold": self._qfloat(self._qsettings, "yolo_iou_threshold", 0.45),
+            # audit 2026-12-26 (review fix, defect 3): mirror the hardware
+            # profile as well. _load_settings_cache omitted it, so the
+            # in-memory default ("auto") silently won and an explicit
+            # profile picked in the Settings tab was lost on restart - the
+            # same leak the YOLO keys above had.
+            "hardware_profile": str(self._qsettings.value("hardware_profile", "auto")),
             "llm_backend": self._qsettings.value("llm_backend", "anthropic"),
             "llm_prompt_lang": self._qsettings.value("llm_prompt_lang", "auto"),
             # F18: llm_model / llm_api_key / llm_base_url are no longer
