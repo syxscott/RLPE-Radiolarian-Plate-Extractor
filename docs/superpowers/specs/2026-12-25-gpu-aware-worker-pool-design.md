@@ -209,15 +209,15 @@ def resolve_runtime_profile(
 
 ### 6.1 子进程隔离
 
-- 多 GPU 模式强制使用 `batch_isolation="subprocess"`。
-- 如果用户显式要求 `inprocess` 且 `gpu_workers > 1`，启动时给出明确错误。
+- 多 GPU 模式默认使用 `batch_isolation="subprocess"`；当 API/调用方没有显式传入隔离模式时自动切换。
+- 只有用户显式要求 `inprocess` 且 `gpu_workers > 1` 时，启动时才给出明确错误。
 - 单 GPU 模式允许 `inprocess`，但仍建议子进程隔离。
 
 ### 6.2 GPU 分配
 
 - 调度器维护物理 GPU 槽位：`[0, 1, 2, 3]`。
-- 每张卡有 `threading.Semaphore(workers_per_gpu)`。
-- 任务提交时按 round-robin 选择 GPU，获取对应信号量后才启动子进程。
+- 每张卡有 `workers_per_gpu` 个并发槽位。
+- 任务提交时按轮询顺序选择**任一空闲 GPU**；只有全部槽位占用时才等待，避免某张卡空闲却被队头阻塞。
 - 子进程环境设置：
   - `CUDA_VISIBLE_DEVICES=<physical_gpu_id>`
   - `OMP_NUM_THREADS=<torch_threads>`
