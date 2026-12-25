@@ -851,7 +851,7 @@ DEFAULT_HARDWARE_PROFILE: Final[str] = "auto"
 HARDWARE_PROFILES: Final[tuple[str, ...]] = ("auto", "gpu", "cpu", "off")
 ```
 
-In `gui/pipeline_worker.py`, read `hardware_raw = s.get("hardware_profile")` and convert `None` or `"auto"` to `None` before calling `apply_hardware_profile`, so environment variables can apply. If the value is `auto` and the stored `num_workers` equals `DEFAULT_NUM_WORKERS`, pass `explicit_num_workers=None`; otherwise pass the stored value. Pass `workers_per_gpu=s.get("workers_per_gpu")` and `decode_cache_mb=s.get("image_decode_cache_mb")` without replacing `None` with defaults. Call `apply_hardware_profile` after constructing `cfg`.
+In `gui/pipeline_worker.py`, read `hardware_raw = s.get("hardware_profile")` and convert `None` or `"auto"` to `None` before calling `apply_hardware_profile`, so environment variables can apply. If the value is `None` or `"auto"` and the stored `num_workers` equals `DEFAULT_NUM_WORKERS`, pass `explicit_num_workers=None`; otherwise pass the stored value. Pass `workers_per_gpu=s.get("workers_per_gpu")` and `decode_cache_mb=s.get("image_decode_cache_mb")` without replacing `None` with defaults. Call `apply_hardware_profile` after constructing `cfg`.
 
 - [ ] **Step 6: Run API/GUI tests**
 
