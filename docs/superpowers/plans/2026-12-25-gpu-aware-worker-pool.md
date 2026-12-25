@@ -45,6 +45,7 @@
 - `src/rlpe/config.py` — typed hardware fields and validation.
 - `src/rlpe/config_io.py` — save/load/dump/load worker config round-trip.
 - `src/rlpe/_cli/_parser_build.py` — new CLI flags and auto worker default.
+- `src/rlpe/_cli/config.py` — example config and dry-run output for hardware fields.
 - `src/rlpe/_cli/runtime.py` — resolve and apply hardware profile before pipeline construction.
 - `src/rlpe/api/schemas.py` — JobOptions fields and validators.
 - `src/rlpe/api/job_execution.py` — forward hardware options and apply profile.
@@ -537,36 +538,44 @@ In `load_config`, pass the same keys through `_coerce`. Preserve `num_workers` d
 In `src/rlpe/_cli/_parser_build.py`:
 
 ```python
-p.add_argument("--hardware-profile", choices=("auto", "gpu", "cpu", "off"), default="auto")
+p.add_argument("--hardware-profile", choices=("auto", "gpu", "cpu", "off"), default=None)
 p.add_argument("--gpu-workers", type=int, default=None)
-p.add_argument("--workers-per-gpu", type=int, default=1)
+p.add_argument("--workers-per-gpu", type=int, default=None)
 p.add_argument("--torch-threads", type=int, default=None)
 p.add_argument("--cv2-threads", type=int, default=None)
-p.add_argument("--sam2-device", choices=("auto", "cpu", "cuda"), default="auto")
+p.add_argument("--sam2-device", choices=("auto", "cpu", "cuda"), default=None)
 ```
 
 Change `--num-workers` default to `None` and update help to say automatic when omitted. Keep clamping when a value is supplied.
 
 - [ ] **Step 6: Apply profile in CLI runtime**
 
-In `src/rlpe/_cli/runtime.py`, after building `cfg` and before constructing `RadiolarianPipeline`:
+In `src/rlpe/_cli/runtime.py`, clamp only when `args.num_workers` is not `None`:
+
+```python
+if args.num_workers is not None:
+    args.num_workers = max(MIN_NUM_WORKERS, min(MAX_NUM_WORKERS, int(args.num_workers)))
+```
+
+`_prepare_run` already merges config-file fields into `args` unless the CLI flag was explicit, so a non-`None` value here means “CLI or config file explicitly set it”. After building `cfg` and before constructing `RadiolarianPipeline`:
 
 ```python
 from ..hardware import apply_hardware_profile
 
-explicit_workers = args.num_workers
-if explicit_workers is None and getattr(args, "_config_extra", {}).get("_num_workers_explicit"):
-    explicit_workers = int(getattr(args, "_config_extra")["num_workers"])
 profile = apply_hardware_profile(
     cfg,
-    mode=args.hardware_profile,
-    explicit_num_workers=explicit_workers,
+    mode=args.hardware_profile or "auto",
+    explicit_num_workers=args.num_workers,
     gpu_workers=args.gpu_workers,
-    workers_per_gpu=args.workers_per_gpu,
+    workers_per_gpu=args.workers_per_gpu or 1,
     torch_threads=args.torch_threads,
     cv2_threads=args.cv2_threads,
 )
+if args.sam2_device is not None:
+    cfg.sam2_device = args.sam2_device
 ```
+
+Update `EXAMPLE_CONFIG_BODY` in `_cli/config.py` with `hardware_profile`, `gpu_workers`, `workers_per_gpu`, `torch_threads`, `cv2_threads`, and `sam2_device`. Update the dry-run print to show the resolved values after `_run_pipeline` applies the profile.
 
 Implement `apply_hardware_profile` in `hardware.py`:
 
@@ -778,8 +787,9 @@ git commit -m "feat: expose hardware profiles through API and GUI"
 **Interfaces:**
 - Consumes: `RuntimeProfile.gpu_ids`, `RuntimeProfile.workers_per_gpu`.
 - Produces:
+  - `GpuSlotCancelled(RuntimeError)`
   - `GpuSlotPool(gpu_ids: tuple[int, ...], workers_per_gpu: int = 1)`
-  - `GpuSlotPool.acquire() -> int | None`
+  - `GpuSlotPool.acquire(cancel_event: threading.Event | None = None) -> int | None`
   - `GpuSlotPool.release(gpu_id: int | None) -> None`
   - `RadiolarianPipeline._process_one_pdf_in_subprocess(pdf_path, worker_config_path, *, gpu_id=None, runtime_profile=None)`
   - `rlpe.worker --gpu-id`
@@ -815,6 +825,29 @@ def test_empty_gpu_pool_returns_none():
     pool = GpuSlotPool(())
     assert pool.acquire() is None
     pool.release(None)
+
+
+def test_acquire_can_be_cancelled_while_all_gpus_are_busy():
+    import threading
+    from rlpe._pipeline.gpu_scheduler import GpuSlotCancelled
+
+    pool = GpuSlotPool((0,), workers_per_gpu=1)
+    assert pool.acquire() == 0
+    cancel = threading.Event()
+    errors = []
+
+    def waiter():
+        try:
+            pool.acquire(cancel_event=cancel)
+        except GpuSlotCancelled as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=waiter)
+    thread.start()
+    cancel.set()
+    thread.join(timeout=2)
+    assert not thread.is_alive()
+    assert len(errors) == 1
 ```
 
 - [ ] **Step 2: Run tests and verify failure**
@@ -830,6 +863,10 @@ from __future__ import annotations
 import threading
 
 
+class GpuSlotCancelled(RuntimeError):
+    pass
+
+
 class GpuSlotPool:
     def __init__(self, gpu_ids: tuple[int, ...], workers_per_gpu: int = 1) -> None:
         if workers_per_gpu < 1:
@@ -840,11 +877,15 @@ class GpuSlotPool:
         self._next = 0
         self._in_use = {gpu_id: 0 for gpu_id in gpu_ids}
 
-    def acquire(self) -> int | None:
+    def acquire(self, cancel_event: threading.Event | None = None) -> int | None:
+        if cancel_event is not None and cancel_event.is_set():
+            raise GpuSlotCancelled("cancelled while waiting for GPU slot")
         if not self._gpu_ids:
             return None
         with self._condition:
             while True:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise GpuSlotCancelled("cancelled while waiting for GPU slot")
                 count = len(self._gpu_ids)
                 for offset in range(count):
                     index = (self._next + offset) % count
@@ -853,7 +894,7 @@ class GpuSlotPool:
                         self._in_use[gpu_id] += 1
                         self._next = (index + 1) % count
                         return gpu_id
-                self._condition.wait()
+                self._condition.wait(timeout=0.1)
 
     def release(self, gpu_id: int | None) -> None:
         if gpu_id is None:
@@ -868,7 +909,7 @@ class GpuSlotPool:
 In `runtime_streaming.py`, after resolving `isolation` and `pool_workers`:
 
 ```python
-from .gpu_scheduler import GpuSlotPool
+from .gpu_scheduler import GpuSlotCancelled, GpuSlotPool
 
 gpu_ids = tuple(int(item) for item in self.config.extra.get("gpu_ids", []))
 workers_per_gpu = int(self.config.extra.get("workers_per_gpu", 1))
@@ -881,8 +922,15 @@ Replace the `submit_fn` block with:
 
 ```python
 def _submit_with_gpu(pdf_path: Path) -> list[dict[str, Any]]:
-    gpu_id = gpu_pool.acquire()
+    if cancel_event is not None and cancel_event.is_set():
+        raise _compat.PipelineCancelledError("cancelled before GPU slot acquisition")
     try:
+        gpu_id = gpu_pool.acquire(cancel_event=cancel_event)
+    except GpuSlotCancelled as exc:
+        raise _compat.PipelineCancelledError("cancelled while waiting for GPU slot") from exc
+    try:
+        if cancel_event is not None and cancel_event.is_set():
+            raise _compat.PipelineCancelledError("cancelled after GPU slot acquisition")
         if isolation == "subprocess":
             return self._process_one_pdf_in_subprocess(
                 pdf_path,
