@@ -213,11 +213,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--num-workers",
         type=int,
-        default=4,
-        help="Number of PDFs to process in parallel. Clamped to [1, 32]: "
-        "values above 32 saturate GROBID / OCR / CUDA long before "
-        "they help throughput, and 0 would crash ThreadPoolExecutor.",
+        default=None,
+        help="Number of PDFs to process in parallel. Automatic when omitted; "
+        "explicit values are clamped to [1, 32].",
     )
+    p.add_argument("--hardware-profile", choices=("auto", "gpu", "cpu", "off"), default=None)
+    p.add_argument("--gpu-workers", type=int, default=None)
+    p.add_argument("--workers-per-gpu", type=int, default=None)
+    p.add_argument("--torch-threads", type=int, default=None)
+    p.add_argument("--cv2-threads", type=int, default=None)
+    p.add_argument("--sam2-device", choices=("auto", "cpu", "cuda"), default=None)
     p.add_argument("--min-panel-score", type=float, default=0.8)
     p.add_argument("--render-dpi", type=int, default=200)
     p.add_argument("--save-intermediate", action="store_true")

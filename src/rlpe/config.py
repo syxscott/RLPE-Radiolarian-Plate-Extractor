@@ -116,6 +116,12 @@ _KNOWN_EXTRA_KEYS = {
     "batch_worker_memory_mb",
     "llm_global_max_concurrent",
     "batch_spawn_stagger_sec",
+    # Resolved hardware-profile metadata persisted for worker handoff.
+    "hardware_profile",
+    "gpu_ids",
+    "workers_per_gpu",
+    "torch_threads",
+    "cv2_threads",
     # Legacy vendor-branded aliases of the llm_* keys above (F17
     # rename). Kept listed so old configs load without typo warnings;
     # the backend builders read them as fallbacks.
@@ -384,6 +390,12 @@ class PipelineConfig:
     # "" or "cpu" = force CPU.  Default "auto" preserves historical behaviour.
     yolo_device: str = "auto"
     num_workers: int = 4
+    hardware_profile: str = "auto"
+    gpu_workers: int | None = None
+    workers_per_gpu: int = 1
+    torch_threads: int | None = None
+    cv2_threads: int | None = None
+    sam2_device: str = "auto"
     render_dpi: int = 200
     save_intermediate: bool = False  # Round 14 audit: default OFF — flipping this to True dumps per-region / per-page JSON to disk; on a 200-page PDF this produced ~117 GB of smoke-output during a Round 14 replay. Keep the default off; only set True for short debugging runs.
     # Audit 2026-08-02: LLM morphology extraction (Stage 6). Opt-in.
@@ -507,6 +519,18 @@ class PipelineConfig:
         # cryptic PyMuPDF crashes (render_dpi ≤ 0).
         if self.num_workers < 1:
             raise ValueError(f"num_workers must be >= 1, got {self.num_workers}")
+        if self.hardware_profile not in {"auto", "gpu", "cpu", "off"}:
+            raise ValueError("hardware_profile must be auto, gpu, cpu, or off")
+        if self.gpu_workers is not None and self.gpu_workers < 1:
+            raise ValueError("gpu_workers must be >= 1")
+        if self.workers_per_gpu < 1:
+            raise ValueError("workers_per_gpu must be >= 1")
+        if self.torch_threads is not None and self.torch_threads < 1:
+            raise ValueError("torch_threads must be >= 1")
+        if self.cv2_threads is not None and self.cv2_threads < 1:
+            raise ValueError("cv2_threads must be >= 1")
+        if self.sam2_device not in {"auto", "cpu", "cuda"}:
+            raise ValueError("sam2_device must be auto, cpu, or cuda")
         if not (50 <= self.render_dpi <= 600):
             raise ValueError(f"render_dpi must be in [50, 600], got {self.render_dpi}")
         if not (0.0 <= self.min_panel_score <= 1.0):

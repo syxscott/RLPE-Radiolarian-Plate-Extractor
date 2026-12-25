@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -111,6 +112,93 @@ def resolve_runtime_profile(
         llm_global_max_concurrent=32,
         gpu_ids=gpu_ids,
     )
+
+
+def _env_optional_int(name: str) -> int | None:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return None
+    try:
+        return int(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be an integer, got {raw!r}") from exc
+
+
+def apply_hardware_profile(
+    config: Any,
+    *,
+    mode: str | None = None,
+    explicit_num_workers: int | None = None,
+    gpu_workers: int | None = None,
+    workers_per_gpu: int | None = None,
+    torch_threads: int | None = None,
+    cv2_threads: int | None = None,
+    decode_cache_mb: int | None = None,
+) -> RuntimeProfile:
+    mode = mode or os.environ.get("RLPE_HARDWARE_PROFILE", "auto")
+    explicit_num_workers = (
+        explicit_num_workers
+        if explicit_num_workers is not None
+        else _env_optional_int("RLPE_NUM_WORKERS")
+    )
+    gpu_workers = gpu_workers if gpu_workers is not None else _env_optional_int("RLPE_GPU_WORKERS")
+    workers_per_gpu = (
+        workers_per_gpu
+        if workers_per_gpu is not None
+        else _env_optional_int("RLPE_WORKERS_PER_GPU")
+    )
+    torch_threads = (
+        torch_threads if torch_threads is not None else _env_optional_int("RLPE_TORCH_THREADS")
+    )
+    cv2_threads = cv2_threads if cv2_threads is not None else _env_optional_int("RLPE_CV2_THREADS")
+    decode_cache_mb = (
+        decode_cache_mb
+        if decode_cache_mb is not None
+        else _env_optional_int("RLPE_DECODE_CACHE_MB")
+    )
+    if mode == "off":
+        return RuntimeProfile(
+            "cpu",
+            int(config.num_workers),
+            1,
+            1,
+            1,
+            int(config.image_decode_cache_mb),
+            4096,
+            32,
+            (),
+        )
+    hardware = detect_hardware()
+    profile = resolve_runtime_profile(
+        hardware,
+        mode=mode,
+        num_workers=explicit_num_workers,
+        gpu_workers=gpu_workers,
+        workers_per_gpu=workers_per_gpu or 1,
+        torch_threads=torch_threads,
+        cv2_threads=cv2_threads,
+        decode_cache_mb=decode_cache_mb,
+    )
+    config.num_workers = profile.num_workers
+    config.image_decode_cache_mb = profile.decode_cache_mb
+    config.extra["hardware_profile"] = profile.mode
+    config.extra["gpu_ids"] = list(profile.gpu_ids)
+    config.extra["workers_per_gpu"] = profile.workers_per_gpu
+    config.extra["torch_threads"] = profile.torch_threads
+    config.extra["cv2_threads"] = profile.cv2_threads
+    config.extra["batch_worker_memory_mb"] = (
+        _env_optional_int("RLPE_BATCH_WORKER_MEMORY_MB") or profile.batch_worker_memory_mb
+    )
+    config.extra["llm_global_max_concurrent"] = (
+        _env_optional_int("RLPE_LLM_GLOBAL_MAX_CONCURRENT") or profile.llm_global_max_concurrent
+    )
+    if "batch_spawn_stagger_sec" not in config.extra and os.environ.get(
+        "RLPE_BATCH_SPAWN_STAGGER_SEC"
+    ):
+        config.extra["batch_spawn_stagger_sec"] = float(os.environ["RLPE_BATCH_SPAWN_STAGGER_SEC"])
+    if profile.mode == "gpu" and config.extra.get("batch_isolation") is None:
+        config.extra["batch_isolation"] = "subprocess"
+    return profile
 
 
 def _run_capture(cmd: list[str]) -> str:

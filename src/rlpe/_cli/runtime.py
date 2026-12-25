@@ -72,15 +72,21 @@ def _run_pipeline(args: argparse.Namespace) -> int:
     # OCR / SAM2 / GROBID stack long before they help throughput. A user
     # typo (e.g. ``--num-workers 0``) would otherwise crash the pool
     # at submit time. Silently clamping matches what most CLI tools do.
-    args.num_workers = max(MIN_NUM_WORKERS, min(MAX_NUM_WORKERS, int(args.num_workers)))
-    # Resolve --use-gpu: explicit flag wins, else auto-detect CUDA.
+    dry_run = bool(getattr(args, "dry_run", False))
+    if args.num_workers is not None:
+        args.num_workers = max(MIN_NUM_WORKERS, min(MAX_NUM_WORKERS, int(args.num_workers)))
+    # Resolve --use-gpu: explicit flag wins, else auto-detect CUDA. Dry-run
+    # uses the resolved hardware profile below and avoids importing torch.
     if args.use_gpu is None:
-        try:
-            import torch
-
-            use_gpu_flag = bool(torch.cuda.is_available())
-        except ImportError:
+        if dry_run:
             use_gpu_flag = False
+        else:
+            try:
+                import torch
+
+                use_gpu_flag = bool(torch.cuda.is_available())
+            except ImportError:
+                use_gpu_flag = False
     else:
         use_gpu_flag = bool(args.use_gpu)
 
@@ -92,7 +98,13 @@ def _run_pipeline(args: argparse.Namespace) -> int:
         ocr_backend=args.ocr_backend,
         taxon_model=args.taxon_model,
         use_gpu=use_gpu_flag,
-        num_workers=args.num_workers,
+        num_workers=args.num_workers if args.num_workers is not None else 4,
+        hardware_profile=args.hardware_profile or "auto",
+        gpu_workers=args.gpu_workers,
+        workers_per_gpu=args.workers_per_gpu if args.workers_per_gpu is not None else 1,
+        torch_threads=args.torch_threads,
+        cv2_threads=args.cv2_threads,
+        sam2_device=args.sam2_device or "auto",
         min_panel_score=args.min_panel_score,
         render_dpi=args.render_dpi,
         save_intermediate=args.save_intermediate,
@@ -259,6 +271,33 @@ def _run_pipeline(args: argparse.Namespace) -> int:
             "fallback_llm_backend": args.fallback_llm_backend,
         },
     )
+    # Leave the stagger unset when neither the CLI nor a config file set it,
+    # so apply_hardware_profile can apply RLPE_BATCH_SPAWN_STAGGER_SEC.
+    if (
+        args.batch_spawn_stagger_sec == -1.0
+        and "batch_spawn_stagger_sec" not in getattr(args, "_config_extra", {})
+        and "batch_spawn_stagger_sec" not in getattr(args, "_explicit_cli_args", set())
+    ):
+        cfg.extra.pop("batch_spawn_stagger_sec", None)
+    from ..hardware import apply_hardware_profile
+
+    profile = apply_hardware_profile(
+        cfg,
+        mode=args.hardware_profile or "auto",
+        explicit_num_workers=args.num_workers,
+        gpu_workers=args.gpu_workers,
+        workers_per_gpu=args.workers_per_gpu,
+        torch_threads=args.torch_threads,
+        cv2_threads=args.cv2_threads,
+        decode_cache_mb=args.image_decode_cache_mb,
+    )
+    if args.sam2_device is not None:
+        cfg.sam2_device = args.sam2_device
+    if dry_run:
+        if args.use_gpu is None:
+            cfg.use_gpu = profile.mode == "gpu"
+        _compat._run_dry(args, cfg=cfg, profile=profile)
+        return 0
     # F18: --llm-profile materializes a saved preset into this run's
     # extra WITHOUT mutating the saved active-preset pointer. Explicit
     # --llm-api-key/--llm-base-url/--llm-model flags win per-field.

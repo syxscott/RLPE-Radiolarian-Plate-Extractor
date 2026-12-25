@@ -89,6 +89,12 @@ def save_config(config: PipelineConfig, path: Path) -> None:
         "caption_window": config.caption_window,
         "max_regions_per_caption": config.max_regions_per_caption,
         "num_workers": config.num_workers,
+        "hardware_profile": config.hardware_profile,
+        "gpu_workers": config.gpu_workers,
+        "workers_per_gpu": config.workers_per_gpu,
+        "torch_threads": config.torch_threads,
+        "cv2_threads": config.cv2_threads,
+        "sam2_device": config.sam2_device,
         "render_dpi": config.render_dpi,
         "save_intermediate": config.save_intermediate,
         "od_caption_window": config.od_caption_window,
@@ -273,6 +279,26 @@ def load_config(path: Path) -> PipelineConfig:
             "max_regions_per_caption", payload.get("max_regions_per_caption", 3), 3
         ),
         num_workers=_coerce("num_workers", payload.get("num_workers", 4), 4),
+        hardware_profile=_coerce(
+            "hardware_profile", payload.get("hardware_profile", "auto"), "auto"
+        ),
+        gpu_workers=(
+            _coerce("gpu_workers", payload["gpu_workers"], 0)
+            if payload.get("gpu_workers") is not None
+            else None
+        ),
+        workers_per_gpu=_coerce("workers_per_gpu", payload.get("workers_per_gpu", 1), 1),
+        torch_threads=(
+            _coerce("torch_threads", payload["torch_threads"], 0)
+            if payload.get("torch_threads") is not None
+            else None
+        ),
+        cv2_threads=(
+            _coerce("cv2_threads", payload["cv2_threads"], 0)
+            if payload.get("cv2_threads") is not None
+            else None
+        ),
+        sam2_device=_coerce("sam2_device", payload.get("sam2_device", "auto"), "auto"),
         render_dpi=_coerce("render_dpi", payload.get("render_dpi", 200), 200),
         save_intermediate=_coerce(
             "save_intermediate", payload.get("save_intermediate", False), False
