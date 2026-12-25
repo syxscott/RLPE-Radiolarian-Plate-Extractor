@@ -452,7 +452,9 @@ class PipelineWorker(QThread):
             extra=extra,
         )
         explicit_num_workers = (
-            None if hardware_raw == "auto" and num_workers == DEFAULT_NUM_WORKERS else num_workers
+            None
+            if hardware_raw in (None, "auto") and num_workers == DEFAULT_NUM_WORKERS
+            else num_workers
         )
         apply_hardware_profile(
             cfg,

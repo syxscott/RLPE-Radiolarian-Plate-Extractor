@@ -255,6 +255,20 @@ def test_gui_auto_profile_allows_env_and_default_workers(monkeypatch, tmp_path):
     assert cfg.extra["gpu_ids"] == []
 
 
+def test_gui_missing_hardware_profile_allows_env_default_workers(monkeypatch, tmp_path):
+    monkeypatch.setattr("rlpe.hardware.detect_hardware", _gpu_hardware)
+    monkeypatch.setenv("RLPE_HARDWARE_PROFILE", "off")
+    monkeypatch.setenv("RLPE_NUM_WORKERS", "7")
+    cfg = _gui_config(
+        monkeypatch,
+        tmp_path,
+        {"num_workers": DEFAULT_NUM_WORKERS},
+    )
+    assert cfg.num_workers == 7
+    assert cfg.extra["hardware_profile"] == "off"
+    assert cfg.extra["gpu_ids"] == []
+
+
 def test_gui_auto_profile_preserves_none_overrides(monkeypatch, tmp_path):
     monkeypatch.setattr("rlpe.hardware.detect_hardware", _gpu_hardware)
     monkeypatch.setenv("RLPE_HARDWARE_PROFILE", "gpu")
