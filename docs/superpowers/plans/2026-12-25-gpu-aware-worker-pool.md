@@ -1840,14 +1840,14 @@ Expected: all checks pass.
 - [ ] **Step 4: Run mypy**
 
 ```bash
-D:/tmp/mypy114ci/Scripts/python.exe -m mypy src/rlpe/ --ignore-missing-imports --no-strict-optional --platform linux
+D:/Program Files/ananconda3/envs/rlpe/python.exe -m mypy src/rlpe/ --ignore-missing-imports --no-strict-optional --platform linux
 ```
 
 Expected: `Success: no issues found`.
 
 - [ ] **Step 5: Run full coverage in a clean worktree**
 
-Use the existing clean-worktree coverage procedure. Do not use the main working directory because the annotation session has parallel changes.
+Use the existing clean-worktree coverage procedure. Do not use the main working directory because the annotation session has parallel changes. Before validation, align the local `rlpe` environment with the CI pins `fastapi==0.136.3` and `starlette==1.0.0`; otherwise route/OpenAPI snapshot failures are environment drift rather than branch regressions.
 
 Expected: line coverage >= 70%, branch coverage >= 60%; all four shards pass.
 
