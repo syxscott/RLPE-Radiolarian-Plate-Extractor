@@ -178,7 +178,7 @@ def resolve_runtime_profile(
   - 继续使用 `effective_workers = min(num_workers, 0.8 * memory_limit_mb / batch_worker_memory_mb)`
 - 解码缓存：
   - `decode_cache_mb = clamp(total_memory_mb // (num_workers * 32), 256, 1024)`
-- 配置优先级为：显式 CLI/API/配置文件值 > 环境变量 > 自动推荐值；显式 `0` 值必须保留。
+- 配置优先级为：显式 CLI/API/配置文件值 > 环境变量 > 自动推荐值；显式 `0` 值必须保留。默认示例配置的自动字段写为 `null`，CLI 只合并原始 JSON 中非空的显式字段，避免 `_coerce(None)` 回退默认值后遮蔽环境变量。
 
 ## 5. 配置与 CLI
 
