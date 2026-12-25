@@ -1854,8 +1854,10 @@ Expected: line coverage >= 70%, branch coverage >= 60%; all four shards pass.
 - [ ] **Step 6: Add server acceptance commands to the guide**
 
 ```bash
-python -m rlpe.hardware --check
-python -m rlpe.hardware --json
+RLPE_HARDWARE_PROFILE=cpu python -m rlpe.hardware --check
+RLPE_HARDWARE_PROFILE=cpu python -m rlpe.hardware --json
+RLPE_HARDWARE_PROFILE=gpu python -m rlpe.hardware --check
+RLPE_HARDWARE_PROFILE=gpu python -m rlpe.hardware --json
 
 nvidia-smi --query-gpu=index,name,memory.total,driver_version --format=csv
 
@@ -1873,8 +1875,9 @@ python -m rlpe --pdf-dir /data/pdfs --work-dir /data/rlpe-cpu --hardware-profile
 # GPU profile
 python -m rlpe --pdf-dir /data/pdfs --work-dir /data/rlpe-gpu --hardware-profile gpu --gpu-workers 4 --workers-per-gpu 1 --torch-threads 4 --cv2-threads 2
 
-# Observe per-card placement
-watch -n 1 nvidia-smi
+# Before starting the GPU benchmark, open another terminal and run:
+# watch -n 1 nvidia-smi
+# Keep it running while the four PDF workers are in flight.
 ```
 
 - [ ] **Step 7: Verify acceptance criteria**
