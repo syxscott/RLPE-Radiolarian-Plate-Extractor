@@ -13,7 +13,7 @@
 - Target server: 2 × Intel Xeon Gold 5418Y, 48 physical cores / 96 logical threads, 251 GiB RAM, 57 GiB swap.
 - Target GPUs: 4 × NVIDIA GeForce RTX 4090, 24564 MiB VRAM each.
 - NVIDIA driver 570.195.03; driver supports CUDA 12.8; installed CUDA Toolkit is 12.4.131.
-- Python must use conda environment `dev` locally: `D:/Program Files/ananconda3/envs/dev/python.exe`.
+- Local validation uses conda environment `rlpe` because the user authorized repairing torch only there: `D:/Program Files/ananconda3/envs/rlpe/python.exe`. Do not modify `dev`.
 - Ruff must be 0.13.0: `D:/tmp/ruff013/Scripts/ruff.exe`.
 - Coverage gates remain line >= 70% and branch >= 60%; do not lower them.
 - Preserve existing public imports, function signatures, config compatibility, and CLI behavior under `hardware_profile="off"`.
@@ -113,7 +113,7 @@ def test_detect_hardware_returns_finite_profile(monkeypatch):
 
 - [ ] **Step 2: Run tests and verify failure**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_hardware_detection.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_hardware_detection.py -q`
 Expected: FAIL with `ModuleNotFoundError: No module named 'rlpe.hardware'`.
 
 - [ ] **Step 3: Implement detection module**
@@ -256,7 +256,7 @@ def detect_hardware() -> HardwareProfile:
 
 - [ ] **Step 4: Run detection tests**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_hardware_detection.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_hardware_detection.py -q`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -328,7 +328,7 @@ def test_workers_per_gpu_two():
 
 - [ ] **Step 2: Run tests and verify failure**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_hardware_profile.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_hardware_profile.py -q`
 Expected: FAIL because `RuntimeProfile` and `resolve_runtime_profile` do not exist.
 
 - [ ] **Step 3: Implement profile resolver**
@@ -401,7 +401,7 @@ def resolve_runtime_profile(
 
 - [ ] **Step 4: Run profile tests**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_hardware_profile.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_hardware_profile.py -q`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -419,6 +419,7 @@ git commit -m "feat: resolve hardware-aware runtime profiles"
 - Modify: `src/rlpe/config.py`
 - Modify: `src/rlpe/config_io.py`
 - Modify: `src/rlpe/_cli/_parser_build.py`
+- Modify: `src/rlpe/_cli/config.py`
 - Modify: `src/rlpe/_cli/runtime.py`
 - Test: `tests/test_hardware_cli.py`
 
@@ -485,7 +486,7 @@ def test_cli_parser_exposes_hardware_flags():
 
 - [ ] **Step 2: Run tests and verify failure**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_hardware_cli.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_hardware_cli.py -q`
 Expected: FAIL with missing fields or unexpected CLI arguments.
 
 - [ ] **Step 3: Add typed fields and validation**
@@ -567,9 +568,10 @@ profile = apply_hardware_profile(
     mode=args.hardware_profile or "auto",
     explicit_num_workers=args.num_workers,
     gpu_workers=args.gpu_workers,
-    workers_per_gpu=args.workers_per_gpu or 1,
+    workers_per_gpu=args.workers_per_gpu,
     torch_threads=args.torch_threads,
     cv2_threads=args.cv2_threads,
+    decode_cache_mb=args.image_decode_cache_mb,
 )
 if args.sam2_device is not None:
     cfg.sam2_device = args.sam2_device
@@ -580,24 +582,41 @@ Update `EXAMPLE_CONFIG_BODY` in `_cli/config.py` with `hardware_profile`, `gpu_w
 Implement `apply_hardware_profile` in `hardware.py`:
 
 ```python
+def _env_optional_int(name: str) -> int | None:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return None
+    try:
+        return int(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be an integer, got {raw!r}") from exc
+
+
 def apply_hardware_profile(
     config: Any,
     *,
-    mode: str = "auto",
+    mode: str | None = None,
     explicit_num_workers: int | None = None,
     gpu_workers: int | None = None,
-    workers_per_gpu: int = 1,
+    workers_per_gpu: int | None = None,
     torch_threads: int | None = None,
     cv2_threads: int | None = None,
     decode_cache_mb: int | None = None,
 ) -> RuntimeProfile:
+    mode = mode or os.environ.get("RLPE_HARDWARE_PROFILE", "auto")
+    explicit_num_workers = explicit_num_workers if explicit_num_workers is not None else _env_optional_int("RLPE_NUM_WORKERS")
+    gpu_workers = gpu_workers if gpu_workers is not None else _env_optional_int("RLPE_GPU_WORKERS")
+    workers_per_gpu = workers_per_gpu if workers_per_gpu is not None else _env_optional_int("RLPE_WORKERS_PER_GPU")
+    torch_threads = torch_threads if torch_threads is not None else _env_optional_int("RLPE_TORCH_THREADS")
+    cv2_threads = cv2_threads if cv2_threads is not None else _env_optional_int("RLPE_CV2_THREADS")
+    decode_cache_mb = decode_cache_mb if decode_cache_mb is not None else _env_optional_int("RLPE_DECODE_CACHE_MB")
     if mode == "off":
         return RuntimeProfile("cpu", int(config.num_workers), 1, 1, 1,
                               int(config.image_decode_cache_mb), 4096, 32, ())
     hardware = detect_hardware()
     profile = resolve_runtime_profile(
         hardware, mode=mode, num_workers=explicit_num_workers,
-        gpu_workers=gpu_workers, workers_per_gpu=workers_per_gpu,
+        gpu_workers=gpu_workers, workers_per_gpu=workers_per_gpu or 1,
         torch_threads=torch_threads, cv2_threads=cv2_threads,
         decode_cache_mb=decode_cache_mb,
     )
@@ -608,8 +627,10 @@ def apply_hardware_profile(
     config.extra["workers_per_gpu"] = profile.workers_per_gpu
     config.extra["torch_threads"] = profile.torch_threads
     config.extra["cv2_threads"] = profile.cv2_threads
-    config.extra["batch_worker_memory_mb"] = profile.batch_worker_memory_mb
-    config.extra["llm_global_max_concurrent"] = profile.llm_global_max_concurrent
+    config.extra["batch_worker_memory_mb"] = _env_optional_int("RLPE_BATCH_WORKER_MEMORY_MB") or profile.batch_worker_memory_mb
+    config.extra["llm_global_max_concurrent"] = _env_optional_int("RLPE_LLM_GLOBAL_MAX_CONCURRENT") or profile.llm_global_max_concurrent
+    if "batch_spawn_stagger_sec" not in config.extra and os.environ.get("RLPE_BATCH_SPAWN_STAGGER_SEC"):
+        config.extra["batch_spawn_stagger_sec"] = float(os.environ["RLPE_BATCH_SPAWN_STAGGER_SEC"])
     if profile.mode == "gpu" and config.extra.get("batch_isolation") is None:
         config.extra["batch_isolation"] = "subprocess"
     return profile
@@ -617,13 +638,13 @@ def apply_hardware_profile(
 
 - [ ] **Step 7: Run CLI/config tests**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_hardware_cli.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_hardware_cli.py -q`
 Expected: PASS.
 
 - [ ] **Step 8: Commit**
 
 ```bash
-git add src/rlpe/config.py src/rlpe/config_io.py src/rlpe/_cli/_parser_build.py src/rlpe/_cli/runtime.py src/rlpe/hardware.py tests/test_hardware_cli.py
+git add src/rlpe/config.py src/rlpe/config_io.py src/rlpe/_cli/_parser_build.py src/rlpe/_cli/config.py src/rlpe/_cli/runtime.py src/rlpe/hardware.py tests/test_hardware_cli.py
 git commit -m "feat: wire hardware profiles into config and CLI"
 ```
 
@@ -697,7 +718,7 @@ def test_default_job_options_gpu_profile_uses_subprocess(monkeypatch, tmp_path):
 
 - [ ] **Step 2: Run tests and verify failure**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_hardware_api_gui.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_hardware_api_gui.py -q`
 Expected: FAIL because JobOptions does not declare the fields.
 
 - [ ] **Step 3: Add API fields and validators**
@@ -763,7 +784,7 @@ In `gui/pipeline_worker.py`, read `hardware_profile = str(s.get("hardware_profil
 
 - [ ] **Step 6: Run API/GUI tests**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_hardware_api_gui.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_hardware_api_gui.py -q`
 Expected: PASS.
 
 - [ ] **Step 7: Commit**
@@ -800,10 +821,16 @@ git commit -m "feat: expose hardware profiles through API and GUI"
 from rlpe._pipeline.gpu_scheduler import GpuSlotPool
 
 
-def test_round_robin_gpu_ids():
-    pool = GpuSlotPool((0, 1, 2, 3))
+def test_round_robin_gpu_ids_without_blocking():
+    import threading
+    pool = GpuSlotPool((0, 1, 2, 3), workers_per_gpu=2)
     assert [pool.acquire() for _ in range(4)] == [0, 1, 2, 3]
-    assert pool.acquire() == 0
+    acquired = []
+    thread = threading.Thread(target=lambda: acquired.append(pool.acquire()))
+    thread.start()
+    thread.join(timeout=2)
+    assert not thread.is_alive()
+    assert acquired == [0]
 
 
 def test_per_gpu_limit_blocks_only_the_busy_gpu():
@@ -852,7 +879,7 @@ def test_acquire_can_be_cancelled_while_all_gpus_are_busy():
 
 - [ ] **Step 2: Run tests and verify failure**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_gpu_scheduler.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_gpu_scheduler.py -q`
 Expected: FAIL with missing module.
 
 - [ ] **Step 3: Implement GPU slot pool**
@@ -991,7 +1018,7 @@ if args.gpu_id is not None:
 
 - [ ] **Step 6: Run scheduler tests**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_gpu_scheduler.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_gpu_scheduler.py -q`
 Expected: PASS.
 
 - [ ] **Step 7: Commit**
@@ -1047,7 +1074,7 @@ def test_sam2_auto_uses_cuda_when_available():
 
 - [ ] **Step 2: Run tests and verify failure**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_sam2_device.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_sam2_device.py -q`
 Expected: FAIL because `SegmentationConfig` has no `sam2_device`.
 
 - [ ] **Step 3: Implement device selection**
@@ -1109,7 +1136,7 @@ For OCR and Gemma, the scheduler tests assert that the child environment contain
 
 - [ ] **Step 5: Run device tests**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_sam2_device.py tests/test_gpu_scheduler.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_sam2_device.py tests/test_gpu_scheduler.py -q`
 Expected: PASS.
 
 - [ ] **Step 6: Commit**
@@ -1151,7 +1178,7 @@ def test_runtime_applies_torch_and_cv2_threads(tmp_path):
 
 - [ ] **Step 2: Run tests and verify failure**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_hardware_runtime.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_hardware_runtime.py -q`
 Expected: FAIL because current runtime only reads `clamp_torch_threads`.
 
 - [ ] **Step 3: Apply thread settings before model initialization**
@@ -1190,7 +1217,7 @@ The resolved profile writes `batch_worker_memory_mb=4096`; explicit user values 
 
 - [ ] **Step 5: Run runtime tests**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_hardware_runtime.py tests/test_high_parallelism_2026_09_13.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_hardware_runtime.py tests/test_high_parallelism_2026_09_13.py -q`
 Expected: PASS.
 
 - [ ] **Step 6: Commit**
@@ -1242,7 +1269,7 @@ def test_hardware_check_output(capsys):
 
 - [ ] **Step 2: Run tests and verify failure**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_hardware_check_cli.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_hardware_check_cli.py -q`
 Expected: FAIL because `main` does not exist.
 
 - [ ] **Step 3: Implement hardware CLI**
@@ -1346,7 +1373,7 @@ In `docs/guides/UBUNTU_DEPLOY.md`, replace the two-worker API recommendation wit
 
 - [ ] **Step 7: Run CLI tests**
 
-Run: `D:/Program Files/ananconda3/envs/dev/python.exe -m pytest tests/test_hardware_check_cli.py -q`
+Run: `D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest tests/test_hardware_check_cli.py -q`
 Expected: PASS.
 
 - [ ] **Step 8: Commit**
@@ -1371,7 +1398,7 @@ git commit -m "docs: add Ubuntu GPU-aware deployment templates"
 - [ ] **Step 1: Run focused hardware tests**
 
 ```bash
-D:/Program Files/ananconda3/envs/dev/python.exe -m pytest \
+D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest \
   tests/test_hardware_detection.py \
   tests/test_hardware_profile.py \
   tests/test_hardware_cli.py \
@@ -1387,7 +1414,7 @@ Expected: all PASS.
 - [ ] **Step 2: Run existing concurrency and worker regressions**
 
 ```bash
-D:/Program Files/ananconda3/envs/dev/python.exe -m pytest \
+D:/Program Files/ananconda3/envs/rlpe/python.exe -m pytest \
   tests/test_high_parallelism_2026_09_13.py \
   tests/test_phase59_cancel_fast.py \
   tests/test_phase69_sam2_unload.py \
@@ -1464,7 +1491,7 @@ git diff --name-only
 # Stage only this implementation's files; never use git add . or git add -A.
 git add -- \
   src/rlpe/hardware.py src/rlpe/config.py src/rlpe/config_io.py \
-  src/rlpe/_cli/_parser_build.py src/rlpe/_cli/runtime.py \
+  src/rlpe/_cli/_parser_build.py src/rlpe/_cli/config.py src/rlpe/_cli/runtime.py \
   src/rlpe/api/schemas.py src/rlpe/api/job_execution.py \
   src/rlpe/gui/constants.py src/rlpe/gui/pipeline_worker.py \
   src/rlpe/_pipeline/gpu_scheduler.py src/rlpe/_pipeline/runtime_streaming.py \
