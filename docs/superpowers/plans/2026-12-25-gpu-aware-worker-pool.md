@@ -277,7 +277,7 @@ git commit -m "feat: detect CPU memory and GPU hardware profile"
 **Interfaces:**
 - Consumes: `HardwareProfile` from Task 1.
 - Produces:
-  - `RuntimeProfile(mode: str, num_workers: int, workers_per_gpu: int, torch_threads: int, cv2_threads: int, decode_cache_mb: int, batch_worker_memory_mb: int, llm_global_max_concurrent: int, gpu_ids: tuple[int, ...])`
+  - `RuntimeProfile(mode: str, num_workers: int, workers_per_gpu: int, torch_threads: int | None, cv2_threads: int | None, decode_cache_mb: int, batch_worker_memory_mb: int, llm_global_max_concurrent: int, gpu_ids: tuple[int, ...])`
   - `resolve_runtime_profile(hardware, *, mode="auto", num_workers=None, gpu_workers=None, workers_per_gpu=1, torch_threads=None, cv2_threads=None, decode_cache_mb=None) -> RuntimeProfile`
 
 - [ ] **Step 1: Write failing profile tests**
@@ -339,8 +339,8 @@ class RuntimeProfile:
     mode: str
     num_workers: int
     workers_per_gpu: int
-    torch_threads: int
-    cv2_threads: int
+    torch_threads: int | None
+    cv2_threads: int | None
     decode_cache_mb: int
     batch_worker_memory_mb: int
     llm_global_max_concurrent: int
@@ -1421,6 +1421,7 @@ git commit -m "fix: make SAM2 device configurable with CPU fallback"
 - Modify: `src/rlpe/_pipeline/runtime_init.py`
 - Modify: `src/rlpe/_pipeline/runtime_streaming.py`
 - Modify: `src/rlpe/hardware.py`
+- Modify: `src/rlpe/_cli/config.py`
 - Test: `tests/test_hardware_runtime.py`
 - Test: `tests/test_hardware_cli.py`
 
@@ -1493,6 +1494,24 @@ def test_runtime_memory_guard_uses_resolved_profile(tmp_path, monkeypatch):
     assert list(pipe.run_streaming()) == []
     capped.assert_called_once_with(8, 251 * 1024, 4096)
     dump.assert_called_once_with(effective_workers=3)
+
+
+def test_runtime_warns_when_cv2_import_fails(tmp_path):
+    import sys
+    from unittest.mock import patch
+    from rlpe.pipeline import RadiolarianPipeline
+
+    cfg = PipelineConfig(
+        pdf_dir=tmp_path,
+        work_dir=tmp_path / "w",
+        extra={"cv2_threads": 2, "clamp_torch_threads": False},
+    )
+    with (
+        patch.dict(sys.modules, {"cv2": None}),
+        patch("rlpe._pipeline.runtime_init._compat.logger.warning") as warning,
+    ):
+        RadiolarianPipeline(cfg)
+    assert any("OpenCV thread limit not applied" in str(call) for call in warning.call_args_list)
 ```
 
 - [ ] **Step 2: Run tests and verify failure**
@@ -1518,21 +1537,40 @@ if torch_threads is not None and int(torch_threads) > 0:
         pass
 if cv2_threads is not None and int(cv2_threads) > 0:
     try:
-        cv2.setNumThreads(int(cv2_threads))
-    except Exception:
-        pass
+        import cv2
+    except Exception as exc:
+        _compat.logger.warning("OpenCV thread limit not applied: %s", exc)
+    else:
+        try:
+            cv2.setNumThreads(int(cv2_threads))
+        except Exception as exc:
+            _compat.logger.warning("OpenCV thread limit not applied: %s", exc)
 ```
 
 Keep `clamp_torch_threads` as a backward-compatible fallback when `torch_threads` is absent. When `cv2_threads` is absent (including `hardware_profile="off"`), leave OpenCV's existing thread setting unchanged rather than forcing one thread.
 
-In `hardware.py`, the `mode == "off"` branch must clear stale thread metadata instead of writing fixed values:
+In `hardware.py`, the `mode == "off"` branch must preserve explicit/environment thread overrides while clearing stale resolved metadata when no override exists. Validate overrides with the same 1..64 bounds as other modes, store them in both `RuntimeProfile` and `config.extra`, and use `None` in the profile when the legacy runtime behavior should remain in effect:
 
 ```python
-config.extra.pop("torch_threads", None)
-config.extra.pop("cv2_threads", None)
+_validate_override("torch_threads", torch_threads, 1, 64)
+_validate_override("cv2_threads", cv2_threads, 1, 64)
+profile = RuntimeProfile(
+    "cpu", int(workers), 1, torch_threads, cv2_threads,
+    int(config.image_decode_cache_mb), 4096, 32, (),
+)
+if torch_threads is None:
+    config.extra.pop("torch_threads", None)
+else:
+    config.extra["torch_threads"] = torch_threads
+if cv2_threads is None:
+    config.extra.pop("cv2_threads", None)
+else:
+    config.extra["cv2_threads"] = cv2_threads
 ```
 
-Update `test_off_mode_clears_stale_gpu_metadata_but_preserves_resource_guards` in `tests/test_hardware_cli.py` to assert both thread keys are absent after applying `off`.
+Update `test_off_mode_clears_stale_gpu_metadata_but_preserves_resource_guards` to assert both thread keys are absent and both profile thread fields are `None`. Add a real CLI regression using `--hardware-profile off --torch-threads 4 --cv2-threads 2 --dry-run` and assert the output reports `4` and `2`.
+
+In `_cli/config.py`, render absent profile thread values as `legacy-clamp` for torch and `unchanged` for OpenCV instead of printing a false fixed value.
 
 - [ ] **Step 4: Ensure memory guard uses resolved profile**
 
@@ -1554,7 +1592,7 @@ Expected: PASS.
 - [ ] **Step 6: Commit**
 
 ```bash
-git add src/rlpe/_pipeline/runtime_init.py src/rlpe/_pipeline/runtime_streaming.py src/rlpe/hardware.py tests/test_hardware_runtime.py tests/test_hardware_cli.py
+git add src/rlpe/_pipeline/runtime_init.py src/rlpe/_pipeline/runtime_streaming.py src/rlpe/hardware.py src/rlpe/_cli/config.py tests/test_hardware_runtime.py tests/test_hardware_cli.py
 git commit -m "perf: apply hardware-aware thread and memory limits"
 ```
 
