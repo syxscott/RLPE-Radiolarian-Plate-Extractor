@@ -29,7 +29,7 @@ taxonerd>=1.5.3,<2
 spacy>=3.7.0,<3.8
 
 # -------------------------
-# LLM / Gemma backends
+# LLM backends (local model + cloud API)
 # -------------------------
 transformers>=4.45.0,<5
 accelerate>=0.33.0,<2

@@ -156,7 +156,7 @@ class AnthropicResponseMixin:
             # key never lands in ``matches.jsonl`` or the Web UI.
             safe_exc = _compat.redact_api_keys(str(exc))
             # Set `error` / `error_type` so downstream code (e.g.
-            # apply_gemma_to_matches) can propagate it to match.metadata
+            # apply_llm_to_matches) can propagate it to match.metadata
             # and the FallbackHandler popup shows the real reason.
             return {
                 "label": None,
@@ -198,7 +198,7 @@ class AnthropicResponseMixin:
         # Security: ``str(exc)`` from the Anthropic SDK can include the
         # raw API key in the body of 401/403 messages (e.g. "API key not
         # valid: sk-ant-...redacted"). We strip common key prefixes before
-        # the message lands in ``match.metadata["gemma_error"]`` and gets
+        # the message lands in ``match.metadata["llm_error"]`` and gets
         # written to matches.jsonl where the user can inspect it.
         raw_exc = str(exc)
         safe_exc = _compat.redact_api_keys(raw_exc)
@@ -223,7 +223,7 @@ class AnthropicResponseMixin:
 
         The shape matches ``_make_error_result`` so the caller's
         fallback handler is triggered with a uniform error type.
-        The caller (``apply_gemma_to_matches``) sees
+        The caller (``apply_llm_to_matches``) sees
         ``fallback_used=True`` and ``confidence=0.0`` and keeps the
         rule-based prediction. No network IO is attempted.
         """

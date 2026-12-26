@@ -11,12 +11,12 @@ deliberate refusal like:
 
 The previous code surfaced this as a MiniMaxAPIError popup,
 forcing the operator to click through a no-op decision (retry /
-rules / gemma4 / stop) for a figure the model correctly refused.
+rules / llm / stop) for a figure the model correctly refused.
 
 The fix:
   1. Backend: _collect_fallback_error_info flags the refusal with
      ``is_non_specimen_figure=True``.
-  2. Backend: _apply_gemma_with_fallback short-circuits to a silent
+  2. Backend: _apply_llm_with_fallback short-circuits to a silent
      skip when that flag is set.
   3. Frontend: showLlmFallbackModal has a defensive double-check
      that pattern-matches the same phrases in case a stale server
@@ -97,28 +97,28 @@ def test_collect_fallback_error_info_includes_non_specimen_flag():
 # --- 2) Backend: short-circuit before popup ----------------------
 
 
-def test_apply_gemma_with_fallback_silently_skips_non_specimen():
-    """``_apply_gemma_with_fallback`` must check the non-specimen
-    flag and skip silently — never call ``gemma_fallback_handler``
+def test_apply_llm_with_fallback_silently_skips_non_specimen():
+    """``_apply_llm_with_fallback`` must check the non-specimen
+    flag and skip silently — never call ``llm_fallback_handler``
     (which would trigger the popup) for these cases."""
     src = pipeline_source()
-    # Locate the _apply_gemma_with_fallback function
-    idx = src.find("def _apply_gemma_with_fallback(")
+    # Locate the _apply_llm_with_fallback function
+    idx = src.find("def _apply_llm_with_fallback(")
     assert idx > 0
     # Take a wide window — the function body is ~150 lines.
     window = src[idx : idx + 8000]
     assert "is_non_specimen_figure" in window, (
-        "_apply_gemma_with_fallback doesn't consult is_non_specimen_figure. "
+        "_apply_llm_with_fallback doesn't consult is_non_specimen_figure. "
         "Non-specimen figures will still trigger the popup."
     )
-    # The check must happen BEFORE the gemma_fallback_handler call.
+    # The check must happen BEFORE the llm_fallback_handler call.
     flag_pos = window.find("is_non_specimen_figure")
-    handler_pos = window.find("gemma_fallback_handler(error_info)")
+    handler_pos = window.find("llm_fallback_handler(error_info)")
     assert 0 < flag_pos, "is_non_specimen_figure not found in function body"
-    assert 0 < handler_pos, "gemma_fallback_handler call not found"
+    assert 0 < handler_pos, "llm_fallback_handler call not found"
     assert flag_pos < handler_pos, (
         "The is_non_specimen_figure check must happen BEFORE the "
-        "gemma_fallback_handler() call. Otherwise the popup still fires."
+        "llm_fallback_handler() call. Otherwise the popup still fires."
     )
 
 

@@ -43,14 +43,14 @@ def _match(panel_id: str = "1", species: str | None = "Emiluvia orea") -> MatchR
 def _pipeline(tmp_path: Path, **extra) -> RadiolarianPipeline:
     pipe = object.__new__(RadiolarianPipeline)
     pipe.config = SimpleNamespace(extra=dict(extra), llm_match_batch_size=1)
-    pipe._fallback_gemma_runtime = None
+    pipe._fallback_llm_runtime = None
     pipe.services = SimpleNamespace(
         config=pipe.config,
         semantic_engine=SimpleNamespace(config={"llm_skip_match_on_empty_caption": False}),
-        gemma_runtime=SimpleNamespace(backend=object(), backend_name="primary"),
+        llm_runtime=SimpleNamespace(backend=object(), backend_name="primary"),
     )
-    pipe.gemma_fallback_handler = None
-    pipe._gemma_lock = threading.RLock()
+    pipe.llm_fallback_handler = None
+    pipe._llm_lock = threading.RLock()
     pipe._support_context = lambda _paper_id, text: text
     pipe._collect_fallback_error_info = lambda _rows, paper_id, figure_id: {
         "error": "quota exhausted",
@@ -107,7 +107,7 @@ def test_stage4_accepts_llm_match_and_carries_telemetry(tmp_path):
     assert out == [match]
     assert match.species == "Emiluvia orea"
     assert match.confidence == 0.9
-    assert match.metadata["gemma_used"] is True
+    assert match.metadata["llm_used"] is True
     assert match.metadata["llm_request_id"] == "req-1"
     assert match.metadata["llm_stage4"]["votes"] == 2
     assert match.metadata["open_nomenclature_strength"] == "cf."
@@ -132,7 +132,7 @@ def test_stage4_batch_success_avoids_per_panel_calls(tmp_path):
     out = pipe._apply_llm_stage4(matches, [], "Emiluvia orea", None)
 
     assert len(out) == 2
-    assert all(m.metadata["gemma_used"] for m in out)
+    assert all(m.metadata["llm_used"] for m in out)
     pipe.semantic_engine.match_panel.assert_not_called()
     assert telemetry == [{"groups": 1, "saved": 1}]
 
@@ -159,8 +159,8 @@ def test_stage4_batch_failure_falls_back_to_per_panel(tmp_path):
     [
         (None, "llm_stage4_error"),
         (_panel_match(is_radiolarian=False), "llm_rejected_non_radiolarian"),
-        (_panel_match(confidence=0.2), "gemma_fallback"),
-        (_panel_match(confidence=0.2, raw={"error": "API down"}), "gemma_error"),
+        (_panel_match(confidence=0.2), "llm_fallback"),
+        (_panel_match(confidence=0.2, raw={"error": "API down"}), "llm_error"),
         (
             _panel_match(raw={"is_radiolarian_verdict_missing": True}),
             "is_radiolarian_verdict_missing",
@@ -190,7 +190,7 @@ def test_stage4_rejects_invalid_llm_species(tmp_path):
     pipe._apply_llm_stage4([match], [], "After Dimensions", None)
 
     assert match.species == "Emiluvia orea"
-    assert match.metadata["gemma_used"] is True
+    assert match.metadata["llm_used"] is True
 
 
 def test_stage4_flags_plausibility_gate_errors(tmp_path, monkeypatch):
@@ -288,13 +288,13 @@ def test_stage5_returns_original_matches_on_engine_failure(tmp_path):
     assert matches[0].species == "Emiluvia orea"
 
 
-def test_gemma_fallback_without_handler_returns_error_rows(tmp_path, monkeypatch):
+def test_llm_fallback_without_handler_returns_error_rows(tmp_path, monkeypatch):
     pipe = _pipeline(tmp_path)
     rows = [_match()]
-    rows[0].metadata["gemma_error"] = "quota"
-    monkeypatch.setattr("rlpe.pipeline.apply_gemma_to_matches", lambda **_kwargs: rows)
+    rows[0].metadata["llm_error"] = "quota"
+    monkeypatch.setattr("rlpe.pipeline.apply_llm_to_matches", lambda **_kwargs: rows)
 
-    out = pipe._apply_gemma_with_fallback(rows, "caption", ["1"], "p1", "f1")
+    out = pipe._apply_llm_with_fallback(rows, "caption", ["1"], "p1", "f1")
 
     assert out is rows
     assert "llm_fallback_action" not in rows[0].metadata
@@ -302,15 +302,15 @@ def test_gemma_fallback_without_handler_returns_error_rows(tmp_path, monkeypatch
 
 @pytest.mark.parametrize(
     ("action", "expected"),
-    [("rules", "rules"), ("retry", "retry"), ("gemma4", "gemma4")],
+    [("rules", "rules"), ("retry", "retry"), ("llm", "llm")],
 )
-def test_gemma_fallback_routes_operator_action(tmp_path, monkeypatch, action, expected):
+def test_llm_fallback_routes_operator_action(tmp_path, monkeypatch, action, expected):
     pipe = _pipeline(tmp_path)
     rows = [_match()]
-    rows[0].metadata["gemma_error"] = "quota"
-    pipe.gemma_fallback_handler = lambda _info: action
+    rows[0].metadata["llm_error"] = "quota"
+    pipe.llm_fallback_handler = lambda _info: action
     runtime = SimpleNamespace(backend=object(), backend_name="local")
-    pipe._fallback_gemma_runtime = runtime
+    pipe._fallback_llm_runtime = runtime
     calls = []
 
     def fake_apply(**kwargs):
@@ -319,37 +319,37 @@ def test_gemma_fallback_routes_operator_action(tmp_path, monkeypatch, action, ex
             return rows
         return [_match("2")]
 
-    monkeypatch.setattr("rlpe.pipeline.apply_gemma_to_matches", fake_apply)
-    out = pipe._apply_gemma_with_fallback(rows, "caption", ["1"], "p1", "f1")
+    monkeypatch.setattr("rlpe.pipeline.apply_llm_to_matches", fake_apply)
+    out = pipe._apply_llm_with_fallback(rows, "caption", ["1"], "p1", "f1")
 
     assert len(calls) == (1 if action == "rules" else 2)
     assert out[0].metadata["llm_fallback_action"] == expected
 
 
-def test_gemma_fallback_stop_raises(tmp_path, monkeypatch):
+def test_llm_fallback_stop_raises(tmp_path, monkeypatch):
     pipe = _pipeline(tmp_path)
     rows = [_match()]
-    rows[0].metadata["gemma_error"] = "quota"
-    pipe.gemma_fallback_handler = lambda _info: "stop"
-    monkeypatch.setattr("rlpe.pipeline.apply_gemma_to_matches", lambda **_kwargs: rows)
+    rows[0].metadata["llm_error"] = "quota"
+    pipe.llm_fallback_handler = lambda _info: "stop"
+    monkeypatch.setattr("rlpe.pipeline.apply_llm_to_matches", lambda **_kwargs: rows)
 
     with pytest.raises(RuntimeError, match="user stopped pipeline"):
-        pipe._apply_gemma_with_fallback(rows, "caption", ["1"], "p1", "f1")
+        pipe._apply_llm_with_fallback(rows, "caption", ["1"], "p1", "f1")
 
 
-def test_gemma_fallback_skips_non_specimen_without_popup(tmp_path, monkeypatch):
+def test_llm_fallback_skips_non_specimen_without_popup(tmp_path, monkeypatch):
     pipe = _pipeline(tmp_path)
     rows = [_match()]
-    rows[0].metadata["gemma_error"] = "not a specimen image"
+    rows[0].metadata["llm_error"] = "not a specimen image"
     pipe._collect_fallback_error_info = lambda *_a: {
         "error": "not a specimen image",
         "is_non_specimen_figure": True,
     }
     handler = MagicMock()
-    pipe.gemma_fallback_handler = handler
-    monkeypatch.setattr("rlpe.pipeline.apply_gemma_to_matches", lambda **_kwargs: rows)
+    pipe.llm_fallback_handler = handler
+    monkeypatch.setattr("rlpe.pipeline.apply_llm_to_matches", lambda **_kwargs: rows)
 
-    out = pipe._apply_gemma_with_fallback(rows, "caption", ["1"], "p1", "f1")
+    out = pipe._apply_llm_with_fallback(rows, "caption", ["1"], "p1", "f1")
 
     handler.assert_not_called()
     assert out[0].metadata["llm_fallback_action"] == "skipped_non_specimen"
@@ -378,29 +378,29 @@ def test_llm_call_with_fallback_reraises_when_switch_fails(tmp_path):
 
 def test_switch_to_fallback_backend_returns_false_without_local_runtime(tmp_path):
     pipe = _pipeline(tmp_path)
-    pipe._build_local_gemma_fallback = lambda: None
+    pipe._build_local_llm_fallback = lambda: None
 
     assert pipe._switch_to_fallback_backend() is False
 
 
-def test_gemma_lock_only_for_transformers(tmp_path):
+def test_llm_lock_only_for_transformers(tmp_path):
     pipe = _pipeline(tmp_path)
-    pipe.gemma_runtime = None
-    with pipe._gemma_lock_if_needed():
+    pipe.llm_runtime = None
+    with pipe._llm_lock_if_needed():
         pass
-    pipe.gemma_runtime = SimpleNamespace(backend_name="Transformers")
-    assert pipe._gemma_lock_if_needed() is pipe._gemma_lock
+    pipe.llm_runtime = SimpleNamespace(backend_name="Transformers")
+    assert pipe._llm_lock_if_needed() is pipe._llm_lock
 
 
 @pytest.mark.parametrize(
     ("extra", "expected_backend"),
     [
         ({"llama_host": "http://localhost"}, "llamacpp"),
-        ({"ollama_model": "gemma"}, "ollama"),
-        ({"gemma_model_path": "models/gemma"}, "transformers"),
+        ({"ollama_model": "llm"}, "ollama"),
+        ({"local_model_path": "models/llm"}, "transformers"),
     ],
 )
-def test_build_local_gemma_fallback_selects_backend(tmp_path, monkeypatch, extra, expected_backend):
+def test_build_local_llm_fallback_selects_backend(tmp_path, monkeypatch, extra, expected_backend):
     pipe = _pipeline(tmp_path, **extra)
     event = threading.Event()
     pipe._cancel_event = event
@@ -410,14 +410,14 @@ def test_build_local_gemma_fallback_selects_backend(tmp_path, monkeypatch, extra
         built.append(dict(config))
         return SimpleNamespace(backend=object(), backend_name="fake")
 
-    monkeypatch.setattr("rlpe.pipeline.build_gemma_backend_from_config", fake_build)
-    runtime = pipe._build_local_gemma_fallback()
+    monkeypatch.setattr("rlpe.pipeline.build_llm_backend_from_config", fake_build)
+    runtime = pipe._build_local_llm_fallback()
 
     assert built[0]["llm_backend"] == expected_backend
     assert runtime.backend_name == "local-fake"
     assert runtime.cancel_event is event
 
 
-def test_build_local_gemma_fallback_returns_none_without_configuration(tmp_path):
+def test_build_local_llm_fallback_returns_none_without_configuration(tmp_path):
     pipe = _pipeline(tmp_path)
-    assert pipe._build_local_gemma_fallback() is None
+    assert pipe._build_local_llm_fallback() is None

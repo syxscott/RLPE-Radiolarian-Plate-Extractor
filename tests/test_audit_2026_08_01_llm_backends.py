@@ -170,7 +170,7 @@ class TestM4TotalErrorsBumpedOnNonRetryable:
         from rlpe.llm_backends import FallbackRecommendedError
 
         backend = _make_MiniMax_backend()
-        backend.set_fallback_backend("gemma4")
+        backend.set_fallback_backend("llm")
         fake_anth = backend._anthropic
         fake_client = backend._client
         # 422 is a non-429 4xx — falls into the "else" branch that
@@ -182,7 +182,7 @@ class TestM4TotalErrorsBumpedOnNonRetryable:
         monkeypatch.setattr(
             llm_backends,
             "select_backend_after_4xx",
-            lambda current_backend, configured_fallback, attempts_made: "gemma4",
+            lambda current_backend, configured_fallback, attempts_made: "llm",
         )
         fake_client.messages.create.side_effect = fake_anth.APIStatusError(
             "bad request", status_code=422
@@ -254,9 +254,9 @@ class TestM7MultimodalDegradedSignal:
     def test_text_only_path_returns_false(self):
         """When no image is provided, the chat completion call should
         return ``(text, False)`` — multimodal was never attempted."""
-        from rlpe.llm_backends import LlamaCppGemmaBackend
+        from rlpe.llm_backends import LlamaCppLLMBackend
 
-        backend = LlamaCppGemmaBackend(host="http://127.0.0.1:8080")
+        backend = LlamaCppLLMBackend(host="http://127.0.0.1:8080")
         with mock.patch("rlpe.llm_backends.requests.post") as mock_post:
             mock_resp = mock.MagicMock()
             mock_resp.json.return_value = {"content": "hello"}
@@ -268,9 +268,9 @@ class TestM7MultimodalDegradedSignal:
     def test_multimodal_success_returns_false(self):
         from PIL import Image
 
-        from rlpe.llm_backends import LlamaCppGemmaBackend
+        from rlpe.llm_backends import LlamaCppLLMBackend
 
-        backend = LlamaCppGemmaBackend(host="http://127.0.0.1:8080")
+        backend = LlamaCppLLMBackend(host="http://127.0.0.1:8080")
         with mock.patch("rlpe.llm_backends.requests.post") as mock_post:
             mock_resp = mock.MagicMock()
             mock_resp.json.return_value = {"choices": [{"message": {"content": "species x"}}]}
@@ -285,9 +285,9 @@ class TestM7MultimodalDegradedSignal:
         /completion, the degraded flag must be True."""
         from PIL import Image
 
-        from rlpe.llm_backends import LlamaCppGemmaBackend
+        from rlpe.llm_backends import LlamaCppLLMBackend
 
-        backend = LlamaCppGemmaBackend(host="http://127.0.0.1:8080")
+        backend = LlamaCppLLMBackend(host="http://127.0.0.1:8080")
         with mock.patch("rlpe.llm_backends.requests.post") as mock_post:
             # First call (multimodal) fails, second call (text fallback) succeeds
             multimodal_resp = mock.MagicMock()
@@ -304,9 +304,9 @@ class TestM7MultimodalDegradedSignal:
         """The infer_panel result dict must include ``multimodal_degraded``."""
         from PIL import Image
 
-        from rlpe.llm_backends import LlamaCppGemmaBackend
+        from rlpe.llm_backends import LlamaCppLLMBackend
 
-        backend = LlamaCppGemmaBackend(host="http://127.0.0.1:8080")
+        backend = LlamaCppLLMBackend(host="http://127.0.0.1:8080")
         with mock.patch("rlpe.llm_backends.requests.post") as mock_post:
             multimodal_resp = mock.MagicMock()
             multimodal_resp.raise_for_status.side_effect = RuntimeError("oops")

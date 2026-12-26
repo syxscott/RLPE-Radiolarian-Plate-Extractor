@@ -63,7 +63,7 @@ class TestLLMFirstExtract:
 
     def test_returns_none_when_no_backend(self):
         """Without a backend, _llm_first_extract returns None (triggers fallback)."""
-        self.pipe.gemma_runtime = None
+        self.pipe.llm_runtime = None
         result = self.pipe._llm_first_extract(
             paper_id="p",
             figure_id="f",
@@ -78,11 +78,11 @@ class TestLLMFirstExtract:
         """Placeholder captions should be skipped."""
         mock_backend = MagicMock()
         # 2026-09-11: _llm_first_extract now delegates through
-        # gemma_runtime.backend (the GemmaRuntime dataclass itself has
+        # llm_runtime.backend (the LLMRuntime dataclass itself has
         # no infer_panel; see pipeline.py LLM-first revival fix).
         runtime = MagicMock()
         runtime.backend = mock_backend
-        self.pipe.gemma_runtime = runtime
+        self.pipe.llm_runtime = runtime
         result = self.pipe._llm_first_extract(
             paper_id="p",
             figure_id="f",
@@ -98,7 +98,7 @@ class TestLLMFirstExtract:
         """Helper: set backend and run with PIL/cv2 mocked."""
         runtime = MagicMock()
         runtime.backend = backend
-        self.pipe.gemma_runtime = runtime
+        self.pipe.llm_runtime = runtime
         mock_img = MagicMock()
         with patch("rlpe.pipeline.cv2") as mock_cv2, patch("PIL.Image") as mock_pil:
             mock_cv2.cvtColor.return_value = MagicMock()

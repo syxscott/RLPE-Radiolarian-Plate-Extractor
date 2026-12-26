@@ -25,7 +25,7 @@ class IngestionOdTailMixin:
         _record_od_zero_results_warning: Any
         _verify_panel_pairings: Any
         config: Any
-        gemma_runtime: Any
+        llm_runtime: Any
         semantic_engine: Any
 
     def _od_fallback_if_needed(
@@ -100,7 +100,7 @@ class IngestionOdTailMixin:
                     paper_id,
                 )
                 return results
-            _llm_available = self.gemma_runtime is not None
+            _llm_available = self.llm_runtime is not None
             _compat.logger.info(
                 "OpenDataLoader produced no matches for %s "
                 "(figures=%d, skip_reasons=%s, llm_available=%s); "

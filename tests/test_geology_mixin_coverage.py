@@ -21,7 +21,7 @@ def _pipeline(tmp_path: Path, **extra) -> RadiolarianPipeline:
     pipe = object.__new__(RadiolarianPipeline)
     pipe.config = SimpleNamespace(extra=dict(extra))
     pipe.config.figures_dir = lambda: tmp_path / "figures"
-    pipe.services = SimpleNamespace(config=pipe.config, semantic_engine=None, gemma_runtime=None)
+    pipe.services = SimpleNamespace(config=pipe.config, semantic_engine=None, llm_runtime=None)
     pipe._paper_unit_geology_sections = {}
     pipe._paper_sample_unit_geology = {}
     return pipe

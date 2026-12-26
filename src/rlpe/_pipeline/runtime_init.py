@@ -278,27 +278,27 @@ class RuntimeInitMixin:
         )
         self._services().od_extractor = None
         self._od_lock = _compat.threading.Lock()
-        self._services().gemma_runtime = None
+        self._services().llm_runtime = None
         # SemanticEngine: 5-stage semantic engine. Initialized only when LLM backend
         # is available AND the user explicitly opts in via
         # ``llm_enhanced_mode = True`` (Round 16 audit: was asymmetric — ON
         # by default for LLM, opt-in for others; now opt-in for all).
         self._services().semantic_engine = None
         # BLOCKER BL-1 (audit 2026-09-01): must be RLock, not Lock.
-        # The Gemma4 fallback path acquires _gemma_lock inside
-        # ``_apply_gemma_with_fallback`` *while already holding* the same
+        # The local-LLM fallback path acquires _llm_lock inside
+        # ``_apply_llm_with_fallback`` *while already holding* the same
         # lock from the outer ``_process_region`` call. A plain ``Lock``
         # deadlocks the worker pool silently (no exception, no log).
         # ``matcher_used`` semantics + the swap-to-fallback branch both
         # pass through this nested acquisition; reverting to Lock here
-        # will resurrect the Gemma4 deadlock.
-        self._gemma_lock = _compat.threading.RLock()
+        # will resurrect the local-LLM deadlock.
+        self._llm_lock = _compat.threading.RLock()
         # NOTE: no shared _ocr_lock here. PaddleOCR (the default backend) is
         # thread-safe for concurrent .ocr() calls — the engine serializes its
         # own internal state and per-call locks would just serialize our
         # workers for no benefit. EasyOCR is the exception; for that backend,
         # ``OCRBackend.recognize`` uses its own engine-instance lock. The
-        # segmenter (SAM2) and gemma runtimes are NOT concurrent-safe, so
+        # segmenter (SAM2) and LLM runtimes are NOT concurrent-safe, so
         # they retain per-pipeline locks.
         self._seg_lock = _compat.threading.Lock()
         # Audit 2026-08-02: paper-level morphology records produced
@@ -350,14 +350,14 @@ class RuntimeInitMixin:
         # Qt signal dispatch in the GUI can interleave updates.
         self._progress_lock = _compat.threading.Lock()
         # Fallback handler for LLM API errors (None when not using LLM)
-        self.gemma_fallback_handler = None
-        # Secondary Gemma runtime used as fallback target (lazy-init on first error)
-        self._fallback_gemma_runtime = None
+        self.llm_fallback_handler = None
+        # Secondary LLM runtime used as fallback target (lazy-init on first error)
+        self._fallback_llm_runtime = None
         # Round 18 audit: ANTHROPIC_API_KEY is the project's documented
         # .env key (Claude-Code-compatible name). If the user has
         # ANTHROPIC_API_KEY but no explicit llm_api_key, inject the
         # env var into the pipeline config so downstream LLM backend
-        # builders can see it. Done here so _try_init_gemma (which
+        # builders can see it. Done here so _try_init_llm (which
         # builds the AnthropicCompatBackend) picks it up automatically.
         # (F17: resolve_llm_api_key also checks the saved settings file
         # and the legacy MiniMax_* env names, so this injection is only
@@ -415,7 +415,7 @@ class RuntimeInitMixin:
         # ONE backend instance, so the de-facto global LLM concurrency equals
         # that backend's semaphore. Honour --llm-global-max-concurrent there
         # too (previously it was subprocess-only, leaving inprocess runs
-        # unbounded). Must run BEFORE _try_init_gemma builds the backend.
+        # unbounded). Must run BEFORE _try_init_llm builds the backend.
         if str(self.config.extra.get("batch_isolation", "inprocess")) == "inprocess":
             _gcap = int(self.config.extra.get("llm_global_max_concurrent", 0) or 0)
             if _gcap > 0:
@@ -430,18 +430,18 @@ class RuntimeInitMixin:
                     "applied as the shared backend's llm_max_concurrent",
                     _gcap,
                 )
-        self._try_init_gemma()
+        self._try_init_llm()
 
-    def _try_init_gemma(self) -> None:
+    def _try_init_llm(self) -> None:
         # Two distinct initialization paths:
-        #   1. Local Gemma4 / llama.cpp / Ollama — requires use_gemma4=True
+        #   1. Local LLM / llama.cpp / Ollama — requires use_llm=True
         #      or an explicit model_path (legacy behavior).
         #   2. LLM cloud backend — requires ONLY a LLM API key;
-        #      does NOT need use_gemma4=True.  The previous version
-        #      incorrectly required use_gemma4=True for ALL backends,
+        #      does NOT need use_llm=True.  The previous version
+        #      incorrectly required use_llm=True for ALL backends,
         #      which meant LLM (the default cloud path) silently
         #      produced zero LLM calls unless the user also passed
-        #      --use-gemma4.
+        #      --use-llm.
         anthropic_backends = {"anthropic", "minimax", "minimax-m3", "minimax_api"}
         backend_name = str(self.config.extra.get("llm_backend") or "").lower() or "transformers"
         # F17: "anthropic" is the canonical cloud-backend name; the
@@ -459,14 +459,14 @@ class RuntimeInitMixin:
         # a key and hit the cloud" flow). ``resolve_llm_api_key``
         # covers extra, the saved settings file and the env chain.
         has_local_model = bool(
-            self.config.extra.get("gemma_model_path")
+            self.config.extra.get("local_model_path")
             or self.config.extra.get("ollama_model")
             or self.config.extra.get("llama_model")
         )
         use_cloud_llm = backend_name in anthropic_backends or (has_llm_key and not has_local_model)
-        if not use_cloud_llm and not self.config.extra.get("use_gemma4", False):
+        if not use_cloud_llm and not self.config.extra.get("use_llm", False):
             return
-        model_path = self.config.extra.get("gemma_model_path") or self.config.extra.get(
+        model_path = self.config.extra.get("local_model_path") or self.config.extra.get(
             "ollama_model"
         )
         if not use_cloud_llm and not model_path and backend_name not in {"ollama"}:
@@ -474,34 +474,30 @@ class RuntimeInitMixin:
         try:
             # If we detected LLM heuristically (API key present, no
             # local model), make sure the builder sees backend=llm.
-            # Otherwise build_gemma_backend_from_config defaults to
-            # "transformers", which triggers load_gemma4_model →
+            # Otherwise build_llm_backend_from_config defaults to
+            # "transformers", which triggers load_local_model →
             # BitsAndBytes import → crash in envs without the
             # transformers stack.
             if use_cloud_llm and backend_name not in anthropic_backends:
                 self.config.extra["llm_backend"] = "anthropic"
                 backend_name = "anthropic"  # sync local for FallbackHandler gate below
-            self._services().gemma_runtime = _compat.build_gemma_backend_from_config(
-                self.config.extra
-            )
-            self._services().gemma_runtime.cancel_event = getattr(self, "_cancel_event", None)
+            self._services().llm_runtime = _compat.build_llm_backend_from_config(self.config.extra)
+            self._services().llm_runtime.cancel_event = getattr(self, "_cancel_event", None)
             # audit 2026-07-31: wire the configured fallback backend
             # name into the backend so a 4xx error can raise
             # FallbackRecommendedError with the name attached. Without
             # this the fallback feature was dead code (nothing ever
             # called set_fallback_backend).
             fb_name = self.config.extra.get("fallback_llm_backend")
-            if fb_name and hasattr(self._services().gemma_runtime, "backend"):
-                setter = getattr(
-                    self._services().gemma_runtime.backend, "set_fallback_backend", None
-                )
+            if fb_name and hasattr(self._services().llm_runtime, "backend"):
+                setter = getattr(self._services().llm_runtime.backend, "set_fallback_backend", None)
                 if setter is not None:
                     try:
                         setter(fb_name)
                     except Exception:
                         _compat.logger.debug("set_fallback_backend unavailable", exc_info=True)
             # If LLM backend, attach a FallbackHandler. The handler is
-            # invoked ONLY from ``_apply_gemma_with_fallback``; we intentionally
+            # invoked ONLY from ``_apply_llm_with_fallback``; we intentionally
             # do NOT also wire it into ``backend.on_error`` to avoid the
             # handler being called twice for the same error.
             if backend_name in anthropic_backends:
@@ -517,13 +513,13 @@ class RuntimeInitMixin:
                         from ..llm_backends import cli_fallback_prompt
 
                         handler.on_error = cli_fallback_prompt
-                self.gemma_fallback_handler = handler
+                self.llm_fallback_handler = handler
                 # 2026-09-15 (v4 rerun diagnosis): the resolved model /
                 # endpoint were never logged, so an env leak
                 # (ANTHROPIC_MODEL=MiniMax-M2.7-highspeed overriding the
                 # intended model) ran for hours before anyone noticed.
                 # Print the resolved identity + call knobs on every init.
-                _b = getattr(self._services().gemma_runtime, "backend", None)
+                _b = getattr(self._services().llm_runtime, "backend", None)
                 _compat.logger.info(
                     "Anthropic-compatible LLM backend ready "
                     "(model=%s base_url=%s thinking=%s budget=%s max_concurrent=%s "
@@ -537,15 +533,15 @@ class RuntimeInitMixin:
                     bool(self.config.extra.get("llm_interactive", False)),
                 )
         except Exception as exc:
-            self._services().gemma_runtime = None
-            self.config.extra["gemma_init_error"] = str(exc)
-            _compat.logger.warning("Gemma4 backend init failed: %s", exc)
+            self._services().llm_runtime = None
+            self.config.extra["local_model_init_error"] = str(exc)
+            _compat.logger.warning("Local LLM backend init failed: %s", exc)
             # Audit 2026-09-07: surface in run_output.warnings (was a
             # dead letter — written to config.extra but never consumed).
             from ..utils import record_warning
 
             record_warning(
-                "gemma_init_error",
+                "local_model_init_error",
                 f"LLM backend init failed: {exc}",
             )
             return
@@ -556,7 +552,7 @@ class RuntimeInitMixin:
         # ``llm_enhanced_mode = True`` so no vendor gets a privileged
         # default. Users who previously relied on the LLM auto-
         # enable must set llm_enhanced_mode=True in their config.
-        if self._services().gemma_runtime is not None:
+        if self._services().llm_runtime is not None:
             want_m3 = self.config.extra.get("llm_enhanced_mode", False)
             if want_m3:
                 llm_cfg = {k: v for k, v in self.config.extra.items() if k.startswith("llm_")}
@@ -573,7 +569,7 @@ class RuntimeInitMixin:
                 if diag:
                     llm_cfg.setdefault("llm_diagnostic_dir", diag)
                 self._services().semantic_engine = _compat.SemanticEngine(
-                    backend=self._services().gemma_runtime.backend,
+                    backend=self._services().llm_runtime.backend,
                     config=llm_cfg,
                     # audit 2026-08-01 (M16): forward the pipeline's
                     # cancel_event so the engine's retry-loop back-off
@@ -622,7 +618,7 @@ class RuntimeInitMixin:
         """
         from ..llm_usage import collect_llm_usage
 
-        return collect_llm_usage(getattr(self, "gemma_runtime", None))
+        return collect_llm_usage(getattr(self, "llm_runtime", None))
 
     def _bump_batch_telemetry(self, *, groups: int = 0, saved: int = 0) -> None:
         """Record batch-call telemetry on the shared LLM backend (Task 1.6).

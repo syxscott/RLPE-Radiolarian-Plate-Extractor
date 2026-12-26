@@ -9,7 +9,7 @@ Picks:
 Each PDF runs with the FULL Round 6 configuration:
   - --use-opendataloader  (skip GROBID)
   - --data-outbound-policy=api_full (real LLM calls)
-  - --use-gemma4 OFF (use LLM cloud backend)
+  - --use-llm OFF (use LLM cloud backend)
   - --llm-backend=llm
   - --use-geo-vision OFF (don't spend on geology unless requested)
 

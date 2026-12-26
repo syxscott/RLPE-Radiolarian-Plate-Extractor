@@ -14,7 +14,7 @@ from rlpe.pipeline import RadiolarianPipeline
 def _pipeline(tmp_path: Path) -> RadiolarianPipeline:
     pipe = object.__new__(RadiolarianPipeline)
     pipe.config = SimpleNamespace(work_dir=tmp_path, extra={})
-    pipe.services = SimpleNamespace(config=pipe.config, gemma_runtime=None, semantic_engine=None)
+    pipe.services = SimpleNamespace(config=pipe.config, llm_runtime=None, semantic_engine=None)
     return pipe
 
 
@@ -136,14 +136,14 @@ def test_resolve_paper_unit_geology_uses_regex_and_caches(tmp_path, monkeypatch)
 
 def test_resolve_paper_unit_geology_merges_llm_and_sample_maps(tmp_path, monkeypatch):
     pipe = _pipeline(tmp_path)
-    pipe.gemma_runtime = SimpleNamespace(backend=object())
+    pipe.llm_runtime = SimpleNamespace(backend=object())
     monkeypatch.setattr("rlpe.geology_extraction.extract_unit_age_map_regex", lambda *_a: {})
     monkeypatch.setattr(
         "rlpe.geology_extraction.build_unit_resolution_prompt",
         lambda *_a: ("system", "user"),
     )
     monkeypatch.setattr(
-        "rlpe.gemma_postprocess.gemma_extract_text_json",
+        "rlpe.llm_postprocess.llm_extract_text_json",
         lambda *_a: {"section_codes": {" sec ": ["Gubbio"]}},
     )
     monkeypatch.setattr(
@@ -172,7 +172,7 @@ def test_resolve_paper_unit_geology_merges_llm_and_sample_maps(tmp_path, monkeyp
 
 def test_resolve_paper_unit_geology_falls_back_when_llm_fails(tmp_path, monkeypatch):
     pipe = _pipeline(tmp_path)
-    pipe.gemma_runtime = SimpleNamespace(backend=object())
+    pipe.llm_runtime = SimpleNamespace(backend=object())
     monkeypatch.setattr("rlpe.geology_extraction.extract_unit_age_map_regex", lambda *_a: {})
     monkeypatch.setattr(
         "rlpe.geology_extraction.build_unit_resolution_prompt",

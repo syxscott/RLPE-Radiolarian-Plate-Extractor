@@ -16,7 +16,7 @@ Bug fixes covered:
   ``semantic_engine._validate_ma_range`` (Phase 2b M-13) still NULLS bad
   ranges in the post-whitelist path — both policies coexist.
 
-- M-23: ``LlamaCppGemmaBackend._chat_completion`` used to silently
+- M-23: ``LlamaCppLLMBackend._chat_completion`` used to silently
   fall back to the ``/completion`` text-only endpoint on ANY
   exception. The Phase 2c B-4 fix re-raises 4xx; the Phase 4B M-23
   fix *distinguishes* 401/403 (``LLMAuthenticationError``), 404
@@ -424,12 +424,12 @@ class TestM23LLMHTTPErrorClasses:
 
 
 class TestM23LlamaCppRaisesSpecificExceptions:
-    """``LlamaCppGemmaBackend._chat_completion`` must raise the right
+    """``LlamaCppLLMBackend._chat_completion`` must raise the right
     exception class for each 4xx status code — not a generic
     ``HTTPError`` that the caller has to inspect."""
 
     def test_401_raises_authentication_error(self, monkeypatch):
-        from rlpe.llm_backends import LlamaCppGemmaBackend, LLMAuthenticationError
+        from rlpe.llm_backends import LlamaCppLLMBackend, LLMAuthenticationError
 
         class _FakeResp:
             status_code = 401
@@ -441,7 +441,7 @@ class TestM23LlamaCppRaisesSpecificExceptions:
                 raise HTTPError("401", response=self)
 
         monkeypatch.setattr("rlpe.llm_backends.requests.post", lambda *a, **kw: _FakeResp())
-        backend = LlamaCppGemmaBackend(host="http://127.0.0.1:8080", model="m")
+        backend = LlamaCppLLMBackend(host="http://127.0.0.1:8080", model="m")
         with pytest.raises(LLMAuthenticationError) as ei:
             backend._chat_completion(
                 panel_image=_make_pil_image(),
@@ -451,7 +451,7 @@ class TestM23LlamaCppRaisesSpecificExceptions:
         assert ei.value.status_code == 401
 
     def test_403_raises_authentication_error(self, monkeypatch):
-        from rlpe.llm_backends import LlamaCppGemmaBackend, LLMAuthenticationError
+        from rlpe.llm_backends import LlamaCppLLMBackend, LLMAuthenticationError
 
         class _FakeResp:
             status_code = 403
@@ -463,7 +463,7 @@ class TestM23LlamaCppRaisesSpecificExceptions:
                 raise HTTPError("403", response=self)
 
         monkeypatch.setattr("rlpe.llm_backends.requests.post", lambda *a, **kw: _FakeResp())
-        backend = LlamaCppGemmaBackend(host="http://127.0.0.1:8080", model="m")
+        backend = LlamaCppLLMBackend(host="http://127.0.0.1:8080", model="m")
         with pytest.raises(LLMAuthenticationError) as ei:
             backend._chat_completion(
                 panel_image=_make_pil_image(),
@@ -473,7 +473,7 @@ class TestM23LlamaCppRaisesSpecificExceptions:
         assert ei.value.status_code == 403
 
     def test_404_raises_not_found_error(self, monkeypatch):
-        from rlpe.llm_backends import LlamaCppGemmaBackend, LLMNotFoundError
+        from rlpe.llm_backends import LlamaCppLLMBackend, LLMNotFoundError
 
         class _FakeResp:
             status_code = 404
@@ -485,7 +485,7 @@ class TestM23LlamaCppRaisesSpecificExceptions:
                 raise HTTPError("404", response=self)
 
         monkeypatch.setattr("rlpe.llm_backends.requests.post", lambda *a, **kw: _FakeResp())
-        backend = LlamaCppGemmaBackend(host="http://127.0.0.1:8080", model="m")
+        backend = LlamaCppLLMBackend(host="http://127.0.0.1:8080", model="m")
         with pytest.raises(LLMNotFoundError) as ei:
             backend._chat_completion(
                 panel_image=_make_pil_image(),
@@ -495,7 +495,7 @@ class TestM23LlamaCppRaisesSpecificExceptions:
         assert ei.value.status_code == 404
 
     def test_429_raises_rate_limit_error(self, monkeypatch):
-        from rlpe.llm_backends import LlamaCppGemmaBackend, LLMRateLimitError
+        from rlpe.llm_backends import LlamaCppLLMBackend, LLMRateLimitError
 
         class _FakeResp:
             status_code = 429
@@ -507,7 +507,7 @@ class TestM23LlamaCppRaisesSpecificExceptions:
                 raise HTTPError("429", response=self)
 
         monkeypatch.setattr("rlpe.llm_backends.requests.post", lambda *a, **kw: _FakeResp())
-        backend = LlamaCppGemmaBackend(host="http://127.0.0.1:8080", model="m")
+        backend = LlamaCppLLMBackend(host="http://127.0.0.1:8080", model="m")
         with pytest.raises(LLMRateLimitError) as ei:
             backend._chat_completion(
                 panel_image=_make_pil_image(),
@@ -522,7 +522,7 @@ class TestM23LlamaCppRaisesSpecificExceptions:
         preserved for non-special 4xx)."""
         from requests import HTTPError
 
-        from rlpe.llm_backends import LlamaCppGemmaBackend
+        from rlpe.llm_backends import LlamaCppLLMBackend
 
         class _FakeResp:
             status_code = 400
@@ -532,7 +532,7 @@ class TestM23LlamaCppRaisesSpecificExceptions:
                 raise HTTPError("400", response=self)
 
         monkeypatch.setattr("rlpe.llm_backends.requests.post", lambda *a, **kw: _FakeResp())
-        backend = LlamaCppGemmaBackend(host="http://127.0.0.1:8080", model="m")
+        backend = LlamaCppLLMBackend(host="http://127.0.0.1:8080", model="m")
         with pytest.raises(HTTPError):
             backend._chat_completion(
                 panel_image=_make_pil_image(),
@@ -544,7 +544,7 @@ class TestM23LlamaCppRaisesSpecificExceptions:
         """413 (payload too large) is also NOT special — re-raise."""
         from requests import HTTPError
 
-        from rlpe.llm_backends import LlamaCppGemmaBackend
+        from rlpe.llm_backends import LlamaCppLLMBackend
 
         class _FakeResp:
             status_code = 413
@@ -554,7 +554,7 @@ class TestM23LlamaCppRaisesSpecificExceptions:
                 raise HTTPError("413", response=self)
 
         monkeypatch.setattr("rlpe.llm_backends.requests.post", lambda *a, **kw: _FakeResp())
-        backend = LlamaCppGemmaBackend(host="http://127.0.0.1:8080", model="m")
+        backend = LlamaCppLLMBackend(host="http://127.0.0.1:8080", model="m")
         with pytest.raises(HTTPError):
             backend._chat_completion(
                 panel_image=_make_pil_image(),
@@ -564,7 +564,7 @@ class TestM23LlamaCppRaisesSpecificExceptions:
 
     def test_500_still_falls_back_to_completion(self, monkeypatch):
         """5xx errors remain transient → fall back to ``/completion``."""
-        from rlpe.llm_backends import LlamaCppGemmaBackend
+        from rlpe.llm_backends import LlamaCppLLMBackend
 
         posted_to: list[str] = []
 
@@ -593,7 +593,7 @@ class TestM23LlamaCppRaisesSpecificExceptions:
             return _FakeCompletionResp()
 
         monkeypatch.setattr("rlpe.llm_backends.requests.post", _fake_post)
-        backend = LlamaCppGemmaBackend(host="http://127.0.0.1:8080", model="m")
+        backend = LlamaCppLLMBackend(host="http://127.0.0.1:8080", model="m")
         text, multimodal_degraded = backend._chat_completion(
             panel_image=_make_pil_image(),
             system_prompt="sys",
@@ -799,11 +799,11 @@ class TestSourceGuard:
         assert "_ALLOWED_PANEL_FIELDS" in src
 
     def test_llamacpp_raises_new_exception_classes(self):
-        """``LlamaCppGemmaBackend._chat_completion`` must reference the
+        """``LlamaCppLLMBackend._chat_completion`` must reference the
         new exception classes so the M-23 routing works."""
-        from rlpe.llm_backends import LlamaCppGemmaBackend
+        from rlpe.llm_backends import LlamaCppLLMBackend
 
-        src = Path(LlamaCppGemmaBackend._chat_completion.__code__.co_filename).read_text(
+        src = Path(LlamaCppLLMBackend._chat_completion.__code__.co_filename).read_text(
             encoding="utf-8"
         )
         for name in (
@@ -811,7 +811,7 @@ class TestSourceGuard:
             "LLMNotFoundError",
             "LLMRateLimitError",
         ):
-            assert name in src, f"LlamaCppGemmaBackend source lost reference to {name!r}"
+            assert name in src, f"LlamaCppLLMBackend source lost reference to {name!r}"
 
     def test_minimax_defines_parse_retry_after_header(self):
         from rlpe.llm_backends import AnthropicCompatBackend

@@ -102,8 +102,8 @@ def main() -> int:
         max_output_tokens=args.max_output_tokens,
     )
 
-    # System prompt (from gemma_postprocess.py for compatibility)
-    from rlpe.gemma_postprocess import GEMMA_SYSTEM_PROMPT_ZH
+    # System prompt (from llm_postprocess.py for compatibility)
+    from rlpe.llm_postprocess import LLM_SYSTEM_PROMPT_ZH
 
     # Build user prompt + image
     if args.text_only:
@@ -151,7 +151,7 @@ def main() -> int:
         panel_image=panel_image,
         caption_text="Fig. 1. (A, B) Actinomma leptodermum...",
         ocr_labels=["A", "B", "C", "D", "E"],
-        system_prompt=GEMMA_SYSTEM_PROMPT_ZH,
+        system_prompt=LLM_SYSTEM_PROMPT_ZH,
         user_prompt=user_prompt,
     )
     elapsed = time.time() - t0

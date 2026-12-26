@@ -39,11 +39,11 @@ cfg = PipelineConfig(
     min_panel_score=0.5,
     extra={
         "use_opendataloader": True,
-        "use_gemma4": True,
+        "use_llm": True,
         "llm_backend": "MiniMax",
         "MiniMax_fallback_default": "rules",
         "MiniMax_interactive": False,
-        "gemma_conf_threshold": float("${GEMMA_CONF:-0.70}"),
+        "local_model_conf_threshold": float("${LLM_CONF:-0.70}"),
     },
 )
 pipeline = RadiolarianPipeline(cfg)
@@ -52,7 +52,7 @@ print(f"\n=== Final: {len(rows)} rows ===")
 import json
 out = Path("${WORK_DIR}")/"output/manifests/matches.jsonl"
 n_species = sum(1 for r in rows if r.get('species'))
-n_m3_used = sum(1 for r in rows if r.get('metadata',{}).get('gemma_used'))
+n_m3_used = sum(1 for r in rows if r.get('metadata',{}).get('llm_used'))
 print(f"  rows with species: {n_species}/{len(rows)}")
 print(f"  rows with M3 result applied: {n_m3_used}/{len(rows)}")
 print(f"  output: {out}")

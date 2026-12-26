@@ -210,17 +210,17 @@ if str(_TESTS) not in sys.path:
     sys.path.insert(0, str(_TESTS))
 
 
-# Audit 2026-08-19 Phase 4E: ``gemma_postprocess`` caches the LLM prompt
+# Audit 2026-08-19 Phase 4E: ``llm_postprocess`` caches the LLM prompt
 # registry in module-level globals (``_PROMPTS_CACHE`` /
-# ``_PROMPTS_VERSION``). The Phase4c ``test_gemma_handles_tuple_and_
+# ``_PROMPTS_VERSION``). The Phase4c ``test_llm_handles_tuple_and_
 # legacy_dict_registries`` test stubs ``get_prompt_registry`` with a
 # dict containing only ``match_panel`` and never restores the cache;
-# subsequent tests then crash with ``NameError: GEMMA_SYSTEM_PROMPT_EN
+# subsequent tests then crash with ``NameError: LLM_SYSTEM_PROMPT_EN
 # is not defined`` because the polluted cache is missing the
 # ``match_panel_visual_only`` key that the EN pipeline asks for.
 #
 # The cleanest fix is to reset the cache before every test that touches
-# ``gemma_postprocess`` — the autouse fixture below does exactly that.
+# ``llm_postprocess`` — the autouse fixture below does exactly that.
 # Performance cost is negligible (the cache is re-populated by the
 # first call within each test). Tests that don't touch the cache
 # pay no cost.
@@ -386,8 +386,8 @@ def _isolate_i18n_state():
 
 
 @pytest.fixture(autouse=True)
-def _reset_gemma_prompt_cache():
-    """Reset ``gemma_postprocess`` prompt cache state before each test.
+def _reset_llm_prompt_cache():
+    """Reset ``llm_postprocess`` prompt cache state before each test.
 
     Runs for every test (autouse=True) so a buggy test that pollutes
     the cache can't cascade into a downstream test failure. The
@@ -395,19 +395,19 @@ def _reset_gemma_prompt_cache():
     """
     yield
     try:
-        import rlpe.gemma_postprocess as gemma
+        import rlpe.llm_postprocess as llm
 
         # Reset module-level cache so the NEXT test sees a clean state.
         # We only touch the cache if it was actually populated to avoid
         # forcing the lazy load on every test.
-        if getattr(gemma, "_PROMPTS_CACHE", None) is not None:
+        if getattr(llm, "_PROMPTS_CACHE", None) is not None:
             # Detect a poisoned cache: if it's missing the canonical
             # 5+ stage keys we expect, treat it as a stub from a
             # previous test and reset.
-            cache = gemma._PROMPTS_CACHE
+            cache = llm._PROMPTS_CACHE
             if not isinstance(cache, dict) or "match_panel" not in cache:
-                gemma._PROMPTS_CACHE = None
-                gemma._PROMPTS_VERSION = None
+                llm._PROMPTS_CACHE = None
+                llm._PROMPTS_VERSION = None
             else:
                 expected = {
                     "match_panel",
@@ -416,8 +416,8 @@ def _reset_gemma_prompt_cache():
                     "classify_plate",
                 }
                 if not expected.issubset(set(cache.keys())):
-                    gemma._PROMPTS_CACHE = None
-                    gemma._PROMPTS_VERSION = None
+                    llm._PROMPTS_CACHE = None
+                    llm._PROMPTS_VERSION = None
     except Exception:
         # Never let a fixture error mask a real test failure.
         pass

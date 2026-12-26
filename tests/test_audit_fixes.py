@@ -30,7 +30,7 @@ from rlpe.converters import paper_metadata_from_internal
 from rlpe.evaluation.image_label_check import run_image_label_check
 from rlpe.io import load_jsonl
 from rlpe.layout import PageRecord, choose_best_page
-from rlpe.llm_backends import LlamaCppGemmaBackend, OllamaGemmaBackend, _validate_llm_host
+from rlpe.llm_backends import LlamaCppLLMBackend, OllamaLLMBackend, _validate_llm_host
 from rlpe.types import PaperMetadata as InternalPaperMetadata
 from rlpe.utils import stable_id
 
@@ -94,11 +94,11 @@ def test_joboptions_logs_unknown_fields(caplog):
 
     with caplog.at_level("WARNING", logger="rlpe.api"):
         opts = JobOptions(
-            use_gemma4=True,
+            use_llm=True,
             minimax_api_key="sk-typo-no-match",  # typo of llm_api_key
         )
     # Job was created; typo'd field was silently dropped
-    assert opts.use_gemma4 is True
+    assert opts.use_llm is True
     assert not hasattr(opts, "minimax_api_key")
     # But a warning was logged about the dropped field
     assert any("minimax_api_key" in r.message for r in caplog.records), (
@@ -110,11 +110,11 @@ def test_joboptions_accepts_known_fields():
     JobOptions = _api_app_or_skip().JobOptions
 
     opts = JobOptions(
-        use_gemma4=True,
+        use_llm=True,
         llm_backend="ollama",
         llm_api_key="sk-real",
     )
-    assert opts.use_gemma4 is True
+    assert opts.use_llm is True
     assert opts.llm_backend == "ollama"
     assert opts.llm_api_key == "sk-real"
 
@@ -310,12 +310,12 @@ def test_ssrf_opt_out_via_env(monkeypatch):
 
 def test_ollama_backend_construct_validates_host():
     with pytest.raises(ValueError, match="SSRF"):
-        OllamaGemmaBackend(model="llama3", host="http://169.254.169.254/")
+        OllamaLLMBackend(model="llama3", host="http://169.254.169.254/")
 
 
 def test_llamacpp_backend_construct_validates_host():
     with pytest.raises(ValueError, match="SSRF"):
-        LlamaCppGemmaBackend(host="http://0.0.0.0:8080")
+        LlamaCppLLMBackend(host="http://0.0.0.0:8080")
 
 
 def test_minimax_llm_backend_name_is_recognized_in_pipeline(monkeypatch):
@@ -341,22 +341,22 @@ def test_minimax_llm_backend_name_is_recognized_in_pipeline(monkeypatch):
         pdf_dir=Path("/tmp/no-pdfs"),
         work_dir=Path("/tmp/no-work"),
         extra={
-            "use_gemma4": True,
+            "use_llm": True,
             "llm_backend": "MiniMax-m3",
             "llm_api_key": "sk-test",
         },
     )
     pipe = RadiolarianPipeline.__new__(RadiolarianPipeline)
     pipe.config = cfg
-    pipe.gemma_runtime = None
+    pipe.llm_runtime = None
     pipe.semantic_engine = None
-    pipe.gemma_fallback_handler = None
-    pipe._try_init_gemma()
-    assert pipe.gemma_fallback_handler is not None
+    pipe.llm_fallback_handler = None
+    pipe._try_init_llm()
+    assert pipe.llm_fallback_handler is not None
 
 
-def test_anthropic_llm_backend_name_is_recognized_in_gemma_postprocess(monkeypatch):
-    import rlpe.gemma_postprocess as gp
+def test_anthropic_llm_backend_name_is_recognized_in_llm_postprocess(monkeypatch):
+    import rlpe.llm_postprocess as gp
 
     called = {"n": 0}
 
@@ -371,7 +371,7 @@ def test_anthropic_llm_backend_name_is_recognized_in_gemma_postprocess(monkeypat
         "rlpe.llm_backends.build_anthropic_compat_backend",
         fake_builder,
     )
-    runtime = gp.build_gemma_backend_from_config(
+    runtime = gp.build_llm_backend_from_config(
         {
             "llm_backend": "MiniMax-m3",
             "llm_api_key": "sk-test",

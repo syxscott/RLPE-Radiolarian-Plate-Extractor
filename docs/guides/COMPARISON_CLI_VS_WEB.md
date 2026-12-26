@@ -13,7 +13,7 @@ python -m rlpe \
     --ocr-backend paddleocr \
     --num-workers 4 \
     --min-panel-score 0.8 \
-    --use-gemma4 \
+    --use-llm \
     --llm-backend ollama \
     --export-csv results.csv \
     --export-json results.json

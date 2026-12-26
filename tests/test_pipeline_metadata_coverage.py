@@ -162,8 +162,8 @@ def test_collect_fallback_error_info_prefers_error_and_counts_affected_panels():
         _match(),
         _match(),
     ]
-    matches[0].metadata = {"gemma_error": "quota", "gemma_error_type": "LLMAPIError"}
-    matches[1].metadata = {"gemma_fallback": True, "gemma_reasoning": "low confidence"}
+    matches[0].metadata = {"llm_error": "quota", "llm_error_type": "LLMAPIError"}
+    matches[1].metadata = {"llm_fallback": True, "llm_reasoning": "low confidence"}
 
     info = RadiolarianPipeline._collect_fallback_error_info(matches, "p1", "f1")
 
@@ -179,7 +179,7 @@ def test_collect_fallback_error_info_uses_defaults_and_detects_non_specimen():
     assert "fallback_used=True" in info["error"]
 
     match = _match()
-    match.metadata = {"gemma_error": "This is a bar chart, no specimen panels"}
+    match.metadata = {"llm_error": "This is a bar chart, no specimen panels"}
     info = RadiolarianPipeline._collect_fallback_error_info([match], "p1", "f1")
     assert info["is_non_specimen_figure"] is True
 

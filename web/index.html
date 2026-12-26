@@ -144,8 +144,8 @@
                     <!-- BASIC VIEW: 默认显示 — 只有最关键的开关 -->
                     <div id="config-basic-view" class="config-view">
                         <div class="config-row">
-                            <label class="checkbox-label checkbox-label-prominent" for="use-gemma4">
-                                <input type="checkbox" id="use-gemma4" checked>
+                            <label class="checkbox-label checkbox-label-prominent" for="use-llm">
+                                <input type="checkbox" id="use-llm" checked>
                                 <span>
                                     <strong>启用 LLM 智能识别</strong>
                                     <span class="config-hint-inline">（推荐 ✓ 显著提升 Panel-物种 匹配精度，从 ~80% 提升到 96%+）</span>
@@ -214,7 +214,7 @@
                         </div>
 
                         <h3 class="config-section-title">LLM 高级参数</h3>
-                        <div id="gemma-config" class="gemma-config">
+                        <div id="llm-config" class="llm-config">
                             <div class="config-group">
                                 <label for="llm-backend">LLM 后端（与基础视图同步）</label>
                                 <select id="llm-backend">
@@ -277,7 +277,7 @@
                                     </label>
                                     <select id="llm-fallback-default">
                                         <option value="rules" selected>使用规则流水线（推荐）</option>
-                                        <option value="gemma4">切换到本地 Gemma4</option>
+                                        <option value="llm">切换到本地大模型</option>
                                         <option value="stop">停止整个任务</option>
                                         <option value="retry">重试一次</option>
                                     </select>
@@ -285,11 +285,11 @@
                             </div>
 
                             <div class="config-group">
-                                <label for="gemma-conf-threshold">
+                                <label for="llm-conf-threshold">
                                     LLM 置信度阈值
                                     <span class="tooltip-icon" tabindex="0" role="tooltip" aria-label="LLM 给出的置信度低于此值时回退到规则匹配结果。默认 0.7。" data-tooltip="LLM 给出的置信度低于此值时回退到规则匹配结果。默认 0.7。">?</span>
                                 </label>
-                                <input type="number" id="gemma-conf-threshold" value="0.7" min="0" max="1" step="0.05">
+                                <input type="number" id="llm-conf-threshold" value="0.7" min="0" max="1" step="0.05">
                             </div>
                         </div>
 

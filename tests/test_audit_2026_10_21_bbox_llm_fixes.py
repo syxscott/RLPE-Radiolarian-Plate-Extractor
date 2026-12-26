@@ -41,7 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from PIL import Image  # noqa: E402
 
 from rlpe import llm_backends as lb  # noqa: E402
-from rlpe.gemma_postprocess import _safe_bool  # noqa: E402
+from rlpe.llm_postprocess import _safe_bool  # noqa: E402
 from rlpe.pipeline import (  # noqa: E402
     RadiolarianPipeline,
     _bbox_read_window,
@@ -292,16 +292,16 @@ class TestH3FallbackBackendFires:
     def test_first_attempt_4xx_recommends_the_fallback(self, monkeypatch):
         monkeypatch.setattr(lb.time, "sleep", lambda s: None)
         backend, _ = _backend_with_statuses([400], max_retries=3)
-        backend.set_fallback_backend("gemma4")
+        backend.set_fallback_backend("llm")
         with pytest.raises(lb.FallbackRecommendedError) as exc:
             backend._call_api("sys", [{"role": "user", "content": "u"}])
-        assert exc.value.recommended_backend == "gemma4"
+        assert exc.value.recommended_backend == "llm"
 
     def test_first_attempt_4xx_retries_the_primary_once(self, monkeypatch):
         """The helper's contract: retry the primary once, then switch."""
         monkeypatch.setattr(lb.time, "sleep", lambda s: None)
         backend, owner = _backend_with_statuses([400], max_retries=3)
-        backend.set_fallback_backend("gemma4")
+        backend.set_fallback_backend("llm")
         with pytest.raises(lb.FallbackRecommendedError):
             backend._call_api("sys", [{"role": "user", "content": "u"}])
         # 1 initial + 1 primary retry -> 2 calls before the recommendation
@@ -442,14 +442,14 @@ class TestM3IsRadiolarianBoolean:
         assert _safe_bool(True) is True
 
     def test_string_false_honours_the_refusal_contract(self, tmp_path, monkeypatch):
-        import rlpe.gemma_postprocess as gp
+        import rlpe.llm_postprocess as gp
 
         panel = tmp_path / "p1.png"
         Image.new("RGB", (40, 30), "white").save(panel)
 
         monkeypatch.setattr(
             gp,
-            "gemma_match_panel",
+            "llm_match_panel",
             lambda runtime, panel_image, caption_text, ocr_labels, system_prompt: {
                 "label": "1",
                 "species": "not a radiolarian specimen",
@@ -467,7 +467,7 @@ class TestM3IsRadiolarianBoolean:
             bbox=[0, 0, 40, 30],
             confidence=0.5,
         )
-        gp.apply_gemma_to_matches(
+        gp.apply_llm_to_matches(
             runtime=object(),
             matches=[match],
             caption_text="cap",

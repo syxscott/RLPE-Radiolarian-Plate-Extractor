@@ -70,7 +70,7 @@ python bin/run_web_server.py    # 访问 http://localhost:8000
 ```
 
 拖拽上传 PDF → 配置参数 → 实时进度 → 结果审查 → Excel 导出。
-LLM API 失败时会弹出四选一回退菜单（gemma4 / rules / stop / retry）。
+LLM API 失败时会弹出四选一回退菜单（llm / rules / stop / retry）。
 
 ### 方式二：CLI
 
@@ -79,7 +79,7 @@ LLM API 失败时会弹出四选一回退菜单（gemma4 / rules / stop / retry�
 python -m rlpe \
   --pdf-dir data/pdfs --work-dir work/run \
   --use-opendataloader \
-  --use-gemma4 --llm-backend anthropic \
+  --use-llm --llm-backend anthropic \
   --llm-base-url https://api.minimaxi.com/anthropic --llm-model MiniMax-M3 \
   --i-understand-data-leaves-my-machine --data-outbound-policy api_full \
   --llm-enhanced-mode --use-geo-vision \
@@ -88,7 +88,7 @@ python -m rlpe \
 
 关键行为说明：
 
-- `--use-gemma4 --llm-backend anthropic` + `.env` 中的
+- `--use-llm --llm-backend anthropic` + `.env` 中的
   `ANTHROPIC_API_KEY` / `ANTHROPIC_BASE_URL` / `ANTHROPIC_MODEL`
   （或在 Web/GUI 的「API 配置」页保存多套供应商预设并随时切换——
   MiniMax、DeepSeek、Kimi 等各存一套，写入 `~/.rlpe/llm_api.json`，
@@ -202,7 +202,7 @@ matches.jsonl + run_output.json（schema v1.4.0）→ 导出器族
 | 类别 | 旗标 | 说明 |
 |---|---|---|
 | 前端 | `--use-opendataloader` | OD 进程内前端（推荐）；不开则走 GROBID |
-| LLM | `--use-gemma4 --llm-backend anthropic\|llamacpp\|ollama\|transformers` | 后端选择；`--llm-*` 族配置云端（旧 `--MiniMax-*` 拼写仍作为隐藏别名可用） |
+| LLM | `--use-llm --llm-backend anthropic\|llamacpp\|ollama\|transformers` | 后端选择；`--llm-*` 族配置云端（旧 `--MiniMax-*` 拼写仍作为隐藏别名可用） |
 | LLM | `--llm-max-concurrent / --llm-max-retries / --llm-thinking-budget` | 并发/重试/思考预算 |
 | LLM | `--llm-enhanced-mode`；`--use-llm-stage3`；`--llm-per-panel`；`--llm-multi-plate-enrich`；`--llm-stage-6`；`--llm-disable-stage N` | 五阶段与扩展阶段开关（前三者隐式启用引擎） |
 | 地质 | `--use-geo-vision`（隐式启用引擎）；`--use-geology-llm`；`--use-paleodb --paleodb-offline` | 地质视觉/关系抽取/PaleoDB 分类补全 |

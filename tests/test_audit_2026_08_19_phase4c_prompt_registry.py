@@ -1,30 +1,30 @@
-"""Regression tests for audit 2026-08-19 Phase 4C — unified LLM / Gemma
-prompt registry + Gemma postprocess field-name fallback.
+"""Regression tests for audit 2026-08-19 Phase 4C — unified LLM
+prompt registry + LLM postprocess field-name fallback.
 
 Bug fixes covered:
-- M-10 (Gemma fallback receives stale LLM prompt): Gemma
-  ``apply_gemma_to_matches`` / ``batch_gemma_postprocess_rows`` used to
+- M-10 (LLM fallback receives stale LLM prompt): LLM
+  ``apply_llm_to_matches`` / ``batch_llm_postprocess_rows`` used to
   re-define their own per-panel system prompt inline. When LLM's prompt
   was updated upstream (Phase 27 added the Japanese parse_caption
   prompt; Phase 64/65/66 added new prompts to the registry) the inline
-  Gemma copy silently drifted, so the Gemma fallback path after an LLM
+  LLM copy silently drifted, so the LLM fallback path after an LLM
   failure used a STALE prompt that no longer matched LLM's JSON
   contract. Fix: unify through ``rlpe.semantic_engine.get_prompt_registry()``
-  and let Gemma pull from the registry.
+  and let LLM pull from the registry.
 
-- M-11 (Gemma schema drift): LLM's per-stage output has used several
+- M-11 (LLM schema drift): LLM's per-stage output has used several
   field-name variants across migration cycles —
   ``confidence`` / ``conf_score`` / ``c_score`` / ``score`` for the
   probability field, and ``verbatim_name`` / ``raw_name`` / ``name`` /
-  ``taxon`` for the raw species string. Gemma hard-coded ``out.get(
+  ``taxon`` for the raw species string. LLM hard-coded ``out.get(
   "confidence")`` and ``out.get("species")``, so a successful LLM call
-  with ``conf_score`` would silently be mapped to ``gemma_conf = 0.0``
+  with ``conf_score`` would silently be mapped to ``llm_conf = 0.0``
   and the row marked fallback. Fix: add a field-name fallback list and
   a shared ``_pick_field`` helper.
 
-- M-12 (LLM prompt duplicates): ``semantic_engine`` and ``gemma_postprocess``
+- M-12 (LLM prompt duplicates): ``semantic_engine`` and ``llm_postprocess``
   used to each maintain their own copy of the per-panel prompt.
-  ``get_prompt_registry()`` is now the single source of truth; Gemma
+  ``get_prompt_registry()`` is now the single source of truth; LLM
   imports it instead of re-defining the prompt.
 
 These tests are read-only against the live source so they catch
@@ -160,101 +160,101 @@ class TestPromptRegistry:
 
 
 # ===========================================================================
-# M-10: Gemma postprocess uses LLM's canonical prompts (no drift)
+# M-10: LLM postprocess uses LLM's canonical prompts (no drift)
 # ===========================================================================
 
 
-class TestGemmaUsesM3Prompts:
-    """Gemma postprocess must pull per-panel prompts from the LLM
+class TestLLMUsesM3Prompts:
+    """LLM postprocess must pull per-panel prompts from the LLM
     registry, not re-define them inline (audit 2026-08-19 Bug M-10)."""
 
-    def test_gemma_module_imports_llm_registry(self):
-        """Static guard: ``gemma_postprocess`` must import
+    def test_llm_module_imports_llm_registry(self):
+        """Static guard: ``llm_postprocess`` must import
         ``get_prompt_registry`` from ``semantic_engine`` so a refactor that
         re-defines the prompt inline breaks the test loudly."""
-        import rlpe.gemma_postprocess as mod
+        import rlpe.llm_postprocess as mod
 
         assert hasattr(mod, "get_prompt_registry"), (
-            "gemma_postprocess must import get_prompt_registry from semantic_engine; "
+            "llm_postprocess must import get_prompt_registry from semantic_engine; "
             "if this test fails, someone re-introduced the inline duplicate prompt"
         )
 
-    def test_gemma_get_system_prompt_matches_llm_registry(self):
-        """Compare ``gemma._get_system_prompt('match_panel')`` with
+    def test_llm_get_system_prompt_matches_llm_registry(self):
+        """Compare ``llm._get_system_prompt('match_panel')`` with
         ``llm.get_prompt_registry()[0]['match_panel']`` — they must be
-        the SAME STRING. A drift here means Gemma would emit a
+        the SAME STRING. A drift here means LLM would emit a
         different JSON contract than LLM (the original M-10 bug)."""
-        import rlpe.gemma_postprocess as gemma
+        import rlpe.llm_postprocess as llm
         from rlpe.semantic_engine import get_prompt_registry
 
         registry, _version = get_prompt_registry()
         llm_prompt = registry["match_panel"]
-        gemma_prompt = gemma._get_system_prompt("match_panel")
-        assert gemma_prompt == llm_prompt, (
-            "Gemma's match_panel prompt has drifted from LLM's. "
-            "This means Gemma fallback will silently emit a different "
+        llm_prompt = llm._get_system_prompt("match_panel")
+        assert llm_prompt == llm_prompt, (
+            "LLM's match_panel prompt has drifted from LLM's. "
+            "This means LLM fallback will silently emit a different "
             "JSON shape than the LLM outputs it is supposed to replace."
         )
 
-    def test_gemma_get_system_prompt_visual_only_matches(self):
-        import rlpe.gemma_postprocess as gemma
+    def test_llm_get_system_prompt_visual_only_matches(self):
+        import rlpe.llm_postprocess as llm
         from rlpe.semantic_engine import get_prompt_registry
 
         registry, _version = get_prompt_registry()
         llm_prompt = registry["match_panel_visual_only"]
-        gemma_prompt = gemma._get_system_prompt("match_panel_visual_only")
-        assert gemma_prompt == llm_prompt
+        llm_prompt = llm._get_system_prompt("match_panel_visual_only")
+        assert llm_prompt == llm_prompt
 
-    def test_gemma_get_system_prompt_unknown_returns_none(self):
+    def test_llm_get_system_prompt_unknown_returns_none(self):
         """Unknown stages return None so callers fall back to the
         legacy inline prompt (graceful degradation)."""
-        import rlpe.gemma_postprocess as gemma
+        import rlpe.llm_postprocess as llm
 
-        assert gemma._get_system_prompt("nonexistent_stage_xyz") is None
+        assert llm._get_system_prompt("nonexistent_stage_xyz") is None
 
-    def test_gemma_stage_aliases_resolve(self):
+    def test_llm_stage_aliases_resolve(self):
         """``zh`` / ``en`` / ``match`` aliases are accepted so legacy
         callers keep working without code changes."""
-        import rlpe.gemma_postprocess as gemma
+        import rlpe.llm_postprocess as llm
         from rlpe.semantic_engine import get_prompt_registry
 
         registry, _version = get_prompt_registry()
-        assert gemma._get_system_prompt("zh") == registry["match_panel"]
-        assert gemma._get_system_prompt("match") == registry["match_panel"]
-        assert gemma._get_system_prompt("en") == registry["match_panel_visual_only"]
+        assert llm._get_system_prompt("zh") == registry["match_panel"]
+        assert llm._get_system_prompt("match") == registry["match_panel"]
+        assert llm._get_system_prompt("en") == registry["match_panel_visual_only"]
 
-    def test_gemma_handles_tuple_and_legacy_dict_registries(self):
+    def test_llm_handles_tuple_and_legacy_dict_registries(self):
         """Phase 4E: ``_get_llm_prompts`` must transparently accept both
         the new tuple-returning registry and a legacy dict for
         backward compatibility during the migration."""
-        import rlpe.gemma_postprocess as gemma
+        import rlpe.llm_postprocess as llm
 
         # Force a re-load with a stubbed tuple-shaped registry.
-        gemma._PROMPTS_CACHE = None
-        gemma._PROMPTS_VERSION = None
-        with gemma._PROMPTS_LOCK if hasattr(gemma, "_PROMPTS_LOCK") else _noop_lock():
-            original = gemma.get_prompt_registry
+        llm._PROMPTS_CACHE = None
+        llm._PROMPTS_VERSION = None
+        with llm._PROMPTS_LOCK if hasattr(llm, "_PROMPTS_LOCK") else _noop_lock():
+            original = llm.get_prompt_registry
             try:
-                gemma.get_prompt_registry = lambda: ({"match_panel": "Z"}, "v9.9.9")
-                gemma._PROMPTS_CACHE = None
-                gemma._PROMPTS_VERSION = None
-                prompts = gemma._get_llm_prompts()
+                llm.get_prompt_registry = lambda: ({"match_panel": "Z"}, "v9.9.9")
+                llm._PROMPTS_CACHE = None
+                llm._PROMPTS_VERSION = None
+                prompts = llm._get_llm_prompts()
             finally:
-                gemma.get_prompt_registry = original
+                llm.get_prompt_registry = original
         assert prompts.get("match_panel") == "Z"
 
         # Now with a legacy dict-shaped registry.
-        gemma._PROMPTS_CACHE = None
-        gemma._PROMPTS_VERSION = None
-        with gemma._PROMPTS_LOCK if hasattr(gemma, "_PROMPTS_LOCK") else _noop_lock():
-            original = gemma.get_prompt_registry
+        llm._PROMPTS_CACHE = None
+        llm._PROMPTS_VERSION = None
+        with llm._PROMPTS_LOCK if hasattr(llm, "_PROMPTS_LOCK") else _noop_lock():
+            original = llm.get_prompt_registry
             try:
-                gemma.get_prompt_registry = lambda: {"match_panel": "Y"}
-                gemma._PROMPTS_CACHE = None
-                gemma._PROMPTS_VERSION = None
-                prompts = gemma._get_llm_prompts()
+                llm.get_prompt_registry = lambda: {"match_panel": "Y"}
+                llm._PROMPTS_CACHE = None
+                llm._PROMPTS_VERSION = None
+                prompts = llm._get_llm_prompts()
             finally:
-                gemma.get_prompt_registry = original
+                llm.get_prompt_registry = original
         assert prompts.get("match_panel") == "Y"
 
 
@@ -264,49 +264,49 @@ from contextlib import contextmanager
 @contextmanager
 def _noop_lock():
     """Tiny contextmanager so the import block above doesn't need a
-    try/except around an internal lock in gemma_postprocess."""
+    try/except around an internal lock in llm_postprocess."""
     yield
 
 
 # ===========================================================================
-# M-11: Gemma postprocess field-name fallback (confidence / species)
+# M-11: LLM postprocess field-name fallback (confidence / species)
 # ===========================================================================
 
 
 class TestConfidenceFieldFallback:
-    """Gemma postprocess must read the first present field out of
+    """LLM postprocess must read the first present field out of
     ``{confidence, conf_score, c_score, score}`` (audit M-11)."""
 
     def test_pick_field_prefers_confidence(self):
-        from rlpe.gemma_postprocess import _CONFIDENCE_FIELD_FALLBACK, _pick_field
+        from rlpe.llm_postprocess import _CONFIDENCE_FIELD_FALLBACK, _pick_field
 
         # ``confidence`` is the canonical LLM name and must be preferred.
         payload = {"confidence": 0.9, "conf_score": 0.5, "score": 0.1}
         assert _pick_field(payload, _CONFIDENCE_FIELD_FALLBACK) == 0.9
 
     def test_pick_field_falls_back_to_conf_score(self):
-        from rlpe.gemma_postprocess import _CONFIDENCE_FIELD_FALLBACK, _pick_field
+        from rlpe.llm_postprocess import _CONFIDENCE_FIELD_FALLBACK, _pick_field
 
         # Older prompts / YOLO paths emit ``conf_score`` instead.
         payload = {"conf_score": 0.95}
         assert _pick_field(payload, _CONFIDENCE_FIELD_FALLBACK) == 0.95
 
     def test_pick_field_falls_back_to_score(self):
-        from rlpe.gemma_postprocess import _CONFIDENCE_FIELD_FALLBACK, _pick_field
+        from rlpe.llm_postprocess import _CONFIDENCE_FIELD_FALLBACK, _pick_field
 
         # Layout / pipeline paths use the bare ``score`` key.
         payload = {"score": 0.85}
         assert _pick_field(payload, _CONFIDENCE_FIELD_FALLBACK) == 0.85
 
     def test_pick_field_falls_back_to_c_score(self):
-        from rlpe.gemma_postprocess import _CONFIDENCE_FIELD_FALLBACK, _pick_field
+        from rlpe.llm_postprocess import _CONFIDENCE_FIELD_FALLBACK, _pick_field
 
         # Stage 3 bbox/crop paths use ``c_score``.
         payload = {"c_score": 0.7}
         assert _pick_field(payload, _CONFIDENCE_FIELD_FALLBACK) == 0.7
 
     def test_pick_field_missing_returns_none(self):
-        from rlpe.gemma_postprocess import _CONFIDENCE_FIELD_FALLBACK, _pick_field
+        from rlpe.llm_postprocess import _CONFIDENCE_FIELD_FALLBACK, _pick_field
 
         assert _pick_field({}, _CONFIDENCE_FIELD_FALLBACK) is None
         assert _pick_field({"unrelated": 1.0}, _CONFIDENCE_FIELD_FALLBACK) is None
@@ -314,14 +314,14 @@ class TestConfidenceFieldFallback:
     def test_pick_field_skips_null(self):
         """A present-but-null entry must not be returned (caller
         treated as missing)."""
-        from rlpe.gemma_postprocess import _CONFIDENCE_FIELD_FALLBACK, _pick_field
+        from rlpe.llm_postprocess import _CONFIDENCE_FIELD_FALLBACK, _pick_field
 
         payload = {"confidence": None, "conf_score": 0.8}
         assert _pick_field(payload, _CONFIDENCE_FIELD_FALLBACK) == 0.8
 
     def test_pick_field_with_non_dict_payload(self):
         """Defensive: ``_pick_field`` should not crash on a non-dict."""
-        from rlpe.gemma_postprocess import _CONFIDENCE_FIELD_FALLBACK, _pick_field
+        from rlpe.llm_postprocess import _CONFIDENCE_FIELD_FALLBACK, _pick_field
 
         assert _pick_field(None, _CONFIDENCE_FIELD_FALLBACK) is None
         assert _pick_field("string", _CONFIDENCE_FIELD_FALLBACK) is None
@@ -329,38 +329,38 @@ class TestConfidenceFieldFallback:
 
 
 class TestNameFieldFallback:
-    """Gemma postprocess must read the first present field out of
+    """LLM postprocess must read the first present field out of
     ``{verbatim_name, raw_name, name, taxon}`` (audit M-11)."""
 
     def test_pick_field_prefers_verbatim_name(self):
-        from rlpe.gemma_postprocess import _NAME_FIELD_FALLBACK, _pick_field
+        from rlpe.llm_postprocess import _NAME_FIELD_FALLBACK, _pick_field
 
         # ``verbatim_name`` is the canonical 2026-08-19 B-2 schema.
         payload = {"verbatim_name": "Entactinia", "raw_name": "other"}
         assert _pick_field(payload, _NAME_FIELD_FALLBACK) == "Entactinia"
 
     def test_pick_field_falls_back_to_raw_name(self):
-        from rlpe.gemma_postprocess import _NAME_FIELD_FALLBACK, _pick_field
+        from rlpe.llm_postprocess import _NAME_FIELD_FALLBACK, _pick_field
 
         payload = {"raw_name": "Entactinia"}
         assert _pick_field(payload, _NAME_FIELD_FALLBACK) == "Entactinia"
 
     def test_pick_field_falls_back_to_name(self):
-        from rlpe.gemma_postprocess import _NAME_FIELD_FALLBACK, _pick_field
+        from rlpe.llm_postprocess import _NAME_FIELD_FALLBACK, _pick_field
 
         # Older LLM prompts emitted ``name``.
         payload = {"name": "Entactinia"}
         assert _pick_field(payload, _NAME_FIELD_FALLBACK) == "Entactinia"
 
     def test_pick_field_falls_back_to_taxon(self):
-        from rlpe.gemma_postprocess import _NAME_FIELD_FALLBACK, _pick_field
+        from rlpe.llm_postprocess import _NAME_FIELD_FALLBACK, _pick_field
 
         # ``taxon`` is used by some converter paths.
         payload = {"taxon": "Entactinia"}
         assert _pick_field(payload, _NAME_FIELD_FALLBACK) == "Entactinia"
 
     def test_pick_field_missing_returns_none(self):
-        from rlpe.gemma_postprocess import _NAME_FIELD_FALLBACK, _pick_field
+        from rlpe.llm_postprocess import _NAME_FIELD_FALLBACK, _pick_field
 
         assert _pick_field({}, _NAME_FIELD_FALLBACK) is None
 
@@ -373,10 +373,10 @@ class TestNameFieldFallback:
 class TestConfidenceCoercion:
     """The confidence coercion must not crash on a non-numeric LLM
     payload — auditing claim: a malformed ``conf_score`` string should
-    become ``gemma_conf = 0.0`` rather than raise."""
+    become ``llm_conf = 0.0`` rather than raise."""
 
     def test_string_numeric_coerced(self):
-        from rlpe.gemma_postprocess import _CONFIDENCE_FIELD_FALLBACK, _pick_field
+        from rlpe.llm_postprocess import _CONFIDENCE_FIELD_FALLBACK, _pick_field
 
         # ``conf_score`` arrives as a string sometimes (provider side).
         payload = {"conf_score": "0.92"}
@@ -388,10 +388,10 @@ class TestConfidenceCoercion:
         assert val == pytest.approx(0.92)
 
     def test_garbage_value_becomes_zero(self):
-        from rlpe.gemma_postprocess import _CONFIDENCE_FIELD_FALLBACK, _pick_field
+        from rlpe.llm_postprocess import _CONFIDENCE_FIELD_FALLBACK, _pick_field
 
         # Garbage payload must NOT raise — pattern used in
-        # ``apply_gemma_to_matches`` wraps the conversion in
+        # ``apply_llm_to_matches`` wraps the conversion in
         # try/except (TypeError, ValueError).
         payload = {"conf_score": "not-a-number"}
         raw = _pick_field(payload, _CONFIDENCE_FIELD_FALLBACK)
@@ -408,7 +408,7 @@ class TestConfidenceCoercion:
 
 
 class TestM3PromptsRetainFewShotFormat:
-    """The prompts we now share with Gemma must remain formal few-shot
+    """The prompts we now share with LLM must remain formal few-shot
     examples — the audit guard against accidental prompt-text removal
     that would silently degrade the LLM output."""
 
@@ -418,7 +418,7 @@ class TestM3PromptsRetainFewShotFormat:
         from rlpe.semantic_engine import _MATCH_PANEL_SYSTEM
 
         assert "Example" in _MATCH_PANEL_SYSTEM
-        # The example must reference the JSON shape Gemma now reads
+        # The example must reference the JSON shape LLM now reads
         # (label, species, confidence, reasoning).
         for key in ("label", "species", "confidence", "reasoning"):
             assert key in _MATCH_PANEL_SYSTEM, f"_MATCH_PANEL_SYSTEM missing output key {key!r}"
@@ -441,7 +441,7 @@ class TestM3PromptsRetainFewShotFormat:
     def test_visual_only_has_structured_output(self):
         """``_MATCH_PANEL_SYSTEM_VISUAL_ONLY`` is a concise prompt and
         may not embed an ``Example`` header literally, but it MUST
-        document the JSON output schema Gemma reads."""
+        document the JSON output schema LLM reads."""
         from rlpe.semantic_engine import _MATCH_PANEL_SYSTEM_VISUAL_ONLY
 
         for key in ("label", "species", "confidence", "reasoning"):
@@ -451,33 +451,33 @@ class TestM3PromptsRetainFewShotFormat:
 
 
 # ===========================================================================
-# End-to-end smoke: Gemma wire format unchanged at the API surface
+# End-to-end smoke: LLM wire format unchanged at the API surface
 # ===========================================================================
 
 
-class TestGemmaAPISurfaceUnchanged:
-    """The Phase 4C refactor MUST NOT change the public Gemma API:
+class TestLLMAPISurfaceUnchanged:
+    """The Phase 4C refactor MUST NOT change the public LLM API:
     every existing import path must keep working so other tests don't
     regress."""
 
     def test_public_functions_still_importable(self):
-        import rlpe.gemma_postprocess as mod
+        import rlpe.llm_postprocess as mod
 
         # Each public surface used by other tests / scripts. The
-        # Phase 4C migration dropped the legacy ``GEMMA_SYSTEM_PROMPT_ZH``
+        # Phase 4C migration dropped the legacy ``LLM_SYSTEM_PROMPT_ZH``
         # / ``_EN`` module constants in favour of ``_get_system_prompt``
         # (the LLM registry), so those two are NOT expected to remain.
         for name in (
-            "GemmaRuntime",
+            "LLMRuntime",
             "set_global_seed",
-            "load_gemma4_model",
-            "load_gemma4_ollama",
-            "load_gemma4_llamacpp",
-            "build_gemma_backend_from_config",
-            "gemma_match_panel",
-            "gemma_extract_text_json",
-            "apply_gemma_to_matches",
-            "batch_gemma_postprocess_rows",
+            "load_local_model",
+            "load_ollama_llm",
+            "load_llamacpp_llm",
+            "build_llm_backend_from_config",
+            "llm_match_panel",
+            "llm_extract_text_json",
+            "apply_llm_to_matches",
+            "batch_llm_postprocess_rows",
             "get_prompt_registry",
             "_get_system_prompt",
             "_get_llm_prompts",
@@ -486,12 +486,12 @@ class TestGemmaAPISurfaceUnchanged:
             "_CONFIDENCE_FIELD_FALLBACK",
             "_NAME_FIELD_FALLBACK",
         ):
-            assert hasattr(mod, name), f"gemma_postprocess missing public attr {name!r}"
+            assert hasattr(mod, name), f"llm_postprocess missing public attr {name!r}"
 
     def test_field_fallback_constants_are_tuples(self):
         """The fallback lists must be tuples (immutable) so a caller
         can't accidentally mutate them."""
-        from rlpe.gemma_postprocess import (
+        from rlpe.llm_postprocess import (
             _CONFIDENCE_FIELD_FALLBACK,
             _NAME_FIELD_FALLBACK,
         )
@@ -503,7 +503,7 @@ class TestGemmaAPISurfaceUnchanged:
         """Defensive: the fallback lists MUST contain the canonical
         current key AND the legacy aliases (regression guard against
         someone deleting one)."""
-        from rlpe.gemma_postprocess import (
+        from rlpe.llm_postprocess import (
             _CONFIDENCE_FIELD_FALLBACK,
             _NAME_FIELD_FALLBACK,
         )

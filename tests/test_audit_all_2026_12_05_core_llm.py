@@ -1,4 +1,4 @@
-"""Core audit regressions for real LLM and Gemma inference paths."""
+"""Core audit regressions for real LLM and LLM inference paths."""
 
 from __future__ import annotations
 
@@ -8,13 +8,13 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from rlpe.gemma_postprocess import (
-    GemmaRuntime,
-    apply_gemma_to_matches,
-    batch_gemma_postprocess_rows,
-    gemma_match_panel,
-)
 from rlpe.grobid import PipelineCancelledError
+from rlpe.llm_postprocess import (
+    LLMRuntime,
+    apply_llm_to_matches,
+    batch_llm_postprocess_rows,
+    llm_match_panel,
+)
 from rlpe.semantic_engine import SemanticEngine
 
 
@@ -179,7 +179,7 @@ def test_replaced_fallback_backend_receives_sampling_config() -> None:
     assert fallback.seen == (0.25, 128, 512)
 
 
-def _runtime(result, cancel: threading.Event | None = None) -> GemmaRuntime:
+def _runtime(result, cancel: threading.Event | None = None) -> LLMRuntime:
     class Backend:
         def __init__(self):
             self.calls = 0
@@ -190,9 +190,9 @@ def _runtime(result, cancel: threading.Event | None = None) -> GemmaRuntime:
 
     backend = Backend()
     if cancel is None:
-        return GemmaRuntime(backend=backend, backend_name="test")
+        return LLMRuntime(backend=backend, backend_name="test")
 
-    class RuntimeWithCancel(GemmaRuntime):
+    class RuntimeWithCancel(LLMRuntime):
         pass
 
     runtime = RuntimeWithCancel(backend=backend, backend_name="test")
@@ -206,13 +206,13 @@ def _panel_png(tmp_path: Path) -> Path:
     return path
 
 
-def test_gemma_preset_cancel_prevents_real_inference(tmp_path: Path) -> None:
+def test_llm_preset_cancel_prevents_real_inference(tmp_path: Path) -> None:
     cancel = threading.Event()
     cancel.set()
     runtime = _runtime({"species": "Genus species", "confidence": 0.9}, cancel)
 
     with pytest.raises(PipelineCancelledError):
-        gemma_match_panel(
+        llm_match_panel(
             runtime,
             Image.new("RGB", (4, 4)),
             "Plate 1",
@@ -223,7 +223,7 @@ def test_gemma_preset_cancel_prevents_real_inference(tmp_path: Path) -> None:
     assert runtime.backend.calls == 0
 
 
-def test_gemma_cancel_during_inference_is_not_swallowed(tmp_path: Path) -> None:
+def test_llm_cancel_during_inference_is_not_swallowed(tmp_path: Path) -> None:
     cancel = threading.Event()
 
     class CancellingBackend:
@@ -235,7 +235,7 @@ def test_gemma_cancel_during_inference_is_not_swallowed(tmp_path: Path) -> None:
                 "is_radiolarian": True,
             }
 
-    class RuntimeWithCancel(GemmaRuntime):
+    class RuntimeWithCancel(LLMRuntime):
         pass
 
     runtime = RuntimeWithCancel(backend=CancellingBackend(), backend_name="test")
@@ -250,10 +250,10 @@ def test_gemma_cancel_during_inference_is_not_swallowed(tmp_path: Path) -> None:
     match.confidence = 0.5
 
     with pytest.raises(PipelineCancelledError):
-        apply_gemma_to_matches(runtime, [match], "Plate 1", [], prompt_lang="en")
+        apply_llm_to_matches(runtime, [match], "Plate 1", [], prompt_lang="en")
 
 
-def test_batch_gemma_missing_verdict_preserves_species(tmp_path: Path) -> None:
+def test_batch_llm_missing_verdict_preserves_species(tmp_path: Path) -> None:
     runtime = _runtime({"species": "Replacement species", "confidence": 0.95})
     row = {
         "panel_path": str(_panel_png(tmp_path)),
@@ -262,13 +262,13 @@ def test_batch_gemma_missing_verdict_preserves_species(tmp_path: Path) -> None:
         "metadata": {},
     }
 
-    out = batch_gemma_postprocess_rows(runtime, [row], prompt_lang="en")
+    out = batch_llm_postprocess_rows(runtime, [row], prompt_lang="en")
 
     assert out[0]["species"] == "Original species"
-    assert out[0]["gemma_verdict_missing"] is True
+    assert out[0]["llm_verdict_missing"] is True
 
 
-def test_batch_gemma_deep_copies_caller_metadata(tmp_path: Path) -> None:
+def test_batch_llm_deep_copies_caller_metadata(tmp_path: Path) -> None:
     runtime = _runtime(
         {
             "species": "Unattested species",
@@ -283,7 +283,7 @@ def test_batch_gemma_deep_copies_caller_metadata(tmp_path: Path) -> None:
         "metadata": {"review_reasons": ["existing"], "nested": {"values": [1]}},
     }
 
-    out = batch_gemma_postprocess_rows(runtime, [row], prompt_lang="en")
+    out = batch_llm_postprocess_rows(runtime, [row], prompt_lang="en")
 
     assert row["metadata"] == {"review_reasons": ["existing"], "nested": {"values": [1]}}
     assert out[0]["metadata"] is not row["metadata"]

@@ -136,7 +136,7 @@ class TestLlmFirstContract:
                         "fallback_used": False,
                     }
 
-            pipe.gemma_runtime = FakeBackend()
+            pipe.llm_runtime = FakeBackend()
             from rlpe.types import CaptionRecord, FigureRegion
 
             cap = CaptionRecord(
@@ -197,7 +197,7 @@ class TestLlmFirstContract:
                         "fallback_used": False,
                     }
 
-            pipe.gemma_runtime = FakeBackend()
+            pipe.llm_runtime = FakeBackend()
             from rlpe.types import CaptionRecord, FigureRegion
 
             cap = CaptionRecord(
@@ -306,14 +306,14 @@ class TestFallbackWiring:
             class FakeM3:
                 backend = object()
 
-            pipe.gemma_runtime = FakeRuntime()
+            pipe.llm_runtime = FakeRuntime()
             pipe.semantic_engine = FakeM3()
-            pipe._build_local_gemma_fallback = lambda: FakeRuntime()
+            pipe._build_local_llm_fallback = lambda: FakeRuntime()
 
             result = pipe._llm_call_with_fallback(boom)
             assert result == "ok"
             assert calls["n"] == 2
-            assert pipe.semantic_engine.backend is pipe.gemma_runtime.backend
+            assert pipe.semantic_engine.backend is pipe.llm_runtime.backend
 
 
 class TestOcrLangMapping:

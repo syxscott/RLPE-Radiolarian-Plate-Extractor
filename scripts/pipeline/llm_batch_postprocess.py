@@ -10,17 +10,17 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from rlpe.gemma_postprocess import (
-    GemmaRuntime,
-    batch_gemma_postprocess_rows,
-    load_gemma4_llamacpp,
-    load_gemma4_model,
-    load_gemma4_ollama,
-)
 from rlpe.llm_backends import (
     FallbackHandler,
     build_anthropic_compat_backend,
     cli_fallback_prompt,
+)
+from rlpe.llm_postprocess import (
+    LLMRuntime,
+    batch_llm_postprocess_rows,
+    load_llamacpp_llm,
+    load_local_model,
+    load_ollama_llm,
 )
 
 
@@ -43,7 +43,7 @@ def save_jsonl(path: Path, rows: list[dict]) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Apply Gemma4 postprocess to RLPE rows.")
+    parser = argparse.ArgumentParser(description="Apply LLM postprocess to RLPE rows.")
     parser.add_argument("--input-jsonl", type=Path, required=True)
     parser.add_argument("--output-jsonl", type=Path, required=True)
     parser.add_argument(
@@ -74,18 +74,18 @@ def main() -> int:
     parser.add_argument("--llm-api-key", type=str, default=None)
     parser.add_argument("--llm-base-url", type=str, default=None)
     parser.add_argument("--llm-model", type=str, default=None)
-    parser.add_argument("--LLM-max-concurrent", type=int, default=8)
-    parser.add_argument("--LLM-max-retries", type=int, default=3)
+    parser.add_argument("--llm-max-concurrent", type=int, default=8)
+    parser.add_argument("--llm-max-retries", type=int, default=3)
     parser.add_argument("--llm-thinking-budget", type=int, default=1024)
-    parser.add_argument("--LLM-no-thinking", action="store_true")
+    parser.add_argument("--llm-no-thinking", action="store_true")
     parser.add_argument(
-        "--LLM-interactive", action="store_true", help="Prompt user (CLI) on API errors"
+        "--llm-interactive", action="store_true", help="Prompt user (CLI) on API errors"
     )
     parser.add_argument(
         "--llm-fallback-default",
         type=str,
         default="rules",
-        choices=["gemma4", "rules", "stop", "retry"],
+        choices=["llm", "gemma4", "rules", "stop", "retry"],
     )
     args = parser.parse_args()
 
@@ -106,29 +106,34 @@ def main() -> int:
         _handler = FallbackHandler(default_action=args.llm_fallback_default)
         if args.llm_interactive:
             _handler.on_error = cli_fallback_prompt
-        runtime = GemmaRuntime(backend=mini_backend, backend_name="anthropic")
+        runtime = LLMRuntime(backend=mini_backend, backend_name="anthropic")
     elif args.backend in {"llamacpp", "llama.cpp", "llama_cpp"}:
-        runtime = load_gemma4_llamacpp(
+        runtime = load_llamacpp_llm(
             host=args.llama_host,
             model_name=args.llama_model or args.model_path or args.ollama_model,
             timeout_sec=args.timeout_sec,
         )
     elif args.backend == "ollama":
-        runtime = load_gemma4_ollama(
-            model_name=args.ollama_model or args.model_path or "gemma4",
+        _ollama_model = args.ollama_model or args.model_path or ""
+        if not _ollama_model:
+            raise ValueError(
+                "--ollama-model is required when backend=ollama (the tag of a locally pulled model)"
+            )
+        runtime = load_ollama_llm(
+            model_name=_ollama_model,
             host=args.ollama_host,
             timeout_sec=args.timeout_sec,
         )
     else:
         if not args.model_path:
             raise ValueError("--model-path is required when backend=transformers")
-        runtime = load_gemma4_model(
+        runtime = load_local_model(
             model_path=args.model_path,
             use_4bit=args.use_4bit,
             bfloat16=not args.no_bfloat16,
             device_map="auto",
         )
-    enhanced = batch_gemma_postprocess_rows(
+    enhanced = batch_llm_postprocess_rows(
         runtime=runtime,
         rows=rows,
         conf_threshold=args.conf_threshold,
@@ -136,16 +141,16 @@ def main() -> int:
     )
 
     # ----- LLM fallback detection (batch path) -----
-    # batch_gemma_postprocess_rows does NOT raise on API errors; it marks the
-    # row with gemma_error / gemma_fallback. Here we surface them and (if
+    # batch_llm_postprocess_rows does NOT raise on API errors; it marks the
+    # row with llm_error / llm_fallback. Here we surface them and (if
     # --LLM-interactive) ask the user what to do.
     if args.backend in {"anthropic", "minimax", "MiniMax"} and args.llm_interactive:
-        err_rows = [r for r in enhanced if r.get("gemma_error") or r.get("gemma_fallback")]
+        err_rows = [r for r in enhanced if r.get("llm_error") or r.get("llm_fallback")]
         if err_rows:
             first = err_rows[0]
             err_info = {
-                "error": first.get("gemma_error", "unknown"),
-                "error_type": first.get("gemma_error_type", "LLMAPIError"),
+                "error": first.get("llm_error", "unknown"),
+                "error_type": first.get("llm_error_type", "LLMAPIError"),
                 "context": f"batch rows_with_errors={len(err_rows)} of {len(enhanced)}",
             }
             try:

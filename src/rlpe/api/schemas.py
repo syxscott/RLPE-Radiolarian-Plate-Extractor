@@ -6,7 +6,14 @@ from typing import Any
 logger = logging.getLogger("rlpe.api")
 
 try:
-    from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+    from pydantic import (
+        AliasChoices,
+        BaseModel,
+        ConfigDict,
+        Field,
+        field_validator,
+        model_validator,
+    )
 except Exception as exc:  # pragma: no cover
     raise RuntimeError(f"FastAPI dependencies not available: {exc}")
 
@@ -20,6 +27,12 @@ except Exception as exc:  # pragma: no cover
 import importlib as _importlib
 
 _compat = _importlib.import_module("rlpe.api._compat")
+
+
+# Fallback actions offered when the LLM API errors. "llm" switches to
+# the local model backend; "gemma4" is the legacy spelling of "llm".
+_FALLBACK_ACTIONS = frozenset({"llm", "rules", "stop", "retry"})
+_LEGACY_FALLBACK_ACTIONS = {"gemma4": "llm"}
 
 
 class JobStatus(BaseModel):
@@ -110,9 +123,14 @@ class JobOptions(BaseModel):
     Validated server-side; invalid values are rejected with HTTP 400.
     """
 
-    use_gemma4: bool = False
+    # 2026-12-26 (rename): the feature used to be called "gemma4". The
+    # legacy field name is still accepted on the wire.
+    use_llm: bool = Field(default=False, validation_alias=AliasChoices("use_llm", "use_gemma4"))
     llm_backend: str | None = None  # "transformers" | "ollama" | "llamacpp" | "anthropic"
-    gemma_conf_threshold: float = 0.70
+    local_model_conf_threshold: float = Field(
+        default=0.70,
+        validation_alias=AliasChoices("local_model_conf_threshold", "gemma_conf_threshold"),
+    )
     # Local LLM backends (llamacpp / ollama). Optional host overrides
     # for when the LLM server runs on a different machine.
     llama_host: str | None = None
@@ -120,7 +138,10 @@ class JobOptions(BaseModel):
     llama_timeout_sec: int | None = None
     ollama_host: str | None = None
     ollama_model: str | None = None
-    gemma_timeout_sec: int | None = None
+    local_model_timeout_sec: int | None = Field(
+        default=None,
+        validation_alias=AliasChoices("local_model_timeout_sec", "gemma_timeout_sec"),
+    )
     llm_api_key: str | None = None
     llm_base_url: str | None = None
     llm_model: str | None = None
@@ -131,7 +152,7 @@ class JobOptions(BaseModel):
     llm_max_concurrent: int | None = None
     llm_timeout_sec: int | None = None
     llm_max_retries: int | None = None
-    llm_fallback_default: str = "rules"  # gemma4 | rules | stop | retry
+    llm_fallback_default: str = "rules"  # llm | rules | stop | retry
     # Audit 2026-09-01 (P0 A3 / architectural P1 #21): LLM prompt
     # language selector. Default ``"auto"`` so the pipeline picks the
     # right prompt template based on caption-language detection
@@ -283,7 +304,10 @@ class JobOptions(BaseModel):
     @field_validator("llm_fallback_default")
     @classmethod
     def _validate_fallback(cls, v: str) -> str:
-        allowed = {"gemma4", "rules", "stop", "retry"}
+        allowed = {"llm", "rules", "stop", "retry"}
+        # Legacy spelling accepted and normalised.
+        if v in _LEGACY_FALLBACK_ACTIONS:
+            return _LEGACY_FALLBACK_ACTIONS[v]
         if v not in allowed:
             raise ValueError(f"llm_fallback_default must be one of {sorted(allowed)}, got {v!r}")
         return v
@@ -296,12 +320,12 @@ class JobOptions(BaseModel):
             raise ValueError(f"data_outbound_policy must be one of {sorted(allowed)}, got {v!r}")
         return v
 
-    @field_validator("gemma_conf_threshold")
+    @field_validator("local_model_conf_threshold")
     @classmethod
     def _validate_threshold(cls, v: float) -> float:
         # 0.0 means "always trust LLM"; 1.0 means "never trust LLM"
         if not (0.0 <= v <= 1.0):
-            raise ValueError(f"gemma_conf_threshold must be in [0.0, 1.0], got {v!r}")
+            raise ValueError(f"local_model_conf_threshold must be in [0.0, 1.0], got {v!r}")
         return v
 
     @field_validator("batch_isolation")
@@ -519,6 +543,15 @@ class JobOptions(BaseModel):
         # the silent-drop risk once the warning is in place.)
         if isinstance(values, dict):
             known = set(cls.model_fields.keys())
+            # Fields may accept legacy wire names through
+            # ``validation_alias``; those are known too, otherwise the
+            # legacy spelling would be reported as an unknown field.
+            for _f in cls.model_fields.values():
+                _alias = _f.validation_alias
+                if _alias is None:
+                    continue
+                _choices = getattr(_alias, "choices", None) or [_alias]
+                known.update(str(_c) for _c in _choices)
             unknown = sorted(set(values.keys()) - known)
             if unknown:
                 logger.warning(
@@ -532,7 +565,17 @@ class FallbackDecisionRequest(BaseModel):
     """User response when the LLM API errors and the pipeline is paused."""
 
     job_id: str
-    action: str  # "gemma4" | "rules" | "stop" | "retry"
+    action: str  # "llm" | "rules" | "stop" | "retry"
+
+    @field_validator("action")
+    @classmethod
+    def _validate_action(cls, v: str) -> str:
+        # Legacy "gemma4" spelling accepted and normalised.
+        if v == "gemma4":
+            return "llm"
+        if v not in _FALLBACK_ACTIONS:
+            raise ValueError(f"action must be one of {sorted(_FALLBACK_ACTIONS)}, got {v!r}")
+        return v
 
 
 class BatchDeleteRequest(BaseModel):

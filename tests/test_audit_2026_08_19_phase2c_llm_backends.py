@@ -9,7 +9,7 @@ Bug fixes covered:
   (llama.cpp / Ollama) accept ``extra_image`` too and inject a prompt
   note that the second image is dropped (single-image contract).
 
-- B-4: ``LlamaCppGemmaBackend._chat_completion`` used to fall back to
+- B-4: ``LlamaCppLLMBackend._chat_completion`` used to fall back to
   ``/completion`` on ANY ``Exception`` — including non-transient
   4xx errors (401 unauthorized, 403 forbidden, 404 wrong model, 413
   payload too large, …). The fix inspects ``exc.response.status_code``
@@ -316,7 +316,7 @@ class TestM14LlamaCppSingleImageDegradation:
         """When ``extra_image`` is supplied to a llama.cpp call, the
         user prompt sent to the backend MUST mention that the second
         image was not used."""
-        from rlpe.llm_backends import LlamaCppGemmaBackend
+        from rlpe.llm_backends import LlamaCppLLMBackend
 
         # Stub out requests.post so we never hit the network.
         posted_payloads: list[dict[str, Any]] = []
@@ -338,7 +338,7 @@ class TestM14LlamaCppSingleImageDegradation:
 
         monkeypatch.setattr("rlpe.llm_backends.requests.post", _fake_post)
 
-        backend = LlamaCppGemmaBackend(host="http://127.0.0.1:8080", model="m")
+        backend = LlamaCppLLMBackend(host="http://127.0.0.1:8080", model="m")
         plate = _make_pil_image()
         strat = _make_pil_image()
 
@@ -366,7 +366,7 @@ class TestM14LlamaCppSingleImageDegradation:
         """When ``extra_image`` is None, the prompt must NOT contain the
         ``strat column image not used by this backend`` note — would
         be confusing for plain panel-vision callers."""
-        from rlpe.llm_backends import LlamaCppGemmaBackend
+        from rlpe.llm_backends import LlamaCppLLMBackend
 
         posted_payloads: list[dict[str, Any]] = []
 
@@ -385,7 +385,7 @@ class TestM14LlamaCppSingleImageDegradation:
 
         monkeypatch.setattr("rlpe.llm_backends.requests.post", _fake_post)
 
-        backend = LlamaCppGemmaBackend(host="http://127.0.0.1:8080", model="m")
+        backend = LlamaCppLLMBackend(host="http://127.0.0.1:8080", model="m")
         plate = _make_pil_image()
 
         backend._chat_completion(
@@ -402,10 +402,10 @@ class TestM14LlamaCppSingleImageDegradation:
         assert "strat column image not used by this backend" not in text_payload
 
     def test_llamacpp_infer_panel_marks_extra_image_unsupported(self, monkeypatch):
-        """``LlamaCppGemmaBackend.infer_panel(extra_image=strat)`` must
+        """``LlamaCppLLMBackend.infer_panel(extra_image=strat)`` must
         set ``extra_image_unsupported=True`` in the result so the caller
         knows the strat column visual signal is missing."""
-        from rlpe.llm_backends import LlamaCppGemmaBackend
+        from rlpe.llm_backends import LlamaCppLLMBackend
 
         class _FakeResp:
             status_code = 200
@@ -429,7 +429,7 @@ class TestM14LlamaCppSingleImageDegradation:
 
         monkeypatch.setattr("rlpe.llm_backends.requests.post", _fake_post)
 
-        backend = LlamaCppGemmaBackend(host="http://127.0.0.1:8080", model="m")
+        backend = LlamaCppLLMBackend(host="http://127.0.0.1:8080", model="m")
         plate = _make_pil_image()
         strat = _make_pil_image()
 
@@ -456,7 +456,7 @@ class TestB4LlamaCppNoDegradeOn4xx:
     misconfigured API key from the user."""
 
     def test_401_unauthorized_re_raises_no_fallback(self, monkeypatch):
-        from rlpe.llm_backends import LlamaCppGemmaBackend
+        from rlpe.llm_backends import LlamaCppLLMBackend
 
         class _Fake401Resp:
             status_code = 401
@@ -471,7 +471,7 @@ class TestB4LlamaCppNoDegradeOn4xx:
             return _Fake401Resp()
 
         monkeypatch.setattr("rlpe.llm_backends.requests.post", _fake_post)
-        backend = LlamaCppGemmaBackend(host="http://127.0.0.1:8080", model="m")
+        backend = LlamaCppLLMBackend(host="http://127.0.0.1:8080", model="m")
         plate = _make_pil_image()
 
         # Phase 4B introduced typed HTTPError subclasses
@@ -488,7 +488,7 @@ class TestB4LlamaCppNoDegradeOn4xx:
             )
 
     def test_403_forbidden_re_raises_no_fallback(self, monkeypatch):
-        from rlpe.llm_backends import LlamaCppGemmaBackend
+        from rlpe.llm_backends import LlamaCppLLMBackend
 
         class _Fake403Resp:
             status_code = 403
@@ -503,7 +503,7 @@ class TestB4LlamaCppNoDegradeOn4xx:
             return _Fake403Resp()
 
         monkeypatch.setattr("rlpe.llm_backends.requests.post", _fake_post)
-        backend = LlamaCppGemmaBackend(host="http://127.0.0.1:8080", model="m")
+        backend = LlamaCppLLMBackend(host="http://127.0.0.1:8080", model="m")
         plate = _make_pil_image()
 
         from rlpe.llm_backends import LLMAuthenticationError
@@ -518,7 +518,7 @@ class TestB4LlamaCppNoDegradeOn4xx:
     def test_500_still_falls_back_to_completion(self, monkeypatch):
         """5xx errors are transient — the fallback to ``/completion``
         should still happen, and ``multimodal_degraded`` should be True."""
-        from rlpe.llm_backends import LlamaCppGemmaBackend
+        from rlpe.llm_backends import LlamaCppLLMBackend
 
         posted_to: list[str] = []
 
@@ -547,7 +547,7 @@ class TestB4LlamaCppNoDegradeOn4xx:
             return _FakeCompletionResp()
 
         monkeypatch.setattr("rlpe.llm_backends.requests.post", _fake_post)
-        backend = LlamaCppGemmaBackend(host="http://127.0.0.1:8080", model="m")
+        backend = LlamaCppLLMBackend(host="http://127.0.0.1:8080", model="m")
         plate = _make_pil_image()
 
         text, multimodal_degraded = backend._chat_completion(
@@ -565,7 +565,7 @@ class TestB4LlamaCppNoDegradeOn4xx:
         fallback to ``/completion`` must still happen."""
         from requests import ConnectionError
 
-        from rlpe.llm_backends import LlamaCppGemmaBackend
+        from rlpe.llm_backends import LlamaCppLLMBackend
 
         class _FakeCompletionResp:
             status_code = 200
@@ -582,7 +582,7 @@ class TestB4LlamaCppNoDegradeOn4xx:
             return _FakeCompletionResp()
 
         monkeypatch.setattr("rlpe.llm_backends.requests.post", _fake_post)
-        backend = LlamaCppGemmaBackend(host="http://127.0.0.1:8080", model="m")
+        backend = LlamaCppLLMBackend(host="http://127.0.0.1:8080", model="m")
         plate = _make_pil_image()
 
         text, multimodal_degraded = backend._chat_completion(
@@ -798,20 +798,20 @@ class TestSourceGuard:
         assert callable(AnthropicCompatBackend._parse_retry_after)
 
     def test_extract_status_code_still_defined(self):
-        from rlpe.llm_backends import LlamaCppGemmaBackend
+        from rlpe.llm_backends import LlamaCppLLMBackend
 
-        assert hasattr(LlamaCppGemmaBackend, "_extract_status_code")
-        assert callable(LlamaCppGemmaBackend._extract_status_code)
+        assert hasattr(LlamaCppLLMBackend, "_extract_status_code")
+        assert callable(LlamaCppLLMBackend._extract_status_code)
 
     def test_infer_panel_accepts_extra_image(self):
         """Both backends' ``infer_panel`` must accept the ``extra_image``
         keyword (backward-compatible default ``None``)."""
         import inspect
 
-        from rlpe.llm_backends import AnthropicCompatBackend, LlamaCppGemmaBackend
+        from rlpe.llm_backends import AnthropicCompatBackend, LlamaCppLLMBackend
 
         sig_minimax = inspect.signature(AnthropicCompatBackend.infer_panel)
-        sig_llamacpp = inspect.signature(LlamaCppGemmaBackend.infer_panel)
+        sig_llamacpp = inspect.signature(LlamaCppLLMBackend.infer_panel)
         assert "extra_image" in sig_minimax.parameters
         assert "extra_image" in sig_llamacpp.parameters
         # Both must default to None so existing callers are unaffected.

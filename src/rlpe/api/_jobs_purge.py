@@ -53,7 +53,7 @@ def _purge_job(job_id: str, delete_files: bool) -> dict[str, Any]:
         # inside ``_web_fallback_popup`` waiting on an event. Popping the
         # cache entry under it releases the wait (via the "if jid not in
         # FALLBACK_PENDING" check) but the thread will then return to
-        # ``_apply_gemma_with_fallback`` and eventually try to write back
+        # ``_apply_llm_with_fallback`` and eventually try to write back
         # to ``RESULT_CACHE[job_id]`` — KeyError. To safely delete, the
         # user must cancel the job first (which sets status="cancelled");
         # the worker thread sees this in its progress callback, raises

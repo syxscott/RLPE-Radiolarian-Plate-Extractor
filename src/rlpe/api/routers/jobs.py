@@ -61,7 +61,7 @@ async def upload_pdf(
         raise HTTPException(status_code=400, detail="Invalid upload filename.")
     if not safe_filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are supported.")
-    # Optional: parse JSON options from form field (use_gemma4, llm_backend, llm_*).
+    # Optional: parse JSON options from form field (use_llm, llm_backend, llm_*).
     # Even when no options field is supplied, instantiate JobOptions so
     # direct API/Swagger uploads get the same defaults as the web UI
     # (notably use_opendataloader=True).
@@ -715,7 +715,7 @@ def get_llm_fallback(
         "status": "awaiting_decision",
         "job_id": job_id,
         "error_info": snapshot["error_info"],
-        "options": ["gemma4", "rules", "stop", "retry"],
+        "options": ["llm", "rules", "stop", "retry"],
     }
 
 
@@ -727,7 +727,10 @@ def post_llm_fallback(
     _auth: None = Depends(require_api_key),
 ) -> dict[str, Any]:
     """Frontend posts the user's choice; releases the pipeline."""
-    if req.action not in {"gemma4", "rules", "stop", "retry"}:
+    # Legacy "gemma4" spelling accepted and normalised.
+    if req.action == "gemma4":
+        req.action = "llm"
+    if req.action not in {"llm", "rules", "stop", "retry"}:
         raise HTTPException(status_code=400, detail=f"Invalid action: {req.action}")
     # Hold ``RESULT_LOCK`` across the read of FALLBACK_PENDING and
     # the subsequent decision write + status flip so we can't race

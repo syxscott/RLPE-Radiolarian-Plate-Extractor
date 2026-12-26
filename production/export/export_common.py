@@ -498,7 +498,7 @@ def species_source(r):
 
 
 def llm_model_version(r):
-    """Gemma rows write it on the row; the classic path writes it in metadata."""
+    """LLM rows write it on the row; the classic path writes it in metadata."""
     v = g(r, "metadata", "llm_model_version")
     if v:
         return v

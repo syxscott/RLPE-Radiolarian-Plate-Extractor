@@ -1,4 +1,4 @@
-"""Ollama Gemma backend adapter."""
+"""Ollama LLM backend adapter."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ logger = logging.getLogger("rlpe.llm_backends")
 
 
 @dataclass(slots=True)
-class OllamaGemmaBackend(BaseLLMBackend):
+class OllamaLLMBackend(BaseLLMBackend):
     model: str
     host: str = "http://127.0.0.1:11434"
     timeout_sec: int = 120

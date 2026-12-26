@@ -139,7 +139,7 @@ class AnthropicRetryMixin:
         exception. The caller (typically ``infer_panel`` / ``infer_text``) is
         responsible for invoking ``self.on_error`` — we do NOT call it here,
         to avoid double-invocation when the surrounding pipeline also
-        routes errors through its own ``gemma_fallback_handler``.
+        routes errors through its own ``llm_fallback_handler``.
         """
         kwargs = self._build_request_kwargs(system_prompt, messages)
         anthropic_mod = self._anthropic

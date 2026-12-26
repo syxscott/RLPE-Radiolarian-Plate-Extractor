@@ -519,7 +519,7 @@ def test_worker_gpu_id_normalizes_to_masked_local_zero(tmp_path, monkeypatch, ca
     caplog.set_level("INFO", logger="rlpe.worker")
 
     class FakePipeline:
-        gemma_runtime = None
+        llm_runtime = None
         semantic_engine = None
         _paper_range_charts = {}
         _paper_knowledge_graphs = {}

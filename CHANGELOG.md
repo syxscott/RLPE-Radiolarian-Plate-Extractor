@@ -5,6 +5,32 @@ All notable changes to RLPE are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased 44] - 2026-12-26 - rename the LLM feature away from "Gemma 4"
+
+- The LLM post-processing feature is no longer called "Gemma 4": the backend
+  may be a local model (Ollama / llama.cpp / Transformers) or any
+  Anthropic-compatible cloud API, so the old product name was misleading.
+- Renamed the feature switch: config `use_llm` (was `use_gemma4`), CLI
+  `--use-llm` (was `--use-gemma4`).
+- Renamed the local-model config family to `local_model_*`
+  (`local_model_path`, `local_model_timeout_sec`, `local_model_conf_threshold`,
+  `local_model_prompt_lang`, `local_model_use_4bit`, `local_model_bfloat16`,
+  `local_model_device_map`, `local_model_init_error`) and the sampling knobs
+  to `llm_sampling_temperature` / `llm_sampling_top_p` (were `gemma_*`).
+- Renamed the row-metadata keys `llm_used` / `llm_confidence` / `llm_fallback`
+  / `llm_verdict_missing` (were `gemma_*`). The legacy keys are still written
+  alongside the new ones so existing analysis and export scripts keep working.
+- Renamed the fallback action `gemma4` to `llm` (switch to the local model).
+- Renamed the module and API surface: `rlpe.gemma_postprocess` ->
+  `rlpe.llm_postprocess`, `GemmaRuntime` -> `LLMRuntime`, `load_gemma4_*` ->
+  `load_local_model` / `load_ollama_llm` / `load_llamacpp_llm`,
+  `build_gemma_backend_from_config` -> `build_llm_backend_from_config`.
+- Compatibility: old config keys, old CLI flags (`--use-gemma4`,
+  `--gemma-model-path`, ...), old API field names and the old fallback action
+  are still accepted and normalised; the legacy CLI flags are hidden from
+  `--help`. The `gemma` pip extra stays as an alias of the new `llm` extra.
+- The Ollama backend no longer falls back to a fictional default model tag: it
+  now fails with an actionable message when no model is configured.
 ## [Unreleased 43] - 2026-12-21 — module boundaries and runtime-state ownership
 
 - Split the pipeline compatibility facade into focused ingestion, detection,

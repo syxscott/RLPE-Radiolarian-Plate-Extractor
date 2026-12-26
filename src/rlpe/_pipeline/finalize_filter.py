@@ -320,7 +320,7 @@ class FinalizeFilterMixin:
         # 9/70 rows in Bandini 2011 E2E test had conf<0.30 +
         # heuristic matcher; dropping them cleaned F1 by ~5 pp
         # without breaking real matches.
-        # We only drop when ``gemma_used`` is False (LLM was not
+        # We only drop when ``llm_used`` is False (LLM was not
         # tried) — if the LLM was tried but the rule pipeline was
         # the fallback, low confidence is still meaningful and may
         # reflect a genuinely hard case.
@@ -339,7 +339,11 @@ class FinalizeFilterMixin:
             if not (
                 float(r.get("confidence") or 0.0) < 0.30
                 and _matcher_type_of(r) == "heuristic"
-                and not (r.get("metadata") or {}).get("gemma_used", False)
+                and not (
+                    (r.get("metadata") or {}).get(
+                        "llm_used", (r.get("metadata") or {}).get("gemma_used", False)
+                    )
+                )
             )
         ]
         if before_noise - len(deduped):
@@ -374,7 +378,7 @@ class FinalizeFilterMixin:
         #
         # 2026-09-26 (production audit P1): before those checks, run
         # every species value through the central sanitizer.  Several
-        # writers (stage-4 merge, stage-4.5 vision, gemma fallback,
+        # writers (stage-4 merge, stage-4.5 vision, LLM fallback,
         # no-panel association fallback, neural-matcher overwrite)
         # bypass _species_candidate_rejected, so the Ubuntu production
         # export carried table-header words, watermark text, LLM

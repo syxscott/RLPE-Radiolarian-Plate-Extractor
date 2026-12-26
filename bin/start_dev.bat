@@ -52,7 +52,7 @@ if /i "%MODE%"=="cli" (
     if "%PDF_DIR%"=="" set "PDF_DIR=data\pdfs"
     set "WORK_DIR=%~3"
     if "%WORK_DIR%"=="" set "WORK_DIR=work"
-    python scripts\run_pipeline.py --pdf-dir "%PDF_DIR%" --work-dir "%WORK_DIR%" --use-gemma4 --llm-backend MiniMax %4 %5 %6 %7 %8 %9
+    python scripts\run_pipeline.py --pdf-dir "%PDF_DIR%" --work-dir "%WORK_DIR%" --use-llm --llm-backend MiniMax %4 %5 %6 %7 %8 %9
     goto :eof
 )
 

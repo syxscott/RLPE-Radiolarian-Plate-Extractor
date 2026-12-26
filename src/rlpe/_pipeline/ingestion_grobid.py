@@ -30,7 +30,7 @@ class IngestionGrobidMixin:
         _set_paper_support_text: Any
         _update_paper_context: Any
         config: Any
-        gemma_runtime: Any
+        llm_runtime: Any
         grobid: Any
         semantic_engine: Any
 
@@ -162,7 +162,7 @@ class IngestionGrobidMixin:
         section_links: dict[str, list[dict[str, Any]]] = {}
         knowledge_graph: dict[str, Any] | None = None
         use_geology_llm = (
-            bool(self.config.extra.get("use_geology_llm", False)) and self.gemma_runtime is not None
+            bool(self.config.extra.get("use_geology_llm", False)) and self.llm_runtime is not None
         )
         species_seed = sorted(
             {ent.text for cap in tei_captions for ent in (cap.entities or []) if ent and ent.text}
@@ -174,7 +174,7 @@ class IngestionGrobidMixin:
             section_links = _compat.link_species_to_geology(
                 species_names=species_seed,
                 sections=grobid_result.fulltext_sections,
-                llm_runtime=self.gemma_runtime if use_geology_llm else None,
+                llm_runtime=self.llm_runtime if use_geology_llm else None,
             )
             knowledge_graph = _compat.build_knowledge_graph(section_links)
             # Audit 2026-09-05 (tier3-C2): paper-level capture, mirrors

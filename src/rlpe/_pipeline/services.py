@@ -10,7 +10,7 @@ class PipelineServices:
 
     config: Any
     semantic_engine: Any = None
-    gemma_runtime: Any = None
+    llm_runtime: Any = None
     grobid_client: Any = None
     ocr_backend: Any = None
     taxon_recognizer: Any = None

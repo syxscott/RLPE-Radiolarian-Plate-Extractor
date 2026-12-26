@@ -131,7 +131,7 @@ def link_species_to_geology(
         return links
 
     # 使用 LLM 关系链接。
-    from ..gemma_postprocess import gemma_extract_text_json
+    from ..llm_postprocess import llm_extract_text_json
 
     system_prompt = (
         "You are a scientific IE assistant. Given species name and section text, "
@@ -149,7 +149,7 @@ def link_species_to_geology(
                 f"Text: {text[:1500]}\n"
                 'Return JSON: {"label":"geo_link","species":"...","confidence":0-1,"reasoning":"age=...,formation=...,locality=..."}'
             )
-            out = gemma_extract_text_json(llm_runtime, system_prompt, user_prompt)
+            out = llm_extract_text_json(llm_runtime, system_prompt, user_prompt)
             conf = float(out.get("confidence", 0.0))
             if conf < 0.4:
                 continue

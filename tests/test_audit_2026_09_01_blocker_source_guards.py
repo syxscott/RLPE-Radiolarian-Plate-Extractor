@@ -53,25 +53,25 @@ def _count_matches(pattern: str, text: str, flags: int = 0) -> int:
     return len(re.findall(pattern, text, flags=flags))
 
 
-class TestGemmaLockIsRLock(unittest.TestCase):
-    """BL-1: ``threading.Lock()`` on ``_gemma_lock`` deadlocks under
-    the Gemma4 fallback path (caller holds the lock then acquires it
-    again inside ``_apply_gemma_with_fallback``). The fix is to use
+class TestLLMLockIsRLock(unittest.TestCase):
+    """BL-1: ``threading.Lock()`` on ``_llm_lock`` deadlocks under
+    the local-LLM fallback path (caller holds the lock then acquires it
+    again inside ``_apply_llm_with_fallback``). The fix is to use
     ``threading.RLock()``. A plain ``threading.Lock()`` for
-    ``_gemma_lock`` is a regression."""
+    ``_llm_lock`` is a regression."""
 
-    def test_gemma_lock_is_rlock(self) -> None:
+    def test_llm_lock_is_rlock(self) -> None:
         src = pipeline_source()
-        # Find the _gemma_lock assignment in __init__.
+        # Find the _llm_lock assignment in __init__.
         match = re.search(
-            r"self\._gemma_lock\s*=\s*(?:_compat\.)?threading\.(R?Lock)\(\)",
+            r"self\._llm_lock\s*=\s*(?:_compat\.)?threading\.(R?Lock)\(\)",
             src,
         )
-        self.assertIsNotNone(match, "_gemma_lock assignment not found")
+        self.assertIsNotNone(match, "_llm_lock assignment not found")
         self.assertEqual(
             match.group(1),
             "RLock",
-            "_gemma_lock must be threading.RLock() (BL-1: plain Lock() deadlocks)",
+            "_llm_lock must be threading.RLock() (BL-1: plain Lock() deadlocks)",
         )
 
 
@@ -745,7 +745,7 @@ class TestConfigWindowAndMergeGapBounds(unittest.TestCase):
 
 class TestRadiolarianPipelineHasClose(unittest.TestCase):
     """Systemic #2: ``RadiolarianPipeline`` previously leaked SAM2
-    (~900 MB VRAM), PaddleOCR engine, and the local Gemma runtime
+    (~900 MB VRAM), PaddleOCR engine, and the local LLM runtime
     on every run() completion. The CLI/GUI/batch paths dropped out
     of scope without calling ``unload_sam2`` and the web job finally
     block only ran on web/API. Now ``close()`` (and the
@@ -1192,7 +1192,7 @@ class TestPickFieldRejectsDict(unittest.TestCase):
     than returning them to Pydantic validation."""
 
     def test_pick_field_skips_dict(self) -> None:
-        src = _read("gemma_postprocess.py")
+        src = _read("llm_postprocess.py")
         # The new code must check ``isinstance(value, (str, int, float))``
         # and ``continue`` for everything else.
         self.assertRegex(

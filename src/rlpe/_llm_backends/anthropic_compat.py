@@ -73,7 +73,7 @@ class _AnthropicCompatBackend(
     max_concurrent: int = 8
     backend_name: str = "anthropic"
     # Callback invoked when an error occurs and fallback is needed.
-    # Signature: (error_info: dict) -> "gemma4" | "rules" | "stop"
+    # Signature: (error_info: dict) -> "llm" | "rules" | "stop"
     on_error: Callable[[dict[str, Any]], str] | None = None
     # Data-outbound policy. One of:
     #   * "api_full"    - send the full panel image + caption + OCR + GROBID

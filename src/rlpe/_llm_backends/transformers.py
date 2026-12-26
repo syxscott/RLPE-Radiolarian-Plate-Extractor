@@ -1,4 +1,4 @@
-"""Transformers Gemma backend adapter."""
+"""Transformers LLM backend adapter."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ logger = logging.getLogger("rlpe.llm_backends")
 
 
 @dataclass(slots=True)
-class TransformersGemmaBackend(BaseLLMBackend):
+class TransformersLLMBackend(BaseLLMBackend):
     model: Any
     processor: Any
     tokenizer: Any
@@ -97,7 +97,7 @@ class TransformersGemmaBackend(BaseLLMBackend):
             # this log, a CUDA OOM surfaces only as ``fallback_used=True`` with
             # no other trace — making debugging very difficult.
             logger.error(
-                "TransformersGemmaBackend inference failed (fallback_used=True): %s: %s",
+                "TransformersLLMBackend inference failed (fallback_used=True): %s: %s",
                 type(exc).__name__,
                 _compat.redact_api_keys(str(exc)),
             )

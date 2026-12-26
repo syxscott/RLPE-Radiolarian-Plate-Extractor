@@ -249,7 +249,7 @@ def main() -> int:
         str(WORK),
         "--output-dir",
         str(OUT),
-        "--use-gemma4",
+        "--use-llm",
         "--use-opendataloader",
         "--llm-backend",
         "anthropic",

@@ -18,7 +18,7 @@
 1. `num_workers` 是固定配置，不根据 CPU 核数、GPU 数量或内存自动调整。
 2. CLI/GUI 默认子进程隔离，但 API 未显式配置时走进程内线程池；内存 guard 只覆盖子进程模式。
 3. 多 GPU 没有调度层：SAM2 写死 `device="cuda"`，OCR 只有 GPU/CPU 开关，YOLO 只选单卡且推理串行。
-4. Gemma 的 `device_map="auto"` 可能跨卡，但其他 GPU 模型不会主动分配卡。
+4. 本地大模型的 `device_map="auto"` 可能跨卡，但其他 GPU 模型不会主动分配卡。
 5. 大内存没有被用于扩大解码缓存或提高安全并发；`run_streaming()` 仍保留完整 rows 聚合。
 6. 锁文件默认是 CPU 版 PyTorch，GPU 部署需要额外安装匹配的 CUDA wheel。
 
@@ -81,7 +81,7 @@ BatchScheduler
 
 每个 worker：
   - 独立 Python 进程
-  - 独立 OCR / SAM2 / YOLO / Gemma 实例
+  - 独立 OCR / SAM2 / YOLO / 本地大模型 实例
   - 独立解码缓存
   - 独立 CUDA context
   - 输出 rows + LLM usage + artifacts sidecar
@@ -225,7 +225,7 @@ def resolve_runtime_profile(
   - `OPENBLAS_NUM_THREADS=<torch_threads>`
   - `RLPE_GPU_ID=<physical_gpu_id>`
   - `RLPE_HARDWARE_PROFILE=gpu`
-- 因为每个子进程只看到一张卡，SAM2 的 `cuda`、OCR 的 `gpu`、Gemma 的 `device_map="auto"` 都会落到该卡。
+- 因为每个子进程只看到一张卡，SAM2 的 `cuda`、OCR 的 `gpu`、本地大模型的 `device_map="auto"` 都会落到该卡。
 - YOLO worker 配置规范化为 `yolo_device="0"`，表示掩码环境中的唯一可见卡。
 
 ### 6.3 模型设备路径
@@ -239,7 +239,7 @@ def resolve_runtime_profile(
   - GPU worker 中统一使用掩码后的本地设备 `0`。
 - OCR：
   - 继续使用 `use_gpu` 布尔值；设备由 `CUDA_VISIBLE_DEVICES` 决定。
-- Gemma：
+- 本地大模型：
   - 继续使用 `device_map="auto"` 和 4-bit 量化。
   - 在单卡掩码环境中只使用该卡显存。
 
@@ -254,7 +254,7 @@ def resolve_runtime_profile(
 - 每个 worker 的图片解码缓存默认 1024 MiB，4 worker 总计约 4 GiB。
 - 解码缓存继续保持线程安全 LRU 和硬上限。
 - worker 数同时受 GPU 数量和 RAM 上限约束。
-- 每个 PDF 子进程退出后释放 SAM2/OCR/YOLO/Gemma，并执行 `gc.collect()` 与 `torch.cuda.empty_cache()`。
+- 每个 PDF 子进程退出后释放 SAM2/OCR/YOLO/本地大模型，并执行 `gc.collect()` 与 `torch.cuda.empty_cache()`。
 - API 的 `stream_rows` 路径保持现有语义；本轮不宣称其降低峰值 RSS。
 - 真正 out-of-core 的 `run_output.json` 写出作为后续独立优化，不在本设计范围内。
 
@@ -348,7 +348,7 @@ PY
 1. 新增硬件探测与推荐配置模块及单元测试。
 2. 接入 CLI/API/GUI 配置优先级。
 3. 实现 GPU 槽位调度、子进程环境和每卡信号量。
-4. 修正 SAM2 设备选择，规范 YOLO/OCR/Gemma 的单卡环境。
+4. 修正 SAM2 设备选择，规范 YOLO/OCR/本地大模型 的单卡环境。
 5. 增加线程数、解码缓存和内存保护配置。
 6. 增加 Ubuntu systemd 模板、硬件自检和 benchmark 文档。
 7. 全量回归、覆盖率、静态检查。
@@ -356,7 +356,7 @@ PY
 
 ## 12. 风险与缓解
 
-- **4090 24GB 显存不足**：默认每卡 1 worker；重模型顺序加载并及时 unload；允许降低 Gemma 量化或关闭 SAM2。
+- **4090 24GB 显存不足**：默认每卡 1 worker；重模型顺序加载并及时 unload；允许降低本地大模型量化或关闭 SAM2。
 - **驱动 570 / Toolkit 12.4 / PyTorch CUDA wheel 不匹配**：部署检查分别报告驱动、Toolkit、PyTorch 编译版本，不给出虚假兼容结论。
 - **nvidia-smi 不可用**：回退 CPU profile 并给出警告，不静默失败。
 - **API 多 uvicorn worker 的进程内状态**：本轮不改变 API 部署模型；多进程 API 需要额外共享状态设计，列入非目标。

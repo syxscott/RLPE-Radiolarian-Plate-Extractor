@@ -36,7 +36,7 @@ class RuntimeLifecycleMixin:
         but only the web/API ``_run_job`` finally block called it. CLI /
         GUI / batch paths ran the pipeline and then went out of scope,
         leaving SAM2 (~900 MB VRAM), PaddleOCR engine, the local
-        Gemma runtime, and the LLM engine's LLM-side buffer on the
+        LLM runtime, and the LLM engine's LLM-side buffer on the
         GPU. With 24 GB VRAM, sequential jobs OOM'd on the 4th-5th
         invocation.
 
@@ -66,8 +66,8 @@ class RuntimeLifecycleMixin:
                     ocr.unload()
                 except Exception:
                     _compat.logger.debug("OCR unload raised", exc_info=True)
-            # Local Gemma / fallback runtime (heavy transformer weights).
-            for attr in ("_fallback_gemma_runtime", "gemma_runtime"):
+            # Local LLM / fallback runtime (heavy transformer weights).
+            for attr in ("_fallback_llm_runtime", "llm_runtime"):
                 runtime = getattr(self, attr, None)
                 if runtime is None:
                     continue

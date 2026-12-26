@@ -231,7 +231,7 @@ class TestCancelEventPlumbing:
 
         # Re-run the SemanticEngine-construction branch in isolation.
         # We can't easily exercise the full ``__init__`` flow because
-        # it tries to build a gemma backend; instead assert the wiring
+        # it tries to build a llm backend; instead assert the wiring
         # by manually constructing an SemanticEngine with the same event
         # and verifying ``is_set()`` flips on cancel.
         class _NullBackend:
@@ -281,7 +281,7 @@ class TestBackendSwitchLock:
             return runtime
 
         monkeypatch.setattr(
-            pipeline_mod.RadiolarianPipeline, "_build_local_gemma_fallback", fake_build
+            pipeline_mod.RadiolarianPipeline, "_build_local_llm_fallback", fake_build
         )
 
         pipe.semantic_engine = type(
@@ -314,8 +314,8 @@ class TestBackendSwitchLock:
         # implementation is the *whole* switch (build + assign); but
         # we CAN assert that no worker crashed and the assignment
         # happened cleanly. The key behavioural guarantee is that
-        # ``self.gemma_runtime`` is non-None and consistent.
-        assert pipe.gemma_runtime is not None
+        # ``self.llm_runtime`` is non-None and consistent.
+        assert pipe.llm_runtime is not None
 
     def test_lock_is_module_level_singleton(self):
         """The lock must be a module-level ``threading.Lock`` instance,

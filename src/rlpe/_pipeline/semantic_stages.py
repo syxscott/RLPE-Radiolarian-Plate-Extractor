@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ..llm_postprocess import set_llm_meta
 from ..semantic_engine import CaptionPair, PanelMatch
 from . import _compat
 
@@ -11,12 +12,12 @@ class SemanticStagesMixin:
     if TYPE_CHECKING:
         _bump_batch_telemetry: Any
         _collect_fallback_error_info: Any
-        _gemma_lock: Any
+        _llm_lock: Any
         _support_context: Any
         config: Any
-        gemma_fallback_handler: Any
+        llm_fallback_handler: Any
         semantic_engine: Any
-        _fallback_gemma_runtime: Any
+        _fallback_llm_runtime: Any
         _services: Any
 
     def _switch_to_fallback_backend(self) -> bool:
@@ -29,7 +30,7 @@ class SemanticStagesMixin:
         """
 
         # audit 2026-08-01 (D2): the assignment pair below
-        # (``self.gemma_runtime = ...`` + ``self.semantic_engine.backend = ...``)
+        # (``self.llm_runtime = ...`` + ``self.semantic_engine.backend = ...``)
         # used to be unprotected. Multiple workers can each catch a
         # FallbackRecommendedError at the same time and call this
         # method concurrently — N callers each load a fresh local
@@ -38,18 +39,18 @@ class SemanticStagesMixin:
         # even under fan-out. The second caller sees the already-
         # swapped runtime and returns immediately.
         with _compat._BACKEND_SWITCH_LOCK:
-            new_runtime = self._fallback_gemma_runtime
+            new_runtime = self._fallback_llm_runtime
             if new_runtime is None:
-                new_runtime = self._build_local_gemma_fallback()
+                new_runtime = self._build_local_llm_fallback()
                 if new_runtime is not None:
-                    self._fallback_gemma_runtime = new_runtime
+                    self._fallback_llm_runtime = new_runtime
             if new_runtime is None:
                 _compat.logger.warning(
                     "FallbackRecommendedError but no local backend configured; "
                     "giving up on LLM for this call"
                 )
                 return False
-            self._services().gemma_runtime = new_runtime
+            self._services().llm_runtime = new_runtime
             if self.semantic_engine is not None:
                 # SemanticEngine.backend setter replays sampling config.
                 self.semantic_engine.backend = new_runtime.backend
@@ -80,7 +81,7 @@ class SemanticStagesMixin:
                 return fn(*args, **kwargs)
             raise
 
-    def _gemma_lock_if_needed(self):
+    def _llm_lock_if_needed(self):
         """Return a lock context manager for backends requiring serialization.
 
         Transformers' ``model.generate()`` shares mutable internal state
@@ -91,10 +92,10 @@ class SemanticStagesMixin:
         no safety benefit, so we only lock for the Transformers backend.
         """
         if (
-            self.gemma_runtime is not None
-            and str(self.gemma_runtime.backend_name).lower() == "transformers"
+            self.llm_runtime is not None
+            and str(self.llm_runtime.backend_name).lower() == "transformers"
         ):
-            return self._gemma_lock
+            return self._llm_lock
         return _compat.nullcontext()
 
     def _apply_llm_stage4(
@@ -422,37 +423,37 @@ class SemanticStagesMixin:
                     m.label_text = panel_match.label or m.label_text
                     # Use llm_conf directly, not max(rule_conf, llm_conf). The
                     # two scores come from different scoring systems (rule-
-                    # based heuristic vs LLM LLM); combining them with max()
+                    # based heuristic vs LLM verdict); combining them with max()
                     # can mask the LLM's lower-but-more-honest score and
                     # inflate downstream thresholds. When LLM is selected we
                     # trust its verdict and use its confidence verbatim.
                     m.confidence = llm_conf
-                    md["gemma_used"] = True
-                    md["gemma_confidence"] = llm_conf
-                    md["gemma_reasoning"] = panel_match.reasoning
+                    set_llm_meta(md, "llm_used", True)
+                    set_llm_meta(md, "llm_confidence", llm_conf)
+                    md["llm_reasoning"] = panel_match.reasoning
                 else:
-                    md["gemma_used"] = False
+                    set_llm_meta(md, "llm_used", False)
                     # IMPORTANT: distinguish three different "LLM didn't produce a
                     # match" cases, each with a different downstream consequence:
                     #   1. Real API / runtime error (raw["error"] set)
-                    #      -> gemma_error  -> FallbackHandler popup (user can retry)
+                    #      -> llm_error  -> FallbackHandler popup (user can retry)
                     #   2. LLM said "not a radiolarian specimen"
                     #      -> llm_rejected_non_radiolarian  -> silently dropped
                     #   3. LLM returned low-confidence verdict
-                    #      -> gemma_fallback  -> silently dropped (no error UI)
+                    #      -> llm_fallback  -> silently dropped (no error UI)
                     llm_error = (panel_match.raw or {}).get("error")
                     if llm_error:
-                        md["gemma_error"] = str(llm_error)
-                        md["gemma_error_type"] = "SemanticEngineError"
-                        md["gemma_reasoning"] = panel_match.reasoning or llm_error
+                        md["llm_error"] = str(llm_error)
+                        md["llm_error_type"] = "SemanticEngineError"
+                        md["llm_reasoning"] = panel_match.reasoning or llm_error
                     elif not panel_match.is_radiolarian:
                         md["llm_rejected_non_radiolarian"] = True
-                        md["gemma_reasoning"] = (
+                        md["llm_reasoning"] = (
                             panel_match.reasoning or "LLM: not a radiolarian specimen"
                         )
                     else:
-                        md["gemma_fallback"] = True
-                        md["gemma_reasoning"] = panel_match.reasoning or "LLM below threshold"
+                        set_llm_meta(md, "llm_fallback", True)
+                        md["llm_reasoning"] = panel_match.reasoning or "LLM below threshold"
                 m.metadata = md
                 new_matches.append(m)
             except Exception as exc:
@@ -489,7 +490,7 @@ class SemanticStagesMixin:
                         label=m.label_text,
                         species=m.species,
                         confidence=float(m.confidence or 0.0),
-                        reasoning=(m.metadata or {}).get("gemma_reasoning", ""),
+                        reasoning=(m.metadata or {}).get("llm_reasoning", ""),
                     )
                 )
             critiques = self.semantic_engine.critique_matches(
@@ -529,7 +530,7 @@ class SemanticStagesMixin:
             _compat.logger.exception("LLM stage 5 failed: %s", exc)
         return matches
 
-    def _apply_gemma_with_fallback(
+    def _apply_llm_with_fallback(
         self,
         matches: list,
         caption_text: str,
@@ -537,20 +538,20 @@ class SemanticStagesMixin:
         paper_id: str,
         figure_id: str,
     ) -> list:
-        """Call Gemma (possibly LLM) and route errors through FallbackHandler.
+        """Call the LLM (possibly a local model) and route errors through FallbackHandler.
 
-        Decision flow when LLM LLM returns ``fallback_used=True`` errors:
-            1. Ask ``gemma_fallback_handler`` (CLI popup or callback).
-            2. ``"gemma4"`` -> lazy-init local Gemma4 and retry once.
+        Decision flow when the LLM returns ``fallback_used=True`` errors:
+            1. Ask ``llm_fallback_handler`` (CLI popup or callback).
+            2. ``"llm"`` -> lazy-init the local LLM and retry once.
             3. ``"rules"``  -> keep rule-pipeline matches untouched.
             4. ``"stop"``   -> raise so the user sees the failure.
             5. ``"retry"``  -> call LLM once more with same payload.
         """
-        conf_threshold = float(self.config.extra.get("gemma_conf_threshold", 0.70))
-        prompt_lang = str(self.config.extra.get("gemma_prompt_lang", "zh"))
+        conf_threshold = float(self.config.extra.get("local_model_conf_threshold", 0.70))
+        prompt_lang = str(self.config.extra.get("local_model_prompt_lang", "zh"))
 
         def _call_once(runtime):
-            return _compat.apply_gemma_to_matches(
+            return _compat.apply_llm_to_matches(
                 runtime=runtime,
                 matches=matches,
                 caption_text=caption_text,
@@ -560,12 +561,12 @@ class SemanticStagesMixin:
             )
 
         # First attempt with the primary runtime.
-        result = _call_once(self._services().gemma_runtime)
+        result = _call_once(self._services().llm_runtime)
         if not self._matches_have_fallback_error(result):
             return result
 
         # If we don't have a fallback handler (non-LLM backend), just return.
-        if self.gemma_fallback_handler is None:
+        if self.llm_fallback_handler is None:
             return result
 
         error_info = self._collect_fallback_error_info(result, paper_id, figure_id)
@@ -586,7 +587,7 @@ class SemanticStagesMixin:
             for m in result:
                 m.metadata["llm_fallback_action"] = "skipped_non_specimen"
             return result
-        action = self.gemma_fallback_handler(error_info)
+        action = self.llm_fallback_handler(error_info)
 
         if action == "stop":
             raise RuntimeError(
@@ -609,36 +610,39 @@ class SemanticStagesMixin:
                 m.metadata["llm_fallback_action"] = "rules"
             return result
 
+        # Legacy "gemma4" spelling normalised upstream, but be defensive.
         if action == "gemma4":
+            action = "llm"
+        if action == "llm":
             _compat.logger.warning(
-                "[LLM] API error, switching to local Gemma4 for %s/%s",
+                "[LLM] API error, switching to the local LLM for %s/%s",
                 paper_id,
                 figure_id,
             )
-            # Bug #7 fix: cache the local Gemma4 runtime after the first
+            # Bug #7 fix: cache the local LLM runtime after the first
             # successful build so subsequent fallbacks don't reload a multi-GB
             # model each time.
             # Round 15 audit: previous unguarded lazy-init could let two
             # concurrent llm-fallback workers both see ``None``, both
-            # build the multi-GB Gemma4 model, and OOM the box. Double-
-            # checked locking under self._gemma_lock.
-            if self._fallback_gemma_runtime is None:
-                with self._gemma_lock:
-                    if self._fallback_gemma_runtime is None:
-                        self._fallback_gemma_runtime = self._build_local_gemma_fallback()
-            if self._fallback_gemma_runtime is None:
-                _compat.logger.warning("Local Gemma4 fallback unavailable; keeping rule results.")
+            # build the multi-GB local model, and OOM the box. Double-
+            # checked locking under self._llm_lock.
+            if self._fallback_llm_runtime is None:
+                with self._llm_lock:
+                    if self._fallback_llm_runtime is None:
+                        self._fallback_llm_runtime = self._build_local_llm_fallback()
+            if self._fallback_llm_runtime is None:
+                _compat.logger.warning("Local LLM fallback unavailable; keeping rule results.")
                 for m in result:
-                    m.metadata["llm_fallback_action"] = "rules_no_local_gemma"
+                    m.metadata["llm_fallback_action"] = "rules_no_local_llm"
                 return result
-            retried = _call_once(self._fallback_gemma_runtime)
+            retried = _call_once(self._fallback_llm_runtime)
             for m in retried:
-                m.metadata["llm_fallback_action"] = "gemma4"
+                m.metadata["llm_fallback_action"] = "llm"
             return retried
 
         if action == "retry":
             _compat.logger.warning("[LLM] API error, retrying once for %s/%s", paper_id, figure_id)
-            retried = _call_once(self._services().gemma_runtime)
+            retried = _call_once(self._services().llm_runtime)
             for m in retried:
                 m.metadata["llm_fallback_action"] = "retry"
             return retried
@@ -649,13 +653,13 @@ class SemanticStagesMixin:
     def _matches_have_fallback_error(matches: list) -> bool:
         # Thin wrapper kept for backward compatibility. The real
         # implementation lives in ``text_filters`` so the eval harness
-        # and unit tests can import it without pulling torch / gemma.
+        # and unit tests can import it without pulling torch / LLM.
         from ..text_filters import matches_have_fallback_error
 
         return matches_have_fallback_error(matches)
 
-    def _build_local_gemma_fallback(self):
-        """Try to build a local Gemma4 runtime as fallback target.
+    def _build_local_llm_fallback(self):
+        """Try to build a local LLM runtime as fallback target.
 
         Uses llama.cpp if a host is configured, otherwise transformers.
         Returns None if no local option is available.
@@ -666,18 +670,18 @@ class SemanticStagesMixin:
             extra["llm_backend"] = "llamacpp"
         elif extra.get("ollama_model") or extra.get("ollama_host"):
             extra["llm_backend"] = "ollama"
-        elif extra.get("gemma_model_path"):
+        elif extra.get("local_model_path"):
             extra["llm_backend"] = "transformers"
         else:
             _compat.logger.warning(
-                "No local Gemma4 configured (no llama_host / ollama_model / gemma_model_path)."
+                "No local LLM configured (no llama_host / ollama_model / local_model_path)."
             )
             return None
         try:
-            runtime = _compat.build_gemma_backend_from_config(extra)
+            runtime = _compat.build_llm_backend_from_config(extra)
             runtime.cancel_event = self._cancel_event
             runtime.backend_name = f"local-{runtime.backend_name}"
             return runtime
         except Exception as exc:
-            _compat.logger.warning("Failed to build local Gemma4 fallback: %s", exc)
+            _compat.logger.warning("Failed to build local LLM fallback: %s", exc)
             return None

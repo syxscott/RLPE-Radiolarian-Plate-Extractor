@@ -426,7 +426,7 @@ class EngineCoreMixin:
             via the ``extra_image`` keyword argument. Backends that
             support multi-image (e.g. ``AnthropicCompatBackend``) receive
             BOTH images as separate content blocks; single-image
-            backends (e.g. ``LlamaCppGemmaBackend``) silently drop the
+            backends (e.g. ``LlamaCppLLMBackend``) silently drop the
             second image after recording an explanatory prompt note.
         """
         self._mark_llm_stage()

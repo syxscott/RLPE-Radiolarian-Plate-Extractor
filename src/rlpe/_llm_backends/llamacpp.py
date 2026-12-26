@@ -19,7 +19,7 @@ logger = logging.getLogger("rlpe.llm_backends")
 
 
 @dataclass(slots=True)
-class LlamaCppGemmaBackend(BaseLLMBackend):
+class LlamaCppLLMBackend(BaseLLMBackend):
     """llama.cpp server backend.
 
     Prefer OpenAI-compatible /v1/chat/completions, and fallback to /completion.

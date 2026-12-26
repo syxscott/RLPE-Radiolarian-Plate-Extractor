@@ -25,7 +25,7 @@ class IngestionOdMixin:
         _set_paper_support_text: Any
         _update_paper_context: Any
         config: Any
-        gemma_runtime: Any
+        llm_runtime: Any
         od_extractor: Any
         semantic_engine: Any
 
@@ -279,15 +279,15 @@ class IngestionOdMixin:
                         all_taxon_names.append(ent.text)
         species_seed = sorted(set(all_taxon_names))
         use_geology_llm = (
-            bool(self.config.extra.get("use_geology_llm", False)) and self.gemma_runtime is not None
+            bool(self.config.extra.get("use_geology_llm", False)) and self.llm_runtime is not None
         )
         # Audit 2026-09-06 (truthfulness audit, CLI friction): the flag
         # silently degraded to regex-only extraction when no LLM runtime
         # was configured — surface the no-op once per paper instead.
-        if self.config.extra.get("use_geology_llm", False) and self.gemma_runtime is None:
+        if self.config.extra.get("use_geology_llm", False) and self.llm_runtime is None:
             _compat.logger.warning(
                 "use_geology_llm=True but no LLM runtime is configured "
-                "(--use-gemma4 / --llm-backend LLM with a key, or a "
+                "(--use-llm / --llm-backend LLM with a key, or a "
                 "local backend); falling back to regex-only geology "
                 "extraction for %s",
                 paper_id,
@@ -303,7 +303,7 @@ class IngestionOdMixin:
             section_links = _compat.link_species_to_geology(
                 species_names=species_seed,
                 sections=od_result.fulltext_sections,
-                llm_runtime=self.gemma_runtime if use_geology_llm else None,
+                llm_runtime=self.llm_runtime if use_geology_llm else None,
             )
             knowledge_graph = _compat.build_knowledge_graph(section_links)
             # Audit 2026-09-05 (tier3-C2): capture the graph at paper

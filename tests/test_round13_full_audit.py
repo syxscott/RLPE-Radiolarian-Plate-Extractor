@@ -4,7 +4,7 @@ Locks in the bug fixes found in the 2026-07-06 full audit pass.
 The 3 bugs are:
   - llm_backends API-key redaction (Bug A): a 401/403 from the
     Anthropic SDK embeds the raw key in ``str(exc)`` and that string
-    used to land in ``match.metadata["gemma_error"]`` and the
+    used to land in ``match.metadata["llm_error"]`` and the
     output JSONL. The fix adds ``_redact_api_keys`` and routes the
     error through it.
   - llm_backends config coercion (Bug B): ``int(extra.get(...))``
@@ -142,8 +142,8 @@ def test_build_backend_from_config_rejects_garbage_ints():
         "data_outbound_policy": "local_only",
         "llm_max_output_tokens": "not-a-number",
         "llm_thinking_budget_tokens": "abc",
-        "gemma_temperature": "extremely-hot",
-        "gemma_top_p": "yes",
+        "llm_sampling_temperature": "extremely-hot",
+        "llm_sampling_top_p": "yes",
         "llm_max_retries": "ten",
         "llm_max_concurrent": "many",
     }

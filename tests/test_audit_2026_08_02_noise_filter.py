@@ -49,11 +49,11 @@ class TestHeuristicNoiseFilter:
       drop row iff
         confidence < 0.30
         AND matcher_type == "heuristic"
-        AND metadata.gemma_used is False
+        AND metadata.llm_used is False
     """
 
     def test_filters_low_conf_heuristic(self):
-        """A row with conf=0.20, matcher_type=heuristic, gemma_used=False
+        """A row with conf=0.20, matcher_type=heuristic, llm_used=False
         is rule-pipeline noise — drop it."""
         if not _HAS_CV2:
             pytest.skip("cv2 not available")
@@ -67,11 +67,11 @@ class TestHeuristicNoiseFilter:
                 "panel_path": "/a.png",
                 "confidence": 0.20,
                 "matcher_type": "heuristic",
-                "metadata": {"gemma_used": False},
+                "metadata": {"llm_used": False},
             },
         ]
         out = p._finalize_rows(rows)
-        assert out == [], "Expected low-conf heuristic row (gemma_used=False) to be dropped"
+        assert out == [], "Expected low-conf heuristic row (llm_used=False) to be dropped"
 
     def test_keeps_high_conf_heuristic(self):
         """A row with conf=0.85, matcher_type=heuristic is a real match.
@@ -95,8 +95,8 @@ class TestHeuristicNoiseFilter:
         assert len(out) == 1, "High-conf heuristic row must NOT be filtered"
         assert out[0]["species"] == "Actinomma leptodermum"
 
-    def test_keeps_low_conf_with_gemma(self):
-        """When gemma_used=True, the LLM was tried and the rule pipeline
+    def test_keeps_low_conf_with_llm(self):
+        """When llm_used=True, the LLM was tried and the rule pipeline
         was the fallback. Low confidence here is meaningful (genuinely
         hard case); do not drop."""
         if not _HAS_CV2:
@@ -111,12 +111,12 @@ class TestHeuristicNoiseFilter:
                 "panel_path": "/a.png",
                 "confidence": 0.20,
                 "matcher_type": "heuristic",
-                "metadata": {"gemma_used": True, "gemma_error": "rate_limited"},
+                "metadata": {"llm_used": True, "llm_error": "rate_limited"},
             },
         ]
         out = p._finalize_rows(rows)
         assert len(out) == 1, (
-            "Low-conf row WITH gemma_used=True must NOT be filtered "
+            "Low-conf row WITH llm_used=True must NOT be filtered "
             "(LLM was tried; rule was fallback)"
         )
         assert out[0]["species"] == "Praeconocaryomma universa"
@@ -136,7 +136,7 @@ class TestHeuristicNoiseFilter:
                 "panel_path": "/a.png",
                 "confidence": 0.20,
                 "matcher_type": "neural-graph",
-                "metadata": {"gemma_used": False},
+                "metadata": {"llm_used": False},
             },
         ]
         out = p._finalize_rows(rows)
@@ -161,7 +161,7 @@ class TestHeuristicNoiseFilter:
                 "panel_path": "/noise1.png",
                 "confidence": 0.22,
                 "matcher_type": "heuristic",
-                "metadata": {"gemma_used": False},
+                "metadata": {"llm_used": False},
             },
             # Real heuristic match
             {
@@ -172,7 +172,7 @@ class TestHeuristicNoiseFilter:
                 "panel_path": "/real1.png",
                 "confidence": 0.91,
                 "matcher_type": "heuristic",
-                "metadata": {"gemma_used": False},
+                "metadata": {"llm_used": False},
             },
             # Noise: rule fallback on a different species
             {
@@ -183,7 +183,7 @@ class TestHeuristicNoiseFilter:
                 "panel_path": "/noise2.png",
                 "confidence": 0.21,
                 "matcher_type": "heuristic",
-                "metadata": {"gemma_used": False},
+                "metadata": {"llm_used": False},
             },
             # Real LLM-first match
             {
@@ -194,7 +194,7 @@ class TestHeuristicNoiseFilter:
                 "panel_path": "/real2.png",
                 "confidence": 0.95,
                 "matcher_type": "heuristic",
-                "metadata": {"gemma_used": True},
+                "metadata": {"llm_used": True},
             },
         ]
         out = p._finalize_rows(rows)
@@ -219,7 +219,7 @@ class TestHeuristicNoiseFilter:
                 "confidence": 0.20,
                 "metadata": {
                     "matcher_type": "heuristic",
-                    "gemma_used": False,
+                    "llm_used": False,
                 },
             },
         ]
@@ -242,7 +242,7 @@ class TestHeuristicNoiseFilter:
                 "panel_path": "/a.png",
                 "confidence": 0.30,
                 "matcher_type": "heuristic",
-                "metadata": {"gemma_used": False},
+                "metadata": {"llm_used": False},
             },
         ]
         out = p._finalize_rows(rows)
@@ -263,7 +263,7 @@ def test_heuristic_noise_filter_source_guard():
     )
     # The filter threshold
     assert "0.30" in text, "Missing 0.30 confidence threshold in filter"
-    # The matcher_type + gemma_used triple check
-    assert "matcher_type" in text and "gemma_used" in text, (
-        "Filter must check both matcher_type and gemma_used"
+    # The matcher_type + llm_used triple check
+    assert "matcher_type" in text and "llm_used" in text, (
+        "Filter must check both matcher_type and llm_used"
     )

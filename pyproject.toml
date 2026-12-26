@@ -26,7 +26,7 @@ dependencies = [
   # 2026-12-14 (P1): pillow is imported by the always-on LLM
   # redaction path (``llm_backends._redact_image`` under the DEFAULT
   # ``api_redacted`` policy) and by image export, yet was declared only
-  # in the ``gemma`` / ``desktop`` extras. A bare ``pip install .``
+  # in the ``llm`` / ``desktop`` extras. A bare ``pip install .``
   # therefore shipped without it and the redactor failed at runtime.
   # Bound is major-only and must cover the installed Pillow 12.x.
   "pillow>=10,<13",
@@ -40,6 +40,9 @@ dependencies = [
 ocr = ["paddleocr>=2.7,<2.8", "paddlepaddle>=2.6,<2.7", "easyocr>=1.7.1,<2"]
 taxon = ["taxonerd>=1.5.3,<2", "spacy>=3.7,<3.8"]
 sam = ["sam2"]
+llm = ["transformers>=4.45,<5", "accelerate>=0.33,<2", "bitsandbytes>=0.43,<1", "pillow>=10,<13"]
+# Legacy alias for the pre-2026-12-26 extra name — kept so existing
+# `pip install .[gemma]` commands keep working.
 gemma = ["transformers>=4.45,<5", "accelerate>=0.33,<2", "bitsandbytes>=0.43,<1", "pillow>=10,<13"]
 # python-multipart: required by FastAPI/Starlette to parse multipart/form-data
 # (used by /upload and review endpoints). httpx: required by starlette.testclient
@@ -146,7 +149,7 @@ warn_unused_configs = true
 disallow_untyped_defs = false  # start loose; tighten gradually
 files = ["src/rlpe/"]
 # Per-file overrides: most modules have type issues from third-party
-# shims (PIL.Image.LANCZOS, easyocr.readtext, gemma4 dataclasses).
+# shims (PIL.Image.LANCZOS, easyocr.readtext, LLM dataclasses).
 # Start permissive at the module level and tighten in follow-ups.
 # 2026-11-01 (C2 ratchet): rlpe.ocr, rlpe.association and
 # rlpe.evaluation.metrics removed — they pass the full-package gate

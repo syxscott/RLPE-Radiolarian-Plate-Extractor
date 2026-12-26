@@ -12,7 +12,7 @@ class IngestionFallbackMixin:
         _paper_knowledge_graphs: Any
         _process_region: Any
         config: Any
-        gemma_runtime: Any
+        llm_runtime: Any
         taxon: Any
 
     def _fallback_process_without_captions(
@@ -39,7 +39,7 @@ class IngestionFallbackMixin:
                     }
                 ],
                 llm_runtime=(
-                    self.gemma_runtime
+                    self.llm_runtime
                     if bool(self.config.extra.get("use_geology_llm", False))
                     else None
                 ),
@@ -134,7 +134,7 @@ class IngestionFallbackMixin:
         public method is preserved. The real implementation lives in
         ``rlpe.cross_figure._cross_figure_reassign_results`` so the
         eval harness and unit tests can call it without importing
-        the full pipeline (and pulling in torch / gemma / paddleocr).
+        the full pipeline (and pulling in torch / LLM / paddleocr).
         """
         from ..cross_figure import _cross_figure_reassign_results
 

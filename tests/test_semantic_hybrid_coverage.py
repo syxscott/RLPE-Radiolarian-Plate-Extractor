@@ -42,7 +42,7 @@ def _pipeline(
     pipe.config = SimpleNamespace(extra={"use_llm_first": use_llm_first})
     pipe.services = SimpleNamespace(
         config=pipe.config,
-        gemma_runtime=SimpleNamespace(backend=object(), backend_name="fake") if runtime else None,
+        llm_runtime=SimpleNamespace(backend=object(), backend_name="fake") if runtime else None,
         semantic_engine=engine,
     )
     pipe._llm_first_extract = MagicMock(return_value=deepcopy(rows))

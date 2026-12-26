@@ -298,7 +298,7 @@ PATCH_TARGETS: dict[str, set[str]] = {
         "_append_jsonl",
         "_drain_pool_writers",
         "_run_worker_process",
-        "build_gemma_backend_from_config",
+        "build_llm_backend_from_config",
         "cv2",
         "extract_range_chart",
         "write_jsonl",

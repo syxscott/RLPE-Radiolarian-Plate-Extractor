@@ -19,7 +19,7 @@ def _bare_pipeline() -> RadiolarianPipeline:
 def test_service_properties_round_trip_through_the_container() -> None:
     """The service properties are the only writer path for the runtimes.
 
-    The module split moved gemma_runtime / semantic_engine / _od_extractor
+    The module split moved llm_runtime / semantic_engine / _od_extractor
     into PipelineServices; the pipeline exposes them through properties on
     RuntimeServicesMixin. Every write must go through the container so the
     property and the stored value can never disagree - the type checker
@@ -28,14 +28,14 @@ def test_service_properties_round_trip_through_the_container() -> None:
     """
     pipeline = _bare_pipeline()
 
-    pipeline.gemma_runtime = "gemma-sentinel"
+    pipeline.llm_runtime = "llm-sentinel"
     pipeline.semantic_engine = "engine-sentinel"
     pipeline._od_extractor = "od-sentinel"
 
-    assert pipeline.gemma_runtime == "gemma-sentinel"
+    assert pipeline.llm_runtime == "llm-sentinel"
     assert pipeline.semantic_engine == "engine-sentinel"
     assert pipeline._od_extractor == "od-sentinel"
-    assert pipeline.services.gemma_runtime == "gemma-sentinel"
+    assert pipeline.services.llm_runtime == "llm-sentinel"
     assert pipeline.services.semantic_engine == "engine-sentinel"
     assert pipeline.services.od_extractor == "od-sentinel"
 
@@ -108,4 +108,4 @@ def test_pipeline_facade_monkeypatch_remains_live(monkeypatch) -> None:
             return False
 
     monkeypatch.setattr(pipeline_facade, "nullcontext", SentinelContext)
-    assert pipeline._gemma_lock_if_needed().__enter__() is sentinel
+    assert pipeline._llm_lock_if_needed().__enter__() is sentinel

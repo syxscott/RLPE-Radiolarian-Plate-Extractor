@@ -150,7 +150,7 @@ def _redact_api_keys(text: str) -> str:
 
     The Anthropic SDK embeds the offending key in its 401/403 messages
     and that string flows into ``str(exc)`` and ultimately into
-    ``match.metadata["gemma_error"]``. Without this redaction, the user's
+    ``match.metadata["llm_error"]``. Without this redaction, the user's
     raw key would land in ``matches.jsonl`` and the Web UI. We never want
     secrets in the manifest even if the SDK leaks them.
     """

@@ -639,7 +639,7 @@ details .faq-body { padding:0 24px 20px; font-size:.88rem; color:var(--c4); }
       <div class="card fade"><span class="icon">📄</span><h4>PyMuPDF</h4><p data-lang="zh">高性能 PDF 渲染引擎，将 PDF 页面高质量渲染为图像，支持自定义 DPI 和裁剪区域。</p><p data-lang="en" style="display:none">High-performance PDF rendering engine for high-quality page images with customizable DPI.</p><p data-lang="ja" style="display:none">高性能PDFレンダリングエンジン。</p></div>
       <div class="card fade"><span class="icon">🎯</span><h4>SAM2</h4><p data-lang="zh">Meta 开发的分割一切模型 v2，高精度图像分割引擎，可以将图版精准地分割为独立面板。</p><p data-lang="en" style="display:none">Meta's Segment Anything Model v2, a high-precision image segmentation engine for panel isolation.</p><p data-lang="ja" style="display:none">Meta社開発のSegment Anything Model v2。高精度な画像分割エンジン。</p></div>
       <div class="card fade"><span class="icon">🔤</span><h4>PaddleOCR / EasyOCR</h4><p data-lang="zh">支持中英文的 OCR 引擎，识别图版中的文字标签。PaddleOCR 支持角度分类，EasyOCR 支持 80+ 语言。</p><p data-lang="en" style="display:none">OCR engines supporting Chinese and English text recognition in figures. PaddleOCR supports angle classification; EasyOCR supports 80+ languages.</p><p data-lang="ja" style="display:none">中国語・英語対応OCRエンジン。</p></div>
-      <div class="card fade"><span class="icon">🤖</span><h4>Gemma 4 / LLM</h4><p data-lang="zh">Google 的先进多模态大语言模型，支持图像理解，用于智能校验学名拼写和解决歧义匹配。</p><p data-lang="en" style="display:none">Google's advanced multimodal LLM supporting image understanding for intelligent species name validation.</p><p data-lang="ja" style="display:none">Googleの先進的マルチモーダルLLM。種名の検証に活用。</p></div>
+      <div class="card fade"><span class="icon">🤖</span><h4>本地大模型 / LLM</h4><p data-lang="zh">本地部署的多模态大语言模型（Ollama / llama.cpp / Transformers），支持图像理解，用于智能校验学名拼写和解决歧义匹配。</p><p data-lang="en" style="display:none">Locally deployed multimodal LLM (Ollama / llama.cpp / Transformers) supporting image understanding for intelligent species name validation.</p><p data-lang="ja" style="display:none">ローカル配置のマルチモーダルLLM（Ollama / llama.cpp / Transformers）。種名の検証に活用。</p></div>
       <div class="card fade"><span class="icon">📊</span><h4>OpenDataLoader PDF</h4><p data-lang="zh">Benchmark #1 的 PDF 解析器（0.907 综合精度），可选的替代 PDF 解析方案，提供更精准的版面分析和 figure-caption 关联。</p><p data-lang="en" style="display:none">Benchmark #1 PDF parser (0.907 overall accuracy). Optional alternative for finer layout analysis and figure-caption linking.</p><p data-lang="ja" style="display:none">ベンチマーク1位のPDFパーサー（総合精度0.907）。</p></div>
     </div>
   </div>
@@ -674,7 +674,7 @@ details .faq-body { padding:0 24px 20px; font-size:.88rem; color:var(--c4); }
         <p data-lang="ja" style="display:none">テキストから特定情報を識別する技術。</p>
       </div>
       <div class="term-card fade">
-        <h4><span class="term" data-term="llm">LLM<span class="term-box" data-lang="zh"><h6>大语言模型 LLM</h6><p>基于海量文本数据训练的人工智能模型，能够理解和生成人类语言。GPT-4、Gemma、Claude 都是 LLM 的代表。LLM 可以理解上下文、处理复杂推理任务、生成连贯的文本。在 RLPE 中，Gemma 4 用于智能校验学名拼写、解决歧义匹配问题。</p></span><span class="term-box" data-lang="en" style="display:none"><h6>Large Language Model</h6><p>AI models trained on massive text data that can understand and generate human language. GPT-4, Gemma, and Claude are examples. In RLPE, Gemma 4 is used for intelligent species name validation and ambiguity resolution.</p></span><span class="term-box" data-lang="ja" style="display:none"><h6>大規模言語モデル LLM</h6><p>海量テキストデータで訓練されたAIモデル。GPT-4、Gemma、Claudeなどが代表例。RLPEではGemma 4で種名の検証を行います。</p></span></span><span class="en">Large Language Model</span></h4>
+        <h4><span class="term" data-term="llm">LLM<span class="term-box" data-lang="zh"><h6>大语言模型 LLM</h6><p>基于海量文本数据训练的人工智能模型，能够理解和生成人类语言。GPT-4、Qwen、Claude 都是 LLM 的代表。LLM 可以理解上下文、处理复杂推理任务、生成连贯的文本。在 RLPE 中，本地大模型用于智能校验学名拼写、解决歧义匹配问题。</p></span><span class="term-box" data-lang="en" style="display:none"><h6>Large Language Model</h6><p>AI models trained on massive text data that can understand and generate human language. GPT-4, Qwen, and Claude are examples. In RLPE, the local LLM is used for intelligent species name validation and ambiguity resolution.</p></span><span class="term-box" data-lang="ja" style="display:none"><h6>大規模言語モデル LLM</h6><p>海量テキストデータで訓練されたAIモデル。GPT-4、Qwen、Claudeなどが代表例。RLPEではローカルLLMで種名の検証を行います。</p></span></span><span class="en">Large Language Model</span></h4>
         <p data-lang="zh">能理解和生成人类语言的人工智能系统，在 RLPE 中用于智能校验和歧义消解。</p>
         <p data-lang="en" style="display:none">AI systems for understanding and generating human language, used for intelligent validation.</p>
         <p data-lang="ja" style="display:none">人間の言語を理解生成するAIシステム。</p>
@@ -789,10 +789,10 @@ details .faq-body { padding:0 24px 20px; font-size:.88rem; color:var(--c4); }
           <h4 data-lang="zh">06 &middot; 后处理增强与导出</h4>
           <h4 data-lang="en" style="display:none">06 &middot; Post-processing &amp; Export</h4>
           <h4 data-lang="ja" style="display:none">06 &middot; 後処理とエクスポート</h4>
-          <p data-lang="zh">可选 Gemma 4 多模态后处理验证，低置信度时自动回退规则结果。提取地质信息和比例尺。导出为 JSON/CSV/JSONL 多格式文件，生成中间产物便于人工审核。</p>
-          <p data-lang="en" style="display:none">Optional Gemma 4 multimodal post-processing with auto-fallback. Extract geology and scale bar info. Export in JSON/CSV/JSONL.</p>
-          <p data-lang="ja" style="display:none">Gemma 4マルチモーダル後処理（オプション）。地質情報とスケールバーを抽出。JSON/CSV/JSONLにエクスポート。</p>
-          <span class="tech-tag">Gemma4 + 地质抽取</span>
+          <p data-lang="zh">可选本地大模型多模态后处理验证，低置信度时自动回退规则结果。提取地质信息和比例尺。导出为 JSON/CSV/JSONL 多格式文件，生成中间产物便于人工审核。</p>
+          <p data-lang="en" style="display:none">Optional local-LLM multimodal post-processing with auto-fallback. Extract geology and scale bar info. Export in JSON/CSV/JSONL.</p>
+          <p data-lang="ja" style="display:none">ローカルLLMマルチモーダル後処理（オプション）。地質情報とスケールバーを抽出。JSON/CSV/JSONLにエクスポート。</p>
+          <span class="tech-tag">本地大模型 + 地质抽取</span>
         </div>
       </div>
     </div>
@@ -923,7 +923,7 @@ details .faq-body { padding:0 24px 20px; font-size:.88rem; color:var(--c4); }
         <p data-lang="zh">适合批量处理大量 PDF 文件。支持参数化配置，可以灵活指定 OCR 后端、分割策略、输出格式等。</p>
         <p data-lang="en" style="display:none">Best for batch processing large numbers of PDFs with parameterized configuration.</p>
         <p data-lang="ja" style="display:none">大量PDFの一括処理に最適。パラメータ設定が可能。</p>
-        <p style="margin-top:12px"><code>python -m rlpe --pdf-dir data/pdfs --work-dir work --use-gemma4</code></p>
+        <p style="margin-top:12px"><code>python -m rlpe --pdf-dir data/pdfs --work-dir work --use-llm</code></p>
       </div>
       <div class="card fade">
         <span class="icon">🌐</span>
@@ -975,7 +975,7 @@ python -m rlpe --pdf-dir data/pdfs --work-dir work</pre>
       </div>
       <div class="install-card fade">
         <h4>依赖要求</h4>
-        <p style="color:var(--c4);font-size:.88rem">Python ≥ 3.11 &middot; GROBID 服务（或使用 OpenDataLoader） &middot; Java 11+（使用 OpenDataLoader 时需要） &middot; GPU 可选（用于 SAM2 / Gemma 加速）</p>
+        <p style="color:var(--c4);font-size:.88rem">Python ≥ 3.11 &middot; GROBID 服务（或使用 OpenDataLoader） &middot; Java 11+（使用 OpenDataLoader 时需要） &middot; GPU 可选（用于 SAM2 / 本地大模型 加速）</p>
       </div>
     </div>
   </div>
@@ -997,8 +997,8 @@ python -m rlpe --pdf-dir data/pdfs --work-dir work</pre>
     </div>
 
     <div class="faq-list">
-      <details class="fade"><summary data-lang="zh">Gemma 4 加载失败怎么办？</summary><summary data-lang="en" style="display:none">What if Gemma 4 fails to load?</summary><summary data-lang="ja" style="display:none">Gemma 4の読み込みに失敗した場合？</summary><div class="faq-body"><p data-lang="zh">检查 <code>gemma_model_path</code> 是否正确、模型目录是否完整、Transformers 版本是否支持该模型类型。如果显存不足，可以开启 4-bit 量化（默认开启）。</p><p data-lang="en" style="display:none">Check that gemma_model_path is correct, the model directory is complete, and the Transformers version supports the model. Enable 4-bit quantization if VRAM is limited (enabled by default).</p><p data-lang="ja" style="display:none">gemma_model_pathが正しいか、モデルディレクトリが完全か、Transformersのバージョンがモデルをサポートしているかを確認してください。</p></div></details>
-      <details class="fade"><summary data-lang="zh">CUDA OOM 怎么办？</summary><summary data-lang="en" style="display:none">How to handle CUDA OOM?</summary><summary data-lang="ja" style="display:none">CUDA OOMの対処法？</summary><div class="faq-body"><p data-lang="zh">降低并发数、关闭 Gemma 或降低调用规模、关闭 bfloat16 或调整量化策略。建议先用小样本（5–10 篇）试跑确认资源占用。</p><p data-lang="en" style="display:none">Reduce concurrency, disable Gemma or reduce call scale, disable bfloat16, or adjust quantization strategy. Test with a small sample (5–10 papers) first.</p><p data-lang="ja" style="display:none">並列数を減らす、Gemmaを無効にする、bfloat16を無効にする、量子化戦略を調整するなどの対処があります。</p></div></details>
+      <details class="fade"><summary data-lang="zh">本地大模型加载失败怎么办？</summary><summary data-lang="en" style="display:none">What if the local LLM fails to load?</summary><summary data-lang="ja" style="display:none">ローカルLLMの読み込みに失敗した場合？</summary><div class="faq-body"><p data-lang="zh">检查 <code>local_model_path</code> 是否正确、模型目录是否完整、Transformers 版本是否支持该模型类型。如果显存不足，可以开启 4-bit 量化（默认开启）。</p><p data-lang="en" style="display:none">Check that local_model_path is correct, the model directory is complete, and the Transformers version supports the model. Enable 4-bit quantization if VRAM is limited (enabled by default).</p><p data-lang="ja" style="display:none">local_model_pathが正しいか、モデルディレクトリが完全か、Transformersのバージョンがモデルをサポートしているかを確認してください。</p></div></details>
+      <details class="fade"><summary data-lang="zh">CUDA OOM 怎么办？</summary><summary data-lang="en" style="display:none">How to handle CUDA OOM?</summary><summary data-lang="ja" style="display:none">CUDA OOMの対処法？</summary><div class="faq-body"><p data-lang="zh">降低并发数、关闭本地大模型或降低调用规模、关闭 bfloat16 或调整量化策略。建议先用小样本（5–10 篇）试跑确认资源占用。</p><p data-lang="en" style="display:none">Reduce concurrency, disable the local LLM or reduce call scale, disable bfloat16, or adjust quantization strategy. Test with a small sample (5–10 papers) first.</p><p data-lang="ja" style="display:none">並列数を減らす、ローカルLLMを無効にする、bfloat16を無効にする、量子化戦略を調整するなどの対処があります。</p></div></details>
       <details class="fade"><summary data-lang="zh">panel 裁剪效果不好怎么办？</summary><summary data-lang="en" style="display:none">What if panel cropping is poor?</summary><summary data-lang="ja" style="display:none">パネル切り抜きの品質が悪い場合？</summary><div class="faq-body"><p data-lang="zh">检查 <code>output/figures/regions</code> 目录中的中间产物，调整分割相关阈值、图片 DPI 或 SAM2 参数（<code>min_panel_score</code>、<code>render_dpi</code>）。</p><p data-lang="en" style="display:none">Check intermediate results in output/figures/regions, adjust segmentation thresholds, image DPI, or SAM2 parameters (min_panel_score, render_dpi).</p><p data-lang="ja" style="display:none">output/figures/regionsの中間結果を確認し、分割閾値、DPI、SAM2パラメータを調整してください。</p></div></details>
       <details class="fade"><summary data-lang="zh">支持哪些 PDF 格式？</summary><summary data-lang="en" style="display:none">Which PDF formats are supported?</summary><summary data-lang="ja" style="display:none">対応PDF形式は？</summary><div class="faq-body"><p data-lang="zh">支持几乎所有常见学术 PDF 格式，包括数字原生 PDF 和扫描版 PDF（需 OCR 支持）。对于老文献的扫描版，建议使用 OpenDataLoader 的 hybrid OCR 模式或提高渲染 DPI。</p><p data-lang="en" style="display:none">Supports almost all common academic PDF formats, including born-digital and scanned PDFs (OCR required). For older scanned literature, use OpenDataLoader's hybrid OCR mode or increase render DPI.</p><p data-lang="ja" style="display:none">デジタルPDFとスキャンPDFの両方に対応。古いスキャン文献にはOpenDataLoaderのハイブリッドOCRモードを推奨。</p></div></details>
       <details class="fade"><summary data-lang="zh">可以处理非放射虫的文献吗？</summary><summary data-lang="en" style="display:none">Can it handle non-radiolarian literature?</summary><summary data-lang="ja" style="display:none">放散虫以外の文献も処理可能？</summary><div class="faq-body"><p data-lang="zh">RLPE 的设计是针对放射虫图版优化的，但底层技术（版面分析、面板分割、OCR、NER）具有通用性。通过自定义训练数据和调整匹配规则，可以适配其他微体化石类型（如有孔虫、硅藻、钙质超微化石等）。</p><p data-lang="en" style="display:none">RLPE is optimized for radiolarian plates, but the underlying tech (layout analysis, panel segmentation, OCR, NER) is general-purpose. With custom training data and rule adjustments, it can be adapted to other microfossil types (foraminifera, diatoms, calcareous nannofossils, etc.).</p><p data-lang="ja" style="display:none">RLPEは放散虫図版に最適化されていますが、基盤技術は汎用的です。カスタム訓練データとルール調整により、他の微化石タイプにも適応可能です。</p></div></details>

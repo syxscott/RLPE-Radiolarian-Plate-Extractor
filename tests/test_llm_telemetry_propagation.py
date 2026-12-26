@@ -1,6 +1,6 @@
 """Regression tests for LLM telemetry propagation.
 
-These cover the case where ``apply_gemma_to_matches()`` was previously
+These cover the case where ``apply_llm_to_matches()`` was previously
 gating request_id / model_version / usage behind the failure branch (F17: cost telemetry removed).
 Successful high-confidence LLM calls must still propagate telemetry
 so /system/llm-status reports non-zero usage and cost.
@@ -41,11 +41,11 @@ def _patch_image_open(monkeypatch) -> None:
 
     fake_image_module = MagicMock()
     fake_image_module.open = lambda *_, **__: _FakeImage()
-    monkeypatch.setattr("rlpe.gemma_postprocess.Image", fake_image_module)
+    monkeypatch.setattr("rlpe.llm_postprocess.Image", fake_image_module)
 
 
 def test_successful_call_stamps_llm_telemetry(monkeypatch, tmp_path):
-    from rlpe.gemma_postprocess import apply_gemma_to_matches
+    from rlpe.llm_postprocess import apply_llm_to_matches
 
     runtime = MagicMock()
 
@@ -54,7 +54,7 @@ def test_successful_call_stamps_llm_telemetry(monkeypatch, tmp_path):
         "label": "3",
         "species": "Actinomma leptodermum",
         # 2026-10-24: the prompt contract includes the verdict; a MISSING
-        # verdict is stamped gemma_verdict_missing and skips the species
+        # verdict is stamped llm_verdict_missing and skips the species
         # write, so the fixture must carry it like a real payload does.
         "is_radiolarian": True,
         "confidence": 0.92,
@@ -65,7 +65,7 @@ def test_successful_call_stamps_llm_telemetry(monkeypatch, tmp_path):
     }
 
     monkeypatch.setattr(
-        "rlpe.gemma_postprocess.gemma_match_panel",
+        "rlpe.llm_postprocess.llm_match_panel",
         lambda **kwargs: out,
     )
     _patch_image_open(monkeypatch)
@@ -73,7 +73,7 @@ def test_successful_call_stamps_llm_telemetry(monkeypatch, tmp_path):
     panel = tmp_path / "panel.png"
     panel.write_bytes(b"\x89PNG\r\n\x1a\n")
     m = _make_match(panel)
-    apply_gemma_to_matches(
+    apply_llm_to_matches(
         runtime=runtime,
         matches=[m],
         caption_text="Plate 1. figs 3. Actinomma leptodermum",
@@ -86,14 +86,14 @@ def test_successful_call_stamps_llm_telemetry(monkeypatch, tmp_path):
     assert m.metadata["llm_model_version"] == "test-model"
     assert m.metadata["llm_usage"] == {"input_tokens": 1000, "output_tokens": 50}
     assert "llm_cost_cny" not in m.metadata
-    assert m.metadata["gemma_used"] is True
+    assert m.metadata["llm_used"] is True
     # No error / error_type keys must have been written on a successful call.
-    assert "gemma_error" not in m.metadata
-    assert "gemma_error_type" not in m.metadata
+    assert "llm_error" not in m.metadata
+    assert "llm_error_type" not in m.metadata
 
 
-def test_failed_call_keeps_gemma_error_but_still_records_telemetry(monkeypatch, tmp_path):
-    from rlpe.gemma_postprocess import apply_gemma_to_matches
+def test_failed_call_keeps_llm_error_but_still_records_telemetry(monkeypatch, tmp_path):
+    from rlpe.llm_postprocess import apply_llm_to_matches
 
     runtime = MagicMock()
 
@@ -110,7 +110,7 @@ def test_failed_call_keeps_gemma_error_but_still_records_telemetry(monkeypatch, 
     }
 
     monkeypatch.setattr(
-        "rlpe.gemma_postprocess.gemma_match_panel",
+        "rlpe.llm_postprocess.llm_match_panel",
         lambda **kwargs: out,
     )
     _patch_image_open(monkeypatch)
@@ -118,7 +118,7 @@ def test_failed_call_keeps_gemma_error_but_still_records_telemetry(monkeypatch, 
     panel = tmp_path / "panel.png"
     panel.write_bytes(b"\x89PNG\r\n\x1a\n")
     m = _make_match(panel)
-    apply_gemma_to_matches(
+    apply_llm_to_matches(
         runtime=runtime,
         matches=[m],
         caption_text="Plate 1.",
@@ -129,5 +129,5 @@ def test_failed_call_keeps_gemma_error_but_still_records_telemetry(monkeypatch, 
 
     assert m.metadata["llm_request_id"] == "req-fail-1"
     assert m.metadata["llm_model_version"] == "test-model"
-    assert m.metadata["gemma_error"] == "rate limited"
-    assert m.metadata["gemma_error_type"] == "RateLimit"
+    assert m.metadata["llm_error"] == "rate limited"
+    assert m.metadata["llm_error_type"] == "RateLimit"

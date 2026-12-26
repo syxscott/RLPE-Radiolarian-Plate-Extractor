@@ -54,7 +54,7 @@ def test_llm_first_preserves_cf_from_caption(tmp_path):
     }
     runtime = MagicMock()
     runtime.backend = backend
-    pipe.gemma_runtime = runtime
+    pipe.llm_runtime = runtime
     cap = CaptionRecord(
         paper_id="test", figure_id="fig6", caption=CAP, entities=[], figure_number="6", page_index=6
     )

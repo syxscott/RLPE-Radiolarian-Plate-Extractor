@@ -78,6 +78,23 @@ def _coerce_bool(value: object, *, field: str) -> bool:
     raise ValueError(f"{field} must be a boolean, got {value!r}")
 
 
+# Legacy extra-config keys kept working after the 2026-12-26 rename.
+# The LLM feature used to be called "gemma4"; operators may still have
+# old config files / saved settings carrying the old key names.
+_LEGACY_EXTRA_KEY_ALIASES = {
+    "use_gemma4": "use_llm",
+    "gemma_model_path": "local_model_path",
+    "gemma_timeout_sec": "local_model_timeout_sec",
+    "gemma_conf_threshold": "local_model_conf_threshold",
+    "gemma_prompt_lang": "local_model_prompt_lang",
+    "gemma_use_4bit": "local_model_use_4bit",
+    "gemma_bfloat16": "local_model_bfloat16",
+    "gemma_device_map": "local_model_device_map",
+    "gemma_init_error": "local_model_init_error",
+    "gemma_temperature": "llm_sampling_temperature",
+    "gemma_top_p": "llm_sampling_top_p",
+}
+
 # Recognised extra-config keys; any key outside this set triggers a warning.
 _KNOWN_EXTRA_KEYS = {
     "sam2_checkpoint",
@@ -89,22 +106,34 @@ _KNOWN_EXTRA_KEYS = {
     "matcher_checkpoint_path",
     "taxon_hf_model_path",
     "taxon_lexicon_path",
-    "use_gemma4",
+    "use_llm",
     "llm_backend",
+    # Legacy aliases — normalised onto the current keys in __post_init__.
+    "use_gemma4",
     "gemma_model_path",
-    "llama_model",
-    "llama_host",
-    "llama_timeout_sec",
-    "ollama_model",
-    "ollama_host",
     "gemma_timeout_sec",
     "gemma_conf_threshold",
     "gemma_prompt_lang",
     "gemma_use_4bit",
     "gemma_bfloat16",
     "gemma_device_map",
-    "use_geology_llm",
     "gemma_init_error",
+    "gemma_temperature",
+    "gemma_top_p",
+    "local_model_path",
+    "llama_model",
+    "llama_host",
+    "llama_timeout_sec",
+    "ollama_model",
+    "ollama_host",
+    "local_model_timeout_sec",
+    "local_model_conf_threshold",
+    "local_model_prompt_lang",
+    "local_model_use_4bit",
+    "local_model_bfloat16",
+    "local_model_device_map",
+    "use_geology_llm",
+    "local_model_init_error",
     # LLM cloud API (Anthropic-compatible, provider-agnostic)
     "llm_api_key",
     "llm_base_url",
@@ -287,7 +316,7 @@ _KNOWN_EXTRA_KEYS = {
     # whitelisting it, every ``--llm-stage-6`` run tripped the
     # unknown-extra-key warning.
     "llm_stage_6",
-    # LLM-first extraction (opt-in; default True when Gemma runtime is set)
+    # LLM-first extraction (opt-in; default True when LLM runtime is set)
     "use_llm_first",
     # Multi-modal geology vision (Commit 2 / Round 3)
     "use_geo_vision",
@@ -307,10 +336,10 @@ _KNOWN_EXTRA_KEYS = {
     "use_gbdb",
     "gbdb_db_path",
     "gbdb_max_occurrences",
-    # Audit 2026-09-07: read by llm_backends.py:2776/2778 (Gemma
+    # Audit 2026-09-07: read by llm_backends.py:2776/2778 (LLM
     # temperature / top_p sampling params). Previously missing.
-    "gemma_temperature",
-    "gemma_top_p",
+    "llm_sampling_temperature",
+    "llm_sampling_top_p",
     # Phase 61 Plan 4 (Bug 4.3): reproducible-runs knob. When True, every
     # LLM backend sets temperature=0.0 / do_sample=False and seeds the
     # Python + numpy + torch RNGs so two consecutive runs on the same
@@ -511,6 +540,19 @@ class PipelineConfig:
                 explicit.add(name)
 
     def __post_init__(self) -> None:
+        # 2026-12-26 (rename): the LLM feature used to be called
+        # "gemma4". Old config files and saved settings still carry the
+        # legacy key names, so map them onto the current ones before
+        # anything else reads ``extra``. An explicit new-style key always
+        # wins over the legacy one.
+        for _legacy, _current in _LEGACY_EXTRA_KEY_ALIASES.items():
+            if _legacy not in self.extra:
+                continue
+            _value = self.extra[_legacy]
+            if _current not in self.extra:
+                self.extra[_current] = _value
+            del self.extra[_legacy]
+            logger.warning("Config key %r is deprecated; use %r instead.", _legacy, _current)
         # Phase 38: type coercion for fields that come in as strings
         # from YAML / JSON configs. Without this, ``PipelineConfig(
         # num_workers="4")`` (string from yaml.safe_load) bypasses the

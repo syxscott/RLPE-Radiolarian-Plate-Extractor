@@ -122,7 +122,7 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
                 _compat.RESULT_CACHE[job_id]["stage"] = "构建配置…"
 
         # Build extra config, allowing the web client to inject LLM options.
-        extra: dict[str, Any] = {"use_gemma4": False}
+        extra: dict[str, Any] = {"use_llm": False}
         # Audit 2026-10-22: the PBDB endpoint is caller-supplied and
         # the pipeline makes outbound HTTP requests to it
         # (``rlpe.paleodb`` → ``urllib.request.urlopen``). Re-run the
@@ -167,7 +167,7 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
             "llama_timeout_sec",
             "ollama_host",
             "ollama_model",
-            "gemma_timeout_sec",
+            "local_model_timeout_sec",
             # PDF figure extractor
             "use_opendataloader",
             # LLM 5-stage engine toggles
@@ -206,10 +206,10 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
             # JobOptions fields were collected by the web form and read
             # by the pipeline from ``config.extra`` — but were missing
             # from this forwarding list, so the web path silently
-            # dropped them (the CLI forwards both). gemma_conf_threshold
+            # dropped them (the CLI forwards both). local_model_conf_threshold
             # is read at pipeline.py:6949; llm_prompt_lang at
             # pipeline.py:5708/6106.
-            "gemma_conf_threshold",
+            "local_model_conf_threshold",
             "llm_prompt_lang",
             # 2026-12-13: declared on JobOptions and read from
             # config.extra by the pipeline, but missing from this
@@ -229,8 +229,8 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
             extra["paleodb_cache_dir"] = _compat._safe_paleodb_cache_dir(
                 str(options["paleodb_cache_dir"])
             )
-        if options.get("use_gemma4"):
-            extra["use_gemma4"] = True
+        if options.get("use_llm"):
+            extra["use_llm"] = True
         # Audit 2026-09-05 (tier3-D2): mirror the CLI's implicit
         # llm_enhanced_mode opt-in (cli.py). ``use_geo_vision`` defaults
         # to True in JobOptions while ``llm_enhanced_mode`` defaults to
@@ -360,7 +360,10 @@ def _run_job(job_id: str, pdf_path: Path, options: dict[str, Any] | None = None)
         }:
             from ..llm_backends import FallbackHandler
 
-            handler = FallbackHandler(default_action=extra.get("llm_fallback_default", "rules"))
+            _default_action = str(extra.get("llm_fallback_default", "rules"))
+            if _default_action == "gemma4":  # legacy spelling
+                _default_action = "llm"
+            handler = FallbackHandler(default_action=_default_action)
 
             def _web_fallback_popup(error_info: dict[str, Any]) -> str:
                 import threading

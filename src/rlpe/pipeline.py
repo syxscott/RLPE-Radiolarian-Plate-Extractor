@@ -70,7 +70,7 @@ from ._pipeline.workers import (
 # --- Pre-filters for non-specimen content ----------------------------------
 # ``_looks_like_placeholder_caption`` lives in ``text_filters`` so the
 # evaluation harness and unit tests can import it without dragging in
-# the torch/gemma/paddleocr chain pulled by the full pipeline.
+# the torch/LLM/paddleocr chain pulled by the full pipeline.
 from .association import (
     _TAXON_STOP_WORDS,
     _iou,
@@ -82,7 +82,6 @@ from .association import (
 from .config import PipelineConfig, data_outbound_policy_of
 from .converters import match_result_from_dict
 from .engine_mix import engine_mix
-from .gemma_postprocess import apply_gemma_to_matches, build_gemma_backend_from_config
 from .geology_extraction import (
     ages_consistent,
     build_knowledge_graph,
@@ -105,6 +104,7 @@ from .llm_backends import (
     resolve_llm_base_url,
     resolve_llm_model,
 )
+from .llm_postprocess import apply_llm_to_matches, build_llm_backend_from_config
 from .ocr import OCRBackend, normalize_ocr_tokens
 from .paper_metadata_cleanup import looks_like_garbage_title
 from .preprocess import imread_unicode, imwrite_unicode, set_decode_cache_limit_mb
@@ -166,7 +166,7 @@ logger = _logging.getLogger(__name__)
 # audit 2026-08-01 (D2): module-level lock serialising the
 # "switch to local fallback backend" path. ``_switch_to_fallback_backend``
 # builds a new local model runtime and reassigns it onto
-# ``self.gemma_runtime`` + ``self.semantic_engine.backend``. Without a lock
+# ``self.llm_runtime`` + ``self.semantic_engine.backend``. Without a lock
 # N worker threads can each catch a ``FallbackRecommendedError`` at
 # once and each spin up their own copy of the model — a fast path
 # to OOM on a single-GPU box. A plain ``threading.Lock`` is enough

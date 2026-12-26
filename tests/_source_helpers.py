@@ -193,7 +193,14 @@ RANGE_CHART_MODULE_ORDER = (
 OCR_MODULE_ORDER = ("tokens", "backend", "_backend_helpers")
 SEGMENTATION_MODULE_ORDER = ("caption", "config", "preprocess", "segmenter")
 PALEO_RECONSTRUCTION_MODULE_ORDER = ("data", "rotation", "service")
-CLI_MODULE_ORDER = ("parser", "_parser_build", "_parser_gbdb", "config", "runtime")
+CLI_MODULE_ORDER = (
+    "parser",
+    "_parser_build",
+    "_parser_gbdb",
+    "_parser_llm",
+    "config",
+    "runtime",
+)
 METRICS_MODULE_ORDER = ("normalization", "report", "evaluate", "compare", "stats")
 
 

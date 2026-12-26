@@ -14,7 +14,7 @@ class SemanticLlmHybridMixin:
         _llm_first_extract: Any
         _recover_bboxes_via_segmentation: Any
         config: Any
-        gemma_runtime: Any
+        llm_runtime: Any
         semantic_engine: Any
 
     def _try_llm_first_region(
@@ -35,7 +35,7 @@ class SemanticLlmHybridMixin:
         """Try the whole-figure LLM path and enrich any accepted rows."""
         # ---- LLM-first path (try before anything else) -------------------------
         use_llm_first = bool(self.config.extra.get("use_llm_first", True))
-        if use_llm_first and self.gemma_runtime is not None:
+        if use_llm_first and self.llm_runtime is not None:
             llm_results = self._llm_first_extract(
                 paper_id=paper_id,
                 figure_id=figure_id,
@@ -373,7 +373,7 @@ class SemanticLlmHybridMixin:
                                     metadata={
                                         "extraction_method": "llm_first",
                                         "llm_backend": getattr(
-                                            self.gemma_runtime,
+                                            self.llm_runtime,
                                             "backend_name",
                                             "unknown",
                                         ),

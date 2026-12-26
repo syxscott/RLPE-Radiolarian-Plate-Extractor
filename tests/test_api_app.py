@@ -92,7 +92,7 @@ def test_review_correction_accepts_minimal_payload(client: TestClient) -> None:
 
 def test_job_options_rejects_invalid_fallback(client: TestClient) -> None:
     """JobOptions._validate_fallback restricts the fallback to
-    {gemma4, rules, stop, retry}. Anything else should fail with 422.
+    {llm, rules, stop, retry}. Anything else should fail with 422.
     """
     with pytest.raises(ValueError):
         JobOptions(llm_fallback_default="not-a-valid-fallback")
@@ -100,7 +100,7 @@ def test_job_options_rejects_invalid_fallback(client: TestClient) -> None:
 
 def test_job_options_accepts_valid_fallback() -> None:
     """All four documented values are accepted."""
-    for fb in ("gemma4", "rules", "stop", "retry"):
+    for fb in ("llm", "rules", "stop", "retry"):
         opts = JobOptions(llm_fallback_default=fb)
         assert opts.llm_fallback_default == fb
 

@@ -100,7 +100,7 @@ case "${MODE}" in
         exec python scripts/pipeline/run_pipeline.py \
             --pdf-dir "${PDF_DIR}" \
             --work-dir "${WORK_DIR}" \
-            --use-gemma4 \
+            --use-llm \
             --llm-backend MiniMax \
             "$@"
         ;;

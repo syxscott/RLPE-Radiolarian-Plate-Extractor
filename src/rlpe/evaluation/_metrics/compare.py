@@ -17,7 +17,7 @@ def compare_before_after(
     predictions against gold labels.
 
     Reports panel match accuracy before/after, the delta, and the mean
-    Gemma/LLM confidence in the "after" set.
+    LLM/LLM confidence in the "after" set.
 
     Round 9 (Bug-M2): the merge key is ``(paper_id, figure_id, panel_id)``,
     NOT ``(paper_id, figure_id, panel_path)``. The legacy implementation
@@ -38,15 +38,18 @@ def compare_before_after(
     df_a = pd.DataFrame(after_rows).copy()
     df_g = pd.DataFrame(gold_rows).copy()
 
-    # Flatten ``metadata.gemma_confidence`` (and a couple other common
+    # Flatten ``metadata.llm_confidence`` (and a couple other common
     # metadata fields) into top-level columns so the merge+aggregation
-    # code can read them directly. Without this, ``gemma_confidence``
+    # code can read them directly. Without this, ``llm_confidence``
     # would be buried in a ``metadata`` dict column and the agg below
     # would silently fall back to 0.0.
     for df in (df_b, df_a):
         if "metadata" in df.columns:
             md = df["metadata"].apply(lambda x: x if isinstance(x, dict) else {})
-            df["gemma_confidence"] = md.apply(lambda x: x.get("gemma_confidence"))
+            # Legacy alias for rows exported before the 2026-12-26 rename.
+            df["llm_confidence"] = md.apply(
+                lambda x: x.get("llm_confidence", x.get("gemma_confidence"))
+            )
 
     # Audit 2026-09-01 CR-27: normalise ``panel_id`` on both pred
     # frames and the gold frame before merging. Without this,
@@ -157,22 +160,22 @@ def compare_before_after(
         else 0.0
     )
 
-    # gemma_confidence is flattened from metadata above (only on the
+    # llm_confidence is flattened from metadata above (only on the
     # after-side), so it doesn't get a _after suffix — pandas only
     # suffixes overlapping non-key columns. Fall back to the suffixed
     # name if a caller pre-flattened and renamed explicitly.
-    if "gemma_confidence_after" in merged.columns:
-        gemma_col = "gemma_confidence_after"
-    elif "gemma_confidence" in merged.columns:
-        gemma_col = "gemma_confidence"
+    if "llm_confidence_after" in merged.columns:
+        llm_col = "llm_confidence_after"
+    elif "llm_confidence" in merged.columns:
+        llm_col = "llm_confidence"
     else:
-        gemma_col = None
-    gemma_mean = float(merged[gemma_col].fillna(0).mean()) if gemma_col else 0.0
+        llm_col = None
+    llm_mean = float(merged[llm_col].fillna(0).mean()) if llm_col else 0.0
 
     return {
         "n_samples": int(len(merged)),
         "match_acc_before": round(before_acc, 4),
         "match_acc_after": round(after_acc, 4),
         "match_improvement": round(after_acc - before_acc, 4),
-        "gemma_confidence_mean": round(gemma_mean, 4),
+        "llm_confidence_mean": round(llm_mean, 4),
     }

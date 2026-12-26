@@ -17,11 +17,11 @@ Bugs fixed (file:line):
       longitude hemisphere markers. Latitude marker 'S' should never
       flip a longitude. Fix: longitude only accepts 'W'.
 
-  Gemma fallback race (pipeline.py:3456-3457):
-      ``self._fallback_gemma_runtime = self._build_local_gemma_fallback()``
+  LLM fallback race (pipeline.py:3456-3457):
+      ``self._fallback_llm_runtime = self._build_local_llm_fallback()``
       was outside any lock. Two concurrent workers could both see
       None, both build the multi-GB model, and OOM. Fix: double-
-      checked locking under self._gemma_lock.
+      checked locking under self._llm_lock.
 
   cv2.imwrite return value (pipeline.py:2866):
       cv2.imwrite returns False on failure but the previous code
@@ -149,23 +149,23 @@ def test_geo_coords_rejects_S_as_longitude():
         assert result.longitude == 110, f"longitude was incorrectly negated; got {result.longitude}"
 
 
-# --- 3) Gemma fallback race protection -----------------------------------
+# --- 3) LLM fallback race protection -----------------------------------
 
 
-def test_gemma_fallback_uses_double_checked_lock():
-    """pipeline.py: the lazy init of ``self._fallback_gemma_runtime``
-    must be under ``self._gemma_lock`` so two concurrent LLM-
+def test_llm_fallback_uses_double_checked_lock():
+    """pipeline.py: the lazy init of ``self._fallback_llm_runtime``
+    must be under ``self._llm_lock`` so two concurrent LLM-
     fallback workers don't both build the multi-GB model."""
     src = pipeline_module_source("semantic_stages")
-    # Locate the gemma4 branch and verify the lock pattern.
-    idx = src.find('action == "gemma4"')
-    assert idx > 0, "Could not find gemma4 fallback branch"
+    # Locate the llm branch and verify the lock pattern.
+    idx = src.find('action == "llm"')
+    assert idx > 0, "Could not find llm fallback branch"
     # Take the next 800 chars (the assignment block)
     window = src[idx : idx + 1200]
-    assert "self._gemma_lock" in window, (
-        "self._gemma_lock must guard the _fallback_gemma_runtime "
+    assert "self._llm_lock" in window, (
+        "self._llm_lock must guard the _fallback_llm_runtime "
         "lazy init. Without the lock, two concurrent llm-fallback "
-        "workers can both call _build_local_gemma_fallback() and OOM "
+        "workers can both call _build_local_llm_fallback() and OOM "
         "the box."
     )
     # Verify double-checked pattern (two `is None` checks)

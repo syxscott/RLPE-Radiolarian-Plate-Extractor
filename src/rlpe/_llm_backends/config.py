@@ -141,9 +141,11 @@ def build_anthropic_compat_backend(extra: dict[str, Any]) -> AnthropicCompatBack
         enable_thinking=_coerce_bool(extra.get("llm_enable_thinking"), default=False),
         timeout_sec=_coerce_int(extra.get("llm_timeout_sec"), default=120, name="llm_timeout_sec"),
         temperature=_coerce_float(
-            extra.get("gemma_temperature"), default=0.1, name="gemma_temperature"
+            extra.get("llm_sampling_temperature"), default=0.1, name="llm_sampling_temperature"
         ),
-        top_p=_coerce_float(extra.get("gemma_top_p"), default=0.9, name="gemma_top_p"),
+        top_p=_coerce_float(
+            extra.get("llm_sampling_top_p"), default=0.9, name="llm_sampling_top_p"
+        ),
         max_retries=_coerce_int(extra.get("llm_max_retries"), default=3, name="llm_max_retries"),
         max_concurrent=_coerce_int(
             extra.get("llm_max_concurrent"), default=8, name="llm_max_concurrent"

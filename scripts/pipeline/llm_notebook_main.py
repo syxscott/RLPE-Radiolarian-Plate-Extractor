@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 """
-Notebook-style main script for quick Gemma4 integration test.
+Notebook-style main script for quick local-LLM integration test.
 """
 
 import sys
@@ -14,12 +14,12 @@ if str(SRC) not in sys.path:
 
 from PIL import Image
 
-from rlpe.gemma_postprocess import (
-    GEMMA_SYSTEM_PROMPT_EN,
-    GEMMA_SYSTEM_PROMPT_ZH,
-    gemma_match_panel,
-    load_gemma4_model,
-    load_gemma4_ollama,
+from rlpe.llm_postprocess import (
+    LLM_SYSTEM_PROMPT_EN,
+    LLM_SYSTEM_PROMPT_ZH,
+    llm_match_panel,
+    load_local_model,
+    load_ollama_llm,
 )
 
 CONFIG = {
@@ -27,9 +27,9 @@ CONFIG = {
     "MODEL_PATH": "/home/user/models/gemma-4-E4B",  # transformers模式下使用
     "OLLAMA_MODEL": "gemma-4-31b-it",  # ollama模式下使用
     "OLLAMA_HOST": "http://127.0.0.1:11434",
-    "use_gemma4": True,
-    "gemma_conf_threshold": 0.70,
-    "gemma_system_prompt_lang": "zh",
+    "use_llm": True,
+    "local_model_conf_threshold": 0.70,
+    "llm_system_prompt_lang": "zh",
     "single_test_only": True,
     "single_panel_path": "/data/rlpe/panels/panel_01.png",
     "single_caption_text": "Fig. 3. (A) Actinomma leptodermum ... (B) Spongodiscus sp. ...",
@@ -39,11 +39,11 @@ CONFIG = {
 
 def build_runtime_from_config(cfg: dict):
     if str(cfg.get("LLM_BACKEND", "transformers")).lower() == "ollama":
-        return load_gemma4_ollama(
+        return load_ollama_llm(
             model_name=cfg.get("OLLAMA_MODEL") or cfg.get("MODEL_PATH"),
             host=cfg.get("OLLAMA_HOST", "http://127.0.0.1:11434"),
         )
-    return load_gemma4_model(
+    return load_local_model(
         model_path=cfg["MODEL_PATH"],
         use_4bit=True,
         bfloat16=True,
@@ -53,12 +53,12 @@ def build_runtime_from_config(cfg: dict):
 
 def run_single_test(cfg: dict, runtime):
     prompt = (
-        GEMMA_SYSTEM_PROMPT_ZH
-        if cfg.get("gemma_system_prompt_lang", "zh") == "zh"
-        else GEMMA_SYSTEM_PROMPT_EN
+        LLM_SYSTEM_PROMPT_ZH
+        if cfg.get("llm_system_prompt_lang", "zh") == "zh"
+        else LLM_SYSTEM_PROMPT_EN
     )
     with Image.open(cfg["single_panel_path"]) as im:
-        result = gemma_match_panel(
+        result = llm_match_panel(
             runtime=runtime,
             panel_image=im.convert("RGB"),
             caption_text=cfg["single_caption_text"],
@@ -70,8 +70,8 @@ def run_single_test(cfg: dict, runtime):
 
 
 def main() -> int:
-    if not CONFIG.get("use_gemma4", False):
-        print("Gemma disabled in CONFIG.")
+    if not CONFIG.get("use_llm", False):
+        print("LLM disabled in CONFIG.")
         return 0
     runtime = build_runtime_from_config(CONFIG)
     if CONFIG.get("single_test_only", True):

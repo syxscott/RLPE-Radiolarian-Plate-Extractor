@@ -1399,7 +1399,7 @@ def test_worker_gpu_id_normalizes_devices(tmp_path):
     assert cfg.extra["gpu_id"] == 2
 ```
 
-For OCR and Gemma, the scheduler tests assert that the child environment contains `CUDA_VISIBLE_DEVICES=<physical_id>`; no model code change is required because both libraries honor the mask.
+For OCR and the local LLM, the scheduler tests assert that the child environment contains `CUDA_VISIBLE_DEVICES=<physical_id>`; no model code change is required because both libraries honor the mask.
 
 - [ ] **Step 5: Run device tests**
 

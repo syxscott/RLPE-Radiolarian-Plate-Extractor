@@ -535,14 +535,14 @@ def test_batch_telemetry_untouched_when_batching_disabled():
 def test_collect_llm_usage_reads_batch_counters_from_shared_backend():
     """The run-level sidecar path must surface the batch counters.
 
-    ``_collect_llm_usage`` reads ``gemma_runtime.backend`` while the batch
+    ``_collect_llm_usage`` reads ``llm_runtime.backend`` while the batch
     loops bump ``semantic_engine.backend``. The real pipeline wires both to
     the same object, so the counters must be visible through the collector
     that writes ``output/manifests/llm_usage.json``.
     """
     pipe = _make_pipe_with_fake_engine(batch_size=4)
-    pipe.gemma_runtime = mock.MagicMock()
-    pipe.gemma_runtime.backend = pipe.semantic_engine.backend
+    pipe.llm_runtime = mock.MagicMock()
+    pipe.llm_runtime.backend = pipe.semantic_engine.backend
     rows = _make_rows(9)
     pipe._apply_llm_stage4(rows, caption_pairs=[], caption_text="p1", region_img=None)
     usage = pipe._collect_llm_usage()

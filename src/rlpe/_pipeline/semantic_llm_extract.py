@@ -11,7 +11,7 @@ class SemanticLlmExtractMixin:
         _LLM_FIRST_SINGLE_PANEL_MIN_CONF: Any
         _LLM_FIRST_SYSTEM_PROMPT: Any
         _support_context: Any
-        gemma_runtime: Any
+        llm_runtime: Any
 
     def _llm_first_extract(
         self,
@@ -29,19 +29,19 @@ class SemanticLlmExtractMixin:
         On success, the caller should use these results directly and skip
         the classical segmentation→OCR→matching pipeline.
         """
-        # 2026-09-11 (LLM-first revival): ``self.gemma_runtime`` is a
-        # bare ``GemmaRuntime`` dataclass that has NEVER carried an
+        # 2026-09-11 (LLM-first revival): ``self.llm_runtime`` is a
+        # bare ``LLMRuntime`` dataclass that has NEVER carried an
         # ``infer_panel`` method — the previous call raised
         # AttributeError on every invocation and the except below
         # swallowed it at DEBUG level, silently reducing the entire
         # LLM-first path to dead code. Delegate through
         # ``.backend.infer_panel`` exactly like
-        # ``gemma_postprocess.gemma_match_panel`` does. A runtime-shaped
+        # ``llm_postprocess.llm_match_panel`` does. A runtime-shaped
         # object that itself carries ``infer_panel`` (legacy test/caller
         # shape) is accepted via duck typing.
-        backend = getattr(self.gemma_runtime, "backend", None)
-        if backend is None and hasattr(self.gemma_runtime, "infer_panel"):
-            backend = self.gemma_runtime
+        backend = getattr(self.llm_runtime, "backend", None)
+        if backend is None and hasattr(self.llm_runtime, "infer_panel"):
+            backend = self.llm_runtime
         if backend is None:
             return None
 

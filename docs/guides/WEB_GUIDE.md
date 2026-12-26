@@ -67,7 +67,7 @@ python3 bin/run_web_server.py
   - 推荐 0.8 (保留高质量 Panel)
 
 **LLM 增强选项** (可选):
-- 勾选 "启用 Gemma 4 后处理增强" 来使用多模态 AI 辅助
+- 勾选 "启用本地大模型后处理增强" 来使用多模态 AI 辅助
 - 选择 LLM 后端:
   - **Transformers**: 需要 GPU，本地加载模型
   - **Ollama**: 使用 Ollama 管理本地模型
@@ -273,7 +273,7 @@ service_work/
 ### Q: 如何使用 GPU 加速？
 **A**:
 1. 确保已安装 CUDA/cuDNN
-2. 启用 Gemma 4 增强
+2. 启用本地大模型增强
 3. 选择 "Transformers" LLM 后端
 4. 检查 `nvidia-smi` 确认 GPU 可见
 
@@ -291,7 +291,7 @@ service_work/
 
 ### 初期验证 (10-20 篇 PDF)
 1. 上传 10-20 篇代表性论文
-2. 配置基础参数 (不启用 Gemma)
+2. 配置基础参数 (不启用 LLM)
 3. 观察 `output/panels/` 中的分割效果
 4. 在结果表格中审查 2-3 个样本
 5. 检查置信度分布
@@ -303,7 +303,7 @@ service_work/
 4. 统计错误率和 Panel 检测成功率
 
 ### 启用 LLM 增强 (全量批处理)
-1. 配置 Gemma 4 后端
+1. 配置本地大模型后端
 2. 启用地质信息提取 (可选)
 3. 全量处理所有论文
 4. 导出结果进行最终审核

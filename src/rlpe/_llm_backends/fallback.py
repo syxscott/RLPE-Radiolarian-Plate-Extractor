@@ -16,14 +16,27 @@ logger = logging.getLogger("rlpe.llm_backends")
 # =============================================================================
 
 # Type alias for the action the handler returns.
-FallbackAction = str  # one of: "gemma4", "rules", "stop", "retry"
+FallbackAction = str  # one of: "llm", "rules", "stop", "retry"
+
+# Legacy action names accepted for backward compatibility. The old
+# "gemma4" action meant 'switch to the local model backend'.
+LEGACY_FALLBACK_ACTIONS = {"gemma4": "llm"}
+
+
+def normalize_fallback_action(action: str) -> str:
+    """Map a legacy fallback action name onto its current name.
+
+    Unknown values are returned unchanged so the caller can apply its
+    own default policy.
+    """
+    return LEGACY_FALLBACK_ACTIONS.get(str(action), action)
 
 
 def cli_fallback_prompt(error_info: dict[str, Any]) -> FallbackAction:
     """Default CLI fallback: print to stderr, read from stdin.
 
     Designed for terminal use; safe to call from background threads because
-    the surrounding pipeline holds a lock around the Gemma call.
+    the surrounding pipeline holds a lock around the LLM call.
 
     Audit L3: if stdin is NOT a TTY (e.g. running under the API server,
     a CI job, or any background context), ``input()`` would block
@@ -40,7 +53,7 @@ def cli_fallback_prompt(error_info: dict[str, Any]) -> FallbackAction:
         raise RuntimeError(
             "llm_interactive=True but stdin is not a TTY; "
             "cannot prompt for fallback action in a non-interactive "
-            "context. Set llm_fallback_default='rules' or 'gemma4' "
+            "context. Set llm_fallback_default='rules' or 'llm' "
             "instead, or unset llm_interactive."
         )
     _sys.stderr.write(
@@ -52,7 +65,7 @@ def cli_fallback_prompt(error_info: dict[str, Any]) -> FallbackAction:
         f"  context : {error_info.get('context', '(no context)')}\n"
         "=" * 70 + "\n"
         "Choose fallback action:\n"
-        "  [1] gemma4  -> switch to local Gemma4 backend (if available)\n"
+        "  [1] llm    -> switch to the local LLM backend (if available)\n"
         "  [2] rules   -> skip LLM, keep rule-pipeline results\n"
         "  [3] stop    -> abort the whole pipeline\n"
         "  [4] retry   -> retry the same LLM call once\n"
@@ -63,9 +76,7 @@ def cli_fallback_prompt(error_info: dict[str, Any]) -> FallbackAction:
         choice = input().strip()
     except EOFError:
         return "rules"
-    return {"1": "gemma4", "2": "rules", "3": "stop", "4": "retry", "": "rules"}.get(
-        choice, "rules"
-    )
+    return {"1": "llm", "2": "rules", "3": "stop", "4": "retry", "": "rules"}.get(choice, "rules")
 
 
 class FallbackCancelled(BaseException):
@@ -93,7 +104,7 @@ class FallbackHandler:
     Modes
     -----
     - Interactive (CLI / Web popup): register an ``on_error`` callback that
-      returns one of ``"gemma4" | "rules" | "stop" | "retry"``.
+      returns one of ``"llm" | "rules" | "stop" | "retry"``.
     - Headless: ``default_action`` is used automatically (default: ``"rules"``).
 
     Usage
@@ -127,7 +138,8 @@ class FallbackHandler:
                 action = self.default_action
         else:
             action = self.default_action
-        action = action if action in {"gemma4", "rules", "stop", "retry"} else self.default_action
+        action = normalize_fallback_action(action)
+        action = action if action in {"llm", "rules", "stop", "retry"} else self.default_action
         with self._lock:
             self.last_action = action
         return action

@@ -1,6 +1,6 @@
 """Lightweight, dependency-free text filters.
 
-This module is intentionally torch-/gemma-/paddleocr-free so that the
+This module is intentionally torch-/LLM-/paddleocr-free so that the
 evaluation harness (``scripts/eval/evaluate.py``) and the unit tests
 covering placeholder detection can import it without paying the cost
 of the heavy pipeline imports. Keep the public surface small and
@@ -41,20 +41,20 @@ _PLACEHOLDER_CAPTION_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
 
 def matches_have_fallback_error(matches: list) -> bool:
     """Decide whether a list of panel matches has at least one "real"
-    gemma fallback error.
+    LLM fallback error.
 
     The metadata fields carry three distinct signals:
-      - ``gemma_error``: a real API or runtime failure
-      - ``gemma_fallback``: LLM returned a low-confidence verdict
+      - ``llm_error``: a real API or runtime failure
+      - ``llm_fallback``: LLM returned a low-confidence verdict
       - ``llm_rejected_non_radiolarian``: a normal "this isn't a specimen"
         answer, which is *not* an error
 
     The original method lived on ``RadiolarianPipeline`` and was tested
-    by importing the full pipeline (which drags in torch / gemma /
+    by importing the full pipeline (which drags in torch / LLM /
     paddleocr). Extracting it here keeps the test surface small and
     the import graph shallow.
 
-    NOTE: a real ``gemma_error`` ALWAYS triggers the fallback, even when
+    NOTE: a real ``llm_error`` ALWAYS triggers the fallback, even when
     ``llm_rejected_non_radiolarian`` is also set. The previous
     ``... and not llm_rejected_non_radiolarian`` guard masked real API
     failures whenever the response payload also said "not a specimen",
@@ -64,13 +64,16 @@ def matches_have_fallback_error(matches: list) -> bool:
     for m in matches:
         md = m.metadata or {}
         # Real API/runtime error → always trigger fallback.
-        if md.get("gemma_error"):
+        if md.get("llm_error"):
             return True
         # Low-confidence fallback signal → trigger UNLESS the same panel
         # was also rejected by LLM as "not a specimen" (in which case the
         # fallback flag is a benign side effect of stage 4's threshold,
         # not a real failure the operator can act on).
-        if md.get("gemma_fallback") and not md.get("llm_rejected_non_radiolarian"):
+        # Legacy alias kept for rows exported before the 2026-12-26 rename.
+        if (md.get("llm_fallback") or md.get("gemma_fallback")) and not md.get(
+            "llm_rejected_non_radiolarian"
+        ):
             return True
     return False
 

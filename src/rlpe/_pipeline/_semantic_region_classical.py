@@ -105,21 +105,21 @@ def _match_and_enrich_classical(
             )
             llm_diag["stage4_skipped"] = skip_reason
         if not skip_stage4:
-            with self._gemma_lock_if_needed():
+            with self._llm_lock_if_needed():
                 matches = self._apply_llm_stage4(
                     matches=matches,
                     caption_pairs=llm_caption_pairs,
                     caption_text=caption.caption or "",
                     region_img=region_img,
                 )
-    elif self.gemma_runtime is not None:
+    elif self.llm_runtime is not None:
         # Backward-compatible single-stage LLM fallback.
         # 2026-09-17 (speed fix A): use the conditional helper — the
-        # blanket _gemma_lock serialized every parallel figure worker
+        # blanket _llm_lock serialized every parallel figure worker
         # on one lock even for stateless API backends, nullifying the
         # parallel dispatch (py-spy: all workers queued on this line).
-        with self._gemma_lock_if_needed():
-            matches = self._apply_gemma_with_fallback(
+        with self._llm_lock_if_needed():
+            matches = self._apply_llm_with_fallback(
                 matches=matches,
                 caption_text=caption.caption or "",
                 ocr_labels=[tok.text for tok in ocr_tokens],
@@ -129,7 +129,7 @@ def _match_and_enrich_classical(
 
     # ---- LLM Stage 5 (cross-panel self-critique) ----------------------------
     if self.semantic_engine is not None and self.semantic_engine._stage_enabled(5) and matches:
-        with self._gemma_lock_if_needed():
+        with self._llm_lock_if_needed():
             matches = self._apply_llm_stage5(
                 matches=matches,
                 caption_pairs=llm_caption_pairs,

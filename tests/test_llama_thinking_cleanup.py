@@ -3,7 +3,7 @@
 Audit 2026-08-17: a live probe against
 ``/home/user/ollama-models/Qwen3.8-27B-Q4_K_M.gguf`` running on
 ``http://127.0.0.1:8080`` exposed two real bugs in
-``LlamaCppGemmaBackend._chat_completion``:
+``LlamaCppLLMBackend._chat_completion``:
 
 BUG-A: ``_build_text_prompt`` prepended a Gemma-era chat-template
 prefix ``assistant\n<think>\n`` that Qwen3's chat template echoed back
@@ -17,10 +17,10 @@ segment, the response blob contains a placeholder JSON inside the
 thinking block + the real JSON after it. The same "first JSON wins"
 problem reappeared.
 
-Fix: ``LlamaCppGemmaBackend._clean_response_text`` strips
+Fix: ``LlamaCppLLMBackend._clean_response_text`` strips
 ``<think>`` / ``<answer>`` / ``` fences and returns the LAST balanced
 JSON object (the real answer comes after the draft in Qwen3 output
-streams). ``_build_text_prompt`` no longer prepends the Gemma template.
+streams). ``_build_text_prompt`` no longer prepends the LLM template.
 
 These tests guard the helper so a future refactor doesn't reintroduce
 either bug.
@@ -33,7 +33,7 @@ import json
 import pytest
 
 from rlpe.llm_backends import (
-    LlamaCppGemmaBackend,
+    LlamaCppLLMBackend,
     _last_balanced_json_object,
 )
 
@@ -79,14 +79,14 @@ def test_last_balanced_json_nested_objects():
 
 
 # ---------------------------------------------------------------------------
-# LlamaCppGemmaBackend._clean_response_text — wrapper
+# LlamaCppLLMBackend._clean_response_text — wrapper
 # ---------------------------------------------------------------------------
 
 
 def test_clean_strips_think_block_and_picks_real_answer():
     """BUG-B live capture from /completion on Qwen3.8-27B."""
     response = '\n\n{\n  "species": "species name"\n}\n\n{\n  "species": "Ceratartia"\n}'
-    cleaned = LlamaCppGemmaBackend._clean_response_text(response)
+    cleaned = LlamaCppLLMBackend._clean_response_text(response)
     parsed = json.loads(cleaned)
     assert parsed["species"] == "Ceratartia"
 
@@ -96,21 +96,21 @@ def test_clean_strips_explicit_think_tags():
         "<think>The user asked for a species. The plate shows...</think>"
         '{"species": "Tricolocapsa", "confidence": 0.7}'
     )
-    cleaned = LlamaCppGemmaBackend._clean_response_text(response)
+    cleaned = LlamaCppLLMBackend._clean_response_text(response)
     parsed = json.loads(cleaned)
     assert parsed["species"] == "Tricolocapsa"
 
 
 def test_clean_strips_answer_tags():
     response = '<answer>{"species": "Pessagno", "confidence": 0.9}</answer>'
-    cleaned = LlamaCppGemmaBackend._clean_response_text(response)
+    cleaned = LlamaCppLLMBackend._clean_response_text(response)
     parsed = json.loads(cleaned)
     assert parsed["species"] == "Pessagno"
 
 
 def test_clean_strips_code_fences():
     response = '```json\n{"species": "Nassellaria", "confidence": 0.5}\n```'
-    cleaned = LlamaCppGemmaBackend._clean_response_text(response)
+    cleaned = LlamaCppLLMBackend._clean_response_text(response)
     parsed = json.loads(cleaned)
     assert parsed["species"] == "Nassellaria"
 
@@ -120,30 +120,30 @@ def test_clean_falls_back_to_raw_text_when_no_json():
     cleaned prose so callers see the model's reasoning instead of an
     empty string."""
     response = "<think>...</think>I cannot identify this species."
-    cleaned = LlamaCppGemmaBackend._clean_response_text(response)
+    cleaned = LlamaCppLLMBackend._clean_response_text(response)
     assert "cannot identify" in cleaned
 
 
 def test_clean_handles_empty_string():
-    assert LlamaCppGemmaBackend._clean_response_text("") == ""
+    assert LlamaCppLLMBackend._clean_response_text("") == ""
 
 
 def test_clean_preserves_only_json_when_no_think():
     """A clean JSON-only response must pass through untouched."""
     response = '{"species": "Spongodiscus", "confidence": 0.8}'
-    cleaned = LlamaCppGemmaBackend._clean_response_text(response)
+    cleaned = LlamaCppLLMBackend._clean_response_text(response)
     assert json.loads(cleaned) == {"species": "Spongodiscus", "confidence": 0.8}
 
 
 def test_clean_case_insensitive_think_tag():
     response = '<THINK>thoughts</THINK>{"species": "Archaeodictyomitra"}'
-    cleaned = LlamaCppGemmaBackend._clean_response_text(response)
+    cleaned = LlamaCppLLMBackend._clean_response_text(response)
     parsed = json.loads(cleaned)
     assert parsed["species"] == "Archaeodictyomitra"
 
 
 # ---------------------------------------------------------------------------
-# _build_text_prompt — must NOT prepend Gemma chat-template prefix
+# _build_text_prompt — must NOT prepend LLM chat-template prefix
 # ---------------------------------------------------------------------------
 
 
@@ -153,7 +153,7 @@ def test_build_text_prompt_does_not_prepend_assistant_think():
     Live probe demonstrated parse_json_from_text then loaded the
     FIRST JSON (a placeholder), not the real answer.
     """
-    be = LlamaCppGemmaBackend(host="http://127.0.0.1:1")  # never used
+    be = LlamaCppLLMBackend(host="http://127.0.0.1:1")  # never used
     prompt = be._build_text_prompt(
         system_prompt="You are a radiolarian assistant.",
         user_prompt="What species?",
@@ -176,7 +176,7 @@ def test_build_text_prompt_does_not_prepend_assistant_think():
 def test_build_text_prompt_ends_with_json_instruction():
     """The trailing "Please output strict JSON only" cue is essential —
     without it the model sometimes returns prose."""
-    be = LlamaCppGemmaBackend(host="http://127.0.0.1:1")
+    be = LlamaCppLLMBackend(host="http://127.0.0.1:1")
     prompt = be._build_text_prompt("sys", "user")
     assert "JSON" in prompt
     assert prompt.endswith("Please output strict JSON only.")
@@ -195,7 +195,7 @@ def test_clean_then_parse_yields_real_species_not_placeholder():
 
     # Exact response from live probe (2026-08-17):
     response = '\n\n{\n  "species": "species name"\n}\n\n{\n  "species": "Ceratartia"\n}'
-    cleaned = LlamaCppGemmaBackend._clean_response_text(response)
+    cleaned = LlamaCppLLMBackend._clean_response_text(response)
     parsed = parse_json_from_text(cleaned)
     assert parsed["species"] == "Ceratartia"
     assert parsed.get("confidence") is None or parsed.get("confidence") == 0.0

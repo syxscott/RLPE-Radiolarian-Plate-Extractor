@@ -11,7 +11,7 @@ from typing import Any
 
 
 def collect_llm_usage(runtime: Any) -> dict[str, Any] | None:
-    """Collect run-level LLM usage from a Gemma runtime.
+    """Collect run-level LLM usage from a LLM runtime.
 
     Returns a JSON-serialisable dict suitable for the
     ``output/manifests/llm_usage.json`` sidecar. Returns None when no

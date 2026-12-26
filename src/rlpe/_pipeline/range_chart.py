@@ -193,8 +193,8 @@ class RangeChartMixin:
         """
         # Source API config: the F17 resolution chain (extra > saved
         # settings file > env), so this works even when
-        # ``self.gemma_runtime`` is not initialised (the cloud vision
-        # path is independent of the local Gemma4 loader).
+        # ``self.llm_runtime`` is not initialised (the cloud vision
+        # path is independent of the local LLM loader).
         api_key = _compat.resolve_llm_api_key(self.config.extra)
         base_url = _compat.resolve_llm_base_url(self.config.extra)
         model = _compat.resolve_llm_model(self.config.extra)

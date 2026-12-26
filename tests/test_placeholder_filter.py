@@ -85,7 +85,7 @@ class TestStage4SkipLogic:
             def __init__(self):
                 self.metadata = {
                     "llm_rejected_non_radiolarian": True,
-                    "gemma_reasoning": "该panel并非古生物标本图版",
+                    "llm_reasoning": "该panel并非古生物标本图版",
                 }
 
         m = _FakeMatch()
@@ -97,7 +97,7 @@ class TestStage4SkipLogic:
 
         class _FakeMatch:
             def __init__(self):
-                self.metadata = {"gemma_error": "API timeout"}
+                self.metadata = {"llm_error": "API timeout"}
 
         m = _FakeMatch()
         assert _matches_have_fallback_error([m]) is True
@@ -107,7 +107,7 @@ class TestStage4SkipLogic:
 
         class _FakeMatch:
             def __init__(self):
-                self.metadata = {"gemma_fallback": True, "gemma_reasoning": "low conf"}
+                self.metadata = {"llm_fallback": True, "llm_reasoning": "low conf"}
 
         m = _FakeMatch()
         assert _matches_have_fallback_error([m]) is True

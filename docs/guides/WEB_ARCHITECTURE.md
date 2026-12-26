@@ -52,7 +52,7 @@
          │ PaddleOCR/EasyOCR    │
          │ TaxonERD (物种识别)   │
          │ SAM2 (Panel 分割)     │
-         │ Gemma/Ollama (LLM)   │
+         │ LLM (Ollama/llama.cpp)│
          └──────────────────────┘
 ```
 

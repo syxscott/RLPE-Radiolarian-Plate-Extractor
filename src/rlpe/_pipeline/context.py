@@ -28,7 +28,7 @@ class PaperContext:
 class ContextMixin:
     if TYPE_CHECKING:
         config: Any
-        gemma_runtime: Any
+        llm_runtime: Any
         _paper_support_text: dict[str, Any]
         _paper_unit_geology: dict[str, Any]
         _paper_sample_unit_geology: dict[str, Any]
@@ -234,19 +234,19 @@ class ContextMixin:
         except Exception:
             _compat.logger.debug("unit-geology regex fallback failed", exc_info=True)
         _missing = {u for u in wanted_units if u not in resolution}
-        if (_missing or wanted_samples) and self.gemma_runtime is not None:
+        if (_missing or wanted_samples) and self.llm_runtime is not None:
             try:
-                from ..gemma_postprocess import gemma_extract_text_json
                 from ..geology_extraction import (
                     build_unit_resolution_prompt,
                     parse_sample_resolution_response,
                     parse_unit_resolution_response,
                 )
+                from ..llm_postprocess import llm_extract_text_json
 
                 system_prompt, user_prompt = build_unit_resolution_prompt(
                     sections, _missing or set(), wanted_samples
                 )
-                out = gemma_extract_text_json(self.gemma_runtime, system_prompt, user_prompt)
+                out = llm_extract_text_json(self.llm_runtime, system_prompt, user_prompt)
                 # Parse the sample map FIRST: the prose units it cites
                 # join the wanted set so the units filter can't drop
                 # them (a paper may assign units to samples in prose

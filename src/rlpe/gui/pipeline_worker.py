@@ -204,7 +204,7 @@ class PipelineWorker(QThread):
             cfg = self._build_config()
             self._emit_log(
                 f"Pipeline config ready: OCR={cfg.extra.get('ocr_lang', 'en')} "
-                f"GEMMA={cfg.extra.get('llm_backend', 'rules')} "
+                f"LLM={cfg.extra.get('llm_backend', 'rules')} "
                 f"caption_window={cfg.od_caption_window}"
             )
             # BUG-1 (audit 2026-09-04): make the effective LLM policy

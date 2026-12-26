@@ -61,12 +61,12 @@ class RuntimeServicesMixin:
         self._services().od_extractor = value
 
     @property
-    def gemma_runtime(self) -> Any:
-        return self._services().gemma_runtime
+    def llm_runtime(self) -> Any:
+        return self._services().llm_runtime
 
-    @gemma_runtime.setter
-    def gemma_runtime(self, value) -> None:
-        self._services().gemma_runtime = value
+    @llm_runtime.setter
+    def llm_runtime(self, value) -> None:
+        self._services().llm_runtime = value
 
     @property
     def semantic_engine(self) -> Any:

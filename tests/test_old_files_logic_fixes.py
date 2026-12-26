@@ -3,7 +3,7 @@
 Covers:
 - GROBID figure caption dedup now shared with tei.get_figure_caption
 - GROBID TEI paper metadata leaf-element title/journal resolution
-- Gemma batch postprocess refusal / reasoning / error-gating parity
+- LLM batch postprocess refusal / reasoning / error-gating parity
 - config_io round-trip of previously dropped PipelineConfig fields and
   structured validation errors
 """
@@ -22,8 +22,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from rlpe.config import PipelineConfig
 from rlpe.config_io import load_config, save_config
-from rlpe.gemma_postprocess import GemmaRuntime, batch_gemma_postprocess_rows
 from rlpe.grobid import extract_figure_caption, parse_paper_metadata_from_tei
+from rlpe.llm_postprocess import LLMRuntime, batch_llm_postprocess_rows
 
 _TEI_NS = "http://www.tei-c.org/ns/1.0"
 
@@ -88,7 +88,7 @@ def test_grobid_metadata_reads_journal_from_monogr_leaf() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Gemma batch parity with per-match writer
+# LLM batch parity with per-match writer
 # ---------------------------------------------------------------------------
 
 
@@ -102,8 +102,8 @@ class _Backend:
         return dict(self.result)
 
 
-def _runtime(result: dict) -> GemmaRuntime:
-    return GemmaRuntime(backend=_Backend(result), backend_name="test")
+def _runtime(result: dict) -> LLMRuntime:
+    return LLMRuntime(backend=_Backend(result), backend_name="test")
 
 
 def _panel(tmp_path: Path) -> Path:
@@ -121,7 +121,7 @@ def _row(tmp_path: Path, species: str = "Genus species") -> dict:
     }
 
 
-def test_batch_gemma_low_conf_refusal_marks_rejected_not_fallback(tmp_path: Path) -> None:
+def test_batch_llm_low_conf_refusal_marks_rejected_not_fallback(tmp_path: Path) -> None:
     runtime = _runtime(
         {
             "species": "Not a radiolarian",
@@ -130,14 +130,14 @@ def test_batch_gemma_low_conf_refusal_marks_rejected_not_fallback(tmp_path: Path
             "reasoning": "header crop",
         }
     )
-    out = batch_gemma_postprocess_rows(runtime, [_row(tmp_path)], prompt_lang="en")
+    out = batch_llm_postprocess_rows(runtime, [_row(tmp_path)], prompt_lang="en")
 
     assert out[0]["llm_rejected_non_radiolarian"] is True
-    assert "gemma_fallback" not in out[0]
-    assert out[0]["gemma_reasoning"] == "header crop"
+    assert "llm_fallback" not in out[0]
+    assert out[0]["llm_reasoning"] == "header crop"
 
 
-def test_batch_gemma_high_conf_refusal_sets_reasoning(tmp_path: Path) -> None:
+def test_batch_llm_high_conf_refusal_sets_reasoning(tmp_path: Path) -> None:
     runtime = _runtime(
         {
             "species": "Not a radiolarian",
@@ -146,14 +146,14 @@ def test_batch_gemma_high_conf_refusal_sets_reasoning(tmp_path: Path) -> None:
             "reasoning": "page footer",
         }
     )
-    out = batch_gemma_postprocess_rows(runtime, [_row(tmp_path)], prompt_lang="en")
+    out = batch_llm_postprocess_rows(runtime, [_row(tmp_path)], prompt_lang="en")
 
     assert out[0]["species"] is None
     assert out[0]["llm_rejected_non_radiolarian"] is True
-    assert out[0]["gemma_reasoning"] == "page footer"
+    assert out[0]["llm_reasoning"] == "page footer"
 
 
-def test_batch_gemma_ignores_stale_error_on_success(tmp_path: Path) -> None:
+def test_batch_llm_ignores_stale_error_on_success(tmp_path: Path) -> None:
     runtime = _runtime(
         {
             "species": "Genus species",
@@ -162,10 +162,10 @@ def test_batch_gemma_ignores_stale_error_on_success(tmp_path: Path) -> None:
             "error": "stale raw_text echo",
         }
     )
-    out = batch_gemma_postprocess_rows(runtime, [_row(tmp_path)], prompt_lang="en")
+    out = batch_llm_postprocess_rows(runtime, [_row(tmp_path)], prompt_lang="en")
 
-    assert out[0]["gemma_used"] is True
-    assert "gemma_error" not in out[0]
+    assert out[0]["llm_used"] is True
+    assert "llm_error" not in out[0]
 
 
 # ---------------------------------------------------------------------------

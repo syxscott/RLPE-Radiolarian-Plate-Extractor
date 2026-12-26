@@ -163,7 +163,7 @@ re-sync, run `python -m rlpe.schema_dump` and commit the change.
 
 - The neural matcher (`--use-neural-matcher`) is non-deterministic
   when run on GPU; the GPU and CUDA version affect output.
-- The Gemma 4 / M3 / Anthropic LLM backends are non-deterministic
+- The local LLM / M3 / Anthropic LLM backends are non-deterministic
   by design. Set `--MiniMax-temperature 0` to minimize variance, but
   the cloud API is still a moving target.
 - The web UI uses Celery/Redis which has its own ordering guarantees.

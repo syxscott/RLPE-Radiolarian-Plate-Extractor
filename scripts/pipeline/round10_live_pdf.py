@@ -89,9 +89,9 @@ def run_one(pdf: Path, work_root: Path, *, with_llm: bool, replace: bool = False
         save_intermediate=True,
         extra={
             "use_opendataloader": True,
-            "use_gemma4": with_llm,
+            "use_llm": with_llm,
             "llm_backend": "anthropic" if with_llm else "transformers",
-            "gemma_conf_threshold": 0.7,
+            "local_model_conf_threshold": 0.7,
             "llm_enable_thinking": True,
             "llm_thinking_budget_tokens": 1024,
             "llm_fallback_default": "rules",

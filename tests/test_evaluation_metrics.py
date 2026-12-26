@@ -619,9 +619,9 @@ class TestCompareBeforeAfterRound9:
         # Only the panel_id="1" row participates (1 from each side).
         assert result["n_samples"] == 1
 
-    def test_gemma_confidence_mean_reported(self):
-        """The gemma_confidence_mean field must surface when the
-        after-side rows carry metadata.gemma_confidence. Pre-fix the
+    def test_llm_confidence_mean_reported(self):
+        """The llm_confidence_mean field must surface when the
+        after-side rows carry metadata.llm_confidence. Pre-fix the
         merge dropped too many rows to surface anything meaningful."""
         before = [
             {
@@ -639,12 +639,12 @@ class TestCompareBeforeAfterRound9:
                 "panel_id": "1",
                 "species": "A",
                 "panel_path": None,
-                "metadata": {"gemma_confidence": 0.85},
+                "metadata": {"llm_confidence": 0.85},
             },
         ]
         gold = [{"paper_id": "p1", "figure_id": "fig1", "panel_id": "1", "species": "A"}]
         result = compare_before_after(before, after, gold)
-        assert result["gemma_confidence_mean"] == 0.85
+        assert result["llm_confidence_mean"] == 0.85
 
     def test_empty_inputs_return_zero_dict(self):
         """Both sides empty → no rows merged → no crash, sensible defaults."""

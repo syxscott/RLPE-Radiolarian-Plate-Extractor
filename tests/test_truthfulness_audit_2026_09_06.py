@@ -6,7 +6,7 @@ Regression tests for the engineering-truthfulness sweep:
   implemented in ``llm_backends.resolve_deterministic_kwargs`` but had
   ZERO callers; the pipeline now applies them at init (RNG seeding +
   ``llm_temperature=0``).
-* Web drop A2/A3 — ``gemma_conf_threshold`` / ``llm_prompt_lang`` are now
+* Web drop A2/A3 — ``local_model_conf_threshold`` / ``llm_prompt_lang`` are now
   forwarded by the web extra builder (source-guarded).
 * Web drop B11 — ``deterministic`` / ``deterministic_seed`` now exist on
   JobOptions and are forwarded.
@@ -71,7 +71,7 @@ class TestWebForwardingGuards:
         src = api_source()
         schema_src = api_source()
         for key in (
-            "gemma_conf_threshold",
+            "local_model_conf_threshold",
             "llm_prompt_lang",
             "deterministic",
             "deterministic_seed",

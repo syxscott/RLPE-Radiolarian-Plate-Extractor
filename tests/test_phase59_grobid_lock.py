@@ -37,7 +37,7 @@ _REPO = Path(__file__).resolve().parents[1]
 
 def _pipeline_via_init_skip() -> RadiolarianPipeline:
     """Build a RadiolarianPipeline with ``__new__`` so we avoid running
-    the heavy ``__init__`` (which imports torch/gemma/paddleocr)."""
+    the heavy ``__init__`` (which imports torch/llm/paddleocr)."""
     import threading
 
     from rlpe.pipeline import RadiolarianPipeline

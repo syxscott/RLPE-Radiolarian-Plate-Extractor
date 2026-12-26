@@ -4,7 +4,7 @@ Locks in fixes for 3 silent fallbacks found when the user ran a
 Suzuki 2011 paper and got only 1 garbage row ("Annual number of"
 matched as a species). Server log showed:
 
-  Gemma4 backend init failed: LLM api_key not set.
+  Local LLM backend init failed: LLM api_key not set.
   PaddleOCR init failed; falling back to EasyOCR
   TaxoNERD init failed (model='en_eco'): __init__() got an
     unexpected keyword argument 'model'
@@ -123,7 +123,7 @@ def test_pipeline_accepts_anthropic_api_key_as_fallback():
     must inject this into llm_api_key when no vendor-specific
     key is set, so web-UI jobs don't silently lose their key."""
     src = pipeline_module_source("runtime_init")
-    # The injection happens in __init__ before _try_init_gemma.
+    # The injection happens in __init__ before _try_init_llm.
     # Look for the pattern: 'if not self.config.extra.get(...) and
     # ANTHROPIC_API_KEY: ... self.config.extra["llm_api_key"] ='
     assert "ANTHROPIC_API_KEY" in src, "Pipeline doesn't reference ANTHROPIC_API_KEY"

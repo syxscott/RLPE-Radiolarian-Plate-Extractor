@@ -742,13 +742,13 @@ function _syncLLMBackendVisibility() {
     _syncLLMHostDefault(backend);
 }
 
-document.getElementById('use-gemma4').addEventListener('change', (e) => {
-    const gemmaConfig = document.getElementById('gemma-config');
+document.getElementById('use-llm').addEventListener('change', (e) => {
+    const llmConfig = document.getElementById('llm-config');
     if (e.target.checked) {
-        gemmaConfig.classList.remove('hidden');
+        llmConfig.classList.remove('hidden');
         _syncLLMBackendVisibility();
     } else {
-        gemmaConfig.classList.add('hidden');
+        llmConfig.classList.add('hidden');
     }
 });
 
@@ -826,8 +826,8 @@ function _buildCorePipelineOptions() {
 
 // ==================== Build LLM options from form ==================== //
 function _buildLLMOptions() {
-    const useGemma = document.getElementById('use-gemma4')?.checked ?? false;
-    if (!useGemma) return null;
+    const useLLM = document.getElementById('use-llm')?.checked ?? false;
+    if (!useLLM) return null;
 
     const backend = document.getElementById('llm-backend')?.value
         || _safeStorageGet(LLM_BACKEND_KEY)
@@ -835,16 +835,16 @@ function _buildLLMOptions() {
 
     // Validate conf threshold up-front so the user gets immediate feedback
     // instead of a server round-trip.
-    const confRaw = document.getElementById('gemma-conf-threshold')?.value?.trim() ?? '';
+    const confRaw = document.getElementById('llm-conf-threshold')?.value?.trim() ?? '';
     const confThreshold = parseFloat(confRaw);
     if (confRaw === '' || isNaN(confThreshold) || confThreshold < 0 || confThreshold > 1) {
         throw new Error(`LLM 置信度阈值必须在 [0, 1]，当前值: "${confRaw}"`);
     }
 
     const options = {
-        use_gemma4: true,
+        use_llm: true,
         llm_backend: backend,
-        gemma_conf_threshold: confThreshold,
+        local_model_conf_threshold: confThreshold,
     };
 
     if (backend === 'anthropic') {
@@ -1453,7 +1453,7 @@ function _drainLlmPopupQueue() {
 const _LLM_FALLBACK_ACTION_LABELS = {
     retry: '重试',
     rules: '回退到规则流水线',
-    gemma4: '切换本地 Gemma4',
+    llm: '切换本地大模型',
     stop: '中止任务',
 };
 
@@ -1523,7 +1523,7 @@ function showLlmFallbackModal(jobId, errorInfo) {
                     <div class="llm-fallback-actions">
                         <button class="btn btn-primary" data-action="retry">重试</button>
                         <button class="btn btn-secondary" data-action="rules">回退到规则流水线</button>
-                        <button class="btn btn-secondary" data-action="gemma4">切换本地 Gemma4</button>
+                        <button class="btn btn-secondary" data-action="llm">切换本地大模型</button>
                         <button class="btn btn-danger" data-action="stop">中止任务</button>
                     </div>
                 </div>
@@ -4270,7 +4270,7 @@ function initCostEstimate() {
             return;
         }
         // Only show the estimate when the user has LLM enabled with LLM
-        const useLLM = document.getElementById('use-gemma4')?.checked;
+        const useLLM = document.getElementById('use-llm')?.checked;
         const backend = document.getElementById('llm-backend-basic')?.value
             || document.getElementById('llm-backend')?.value;
         if (!useLLM || backend !== 'anthropic') {
@@ -4298,7 +4298,7 @@ function initCostEstimate() {
         window._costEstimateObserver.observe(fileList, { childList: true, subtree: true });
     }
     // Also re-estimate when the LLM toggle / backend changes.
-    document.getElementById('use-gemma4')?.addEventListener('change', updateEstimate);
+    document.getElementById('use-llm')?.addEventListener('change', updateEstimate);
     document.getElementById('llm-backend-basic')?.addEventListener('change', updateEstimate);
     document.getElementById('llm-backend')?.addEventListener('change', updateEstimate);
     // Initial render.

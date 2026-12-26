@@ -46,14 +46,14 @@ class _FakeConfig:
         # Stray token embedded inside a prompt (should still be redacted)
         prompt_with_key: str = "Sonnet 4.7 sk-cp-" + "X" * 32 + " example",
         _llm_external_handler: str = "sk-proj-" + "a" * 32,
-        gemma_use_4bit: bool = True,
+        local_model_use_4bit: bool = True,
     ) -> None:
         self.llm_api_key = minimax_api_key
         self.llm_base_url = minimax_endpoint
         self.grobid_url = grobid_url
         self.prompt_with_key = prompt_with_key
         self._llm_external_handler = _llm_external_handler
-        self.gemma_use_4bit = gemma_use_4bit
+        self.local_model_use_4bit = local_model_use_4bit
 
     def to_dict(self) -> dict:
         return self.__dict__
@@ -92,7 +92,7 @@ def test_redact_api_keys_pseudo():
         "llm_api_key": "sk-ant-api03-" + "a" * 48,
         "llm_base_url": "https://api.example.com",
         "_llm_external_handler": "sk-proj-" + "a" * 32,
-        "gemma_use_4bit": True,
+        "local_model_use_4bit": True,
         "nested": {
             "minimax_api_key_LOWER": "sk-cp-" + "X" * 32,  # case-insensitive name match
             "endpoint": "https://api.example.com",

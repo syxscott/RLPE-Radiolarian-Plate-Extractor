@@ -135,7 +135,7 @@ def test_auto_profile_routes_ocr_to_gpu(tmp_path, monkeypatch):
         patch("rlpe.pipeline.OCRBackend") as ocr_cls,
         patch("rlpe.pipeline.TaxonRecognizer"),
         patch("rlpe.pipeline.PanelSegmenter"),
-        patch.object(RadiolarianPipeline, "_try_init_gemma"),
+        patch.object(RadiolarianPipeline, "_try_init_llm"),
     ):
         RadiolarianPipeline(cfg)
 

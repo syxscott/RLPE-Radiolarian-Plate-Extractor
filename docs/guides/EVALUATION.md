@@ -944,7 +944,7 @@ added 16 tests across paper-level fixes + Stage 3 vision.)
 
 The 39 skipped tests are intentional: they exercise optional
 dependencies (`cv2`, `easyocr`, `paddleocr`, `fastapi`, `anthropic` SDK,
-`bitsandbytes` for the Gemma4 postprocessor) that are not installed
+`bitsandbytes` for the local LLM postprocessor) that are not installed
 in the default sandbox env. They run in the CV conda env
 (see `data/condarc` / conda env CV).
 

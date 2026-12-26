@@ -358,13 +358,13 @@ class TestEpithetAttestationBreadth:
     def test_all_writers_wired(self):
         repo = Path(__file__).resolve().parents[1]
         pipe = pipeline_source()
-        gemma = (repo / "src/rlpe/gemma_postprocess.py").read_text(encoding="utf-8")
-        # LLM-first row builder + multi-plate enricher + both gemma
+        llm = (repo / "src/rlpe/llm_postprocess.py").read_text(encoding="utf-8")
+        # LLM-first row builder + multi-plate enricher + both llm
         # writers (per-match and batch).
         assert pipe.count("stamp_epithet_attestation(") >= 2
-        assert gemma.count("stamp_epithet_attestation(") >= 2
+        assert llm.count("stamp_epithet_attestation(") >= 2
         # The batch writer must also refuse fallback_used verdicts.
-        assert 'not result.get("fallback_used")' in gemma
+        assert 'not result.get("fallback_used")' in llm
 
 
 # ============================================================================
@@ -624,7 +624,7 @@ class TestLLMParsingRound6:
         assert len(out["panels"]) == 2
 
     def test_pick_field_bool_guard_live(self):
-        from rlpe.gemma_postprocess import _NAME_FIELD_FALLBACK, _pick_field
+        from rlpe.llm_postprocess import _NAME_FIELD_FALLBACK, _pick_field
 
         payload = {"verbatim_name": True, "raw_name": "Realus taxus"}
         assert _pick_field(payload, _NAME_FIELD_FALLBACK) != True  # noqa: E712

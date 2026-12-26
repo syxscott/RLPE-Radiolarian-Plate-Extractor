@@ -247,31 +247,39 @@ class MetadataMixin:
     def _collect_fallback_error_info(
         matches: list, paper_id: str, figure_id: str
     ) -> dict[str, Any]:
-        # Prefer gemma_error; fall back to gemma_reasoning (always set by
+        # Prefer llm_error; fall back to llm_reasoning (always set by
         # _make_error_result to "LLM API error: <Type>: <message>"); only
         # as last resort show the placeholder. This is what the Web
         # FallbackHandler popup surfaces to the user.
         first_err = next(
             (
-                m.metadata.get("gemma_error", "") or m.metadata.get("gemma_reasoning", "")
+                m.metadata.get("llm_error", "") or m.metadata.get("llm_reasoning", "")
                 for m in matches
-                if m.metadata.get("gemma_error") or m.metadata.get("gemma_reasoning")
+                if m.metadata.get("llm_error") or m.metadata.get("llm_reasoning")
             ),
             "",
         )
         first_type = next(
             (
-                m.metadata.get("gemma_error_type", "") or m.metadata.get("gemma_fallback_type", "")
+                m.metadata.get("llm_error_type", "")
+                or m.metadata.get("llm_fallback_type", "")
+                or m.metadata.get("gemma_error_type", "")
+                or m.metadata.get("gemma_fallback_type", "")
                 for m in matches
-                if m.metadata.get("gemma_error_type") or m.metadata.get("gemma_fallback_type")
+                if (
+                    m.metadata.get("llm_error_type")
+                    or m.metadata.get("llm_fallback_type")
+                    or m.metadata.get("gemma_error_type")
+                    or m.metadata.get("gemma_fallback_type")
+                )
             ),
             "",
         )
         first_fb = next(
             (
-                m.metadata.get("gemma_fallback", False)
+                m.metadata.get("llm_fallback", False) or m.metadata.get("gemma_fallback", False)
                 for m in matches
-                if m.metadata.get("gemma_fallback")
+                if m.metadata.get("llm_fallback") or m.metadata.get("gemma_fallback")
             ),
             False,
         )
@@ -279,7 +287,7 @@ class MetadataMixin:
             "error": first_err or "LLM returned fallback_used=True (see stderr for traceback)",
             "error_type": first_type or ("LLMAPIError" if first_fb else "Unknown"),
             "context": f"paper={paper_id} figure={figure_id} affected_panels="
-            f"{sum(1 for m in matches if m.metadata.get('gemma_error') or m.metadata.get('gemma_fallback'))}",
+            f"{sum(1 for m in matches if m.metadata.get('llm_error') or m.metadata.get('llm_fallback'))}",
             # Round 18 audit: LLM frequently refuses to extract species
             # from non-specimen figures (bar charts, tables, maps,
             # publication-count graphs) and returns reasoning like

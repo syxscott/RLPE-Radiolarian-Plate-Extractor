@@ -71,7 +71,7 @@ uvicorn.run(app, host="0.0.0.0", port=8000)  # ← 改成其他端口
 ### 启用 LLM 增强
 
 1. 启动 LLM 服务 (Ollama/llama.cpp/Transformers)
-2. 在 Web 界面勾选 **"启用 Gemma 4 后处理增强"**
+2. 在 Web 界面勾选 **"启用本地大模型后处理增强"**
 3. 配置 LLM 后端地址
 4. 开始处理
 

@@ -545,7 +545,7 @@ def stamp_epithet_attestation(
 
     2026-10-25 (round-6 P1): the epithet gate added 2026-10-24 was wired
     into the Stage-4 per-panel path only — the DEFAULT LLM-first row
-    builder, the multi-plate enricher and the gemma fallback writers
+    builder, the multi-plate enricher and the LLM fallback writers
     shipped species with no epithet check at all. This shared helper
     stamps ``epithet_not_in_text`` + ``needs_review`` wherever a species
     reaches a row, so consumers filtering on the review flag see every

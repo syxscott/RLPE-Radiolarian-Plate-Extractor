@@ -1,7 +1,7 @@
 """Tests for LLM backend initialization (Round 5 fix).
 
 These tests run in minimal-env CI runners (no cv2).  They exercise
-only _try_init_gemma's contract by constructing a PipelineConfig
+only _try_init_llm's contract by constructing a PipelineConfig
 and calling the relevant logic with mocked dependencies.
 """
 
@@ -17,12 +17,12 @@ import pytest
 from rlpe.config import PipelineConfig
 
 
-def _try_init_gemma_standalone(config: PipelineConfig) -> object | None:
-    """Replicate the _try_init_gemma logic for standalone testing
+def _try_init_llm_standalone(config: PipelineConfig) -> object | None:
+    """Replicate the _try_init_llm logic for standalone testing
     without needing the full RadiolarianPipeline (which imports cv2).
     """
-    from rlpe.gemma_postprocess import build_gemma_backend_from_config
     from rlpe.llm_backends import AnthropicCompatBackend, resolve_llm_api_key
+    from rlpe.llm_postprocess import build_llm_backend_from_config
 
     # Mirror the F17 pipeline heuristic: canonical cloud backend name is
     # "anthropic"; pre-F17 vendor alias values map onto it.
@@ -33,14 +33,14 @@ def _try_init_gemma_standalone(config: PipelineConfig) -> object | None:
         config.extra["llm_backend"] = "anthropic"
     has_llm_key = resolve_llm_api_key(config.extra) is not None
     has_local_model = bool(
-        config.extra.get("gemma_model_path")
+        config.extra.get("local_model_path")
         or config.extra.get("ollama_model")
         or config.extra.get("llama_model")
     )
     use_cloud_llm = backend_name in anthropic_backends or (has_llm_key and not has_local_model)
-    if not use_cloud_llm and not config.extra.get("use_gemma4", False):
+    if not use_cloud_llm and not config.extra.get("use_llm", False):
         return None
-    model_path = config.extra.get("gemma_model_path") or config.extra.get("ollama_model")
+    model_path = config.extra.get("local_model_path") or config.extra.get("ollama_model")
     if not use_cloud_llm and not model_path and backend_name not in {"ollama"}:
         return None
     if use_cloud_llm and backend_name not in anthropic_backends:
@@ -48,7 +48,7 @@ def _try_init_gemma_standalone(config: PipelineConfig) -> object | None:
         backend_name = "anthropic"
 
     try:
-        runtime = build_gemma_backend_from_config(config.extra)
+        runtime = build_llm_backend_from_config(config.extra)
     except Exception:
         return None
 
@@ -86,7 +86,7 @@ class TestLLMInitWithKey:
                 "data_outbound_policy": "local_only",  # skip SDK check in sandbox
             }
         )
-        runtime = _try_init_gemma_standalone(config)
+        runtime = _try_init_llm_standalone(config)
         assert runtime is not None, "LLM backend must initialize when API key is in extra"
         assert runtime.backend_name == "anthropic"
 
@@ -95,7 +95,7 @@ class TestLLMInitWithKey:
         monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-env-key")
         monkeypatch.delenv("MINIMAX_API_KEY", raising=False)
         config = _make_config({"data_outbound_policy": "local_only"})
-        runtime = _try_init_gemma_standalone(config)
+        runtime = _try_init_llm_standalone(config)
         assert runtime is not None
         assert runtime.backend_name == "anthropic"
 
@@ -110,7 +110,7 @@ class TestLLMInitWithKey:
                 "data_outbound_policy": "local_only",
             }
         )
-        runtime = _try_init_gemma_standalone(config)
+        runtime = _try_init_llm_standalone(config)
         assert runtime is not None
         assert runtime.backend_name == "anthropic"
 
@@ -123,15 +123,15 @@ class TestMiniMaxInitGuards:
         for k in ("ANTHROPIC_API_KEY", "MINIMAX_API_KEY"):
             monkeypatch.delenv(k, raising=False)
         config = _make_config({})
-        runtime = _try_init_gemma_standalone(config)
+        runtime = _try_init_llm_standalone(config)
         assert runtime is None
 
     def test_local_model_path_skips_minimax(self, monkeypatch):
         """Local model path present → NOT auto-selected as LLM."""
         for k in ("ANTHROPIC_API_KEY", "MINIMAX_API_KEY"):
             monkeypatch.delenv(k, raising=False)
-        config = _make_config({"gemma_model_path": "/some/local/model"})
-        runtime = _try_init_gemma_standalone(config)
+        config = _make_config({"local_model_path": "/some/local/model"})
+        runtime = _try_init_llm_standalone(config)
         if runtime is not None:
             assert runtime.backend_name != "MiniMax", (
                 "Local model path must not trigger LLM backend"
@@ -151,7 +151,7 @@ class TestFallbackHandlerAttached:
                 "data_outbound_policy": "local_only",
             }
         )
-        runtime = _try_init_gemma_standalone(config)
+        runtime = _try_init_llm_standalone(config)
         assert runtime is not None
         from rlpe.llm_backends import AnthropicCompatBackend
 

@@ -8,17 +8,17 @@ from . import _compat
 #
 # The 5 stage system prompts above are the canonical sources of truth
 # for the JSON contract each stage emits. Historically
-# ``gemma_postprocess.py`` re-defined its own copies of the per-panel
+# ``llm_postprocess.py`` re-defined its own copies of the per-panel
 # prompt and would silently drift when LLM prompts were updated — a
 # real bug (audit 2026-08-19 Bug M-10) because after LLM fails the
-# Gemma fallback would use a STALE prompt that no longer matches the
+# LLM fallback would use a STALE prompt that no longer matches the
 # format LLM actually emits.
 #
 # ``get_prompt_registry()`` aggregates the 5 stage system prompts
 # (plus the Japanese variant of ``parse_caption``) into a single
 # dict keyed by stage name so other modules can pull the canonical
 # prompt instead of re-implementing it. Tests import this function
-# to verify Gemma really uses LLM's prompt (audit Bug M-12).
+# to verify LLM really uses LLM's prompt (audit Bug M-12).
 #
 # Note: callers should treat the returned dict as read-only. We
 # deliberately return a NEW dict each call so a caller can mutate it
@@ -84,7 +84,7 @@ def get_prompt_registry() -> tuple[dict[str, str], str]:
       - ``match_panel``              : Stage 4 (vision + text)
       - ``critique_matches``         : Stage 5 (vision + text)
 
-    Other modules (notably ``gemma_postprocess``) MUST call this
+    Other modules (notably ``llm_postprocess``) MUST call this
     function rather than re-define the prompt inline.
     """
     return (

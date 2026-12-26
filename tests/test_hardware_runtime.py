@@ -118,7 +118,7 @@ def test_cpu_profile_disables_ocr_sam2_and_yolo(tmp_path, monkeypatch):
         patch("rlpe.pipeline.OCRBackend") as ocr_cls,
         patch("rlpe.pipeline.TaxonRecognizer"),
         patch("rlpe.pipeline.PanelSegmenter") as segmenter_cls,
-        patch.object(RadiolarianPipeline, "_try_init_gemma"),
+        patch.object(RadiolarianPipeline, "_try_init_llm"),
     ):
         RadiolarianPipeline(cfg)
 

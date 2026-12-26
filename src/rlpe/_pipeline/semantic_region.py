@@ -14,18 +14,18 @@ from ._semantic_region_classical import (
 
 class SemanticRegionMixin:
     if TYPE_CHECKING:
-        _apply_gemma_with_fallback: Any
+        _apply_llm_with_fallback: Any
         _apply_llm_stage4: Any
         _apply_llm_stage5: Any
         _attach_stage4_5_context: Any
         _filter_classical_hallucinations: Any
-        _gemma_lock_if_needed: Any
+        _llm_lock_if_needed: Any
         _llm_call_with_fallback: Any
         _seg_lock: Any
         _try_llm_first_region: Any
         _try_range_chart_bridge: Any
         config: Any
-        gemma_runtime: Any
+        llm_runtime: Any
         ocr: Any
         segmenter: Any
         semantic_engine: Any
@@ -48,7 +48,7 @@ class SemanticRegionMixin:
         prefetched_pairs: list | None = None,
         panel_name_prefix: str = "",
     ) -> list[dict[str, Any]]:
-        """Shared region processing: segment, OCR, match, (optional) Gemma, scale, geology.
+        """Shared region processing: segment, OCR, match, (optional) LLM, scale, geology.
 
         Architecture: LLM-first path runs first. If the LLM extracts all
         panels from the full figure image in a single call, those results

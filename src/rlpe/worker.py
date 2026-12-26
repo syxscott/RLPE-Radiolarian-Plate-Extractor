@@ -99,7 +99,7 @@ def main(argv: list[str] | None = None) -> int:
     # aggregates the sidecars (see
     # RadiolarianPipeline._process_one_pdf_in_subprocess).
     try:
-        summaries = [collect_llm_usage(getattr(pipe, "gemma_runtime", None))]
+        summaries = [collect_llm_usage(getattr(pipe, "llm_runtime", None))]
         engine = getattr(pipe, "semantic_engine", None)
         if engine is not None:
             summaries.append(collect_llm_usage(engine))

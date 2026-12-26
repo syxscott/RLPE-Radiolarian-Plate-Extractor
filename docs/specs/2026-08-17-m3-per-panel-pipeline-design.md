@@ -76,7 +76,7 @@ Stage 3 (segment_panels) already produces the panel_path crops via LLM. We need 
 
 - **New method on `RadiolarianPipeline`**: `_apply_llm_per_panel_species_id(results, paper_id)` — wired into the main pipeline loop in `pipeline.py` between `_apply_stage3_bbox_crops(...)` and `_apply_multi_plate_enrichment(...)`.
 - **Reuses existing infrastructure**:
-  - `self.semantic_engine.backend.infer_panel(...)` — already abstract 5-param method on all backends (TransformersGemmaBackend / OllamaGemmaBackend / M3Backend / LlamaCppGemmaBackend).
+  - `self.semantic_engine.backend.infer_panel(...)` — already abstract 5-param method on all backends (TransformersLLMBackend / OllamaLLMBackend / M3Backend / LlamaCppLLMBackend).
   - `self.config.llm_backend_concurrency` (already a semaphore, default 8 in production).
   - `_MATCH_PANEL_SYSTEM` and `_MATCH_PANEL_SYSTEM_VISUAL_ONLY` system prompts (already localised + radiolarian-aware).
 - **No new files** beyond a single test file.

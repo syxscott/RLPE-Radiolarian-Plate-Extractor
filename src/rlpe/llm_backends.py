@@ -43,6 +43,7 @@ from ._llm_backends.fallback import (
     FallbackCancelled,
     FallbackHandler,
     cli_fallback_prompt,
+    normalize_fallback_action,
 )
 from ._llm_backends.images import _encode_image_anthropic_block, _encode_image_base64
 from ._llm_backends.json_tools import (
@@ -63,19 +64,19 @@ from ._llm_backends.json_tools import (
     _validate_ma_range,
     parse_json_from_text,
 )
-from ._llm_backends.llamacpp import LlamaCppGemmaBackend
+from ._llm_backends.llamacpp import LlamaCppLLMBackend
 from ._llm_backends.network import (
     _PRIVATE_LLM_V4_NETWORKS,
     _PRIVATE_LLM_V6_NETWORKS,
     _validate_llm_host,
 )
-from ._llm_backends.ollama import OllamaGemmaBackend
+from ._llm_backends.ollama import OllamaLLMBackend
 from ._llm_backends.protocol import (
     DEFAULT_DETERMINISTIC_SEED,
     BaseLLMBackend,
     resolve_deterministic_kwargs,
 )
-from ._llm_backends.transformers import TransformersGemmaBackend
+from ._llm_backends.transformers import TransformersLLMBackend
 from ._llm_caption import (
     DEFAULT_MAX_CHARS,
     DEFAULT_MAX_TOKENS,
@@ -117,9 +118,9 @@ for _public_type in (
     LLMHTTPError,
     LLMNotFoundError,
     LLMRateLimitError,
-    LlamaCppGemmaBackend,
-    OllamaGemmaBackend,
-    TransformersGemmaBackend,
+    LlamaCppLLMBackend,
+    OllamaLLMBackend,
+    TransformersLLMBackend,
 ):
     _public_type.__module__ = __name__
 del _public_type

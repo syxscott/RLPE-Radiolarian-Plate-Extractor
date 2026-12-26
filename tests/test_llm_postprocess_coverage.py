@@ -1,4 +1,4 @@
-"""Coverage for Gemma fallback prompt resolution and row writers."""
+"""Coverage for LLM fallback prompt resolution and row writers."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 import pytest
 from PIL import Image
 
-from rlpe import gemma_postprocess as gp
+from rlpe import llm_postprocess as gp
 from rlpe.grobid import PipelineCancelledError
 from rlpe.types import MatchResult
 
@@ -20,9 +20,9 @@ def _png(path: Path) -> Path:
     return path
 
 
-def _runtime(response=None, *, cancel=False) -> gp.GemmaRuntime:
+def _runtime(response=None, *, cancel=False) -> gp.LLMRuntime:
     backend = SimpleNamespace(infer_panel=MagicMock(return_value=response or {}))
-    return gp.GemmaRuntime(
+    return gp.LLMRuntime(
         backend=backend,
         backend_name="fake",
         cancel_event=threading.Event() if cancel else None,
@@ -119,18 +119,18 @@ def test_pick_field_skips_bool_and_compound_values():
 
 def test_raise_if_cancelled_before_and_after_backend_call():
     event = threading.Event()
-    runtime = gp.GemmaRuntime(backend=SimpleNamespace(), backend_name="fake", cancel_event=event)
+    runtime = gp.LLMRuntime(backend=SimpleNamespace(), backend_name="fake", cancel_event=event)
     gp._raise_if_cancelled(runtime, "phase")
     event.set()
     with pytest.raises(PipelineCancelledError, match="cancelled during phase"):
         gp._raise_if_cancelled(runtime, "phase")
 
 
-def test_gemma_match_panel_uses_explicit_prompt_and_checks_cancel_after():
+def test_llm_match_panel_uses_explicit_prompt_and_checks_cancel_after():
     runtime = _runtime({"species": "Emiluvia orea"})
     image = Image.new("RGB", (24, 24), "white")
     assert (
-        gp.gemma_match_panel(runtime, image, "caption", ["1"], system_prompt="custom")["species"]
+        gp.llm_match_panel(runtime, image, "caption", ["1"], system_prompt="custom")["species"]
         == "Emiluvia orea"
     )
     assert runtime.backend.infer_panel.call_args.kwargs["system_prompt"] == "custom"
@@ -144,13 +144,13 @@ def test_gemma_match_panel_uses_explicit_prompt_and_checks_cancel_after():
 
     runtime.backend.infer_panel = infer
     with pytest.raises(PipelineCancelledError):
-        gp.gemma_match_panel(runtime, image, "caption", ["1"], system_prompt="custom")
+        gp.llm_match_panel(runtime, image, "caption", ["1"], system_prompt="custom")
 
 
-def test_gemma_match_panel_requires_registry_prompt(monkeypatch):
+def test_llm_match_panel_requires_registry_prompt(monkeypatch):
     monkeypatch.setattr(gp, "_get_system_prompt", lambda _stage: None)
-    with pytest.raises(RuntimeError, match="cannot run Gemma fallback"):
-        gp.gemma_match_panel(
+    with pytest.raises(RuntimeError, match="cannot run LLM fallback"):
+        gp.llm_match_panel(
             _runtime(),
             Image.new("RGB", (24, 24), "white"),
             "caption",
@@ -158,7 +158,7 @@ def test_gemma_match_panel_requires_registry_prompt(monkeypatch):
         )
 
 
-def test_apply_gemma_to_matches_handles_missing_and_broken_panels(tmp_path):
+def test_apply_llm_to_matches_handles_missing_and_broken_panels(tmp_path):
     runtime = _runtime()
     missing = _match(tmp_path / "missing.png")
     no_path = _match(None)
@@ -166,14 +166,14 @@ def test_apply_gemma_to_matches_handles_missing_and_broken_panels(tmp_path):
     broken.panel_path = str(tmp_path / "broken.png")
     (tmp_path / "broken.png").write_bytes(b"not an image")
 
-    out = gp.apply_gemma_to_matches(runtime, [missing, no_path, broken], "caption", ["1"])
+    out = gp.apply_llm_to_matches(runtime, [missing, no_path, broken], "caption", ["1"])
 
     assert out == [missing, no_path, broken]
-    assert missing.metadata["gemma_error"] == "panel_not_found"
-    assert "gemma_error" in broken.metadata
+    assert missing.metadata["llm_error"] == "panel_not_found"
+    assert "llm_error" in broken.metadata
 
 
-def test_apply_gemma_to_matches_accepts_high_confidence_and_telemetry(tmp_path):
+def test_apply_llm_to_matches_accepts_high_confidence_and_telemetry(tmp_path):
     runtime = _runtime(
         {
             "label": "7",
@@ -188,11 +188,11 @@ def test_apply_gemma_to_matches_accepts_high_confidence_and_telemetry(tmp_path):
     )
     match = _match(_png(tmp_path / "panel.png"))
 
-    gp.apply_gemma_to_matches(runtime, [match], "Emiluvia orea", ["1"])
+    gp.apply_llm_to_matches(runtime, [match], "Emiluvia orea", ["1"])
 
     assert match.panel_id == "7"
     assert match.species == "Emiluvia orea"
-    assert match.metadata["gemma_used"] is True
+    assert match.metadata["llm_used"] is True
     assert match.metadata["llm_request_id"] == "req-1"
     assert match.metadata["llm_usage"] == {"tokens": 10}
 
@@ -200,55 +200,55 @@ def test_apply_gemma_to_matches_accepts_high_confidence_and_telemetry(tmp_path):
 @pytest.mark.parametrize(
     ("payload", "expected_key"),
     [
-        ({"confidence": 0.2, "is_radiolarian": True}, "gemma_fallback"),
-        ({"confidence": 0.9, "fallback_used": True, "is_radiolarian": True}, "gemma_fallback"),
+        ({"confidence": 0.2, "is_radiolarian": True}, "llm_fallback"),
+        ({"confidence": 0.9, "fallback_used": True, "is_radiolarian": True}, "llm_fallback"),
         ({"confidence": 0.9, "is_radiolarian": "false"}, "llm_rejected_non_radiolarian"),
-        ({"confidence": 0.9}, "gemma_verdict_missing"),
+        ({"confidence": 0.9}, "llm_verdict_missing"),
     ],
 )
-def test_apply_gemma_to_matches_degraded_verdicts(tmp_path, payload, expected_key):
+def test_apply_llm_to_matches_degraded_verdicts(tmp_path, payload, expected_key):
     runtime = _runtime(payload)
     match = _match(_png(tmp_path / "panel.png"))
-    gp.apply_gemma_to_matches(runtime, [match], "caption", ["1"])
+    gp.apply_llm_to_matches(runtime, [match], "caption", ["1"])
     assert expected_key in match.metadata
     if expected_key == "llm_rejected_non_radiolarian":
         assert match.species is None
 
 
-def test_batch_gemma_postprocess_rows_does_not_mutate_input(tmp_path):
+def test_batch_llm_postprocess_rows_does_not_mutate_input(tmp_path):
     runtime = _runtime(
         {"label": "2", "species": "Emiluvia orea", "confidence": 0.9, "is_radiolarian": True}
     )
     row = {"panel_path": str(_png(tmp_path / "panel.png")), "species": "Old", "metadata": {}}
     original = dict(row)
 
-    out = gp.batch_gemma_postprocess_rows(runtime, [row])
+    out = gp.batch_llm_postprocess_rows(runtime, [row])
 
     assert row == original
     assert out[0]["panel_id"] == "2"
     assert out[0]["species"] == "Emiluvia orea"
-    assert out[0]["gemma_used"] is True
+    assert out[0]["llm_used"] is True
 
 
-def test_batch_gemma_postprocess_rows_handles_missing_and_low_confidence(tmp_path):
+def test_batch_llm_postprocess_rows_handles_missing_and_low_confidence(tmp_path):
     runtime = _runtime({"confidence": 0.1, "is_radiolarian": True})
     rows = [
         {"panel_path": str(tmp_path / "missing.png")},
         {"panel_path": str(_png(tmp_path / "panel.png")), "metadata": {}},
     ]
-    out = gp.batch_gemma_postprocess_rows(runtime, rows)
-    assert out[0]["gemma_used"] is False
-    assert out[1]["gemma_fallback"] is True
+    out = gp.batch_llm_postprocess_rows(runtime, rows)
+    assert out[0]["llm_used"] is False
+    assert out[1]["llm_fallback"] is True
 
 
-def test_batch_gemma_postprocess_rows_handles_missing_verdict_and_refusal(tmp_path):
+def test_batch_llm_postprocess_rows_handles_missing_verdict_and_refusal(tmp_path):
     path = str(_png(tmp_path / "panel.png"))
     runtime = _runtime({"confidence": 0.9})
-    out = gp.batch_gemma_postprocess_rows(runtime, [{"panel_path": path, "metadata": {}}])
-    assert out[0]["gemma_verdict_missing"] is True
+    out = gp.batch_llm_postprocess_rows(runtime, [{"panel_path": path, "metadata": {}}])
+    assert out[0]["llm_verdict_missing"] is True
 
     runtime = _runtime({"confidence": 0.9, "is_radiolarian": "false"})
-    out = gp.batch_gemma_postprocess_rows(
+    out = gp.batch_llm_postprocess_rows(
         runtime, [{"panel_path": path, "species": "Old", "metadata": {}}]
     )
     assert out[0]["species"] is None

@@ -5,6 +5,12 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from ._parser_gbdb import _add_gbdb_arguments
+from ._parser_llm import (
+    add_legacy_llm_arguments,
+    add_llm_cloud_arguments,
+    add_llm_local_model_arguments,
+    add_llm_quantization_arguments,
+)
 
 if TYPE_CHECKING:
     from .parser import argparse
@@ -288,53 +294,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--taxon-hf-model-path", type=str, default=None)
     p.add_argument("--taxon-lexicon-path", type=str, default=None)
-    p.add_argument("--use-gemma4", action="store_true")
-    p.add_argument(
-        "--llm-backend",
-        type=str,
-        default="llamacpp",
-        choices=[
-            "transformers",
-            "ollama",
-            "llamacpp",
-            "llama.cpp",
-            "llama_cpp",
-            "anthropic",
-            # legacy vendor aliases (F17 rename) — treated as "anthropic"
-            "minimax",
-            "minimax-m3",
-            "minimax_api",
-            "MiniMax",
-            "MiniMax-m3",
-            "MiniMax_api",
-        ],
-        help="LLM backend. 'anthropic' = any Anthropic-compatible cloud "
-        "API (configured via --llm-api-key/--llm-base-url/--llm-model, "
-        "the saved API settings, or ANTHROPIC_* env). The pre-F17 "
-        "vendor aliases still work and map to 'anthropic'.",
-    )
-    p.add_argument("--gemma-model-path", type=str, default=None)
-    p.add_argument("--llama-model", type=str, default=None)
-    p.add_argument("--llama-host", type=str, default="http://127.0.0.1:8080")
-    p.add_argument("--llama-timeout-sec", type=int, default=120)
-    p.add_argument("--ollama-model", type=str, default=None)
-    p.add_argument("--ollama-host", type=str, default="http://127.0.0.1:11434")
-    p.add_argument("--gemma-timeout-sec", type=int, default=120)
-    p.add_argument("--gemma-conf-threshold", type=float, default=0.70)
-    p.add_argument("--gemma-prompt-lang", type=str, default="zh", choices=["zh", "en"])
-    # Phase 27: pin the LLM parse_caption system-prompt language. Default
-    # ``auto`` lets the engine detect Hiragana / Katakana / CJK chars and
-    # dispatch to the JA prompt when needed. Set explicitly to ``zh`` /
-    # ``en`` / ``ja`` to override auto-detection.
-    p.add_argument(
-        "--llm-prompt-lang",
-        type=str,
-        default="auto",
-        choices=["auto", "zh", "en", "ja"],
-        help="Force the LLM parse_caption system-prompt language. "
-        "Default 'auto' = detect from caption text. JA dispatches to a "
-        "Japanese system prompt; otherwise the existing ZH prompt.",
-    )
+    # The LLM / local-model flag family lives in ``_parser_llm`` (the CLI
+    # modules are capped at 800 lines by the architecture guard).
+    add_llm_local_model_arguments(p)
     p.add_argument(
         "--batch-isolation",
         dest="batch_isolation",
@@ -386,124 +348,10 @@ def build_parser() -> argparse.ArgumentParser:
         "-1 = auto (15s when 8+ workers, else 0) so N torch/OCR/SAM2 "
         "initializations don't collide on disk/CPU. 0 disables.",
     )
-    p.add_argument("--gemma-no-4bit", action="store_true")
-    p.add_argument("--gemma-no-bfloat16", action="store_true")
-    # Anthropic-compatible cloud API parameters. Every flag keeps its
-    # pre-F17 vendor-branded spelling as a hidden alias so existing
-    # command lines keep working (F17).
-    p.add_argument(
-        "--llm-api-key",
-        "--MiniMax-api-key",
-        dest="llm_api_key",
-        type=str,
-        default=None,
-        help="Cloud API subscription key. Resolution order: this flag > "
-        "saved API settings (~/.rlpe/llm_api.json) > ANTHROPIC_API_KEY env.",
-    )
-    p.add_argument(
-        "--llm-base-url",
-        "--MiniMax-endpoint",
-        dest="llm_base_url",
-        type=str,
-        default=None,
-        help="Anthropic-compatible API endpoint (no vendor default; "
-        "resolution: flag > saved settings > ANTHROPIC_BASE_URL env).",
-    )
-    p.add_argument(
-        "--llm-model",
-        "--MiniMax-model",
-        dest="llm_model",
-        type=str,
-        default=None,
-        help="Model name, e.g. the vendor's model string (resolution: "
-        "flag > saved settings > ANTHROPIC_MODEL env).",
-    )
-    p.add_argument(
-        "--llm-profile",
-        dest="llm_profile",
-        type=str,
-        default=None,
-        help="Activate a named provider preset saved in the API settings "
-        "(~/.rlpe/llm_api.json, managed in the Web/GUI API tab) for this "
-        "run without changing the saved active preset. The preset's "
-        "base_url/api_key/model are applied for this run only.",
-    )
-    p.add_argument(
-        "--llm-max-concurrent",
-        "--MiniMax-max-concurrent",
-        dest="llm_max_concurrent",
-        type=int,
-        default=8,
-    )
-    p.add_argument(
-        "--llm-timeout-sec",
-        "--MiniMax-timeout-sec",
-        dest="llm_timeout_sec",
-        type=int,
-        default=120,
-    )
-    p.add_argument(
-        "--llm-max-retries",
-        "--MiniMax-max-retries",
-        dest="llm_max_retries",
-        type=int,
-        default=3,
-    )
-    p.add_argument(
-        "--llm-no-thinking",
-        "--MiniMax-no-thinking",
-        dest="llm_no_thinking",
-        action="store_true",
-        help="Explicitly disable extended thinking (kept for backward "
-        "compatibility; thinking is already OFF by default — see "
-        "--llm-enable-thinking)",
-    )
-    p.add_argument(
-        "--llm-enable-thinking",
-        "--MiniMax-enable-thinking",
-        dest="llm_enable_thinking",
-        action="store_true",
-        help="Opt in to extended thinking (default: OFF — slower, more "
-        "conservative responses, ~1k extra tokens per call)",
-    )
-    p.add_argument(
-        "--llm-thinking-budget",
-        "--MiniMax-thinking-budget",
-        dest="llm_thinking_budget",
-        type=int,
-        default=1024,
-        help="Thinking token budget per call when thinking is enabled (default: 1024)",
-    )
-    p.add_argument(
-        "--llm-max-output-tokens",
-        "--MiniMax-max-output-tokens",
-        dest="llm_max_output_tokens",
-        type=int,
-        default=2048,
-    )
-    p.add_argument(
-        "--llm-adaptive-thinking-max-tokens",
-        dest="llm_adaptive_thinking_max_tokens",
-        type=int,
-        default=16384,
-        help="Ceiling for the one-shot max_tokens escalation when a thinking-only response is truncated (default: 16384)",
-    )
-    p.add_argument(
-        "--llm-fallback-default",
-        "--MiniMax-fallback-default",
-        dest="llm_fallback_default",
-        type=str,
-        default="rules",
-        choices=["gemma4", "rules", "stop", "retry"],
-        help="Headless fallback when --no-interactive",
-    )
-    p.add_argument(
-        "--llm-interactive",
-        "--MiniMax-interactive",
-        dest="llm_interactive",
-        action="store_true",
-        help="Enable interactive popup prompt on API error (CLI)",
-    )
+    add_llm_quantization_arguments(p)
+    add_llm_cloud_arguments(p)
+    # Pre-2026-12-26 spellings: still accepted, never advertised.
+    add_legacy_llm_arguments(p)
     p.add_argument(
         "--deterministic",
         action="store_true",

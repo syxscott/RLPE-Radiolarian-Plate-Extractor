@@ -564,7 +564,7 @@ body {
     accent-color: var(--primary-color);
 }
 
-.gemma-config {
+.llm-config {
     margin-top: 0.75rem;
     padding: 1rem;
     background: var(--bg-white);
@@ -574,7 +574,7 @@ body {
     animation: slideDown 0.2s ease;
 }
 
-.gemma-config.hidden {
+.llm-config.hidden {
     display: none;
 }
 
@@ -1383,7 +1383,7 @@ body {
 }
 
 /* ==================== LLM fallback modal ==================== */
-/* Modal that prompts the user to choose retry / rules / gemma4 / stop
+/* Modal that prompts the user to choose retry / rules / llm / stop
    when a LLM LLM call errors. The pipeline blocks waiting for this
    decision; the previous UI never rendered it and users always timed out. */
 #llm-fallback-modal .modal-content {
@@ -2772,7 +2772,7 @@ body {
     .tab-pane,
     .modal:not(.hidden),
     .modal-content,
-    .gemma-config,
+    .llm-config,
     .toast {
         animation: none;
     }

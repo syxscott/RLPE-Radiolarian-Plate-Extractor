@@ -101,7 +101,7 @@ def test_runtime_forwards_sam2_device_to_segmenter(tmp_path):
         patch("rlpe.pipeline.OCRBackend"),
         patch("rlpe.pipeline.TaxonRecognizer"),
         patch("rlpe.pipeline.PanelSegmenter") as segmenter_cls,
-        patch.object(RadiolarianPipeline, "_try_init_gemma"),
+        patch.object(RadiolarianPipeline, "_try_init_llm"),
     ):
         RadiolarianPipeline(cfg)
 

@@ -42,13 +42,13 @@ def _pipeline(tmp_path: Path, **extra) -> RadiolarianPipeline:
     pipe.services = SimpleNamespace(
         config=pipe.config,
         semantic_engine=None,
-        gemma_runtime=None,
+        llm_runtime=None,
         ocr_backend=None,
         panel_segmenter=None,
         taxon_recognizer=None,
     )
     pipe._seg_lock = threading.Lock()
-    pipe._gemma_lock_if_needed = lambda: nullcontext()
+    pipe._llm_lock_if_needed = lambda: nullcontext()
     return pipe
 
 

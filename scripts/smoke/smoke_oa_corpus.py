@@ -170,7 +170,7 @@ def _make_pipeline(work_dir: Path, pdf_dir: Path, *, with_mock_llm: bool):
 
     Kept narrow: the smoke driver never overrides LLM cost/retry; it
     relies on whatever the user has configured via env / config.extra.
-    ``with_mock_llm=True`` patches ``gemma_runtime.backend`` to a
+    ``with_mock_llm=True`` patches ``llm_runtime.backend`` to a
     FakeM3Backend so cost counters increment deterministically without
     any network I/O.
 
@@ -213,8 +213,8 @@ def _make_pipeline(work_dir: Path, pdf_dir: Path, *, with_mock_llm: bool):
         extra=extra,
     )
     pipeline = RadiolarianPipeline(cfg)
-    if with_mock_llm and pipeline.gemma_runtime is not None:
-        pipeline.gemma_runtime.backend = FakeM3Backend(
+    if with_mock_llm and pipeline.llm_runtime is not None:
+        pipeline.llm_runtime.backend = FakeM3Backend(
             api_key="mock",
             base_url="http://mock/",
             model="mock-model",
@@ -277,8 +277,8 @@ def _run_one(
     )
 
     geo_calls = 0
-    if pipeline.gemma_runtime is not None:
-        backend = getattr(pipeline.gemma_runtime, "backend", None)
+    if pipeline.llm_runtime is not None:
+        backend = getattr(pipeline.llm_runtime, "backend", None)
         if backend is not None:
             try:
                 usage = backend.cost_summary()  # type: ignore[attr-defined]
@@ -318,7 +318,7 @@ def run_smoke(
     out_jsonl : Path
         Where to write the per-paper rows. Created if missing.
     with_mock_llm : bool
-        If True, swap ``gemma_runtime.backend`` for ``FakeM3Backend``
+        If True, swap ``llm_runtime.backend`` for ``FakeM3Backend``
         so LLM vision calls return canned JSON instead of HTTP I/O.
     limit : int
         Maximum number of PDFs to run.
@@ -401,7 +401,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--with-mock-llm",
         action="store_true",
-        help="Swap gemma_runtime.backend for FakeM3Backend (no network).",
+        help="Swap llm_runtime.backend for FakeM3Backend (no network).",
     )
     parser.add_argument(
         "--reset",
