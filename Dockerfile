@@ -45,7 +45,7 @@ COPY src ./src
 
 # Install the package + the optional deps that are part of the
 # production surface (API service, schema validation, OpenDataLoader).
-# Heavy ML extras (gemma, sam, train) are NOT installed by default;
+# Heavy ML extras (llm, sam, train) are NOT installed by default;
 # use the `-full` target below for those.
 RUN pip install --upgrade pip && \
     pip install .[service,schema,opendataloader]

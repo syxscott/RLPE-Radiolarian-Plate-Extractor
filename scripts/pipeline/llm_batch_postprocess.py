@@ -14,6 +14,7 @@ from rlpe.llm_backends import (
     FallbackHandler,
     build_anthropic_compat_backend,
     cli_fallback_prompt,
+    normalize_fallback_action,
 )
 from rlpe.llm_postprocess import (
     LLMRuntime,
@@ -83,9 +84,9 @@ def main() -> int:
     )
     parser.add_argument(
         "--llm-fallback-default",
-        type=str,
+        type=normalize_fallback_action,
         default="rules",
-        choices=["llm", "gemma4", "rules", "stop", "retry"],
+        choices=["llm", "rules", "stop", "retry"],
     )
     args = parser.parse_args()
 
