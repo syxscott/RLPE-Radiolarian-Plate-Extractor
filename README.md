@@ -247,9 +247,9 @@ worker 场景提供三道护栏（均可选，默认行为不变）：
 
 ## Web 界面与 API
 
-FastAPI 服务（`bin/run_web_server.py`）端点清单见
-`docs/api/openapi-1.1.0.json`（重新生成：
-`PYTHONPATH=src python scripts/ops/gen_openapi.py`）。核心端点：
+FastAPI 服务（`bin/run_web_server.py`）的实时端点清单见运行中的
+`/openapi.json`；`docs/api/openapi-1.1.0.json` 是静态快照，可能不包含最新标注 API。
+核心端点：
 
 - `POST /jobs/upload` → `GET /jobs/{id}/status`（轮询）→ `GET /jobs/{id}/result`
 - `GET /jobs/{id}/stream`（SSE）/ `WS /ws/jobs/{id}`（服务端健全，前端暂用轮询）
@@ -258,6 +258,12 @@ FastAPI 服务（`bin/run_web_server.py`）端点清单见
 - `POST /review/correction`（人工核验回流：翻转 `image_verified` 位 +
   corrections.jsonl 持久化，GUI 与 Web 共用）
 - `GET /system/llm-status`、`POST /system/test-llm`
+- 人工标注工作台（`/web/annotation.html`）：独立于 RLPE job 的纯单人标注入口，
+  使用与导出说明见 [ANNOTATION_WEB.md](docs/guides/ANNOTATION_WEB.md)。
+
+发行 wheel/sdist 默认包含 `web/` 与 `docs/guides/*.md`。非源码安装时，资源位于
+Python 前缀的 `share/rlpe/`；安装 `service` extra 后可用
+`python -m uvicorn rlpe.api.app:app --host 127.0.0.1 --port 8000` 启动。
 
 安全：可选 `X-API-Key`、CORS 默认仅 loopback、非 loopback 绑定强制
 设 key、上传 100MB 上限、路径穿越防护。
@@ -420,6 +426,27 @@ PYTHONPATH=src python -m mypy src/rlpe/ --ignore-missing-imports --no-strict-opt
 PYTHONPATH=src python scripts/eval/evaluate.py \
   --pred data/baselines/combined_9_v17_FINAL.jsonl --gold data/gold/ --output work/ci_eval.json
 ```
+
+### 标注工作台 E2E
+
+不启动浏览器的配置与前端单测：
+
+```powershell
+node --test tests/e2e/*.node.test.mjs
+```
+
+浏览器 E2E（需先安装 Playwright 托管 Chromium；配置不使用 branded Chrome）：
+
+```powershell
+Set-Location tests/e2e
+npm ci
+npx playwright install chromium
+npm test
+```
+
+配置保留端口 `8766`、`workers=1`、`trace=off` 与 conda `dev` Python。每次运行通过
+`fs.mkdtempSync(path.join(os.tmpdir(), "rlpe-e2e-"))` 创建独立工作目录，并由
+`globalTeardown` 递归清理；不会复用仓库外的固定 `annotation-e2e-work` 目录。
 
 约定：修复必须带回归测试；涉及 prompt/守卫的修复加**源码守卫测试**；
 commit message 用 `fix(scope): 描述 [audit 日期 标签]` 格式。

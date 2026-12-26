@@ -189,14 +189,98 @@ def test_api_submodule_reimport_keeps_runtime_owner() -> None:
 def test_committed_openapi_snapshot_matches_app() -> None:
     import json
 
+    from fastapi.testclient import TestClient
+
     import rlpe.api.app as app_module
 
     snapshot = json.loads(
         (ROOT / "docs" / "api" / "openapi-1.1.0.json").read_text(encoding="utf-8")
     )
-    generated = app_module.app.openapi()
+    response = TestClient(app_module.app).get("/openapi.json")
+    assert response.status_code == 200
+    generated = response.json()
     assert snapshot["paths"] == generated["paths"]
     assert snapshot["components"] == generated["components"]
+
+
+def test_annotation_csp_meta_omits_frame_ancestors() -> None:
+    import re
+
+    from fastapi.testclient import TestClient
+
+    import rlpe.api.app as app_module
+
+    response = TestClient(app_module.app).get("/web/annotation.html")
+    assert response.status_code == 200
+    assert "frame-ancestors" in response.headers["content-security-policy"]
+    meta = re.search(r'<meta[^>]+http-equiv=["\']Content-Security-Policy["\'][^>]*>', response.text)
+    assert meta, "annotation.html must keep its CSP meta tag"
+    assert "frame-ancestors" not in meta.group(0), (
+        "frame-ancestors is ignored in meta CSP and must remain header-only"
+    )
+
+
+def test_annotation_download_responses_declare_binary_media_types() -> None:
+    import rlpe.api.app as app_module
+
+    paths = app_module.app.openapi()["paths"]
+    binary = {"type": "string", "format": "binary"}
+    expected = {
+        "/annotations/documents/{document_id}/file": (
+            "get",
+            {"application/pdf": {"schema": binary}},
+        ),
+        "/annotations/export": (
+            "get",
+            {
+                "application/x-ndjson": {"schema": binary},
+                "application/zip": {"schema": binary},
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                    "schema": binary
+                },
+            },
+        ),
+        "/annotations/export/rlpe": (
+            "post",
+            {"application/x-ndjson": {"schema": binary}},
+        ),
+    }
+    for path, (method, content) in expected.items():
+        response = paths[path][method]["responses"]["200"]
+        assert response["content"] == content, path
+
+
+def test_annotation_export_format_parameter_declares_supported_values() -> None:
+    import rlpe.api.app as app_module
+
+    operation = app_module.app.openapi()["paths"]["/annotations/export"]["get"]
+    parameters = {parameter["name"]: parameter for parameter in operation["parameters"]}
+    assert parameters["format"]["schema"]["enum"] == ["jsonl", "csv", "xlsx", "images"]
+
+
+def test_annotation_routes_keep_api_key_header_contract() -> None:
+    import rlpe.api.app as app_module
+
+    expected = {
+        "/annotations/documents": {"post"},
+        "/annotations/documents/{document_id}": {"get"},
+        "/annotations/documents/{document_id}/file": {"get"},
+        "/annotations/documents/{document_id}/pages/{page_no}": {"get"},
+        "/annotations/documents/{document_id}/validation": {"get"},
+        "/annotations/documents/{document_id}/citation": {"get"},
+        "/annotations/events": {"post"},
+        "/annotations/export": {"get"},
+        "/annotations/export/rlpe": {"post"},
+    }
+    paths = app_module.app.openapi()["paths"]
+    assert set(expected) <= set(paths), sorted(set(expected) - set(paths))
+    for path, methods in expected.items():
+        for method in methods:
+            parameters = paths[path][method].get("parameters", [])
+            assert any(
+                parameter["in"] == "header" and parameter["name"] == "X-API-Key"
+                for parameter in parameters
+            ), f"{method.upper()} {path} is missing the X-API-Key header contract"
 
 
 def test_api_route_paths_snapshot() -> None:

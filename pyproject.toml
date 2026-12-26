@@ -30,6 +30,9 @@ dependencies = [
   # therefore shipped without it and the redactor failed at runtime.
   # Bound is major-only and must cover the installed Pillow 12.x.
   "pillow>=10,<13",
+  # Annotation Excel export is part of the core library, not only the
+  # production/test extras.
+  "xlsxwriter>=3.2,<4",
 ]
 
 [project.optional-dependencies]
@@ -89,6 +92,20 @@ package-dir = {"" = "src"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+# Web assets and guides are runtime data, not Python packages. Install them
+# under the environment prefix so wheels work without a source checkout.
+[tool.setuptools.data-files]
+"share/rlpe/web" = ["web/*.html"]
+"share/rlpe/web/css" = ["web/css/*"]
+"share/rlpe/web/js" = ["web/js/*.js"]
+"share/rlpe/web/js/annotation" = ["web/js/annotation/*"]
+"share/rlpe/web/vendor" = ["web/vendor/*.*", "web/vendor/KONVA-LICENSE"]
+"share/rlpe/web/vendor/pdfjs" = ["web/vendor/pdfjs/*.*", "web/vendor/pdfjs/LICENSE"]
+"share/rlpe/web/vendor/pdfjs/cmaps" = ["web/vendor/pdfjs/cmaps/*"]
+"share/rlpe/web/vendor/pdfjs/wasm" = ["web/vendor/pdfjs/wasm/*"]
+"share/rlpe/web/vendor/pdfjs/standard_fonts" = ["web/vendor/pdfjs/standard_fonts/*"]
+"share/rlpe/docs/guides" = ["docs/guides/*.md"]
 
 # ---- ruff ----
 [tool.ruff]

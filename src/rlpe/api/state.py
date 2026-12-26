@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import re
+import sys
 import threading
 from dataclasses import dataclass
 from datetime import datetime
@@ -514,7 +515,11 @@ def _refresh_runtime_bindings() -> None:
     GROBID_URL = os.environ.get("GROBID_URL") or "http://localhost:8070"
 
     WEB_DIR = None
-    for _candidate in (APP_ROOT / "web", PROJECT_ROOT / "web"):
+    for _candidate in (
+        APP_ROOT / "web",
+        PROJECT_ROOT / "web",
+        Path(sys.prefix) / "share" / "rlpe" / "web",
+    ):
         if _candidate.exists() and (_candidate / "index.html").exists():
             WEB_DIR = _candidate
             break

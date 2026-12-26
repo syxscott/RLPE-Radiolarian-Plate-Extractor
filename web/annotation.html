@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RLPE · 人工标注工作台</title>
+    <link rel="stylesheet" href="/web/css/annotation.css?v=20261225i">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'">
+</head>
+<body>
+    <div class="annotation-app">
+        <header class="topbar">
+            <div class="brand-block">
+                <span class="brand-mark" aria-hidden="true">R</span>
+                <div>
+                    <h1>RLPE 人工标注</h1>
+                    <p>Radiolarian Plate Annotation</p>
+                </div>
+            </div>
+
+            <form class="import-form" id="import-form">
+                <label class="file-picker">
+                    <span>选择 PDF</span>
+                    <input id="pdf-input" type="file" accept="application/pdf,.pdf" required>
+                </label>
+                <button class="button button-primary" id="import-button" type="submit">导入 PDF</button>
+            </form>
+
+            <nav class="toolbar" aria-label="标注工具">
+                <button class="tool-button is-active" type="button" data-tool="select" aria-pressed="true">选择</button>
+                <button class="tool-button" type="button" data-tool="rect" aria-pressed="false">框选</button>
+                <button class="tool-button" type="button" data-tool="text" aria-pressed="false">文本</button>
+                <span class="toolbar-divider" aria-hidden="true"></span>
+                <button class="tool-button" type="button" data-tool="chart" aria-pressed="false">图表</button>
+                <button class="tool-button" id="export-button" type="button" disabled title="导出 JSONL、CSV、Excel 或 RLPE JSONL">导出</button>
+            </nav>
+
+            <div class="mode-badge" title="第一版仅纯单人标注">单人标注</div>
+        </header>
+
+        <main class="workbench">
+            <aside class="panel document-panel" aria-labelledby="document-heading">
+                <div class="panel-heading">
+                    <div>
+                        <span class="eyebrow">DOCUMENTS</span>
+                        <h2 id="document-heading">文档与标本</h2>
+                    </div>
+                    <span class="count-badge" id="document-count">0</span>
+                </div>
+                <div class="panel-body document-tree" id="document-tree">
+                    <div class="empty-state compact">
+                        <span class="empty-icon" aria-hidden="true">PDF</span>
+                        <strong>尚未导入文档</strong>
+                        <p>从顶部选择 PDF。文件只进入独立标注库，不触发 RLPE 处理流水线。</p>
+                    </div>
+                </div>
+            </aside>
+
+            <section class="pdf-panel" aria-label="PDF 画布">
+                <div class="pdf-toolbar">
+                    <div class="page-controls" role="group" aria-label="页面导航">
+                        <button class="icon-button" id="previous-page" type="button" aria-label="上一页" disabled>‹</button>
+                        <label class="page-field">
+                            <span>页码</span>
+                            <input id="page-input" type="number" min="1" value="1" disabled>
+                            <span>/ <span id="page-count">—</span></span>
+                        </label>
+                        <button class="icon-button" id="next-page" type="button" aria-label="下一页" disabled>›</button>
+                    </div>
+                    <span class="toolbar-spacer"></span>
+                    <div class="zoom-controls" role="group" aria-label="缩放控制">
+                        <button class="icon-button" id="zoom-out" type="button" aria-label="缩小" disabled>−</button>
+                        <output id="zoom-level" aria-label="当前缩放">150%</output>
+                        <button class="icon-button" id="zoom-in" type="button" aria-label="放大" disabled>+</button>
+                        <button class="text-button" id="fit-width" type="button" disabled>适合宽度</button>
+                    </div>
+                </div>
+
+                <div class="pdf-viewport" id="pdf-viewport">
+                    <div class="pdf-page" id="pdf-page" hidden>
+                        <div class="pdf-canvas-host" id="pdf-canvas-host"></div>
+                        <div class="pdf-overlay" id="pdf-overlay" data-tool="select" aria-hidden="true"></div>
+                    </div>
+                    <div class="empty-state pdf-empty" id="pdf-empty">
+                        <span class="empty-icon large" aria-hidden="true">▤</span>
+                        <h2 id="pdf-heading">打开一份文献开始标注</h2>
+                        <p>PDF.js 负责页面与文本层，Konva 负责矩形覆盖层。所有依赖均从本地 <code>/web/vendor</code> 加载。</p>
+                    </div>
+                    <div class="loading-state" id="pdf-loading" role="status" hidden>
+                        <span class="spinner" aria-hidden="true"></span>
+                        <span id="loading-text">正在准备 PDF…</span>
+                    </div>
+                </div>
+            </section>
+
+            <aside class="panel inspector-panel" aria-labelledby="inspector-heading">
+                <div class="panel-heading">
+                    <div>
+                        <span class="eyebrow">PLATE / STRATA</span>
+                        <h2 id="inspector-heading">图版/地层数据</h2>
+                    </div>
+                    <button class="button" id="copy-specimen-data" type="button" disabled title="从同文档其他标本复制分类、地质与证据">从其他标本复制…</button>
+                </div>
+                <div class="panel-body inspector-body">
+                    <div class="inspector-empty" id="inspector-empty">
+                        <span class="empty-icon" aria-hidden="true">◎</span>
+                        <strong>未选择标本卡</strong>
+                        <p>使用“框选”工具在 PDF 页面上拖动，然后编辑分类信息、地质数据和证据。</p>
+                    </div>
+                    <div class="inline-error" id="specimen-validation" role="alert" hidden></div>
+
+                    <fieldset class="inspector-fields" disabled>
+                        <legend>我是谁</legend>
+                        <label>命名人<input type="text" name="author" autocomplete="off"></label>
+                        <label>科<input type="text" name="family" autocomplete="off"></label>
+                        <label>属<input type="text" name="genus" autocomplete="off"></label>
+                        <label>种<input type="text" name="species" autocomplete="off"></label>
+                        <label>图版（Figure / Plate）<input type="text" name="figure_label" autocomplete="off" placeholder="Figure 4 / Plate 12"></label>
+                        <label>图版序号<input type="text" name="specimen_number" autocomplete="off" inputmode="numeric"></label>
+                    </fieldset>
+
+                    <fieldset class="inspector-fields geo-context-fields" id="geo-context-fields" disabled>
+                        <legend>我来自哪里</legend>
+                        <div class="geo-context-summary" id="geo-context-summary">尚未填写地质数据</div>
+                        <label>出现层位<input type="text" name="occurrence" autocomplete="off"></label>
+                        <label>地层组<input type="text" name="geo_formation" autocomplete="off"></label>
+                        <label>段<input type="text" name="geo_member" autocomplete="off"></label>
+                        <label>层<input type="text" name="geo_bed" autocomplete="off"></label>
+                        <label>样本号<input type="text" name="geo_sample" autocomplete="off"></label>
+                        <label>国家<input type="text" name="geo_country" autocomplete="off"></label>
+                        <label>地区<input type="text" name="geo_region" autocomplete="off"></label>
+                        <label>地点<input type="text" name="locality" autocomplete="off"></label>
+                        <label>岩性<input type="text" name="lithology" autocomplete="off"></label>
+                        <div class="field-row">
+                            <label>经度<input type="number" name="geo_longitude" min="-180" max="180" step="any"></label>
+                            <label>纬度<input type="number" name="geo_latitude" min="-90" max="90" step="any"></label>
+                        </div>
+                        <label>年代（阶）<select id="geo-stage" name="geo_stage"></select></label>
+                        <label>备注<input type="text" name="geo_notes" autocomplete="off"></label>
+                    </fieldset>
+
+                    <fieldset class="inspector-fields" disabled>
+                        <legend>其他证据信息</legend>
+                        <div class="field-row">
+                            <label>比例尺<input type="number" name="scale_value" min="0" step="any"></label>
+                            <label>比例尺单位<select name="scale_unit"><option value="nm">纳米 nm</option><option value="μm" selected>微米 μm</option><option value="mm">毫米 mm</option></select></label>
+                        </div>
+                        <label>测量值<input type="text" name="measurement" autocomplete="off"></label>
+                        <label>表格单元格<input type="text" name="table_cell" autocomplete="off"></label>
+                        <label>其他<input type="text" name="other" autocomplete="off"></label>
+                    </fieldset>
+
+                    <fieldset class="inspector-fields" disabled>
+                        <legend>证据在哪里</legend>
+                        <div class="placeholder-list">
+                            <span>图注证据</span>
+                            <span>正文证据</span>
+                            <span>图表证据</span>
+                        </div>
+                    </fieldset>
+                </div>
+            </aside>
+
+            <section class="panel evidence-panel" aria-labelledby="evidence-heading">
+                <div class="evidence-heading">
+                    <div>
+                        <span class="eyebrow">CONTEXT</span>
+                        <h2 id="evidence-heading">实体、关系与证据</h2>
+                    </div>
+                    <div class="segmented-control" role="group" aria-label="底部面板视图">
+                        <button class="is-active" type="button" data-evidence-view="entities" aria-pressed="true">实体</button>
+                        <button type="button" data-evidence-view="relations" aria-pressed="false">关系</button>
+                        <button type="button" data-evidence-view="evidence" aria-pressed="false">证据</button>
+                    </div>
+                </div>
+                <div class="evidence-content" id="evidence-content">
+                    <div class="evidence-empty">
+                        <span class="empty-icon" aria-hidden="true">⌘</span>
+                        <div>
+                            <strong>当前没有关联实体</strong>
+                            <p>选择标本卡后，这里会显示分类、地质数据与证据的溯源关系。</p>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <footer class="statusbar">
+            <span class="save-status" id="save-status"><span class="status-dot" aria-hidden="true"></span>自动保存：等待标注功能接入</span>
+            <button class="button stale-reload-button" id="reload-stale-document" type="button" hidden>丢弃冲突并重新加载</button>
+            <span class="status-separator" aria-hidden="true"></span>
+            <span id="viewer-status">未打开文档</span>
+            <span class="statusbar-spacer"></span>
+            <span class="validation-status" id="validation-status">0 个错误</span>
+            <span class="offline-status">本地 vendor · 无 CDN</span>
+        </footer>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+    <script src="/web/vendor/konva.min.js?v=20261224"></script>
+    <script type="module" src="/web/js/annotation/app.js?v=20261225i"></script>
+</body>
+</html>

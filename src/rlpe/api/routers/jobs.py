@@ -5,6 +5,7 @@ import logging
 import re
 import uuid
 from datetime import datetime
+from email.message import Message
 from pathlib import Path
 from typing import Any
 
@@ -90,7 +91,10 @@ async def upload_pdf(
             cl = int(content_length)
         except ValueError:
             raise HTTPException(status_code=400, detail="Invalid Content-Length header.")
-        if cl < 0 or cl > max_size:
+        content_type = Message()
+        content_type["content-type"] = request.headers.get("content-type", "")
+        is_multipart = bool(content_type.get_boundary())
+        if cl < 0 or (not is_multipart and cl > max_size + 64 * 1024):
             raise HTTPException(
                 status_code=413,
                 detail=f"File exceeds {_compat.MAX_UPLOAD_SIZE_MB} MB limit.",

@@ -1,0 +1,12 @@
+{
+  "name": "rlpe-annotation-e2e",
+  "private": true,
+  "version": "0.0.0",
+  "scripts": {
+    "test": "playwright test",
+    "test:node": "node --test *.node.test.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.50.0"
+  }
+}

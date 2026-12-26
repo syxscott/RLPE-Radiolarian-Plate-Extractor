@@ -8,6 +8,8 @@ import json
 import logging
 import os
 import socket
+from email.message import Message
+from email.parser import BytesHeaderParser
 from urllib.parse import urlsplit
 
 logger = logging.getLogger("rlpe.api")
@@ -138,68 +140,206 @@ def _validate_outbound_url(url: str, *, what: str = "URL") -> str:
 
 
 class _RequestBodyTooLarge(HTTPException):
-    """Internal 413 signal raised while streaming an oversized request body."""
+    """Internal 413 signal raised while streaming an oversized file part."""
+
+
+class _MultipartMetadataTooLarge(HTTPException):
+    """Internal 400 signal for oversized multipart metadata or form fields."""
+
+
+_MAX_MULTIPART_HEADER_BYTES = 128 * 1024
+_MAX_MULTIPART_METADATA_BYTES = 60 * 1024
+_MAX_MULTIPART_EPILOGUE_BYTES = 64 * 1024
+_MAX_MULTIPART_FILENAME_UTF16_UNITS = 255
+
+
+class _MultipartLimitParser:
+    """Count file bytes without treating multipart framing as file content."""
+
+    def __init__(self, boundary: bytes, max_file_size: int, max_size_mb: int):
+        self.marker = b"--" + boundary
+        self.delimiter = b"\r\n" + self.marker
+        self.max_file_size = max_file_size
+        self.max_size_mb = max_size_mb
+        self.buffer = bytearray()
+        self.state = "preamble"
+        self.is_file = False
+        self.file_size = 0
+        self.metadata_size = 0
+        self.epilogue_size = 0
+
+    def feed(self, body: bytes, *, final: bool = False) -> None:
+        self.buffer.extend(body)
+        while True:
+            if self.state == "preamble":
+                index = self.buffer.find(self.marker)
+                if index < 0:
+                    keep = len(self.marker) - 1
+                    if len(self.buffer) > keep:
+                        discarded = len(self.buffer) - keep
+                        self.metadata_size += discarded
+                        del self.buffer[:discarded]
+                        self._check_metadata()
+                    return
+                self.metadata_size += index
+                self._check_metadata()
+                del self.buffer[: index + len(self.marker)]
+                self.state = "boundary"
+            elif self.state == "boundary":
+                if len(self.buffer) < 2:
+                    return
+                if self.buffer.startswith(b"--"):
+                    del self.buffer[:2]
+                    self.state = "done"
+                    continue
+                if not self.buffer.startswith(b"\r\n"):
+                    raise _MultipartMetadataTooLarge(status_code=400, detail="Malformed multipart body.")
+                del self.buffer[:2]
+                self.state = "headers"
+            elif self.state == "headers":
+                index = self.buffer.find(b"\r\n\r\n")
+                if index < 0:
+                    if len(self.buffer) > _MAX_MULTIPART_HEADER_BYTES:
+                        raise _MultipartMetadataTooLarge(
+                            status_code=400, detail="Multipart filename or headers are too large."
+                        )
+                    return
+                if index > _MAX_MULTIPART_HEADER_BYTES:
+                    raise _MultipartMetadataTooLarge(
+                        status_code=400, detail="Multipart filename or headers are too large."
+                    )
+                header = bytes(self.buffer[:index])
+                del self.buffer[: index + 4]
+                self._start_part(header)
+                self.metadata_size += len(header) + 4
+                self._check_metadata()
+                self.state = "data"
+            elif self.state == "data":
+                index = self.buffer.find(self.delimiter)
+                if index >= 0:
+                    self._count_data(bytes(self.buffer[:index]))
+                    del self.buffer[: index + len(self.delimiter)]
+                    self.state = "boundary"
+                    continue
+                keep = len(self.delimiter) - 1
+                countable = max(0, len(self.buffer) - keep)
+                if countable:
+                    self._count_data(bytes(self.buffer[:countable]))
+                    del self.buffer[:countable]
+                if final:
+                    self._count_data(bytes(self.buffer))
+                    self.buffer.clear()
+                    self.state = "done"
+                return
+            else:
+                self.epilogue_size += len(self.buffer)
+                self.buffer.clear()
+                if self.epilogue_size > _MAX_MULTIPART_EPILOGUE_BYTES:
+                    raise _RequestBodyTooLarge(
+                        status_code=413,
+                        detail=f"File exceeds {self.max_size_mb} MB limit.",
+                    )
+                return
+
+    def _start_part(self, header: bytes) -> None:
+        headers = BytesHeaderParser().parsebytes(header + b"\r\n\r\n")
+        params = dict(headers.get_params(header="content-disposition", unquote=True) or [])
+        name = params.get("name")
+        filename = params.get("filename")
+        if isinstance(name, tuple):
+            name = name[2]
+        if isinstance(filename, tuple):
+            filename = filename[2]
+        if name is not None and len(str(name).encode("utf-16-le")) // 2 > 255:
+            raise _MultipartMetadataTooLarge(
+                status_code=400, detail="Multipart field name is too large."
+            )
+        if filename is not None and len(str(filename).encode("utf-16-le")) // 2 > _MAX_MULTIPART_FILENAME_UTF16_UNITS:
+            raise _MultipartMetadataTooLarge(status_code=400, detail="Upload filename is too large.")
+        self.is_file = filename is not None
+
+    def _count_data(self, data: bytes) -> None:
+        if self.is_file:
+            self.file_size += len(data)
+            if self.file_size > self.max_file_size:
+                raise _RequestBodyTooLarge(
+                    status_code=413,
+                    detail=f"File exceeds {self.max_size_mb} MB limit.",
+                )
+        else:
+            self.metadata_size += len(data)
+            self._check_metadata()
+
+    def _check_metadata(self) -> None:
+        if self.metadata_size > _MAX_MULTIPART_METADATA_BYTES:
+            raise _MultipartMetadataTooLarge(
+                status_code=400, detail="Multipart form field is too large."
+            )
 
 
 class _UploadSizeLimitMiddleware:
-    """Stop oversized multipart uploads before FastAPI spools the whole body.
-
-    FastAPI resolves ``UploadFile`` parameters before entering the endpoint, so
-    the endpoint's own ``file.read()`` cap is too late for chunked requests:
-    Starlette may already have spooled the entire upload to a temporary file.
-    This ASGI wrapper enforces the same limit on the raw request stream.
-    """
+    """Enforce exact file limits while bounding multipart metadata separately."""
 
     def __init__(self, app):
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope.get("type") != "http" or scope.get("path") != "/jobs/upload":
+        upload_paths = {"/jobs/upload", "/annotations/documents"}
+        limited_paths = upload_paths | {"/annotations/events", "/annotations/export/rlpe"}
+        if scope.get("type") != "http" or scope.get("path") not in limited_paths:
             await self.app(scope, receive, send)
             return
 
         max_size = _compat.MAX_UPLOAD_SIZE_MB * 1024 * 1024
-        content_length = next(
-            (value for key, value in scope.get("headers", []) if key.lower() == b"content-length"),
-            None,
-        )
-        if content_length:
-            try:
-                declared_size = int(content_length)
-            except ValueError:
-                declared_size = None
-            if declared_size is not None and declared_size > max_size:
-                await self._reject(send)
-                return
-
-        total = 0
+        is_upload = scope.get("path") in upload_paths
+        received_bytes = 0
+        parser = None
+        content_type = next(
+            (value for key, value in scope.get("headers", []) if key.lower() == b"content-type"),
+            b"",
+        ).decode("latin-1")
+        message = Message()
+        message["content-type"] = content_type
+        boundary = message.get_boundary()
+        if is_upload and boundary:
+            parser = _MultipartLimitParser(
+                boundary.encode("latin-1"), max_size, _compat.MAX_UPLOAD_SIZE_MB
+            )
+        body_limit = None if parser is not None else max_size + (64 * 1024 if is_upload else 0)
 
         async def limited_receive():
-            nonlocal total
+            nonlocal received_bytes
             message = await receive()
             if message.get("type") == "http.request":
-                total += len(message.get("body", b""))
-                if total > max_size:
-                    raise _compat._RequestBodyTooLarge(
-                        status_code=413,
-                        detail=f"File exceeds {_compat.MAX_UPLOAD_SIZE_MB} MB limit.",
+                body = message.get("body", b"")
+                if parser is not None:
+                    parser.feed(
+                        body,
+                        final=not message.get("more_body", False),
                     )
+                received_bytes += len(body)
+                if body_limit is not None and received_bytes > body_limit:
+                    detail = (
+                        f"File exceeds {_compat.MAX_UPLOAD_SIZE_MB} MB limit."
+                        if is_upload
+                        else f"Request body exceeds {_compat.MAX_UPLOAD_SIZE_MB} MB limit."
+                    )
+                    raise _RequestBodyTooLarge(status_code=413, detail=detail)
             return message
 
         try:
             await self.app(scope, limited_receive, send)
-        except _compat._RequestBodyTooLarge:
-            await self._reject(send)
+        except _RequestBodyTooLarge as exc:
+            await self._reject(send, exc)
+        except _MultipartMetadataTooLarge as exc:
+            await self._reject(send, exc)
 
-    async def _reject(self, send) -> None:
-        body = json.dumps(
-            {"detail": f"File exceeds {_compat.MAX_UPLOAD_SIZE_MB} MB limit."},
-            ensure_ascii=False,
-        ).encode("utf-8")
+    async def _reject(self, send, exc: HTTPException) -> None:
+        body = json.dumps({"detail": exc.detail}, ensure_ascii=False).encode("utf-8")
         await send(
             {
                 "type": "http.response.start",
-                "status": 413,
+                "status": exc.status_code,
                 "headers": [
                     (b"content-type", b"application/json"),
                     (b"content-length", str(len(body)).encode("ascii")),
@@ -207,6 +347,8 @@ class _UploadSizeLimitMiddleware:
             }
         )
         await send({"type": "http.response.body", "body": body})
+
+
 
 
 def _resolve_cors_allowed_origins() -> list[str]:

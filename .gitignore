@@ -148,3 +148,8 @@ replay_pid*.log
 
 # Local git worktrees for isolated agent tasks
 /.worktrees/
+
+# Playwright local dependencies and generated artifacts
+/tests/e2e/node_modules/
+/tests/e2e/test-results*/
+/tests/e2e/playwright-report/
