@@ -304,12 +304,21 @@ if WEB_DIR is not None:
     app.add_middleware(_NoCacheStatic)
     app.mount("/web", StaticFiles(directory=str(WEB_DIR), html=True), name="web")
 
-from .routers import annotation_exports, annotations, jobs, results, static_routes, system
+from .routers import (
+    annotation_exports,
+    annotation_tables,
+    annotations,
+    jobs,
+    results,
+    static_routes,
+    system,
+)
 from .streaming import router as streaming_router
 
 app.include_router(static_routes.router)
 app.include_router(annotation_exports.router)
 app.include_router(annotations.router)
+app.include_router(annotation_tables.router)
 app.include_router(jobs.router)
 app.include_router(results.router)
 app.include_router(system.router)

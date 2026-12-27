@@ -13,6 +13,7 @@ CHART_FIELDS: dict[str, tuple[str, ...]] = {
     "scatter": ("x", "y", "value", "unit", "series"),
     "table": ("row", "column", "value", "unit"),
 }
+TABLE_CELL_FIELDS = ("table", "row", "column", "value", "page_no")
 
 _SOURCE_KINDS = {"region", "text", "chart"}
 _NUMERIC_CHART_FIELDS = {
@@ -128,7 +129,7 @@ def _is_pdf_bbox(value: Any) -> bool:
     )
 
 
-def validate_chart_value(preset: str, value: dict) -> list[str]:
+def validate_chart_value(preset: str, value: dict, *, data_type: str | None = None) -> list[str]:
     """Return stable error codes for one chart preset value object."""
     if preset not in CHART_FIELDS:
         return ["unknown_chart_preset"]
@@ -137,7 +138,12 @@ def validate_chart_value(preset: str, value: dict) -> list[str]:
 
     errors: list[str] = []
     numeric_fields = _NUMERIC_CHART_FIELDS.get(preset, set())
-    for field in CHART_FIELDS[preset]:
+    required_fields = (
+        TABLE_CELL_FIELDS
+        if preset == "table" and data_type == "table_cell"
+        else CHART_FIELDS[preset]
+    )
+    for field in required_fields:
         field_value = value.get(field)
         if field not in value or _is_empty(field_value):
             errors.append(f"missing_chart_field:{field}")
@@ -181,7 +187,9 @@ def validate_evidence_payload(payload: dict) -> list[str]:
         elif not isinstance(value, dict):
             errors.append("chart_value_must_be_object")
         elif isinstance(chart_type, str) and chart_type in CHART_FIELDS:
-            errors.extend(validate_chart_value(chart_type, value))
+            errors.extend(
+                validate_chart_value(chart_type, value, data_type=payload.get("data_type"))
+            )
     elif _is_empty(value):
         errors.append("missing_evidence_value")
     return errors

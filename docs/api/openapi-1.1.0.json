@@ -1,6 +1,51 @@
 {
   "components": {
     "schemas": {
+      "AnnotationBatchIn": {
+        "additionalProperties": false,
+        "description": "API request model for an atomic same-document event batch.",
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/AnnotationEventIn"
+            },
+            "minItems": 1,
+            "title": "Events",
+            "type": "array"
+          }
+        },
+        "required": [
+          "events"
+        ],
+        "title": "AnnotationBatchIn",
+        "type": "object"
+      },
+      "AnnotationBatchResult": {
+        "properties": {
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/ApplyResult"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ok",
+          "revision",
+          "results"
+        ],
+        "title": "AnnotationBatchResult",
+        "type": "object"
+      },
       "AnnotationDocumentState": {
         "properties": {
           "document_id": {
@@ -203,6 +248,20 @@
         "title": "BatchDeleteRequest",
         "type": "object"
       },
+      "Body_import_annotation_package_annotations_import_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_import_annotation_package_annotations_import_post",
+        "type": "object"
+      },
       "Body_upload_document_annotations_documents_post": {
         "properties": {
           "file": {
@@ -331,6 +390,55 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "ImportReport": {
+        "additionalProperties": false,
+        "description": "Outcome of importing a validated package into the annotation store.",
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "document_id": {
+            "title": "Document Id",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "imported",
+              "skipped",
+              "rejected"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "document_id",
+          "revision",
+          "counts"
+        ],
+        "title": "ImportReport",
         "type": "object"
       },
       "JobStatus": {
@@ -842,6 +950,42 @@
         "title": "ReviewCorrection",
         "type": "object"
       },
+      "TableDefinitionsResponse": {
+        "properties": {
+          "matches": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Matches",
+            "type": "object"
+          },
+          "pending": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Pending",
+            "type": "array"
+          },
+          "tables": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Tables",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tables",
+          "matches",
+          "pending"
+        ],
+        "title": "TableDefinitionsResponse",
+        "type": "object"
+      },
       "TestLLMRequest": {
         "additionalProperties": false,
         "description": "Body for /system/test-llm \u2014 all fields optional, falls back to env.\n\nPhase F-3 NIT: was ``extra=\"ignore\"`` which silently accepted\ntypos like ``api_kye`` (rather than ``api_key``) \u2014 the test would\nthen proceed with the typo'd field ignored, making the request\nfall back to the env var and pass even when the operator thought\nthey had entered a custom key. Aligned with the project's\ngeneral ``extra=\"forbid\"`` convention (e.g. ``BatchDeleteRequest``\ndeclared further above) so typos surface as a 422 instead.",
@@ -1266,6 +1410,61 @@
         "summary": "Get Page"
       }
     },
+    "/annotations/documents/{document_id}/tables": {
+      "get": {
+        "operationId": "get_table_definitions_annotations_documents__document_id__tables_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableDefinitionsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Table Definitions"
+      }
+    },
     "/annotations/documents/{document_id}/validation": {
       "get": {
         "operationId": "get_annotation_validation_annotations_documents__document_id__validation_get",
@@ -1377,6 +1576,62 @@
         "summary": "Append Event"
       }
     },
+    "/annotations/events/batch": {
+      "post": {
+        "operationId": "append_events_batch_annotations_events_batch_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnnotationBatchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnotationBatchResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Append Events Batch"
+      }
+    },
     "/annotations/export": {
       "get": {
         "operationId": "export_annotations_annotations_export_get",
@@ -1399,7 +1654,8 @@
                 "jsonl",
                 "csv",
                 "xlsx",
-                "images"
+                "images",
+                "full"
               ],
               "title": "Format",
               "type": "string"
@@ -1531,6 +1787,62 @@
           }
         },
         "summary": "Export Rlpe Annotations"
+      }
+    },
+    "/annotations/import": {
+      "post": {
+        "operationId": "import_annotation_package_annotations_import_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_import_annotation_package_annotations_import_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Annotation Package"
       }
     },
     "/css/{file_path}": {

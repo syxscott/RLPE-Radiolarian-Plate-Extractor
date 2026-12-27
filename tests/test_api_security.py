@@ -43,10 +43,14 @@ def _pdf_with_exact_size(size: int) -> bytes:
 
 def _multipart_body(content: bytes, filename: str = "boundary.pdf") -> bytes:
     return (
-        f"--{_BOUNDARY}\r\n"
-        f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
-        "Content-Type: application/pdf\r\n\r\n"
-    ).encode("ascii") + content + f"\r\n--{_BOUNDARY}--\r\n".encode("ascii")
+        (
+            f"--{_BOUNDARY}\r\n"
+            f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+            "Content-Type: application/pdf\r\n\r\n"
+        ).encode("ascii")
+        + content
+        + f"\r\n--{_BOUNDARY}--\r\n".encode("ascii")
+    )
 
 
 def _post_pdf(
@@ -136,9 +140,7 @@ def test_pdf_at_limit_with_long_filename_is_accepted(upload_client, route: str) 
 
 
 @pytest.mark.parametrize("route", ["/jobs/upload", "/annotations/documents"])
-def test_overlong_filename_is_metadata_error_not_file_size_error(
-    upload_client, route: str
-) -> None:
+def test_overlong_filename_is_metadata_error_not_file_size_error(upload_client, route: str) -> None:
     response = _post_pdf(
         upload_client,
         route,
@@ -162,9 +164,12 @@ def test_multipart_envelope_allowance_remains_bounded(upload_client) -> None:
         "Content-Type: application/pdf\r\n\r\n"
     ).encode("ascii") + b"%PDF-1.4\n"
     body += (
-        f"\r\n--{_BOUNDARY}\r\n"
-        'Content-Disposition: form-data; name="options"\r\n\r\n'
-    ).encode("ascii") + b"x" * (2 * _MIB) + f"\r\n--{_BOUNDARY}--\r\n".encode("ascii")
+        (f'\r\n--{_BOUNDARY}\r\nContent-Disposition: form-data; name="options"\r\n\r\n').encode(
+            "ascii"
+        )
+        + b"x" * (2 * _MIB)
+        + f"\r\n--{_BOUNDARY}--\r\n".encode("ascii")
+    )
 
     response = upload_client.post(
         "/jobs/upload",
@@ -333,7 +338,7 @@ def test_annotation_events_multipart_header_does_not_bypass_body_limit(
     assert received_bytes <= _MIB + 64 * 1024
 
 
-@pytest.mark.parametrize("path", ["/jobs/upload", "/annotations/documents"])
+@pytest.mark.parametrize("path", ["/jobs/upload", "/annotations/documents", "/annotations/import"])
 def test_upload_epilogue_cannot_bypass_body_limit(
     monkeypatch: pytest.MonkeyPatch, path: str
 ) -> None:
@@ -344,6 +349,32 @@ def test_upload_epilogue_cannot_bypass_body_limit(
         _probe_non_multipart_limit(
             path,
             "multipart/form-data; boundary=rlpe-upload",
+            body,
+        )
+    )
+
+    assert status == 413
+    assert received_bytes <= _MIB + 128 * 1024
+
+
+def test_import_upload_body_over_limit_is_rejected_before_buffering(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(_compat, "MAX_UPLOAD_SIZE_MB", 1)
+    body = (
+        (
+            f"--{_BOUNDARY}\r\n"
+            'Content-Disposition: form-data; name="file"; filename="package.zip"\r\n'
+            "Content-Type: application/zip\r\n\r\n"
+        ).encode("ascii")
+        + b"x" * (2 * _MIB)
+        + f"\r\n--{_BOUNDARY}--\r\n".encode("ascii")
+    )
+
+    status, received_bytes = asyncio.run(
+        _probe_non_multipart_limit(
+            "/annotations/import",
+            f"multipart/form-data; boundary={_BOUNDARY}",
             body,
         )
     )

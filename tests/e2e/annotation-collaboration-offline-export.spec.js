@@ -793,7 +793,7 @@ test("export panel prefills author year and downloads image zip", async ({ page,
     await authorInput.fill("Carter&Orchard2013");
 
     const images = await downloadFromPanel(page, /^分割图像 ZIP/);
-    expect(images.download.suggestedFilename()).toBe("annotations-images.zip");
+    expect(images.download.suggestedFilename()).toBe("feng2007.zip");
     const entries = readZipEntries(images.buffer);
     const names = Object.keys(entries);
     const pngNames = names.filter((name) => name.endsWith(".png"));

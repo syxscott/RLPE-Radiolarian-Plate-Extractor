@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import re
+import sqlite3
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -87,7 +88,7 @@ async def store_pdf_without_pipeline(file: UploadFile) -> str:
         filename = Path(file.filename or "document.pdf").name
 
         def _finalize() -> None:
-            page_count = _validate_pdf(temp_path)
+            page_count = validate_pdf_path(temp_path)
             digest = file_store.sha256_file(temp_path)
             try:
                 title = extract_pdf_title(temp_path, filename)
@@ -146,6 +147,28 @@ def set_document_title(document_id: str, title: str) -> None:
             "UPDATE documents SET title = ?, updated_at = ? WHERE id = ?",
             (title, now, document_id),
         )
+
+
+def _get_document_record(conn: sqlite3.Connection, document_id: str) -> dict[str, Any]:
+    row = conn.execute(
+        "SELECT * FROM documents WHERE id = ?",
+        (document_id,),
+    ).fetchone()
+    if row is None:
+        raise DocumentNotFoundError(document_id)
+    return dict(row)
+
+
+def get_document_record(
+    document_id: str,
+    *,
+    conn: sqlite3.Connection | None = None,
+) -> dict[str, Any]:
+    """Return all stored document columns, optionally within a caller's transaction."""
+    if conn is not None:
+        return _get_document_record(conn, document_id)
+    with closing(open_db(get_db_path())) as conn:
+        return _get_document_record(conn, document_id)
 
 
 def get_document_metadata(document_id: str) -> dict[str, Any]:
@@ -220,7 +243,8 @@ def render_page_payload(document_id: str, page_no: int) -> PagePayload:
         )
 
 
-def _validate_pdf(path: Path) -> int:
+def validate_pdf_path(path: Path) -> int:
+    """Return a PDF page count or raise InvalidPDFError for unusable files."""
     import pymupdf
 
     try:

@@ -63,8 +63,8 @@ function hasPreset(preset) {
  * Return stable issue objects for one chart preset value.
  * Field rules and raw error codes come from chart-tools.js.
  */
-export function validateChartValue(preset, value, aggregateId = "") {
-    return validateChartValueCodes(preset, value).map((error) => {
+export function validateChartValue(preset, value, aggregateId = "", dataType = null) {
+    return validateChartValueCodes(preset, value, dataType).map((error) => {
         if (error.startsWith("missing_chart_field:")) {
             const field = error.split(":")[1];
             return issue("missing_chart_field", error.replace(/_/g, " "), aggregateId, `value_json.${field}`);
@@ -155,7 +155,7 @@ export function validateEvidencePayload(payload, state = null, aggregateId = "")
         } else if (!isObject(value)) {
             issues.push(issue("invalid_chart_value", "chart value must be object", aggregateId, "value_json"));
         } else if (hasPreset(chartType)) {
-            issues.push(...validateChartValue(chartType, value, aggregateId));
+            issues.push(...validateChartValue(chartType, value, aggregateId, payload.data_type));
         }
     } else if (isEmpty(value)) {
         issues.push(issue("missing_evidence_value", "missing evidence value", aggregateId, "value_json"));

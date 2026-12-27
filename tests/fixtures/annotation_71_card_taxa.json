@@ -1,0 +1,361 @@
+{
+  "document_id": "f92e29fa-899e-40aa-b72d-b505b1800995",
+  "revision": 7178,
+  "cards": [
+    {
+      "specimen_id": "s_01b36bc7-e3ee-4219-963d-c619f01ec169",
+      "taxon": "Kozuricyrtium carinatum",
+      "table_source_label": "Kozuricyrtium carinatum Tekin"
+    },
+    {
+      "specimen_id": "s_0592a0c3-702b-4c86-bbd3-f71cf78c48f3",
+      "taxon": "Capnuchosphaera shenki",
+      "table_source_label": "Capnuchosphaera schenki Blome"
+    },
+    {
+      "specimen_id": "s_07d8e03c-53cb-4451-b7b0-f38a71a5429e",
+      "taxon": "Spongotortilispinus tortilis",
+      "table_source_label": "Spongotortilispinus tortilis (Kozur & Mostler)"
+    },
+    {
+      "specimen_id": "s_10c2e9f3-69b7-4b0f-86f2-36b728fa600a",
+      "taxon": "Palaeosaturnalis rotundus",
+      "table_source_label": "Palaeosaturnalis rotundus (Blome)"
+    },
+    {
+      "specimen_id": "s_153db6f7-41cb-4c6f-bcf6-fef9e44a61c6",
+      "taxon": "Pseudosaturniforma minuta",
+      "table_source_label": "Pseudosaturniforma minuta Blome"
+    },
+    {
+      "specimen_id": "s_192a65fc-a1f8-428b-accd-2b100be7bd3c",
+      "taxon": "Spinopoulpus noricus",
+      "table_source_label": "Spinopoulpus noricus Kozur & Mock"
+    },
+    {
+      "specimen_id": "s_19c3d35b-41b9-4484-8545-61ac745cdaf0",
+      "taxon": "Sarla plena",
+      "table_source_label": "Sarla plena Blome"
+    },
+    {
+      "specimen_id": "s_1e8f4aca-ad18-4a19-8af1-c3d9e797fff7",
+      "taxon": "Capnodoce malaca",
+      "table_source_label": "Capnodoce malaca Blome"
+    },
+    {
+      "specimen_id": "s_1f1502a0-9b13-48f3-946c-afa353568e58",
+      "taxon": "Poulpus carcharus",
+      "table_source_label": "Poulpus carcharus Sugiyama"
+    },
+    {
+      "specimen_id": "s_21fa43b1-fdc9-468e-a977-f5c7019632c1",
+      "taxon": "Sarla transita",
+      "table_source_label": "Sarla transita (Kozur & Mock)"
+    },
+    {
+      "specimen_id": "s_23c71837-866f-4154-acda-5bf1c464a358",
+      "taxon": "Capnodoce anapetes",
+      "table_source_label": "Capnodoce anapetes De Wever"
+    },
+    {
+      "specimen_id": "s_2477fb0b-6f9b-4d77-91b9-70c290678df8",
+      "taxon": "Pylostephanidium longispinosum",
+      "table_source_label": "Pylostephanidium longispinosum Kozur & Mostler"
+    },
+    {
+      "specimen_id": "s_2990e028-7838-425f-b16a-04edd9cb4637",
+      "taxon": "Praehexasaturnalis tenuispinosus",
+      "table_source_label": "Praehexasaturnalis tenuispinous (Donofrio & Mo.)"
+    },
+    {
+      "specimen_id": "s_2b7bd0a2-3ed7-4790-804f-8da5802052f7",
+      "taxon": "Pseudosaturniforma carnica",
+      "table_source_label": "Pseudosaturniforma carnica Kozur & Mostler"
+    },
+    {
+      "specimen_id": "s_2ede95ca-8cc2-4b19-9732-f175bd5dc542",
+      "taxon": "Capnuchosphaera lenticulata",
+      "table_source_label": "Capnuchosphaera lenticulata Pessagno"
+    },
+    {
+      "specimen_id": "s_3c4de3a2-20da-46e7-8eb0-8dc38b878577",
+      "taxon": "Sarla externa",
+      "table_source_label": "Sarla externa Blome"
+    },
+    {
+      "specimen_id": "s_3ff8f104-54a7-420d-9219-c35ffca7a4dc",
+      "taxon": "Xiphothecaella rugosa",
+      "table_source_label": "Xiphothecaella rugosa (Bragin)"
+    },
+    {
+      "specimen_id": "s_44bfa00d-54dc-448f-9223-81db1cb4b4a3",
+      "taxon": "Sepsagon asymmetricus",
+      "table_source_label": "Sepsagon asymmetricus (Bragin)"
+    },
+    {
+      "specimen_id": "s_44f16571-64d2-4bfc-b221-1bb8ec3f5e06",
+      "taxon": "Capnodoce gracilis",
+      "table_source_label": "Capnodoce gracilis Yeh"
+    },
+    {
+      "specimen_id": "s_488eb971-9c97-413d-8d4e-743836f4f64b",
+      "taxon": "Karnospongella capricornis",
+      "table_source_label": "Karnospongella aff. capricornis Bragin"
+    },
+    {
+      "specimen_id": "s_4a2409bf-b5e4-41da-a098-b5adc4659019",
+      "taxon": "Capnuchosphaera crassa",
+      "table_source_label": "Capnuchosphaera crassa Yeh"
+    },
+    {
+      "specimen_id": "s_4b3620de-8124-4dcf-85bc-de80830a1a10",
+      "taxon": "Catoma geometrica",
+      "table_source_label": "Catoma geometrica Blome"
+    },
+    {
+      "specimen_id": "s_55b61955-c9ef-4fb7-9212-9a3e2e8231ed",
+      "taxon": "Corum regium",
+      "table_source_label": "Corum regium Blome"
+    },
+    {
+      "specimen_id": "s_598ffe98-39a9-4149-8227-e292cb75874c",
+      "taxon": "Capnuchosphaera tricornis",
+      "table_source_label": "Capnuchosphaera tricornis De Wever"
+    },
+    {
+      "specimen_id": "s_5d82ec23-61b4-4aca-b5dd-c303ba302a05",
+      "taxon": "Xiphothecaella munda",
+      "table_source_label": "Xiphothecaella munda Tekin"
+    },
+    {
+      "specimen_id": "s_62ce1297-a2f9-4241-ad23-58f101ceadac",
+      "taxon": "Corum speciosum",
+      "table_source_label": "Corum speciosum Blome"
+    },
+    {
+      "specimen_id": "s_62dc25a7-8c6c-4055-9b20-58b20b07006c",
+      "taxon": "Caphtorocyrtium paenuloides",
+      "table_source_label": "Caphtorocyrtium paenuloides Bragin"
+    },
+    {
+      "specimen_id": "s_6344db6a-f5d5-4b58-aa00-3e4db2f9f477",
+      "taxon": "Icrioma tetrancistrum",
+      "table_source_label": "Icrioma tetrancistrum De Wever"
+    },
+    {
+      "specimen_id": "s_645a3650-be48-4c52-bcc2-d024474df1e2",
+      "taxon": "Palaeosaturnalis dotti",
+      "table_source_label": "Palaeosaturnalis dotti (Blome)"
+    },
+    {
+      "specimen_id": "s_6f5d8a50-6712-490b-abdb-04768a0d6a92",
+      "taxon": "Kahlerosphaera philippinensis",
+      "table_source_label": "Kahlerosphaera philippinensis Yeh"
+    },
+    {
+      "specimen_id": "s_766c26c7-98e7-448d-b72f-ebe3b12f66e1",
+      "taxon": "Icrioma praecipua",
+      "table_source_label": "Icrioma praecipua Blome"
+    },
+    {
+      "specimen_id": "s_766e951e-1904-47d8-aa9a-5a3458facc4c",
+      "taxon": "Bulbocyrtium reticulatum",
+      "table_source_label": "Bulbocyrtium reticulatum Kozur & Mostler"
+    },
+    {
+      "specimen_id": "s_77c50138-4e3a-4fcc-bbab-d6270feeb977",
+      "taxon": "Kahlerosphaera kemerensis adentata",
+      "table_source_label": "Kahlerosphaera kemerensis adentataTekin"
+    },
+    {
+      "specimen_id": "s_7b6744d6-9a15-45f5-8ef9-95fbd5f37525",
+      "taxon": "Loffa mulleri",
+      "table_source_label": "Loffa mulleri Pessagno"
+    },
+    {
+      "specimen_id": "s_7f4ce251-64e2-4814-9043-46467ec8301b",
+      "taxon": "Nabolella trispinosa",
+      "table_source_label": "Nabolella trispinosa Bragin"
+    },
+    {
+      "specimen_id": "s_7fec60b8-e5a8-48c3-80bd-507e03dd6ee8",
+      "taxon": "Mostlericyrtium sitepesiforme",
+      "table_source_label": "Mostlericyrtium sitepesiforme Tekin"
+    },
+    {
+      "specimen_id": "s_80c9aef2-0f6c-4383-87e2-0f39e683479d",
+      "taxon": "Xenorum largum",
+      "table_source_label": "Xenorum largum Blome"
+    },
+    {
+      "specimen_id": "s_81a40dc9-3b40-4121-af4e-314b320f51cd",
+      "taxon": "Spinosicapsa akayi",
+      "table_source_label": "Spinosicapsa akayi Tekin"
+    },
+    {
+      "specimen_id": "s_85814ffe-ae24-46f8-9661-9f7b88f48868",
+      "taxon": "Capnuchosphaera colemani",
+      "table_source_label": "Capnuchosphaera colemani Blome"
+    },
+    {
+      "specimen_id": "s_8bd9127e-5575-4288-bb95-ac7780e82e18",
+      "taxon": "Trialatus pristinus",
+      "table_source_label": "Trialatus pristinus Sugiyama"
+    },
+    {
+      "specimen_id": "s_93ec56d7-a231-492b-95e6-d209a68f1793",
+      "taxon": "Renzium adversum",
+      "table_source_label": "Renzium adversum Blome"
+    },
+    {
+      "specimen_id": "s_94c8b563-1802-49cf-b746-e57e6079a595",
+      "taxon": "Kahlerosphaera norica",
+      "table_source_label": "Kahlerosphaera norica Kozur & Mock"
+    },
+    {
+      "specimen_id": "s_9661b3f1-210b-4a0a-a026-6a8c23985aa6",
+      "taxon": "Capnuchosphaera texensis",
+      "table_source_label": "Capnuchosphaera texensis Yeh"
+    },
+    {
+      "specimen_id": "s_97c122cc-d05c-45cf-a760-787257421d3a",
+      "taxon": "Icrioma deweveri",
+      "table_source_label": "Icrioma deweveri Tekin"
+    },
+    {
+      "specimen_id": "s_9aefaa4f-90ab-4dca-be03-6dac7d00b60d",
+      "taxon": "Justium novum",
+      "table_source_label": "Justium novum Blome"
+    },
+    {
+      "specimen_id": "s_9c0b4e52-89cf-473e-8ab9-54228fb4e508",
+      "taxon": "Capnodoce fragilis",
+      "table_source_label": "Capnodoce fragilis Blome"
+    },
+    {
+      "specimen_id": "s_a8af8f08-c2fa-4ceb-8691-20a777ff7933",
+      "taxon": "Quadrisaturnalis quadrata",
+      "table_source_label": "Quadrisaturnalis quadrata Yeh"
+    },
+    {
+      "specimen_id": "s_a8dec242-e62c-434c-a771-e0d779fe41f1",
+      "taxon": "Multimonilis pulcher",
+      "table_source_label": "Multimonilis pulcher Yeh"
+    },
+    {
+      "specimen_id": "s_ac67f6ba-3d66-4926-a38d-fb6fb1c76b90",
+      "taxon": "Triassocampe immaturum",
+      "table_source_label": "Triassocampe immaturum Blome"
+    },
+    {
+      "specimen_id": "s_ad1d93e2-75eb-4cf9-b129-447b8afb3664",
+      "taxon": "Capnuchosphaera sockensis",
+      "table_source_label": "Capnuchosphaera sockensis Blome"
+    },
+    {
+      "specimen_id": "s_b45b3040-5d91-4711-813e-a026d1c7cb1f",
+      "taxon": "Praeprotunuma antiqua",
+      "table_source_label": "Praeoprotounuma antiqua Tekin"
+    },
+    {
+      "specimen_id": "s_b70ce170-1740-4921-a52d-1b60f5a382c1",
+      "taxon": "Loffa lepida",
+      "table_source_label": "Loffa lepida Blome"
+    },
+    {
+      "specimen_id": "s_bf857ef2-e2f8-4730-ac9a-ffceb0f90524",
+      "taxon": "Dumitricasphaera elegans",
+      "table_source_label": "Dumitricasphaera elegans Tekin"
+    },
+    {
+      "specimen_id": "s_c2b6b6a9-ae92-4adf-abba-bd96e10f2b57",
+      "taxon": "Capnuchosphaera deweveri",
+      "table_source_label": "Capnuchosphaera deweveri Tekin"
+    },
+    {
+      "specimen_id": "s_c4c457ea-1fbe-4292-9310-e312181fa653",
+      "taxon": "Japonocampe longula",
+      "table_source_label": "Japonocampe longula (Blome)"
+    },
+    {
+      "specimen_id": "s_c4e6f592-4f27-4ccf-b303-657c1daeec42",
+      "taxon": "Xiphosphaera fistulata",
+      "table_source_label": "Xiphosphaera? fistulata Carter"
+    },
+    {
+      "specimen_id": "s_c5a3b260-511e-4229-b058-b19180563139",
+      "taxon": "Pachus longinquus",
+      "table_source_label": "Pachus longinquus Blome"
+    },
+    {
+      "specimen_id": "s_c5f43110-3cd9-4788-a31d-f8b9aaedb51c",
+      "taxon": "Deflandrecyrtium burnabyense",
+      "table_source_label": "Deflandrecyrtium burnabyense Carter n.sp."
+    },
+    {
+      "specimen_id": "s_c7b40a56-b17d-402e-95f6-a0ba3a99e7aa",
+      "taxon": "Palaeosaturnalis triassicus",
+      "table_source_label": "Palaeosaturnalis triassicus Kozur & Mostler"
+    },
+    {
+      "specimen_id": "s_cb108a7a-50d1-4129-94fd-fd449cbdd5ac",
+      "taxon": "Deflandrecyrtium burnabyense",
+      "table_source_label": "Deflandrecyrtium burnabyense Carter n.sp."
+    },
+    {
+      "specimen_id": "s_d5ef4946-05e4-41e1-90f6-39d5d0c514f1",
+      "taxon": "Sarla curvata",
+      "table_source_label": "Sarla curvata (Tekin)"
+    },
+    {
+      "specimen_id": "s_d68d3f54-45a7-4cef-8ecc-79fe59e0c046",
+      "taxon": "Fontinella",
+      "table_source_label": "Fontinella n. sp. A"
+    },
+    {
+      "specimen_id": "s_d9860fa3-b30d-40d6-b4fc-054775bfb563",
+      "taxon": "Capnuchosphaera smithorum",
+      "table_source_label": "Capnuchosphaera smithorum Blome"
+    },
+    {
+      "specimen_id": "s_de15c796-9c0b-4c0f-94f7-0887adb4bd35",
+      "taxon": "Carinaheliosoma carinata",
+      "table_source_label": "Carinaheliosoma carinata (Kozur & Mostler)"
+    },
+    {
+      "specimen_id": "s_e4bc054b-92b1-4f93-aff8-6423ae5bcc5f",
+      "taxon": "Blechschmidtia raridenticulata",
+      "table_source_label": "Blechschmidtia raridenticulata (Kozur & Mock)"
+    },
+    {
+      "specimen_id": "s_ea11c0a2-734e-4e5f-bd12-229e09b39eae",
+      "taxon": "Pachus multinodosus",
+      "table_source_label": "Pachus multinodosus Tekin"
+    },
+    {
+      "specimen_id": "s_ee9c6bf3-f5c4-4b8c-be74-a09abdb2896b",
+      "taxon": "Ellisus siscwaiensis",
+      "table_source_label": "Ellisus siscwaiensis (Carter)"
+    },
+    {
+      "specimen_id": "s_f2b2d632-5020-436f-9fdc-0c09c1583c6f",
+      "taxon": "Veghia sulovensis",
+      "table_source_label": "Veghia sulovensis Tekin"
+    },
+    {
+      "specimen_id": "s_f5741805-e3fe-42b1-a1c6-4321f7ce3d9d",
+      "taxon": "Hetalum parvum",
+      "table_source_label": "Hetalum parvum (Tekin)"
+    },
+    {
+      "specimen_id": "s_f68946ac-7ce0-4d16-ab4c-da05dad6c311",
+      "taxon": "Corum fusiformis",
+      "table_source_label": "Corum fusiforme Tekin"
+    },
+    {
+      "specimen_id": "s_fc1254e1-dcc6-4c62-be1d-4dab8abdb3ba",
+      "taxon": "Triassocingula perornata",
+      "table_source_label": "Triassocingula perornata (Blome)"
+    }
+  ]
+}

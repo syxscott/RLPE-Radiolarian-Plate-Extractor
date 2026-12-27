@@ -30,6 +30,12 @@ const EXPORT_OPTIONS = [
         label: "RLPE JSONL",
         description: "只读适配导出，不写回 RLPE 文件",
         filename: "annotations-rlpe.jsonl"
+    },
+    {
+        format: "full",
+        label: "完整标注 ZIP（含 PDF）",
+        description: "包含 PDF、JSON、Excel、CSV、分割图像与事件历史，便于完整归档和重新导入",
+        filename: "annotations-full.zip"
     }
 ];
 

@@ -255,7 +255,7 @@ def test_annotation_export_format_parameter_declares_supported_values() -> None:
 
     operation = app_module.app.openapi()["paths"]["/annotations/export"]["get"]
     parameters = {parameter["name"]: parameter for parameter in operation["parameters"]}
-    assert parameters["format"]["schema"]["enum"] == ["jsonl", "csv", "xlsx", "images"]
+    assert parameters["format"]["schema"]["enum"] == ["jsonl", "csv", "xlsx", "images", "full"]
 
 
 def test_annotation_routes_keep_api_key_header_contract() -> None:
@@ -266,9 +266,11 @@ def test_annotation_routes_keep_api_key_header_contract() -> None:
         "/annotations/documents/{document_id}": {"get"},
         "/annotations/documents/{document_id}/file": {"get"},
         "/annotations/documents/{document_id}/pages/{page_no}": {"get"},
+        "/annotations/documents/{document_id}/tables": {"get"},
         "/annotations/documents/{document_id}/validation": {"get"},
         "/annotations/documents/{document_id}/citation": {"get"},
         "/annotations/events": {"post"},
+        "/annotations/import": {"post"},
         "/annotations/export": {"get"},
         "/annotations/export/rlpe": {"post"},
     }

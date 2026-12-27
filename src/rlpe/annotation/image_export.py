@@ -5,15 +5,35 @@ from __future__ import annotations
 import csv
 import io
 import math
+import os
 import zipfile
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from .models import AnnotationState
 from .naming import SpecimenImagePlan, plan_specimen_images
 
 IMAGE_EXPORT_SCALE = 3.0
+
+
+@dataclass(frozen=True)
+class CroppedRegion:
+    png: bytes
+    width: int
+    height: int
+    pixel_bbox: tuple[float, float, float, float]
+
+
+@dataclass(frozen=True)
+class SpecimenImageAsset:
+    plan: SpecimenImagePlan
+    png_path: Path
+    width: int
+    height: int
+    pixel_bbox: tuple[float, float, float, float]
+
 
 _MANIFEST_COLUMNS = (
     "specimen_id",
@@ -87,7 +107,20 @@ def resolve_region_clip(page: Any, region: dict[str, Any]) -> Any:
     clip = None
     pdf_coords = _pdf_rect(region)
     if pdf_coords is not None:
-        clip = pymupdf.Rect(*pdf_coords) * page.rotation_matrix
+        x0, y0, x1, y1 = pdf_coords
+        # PDF.js stores pdf_bbox in unrotated PDF user space, whose origin is
+        # bottom-left. PyMuPDF clip rectangles use a top-left origin, so flip
+        # the y axis before applying the page rotation matrix.
+        page_height = page.mediabox.height
+        clip = (
+            pymupdf.Rect(
+                x0,
+                page_height - y1,
+                x1,
+                page_height - y0,
+            )
+            * page.rotation_matrix
+        )
         clip = clip & page.rect
         if clip.is_empty or clip.is_infinite:
             clip = None
@@ -97,15 +130,12 @@ def resolve_region_clip(page: Any, region: dict[str, Any]) -> Any:
             clip = pymupdf.Rect(*normalized_coords) & page.rect
     if clip is None or clip.is_empty or clip.is_infinite:
         return None
-    if (
-        clip.width * IMAGE_EXPORT_SCALE < 1
-        or clip.height * IMAGE_EXPORT_SCALE < 1
-    ):
+    if clip.width * IMAGE_EXPORT_SCALE < 1 or clip.height * IMAGE_EXPORT_SCALE < 1:
         return None
     return clip
 
 
-def crop_region_png(doc: Any, page_no: int, region: dict[str, Any]) -> bytes | None:
+def crop_region_image(doc: Any, page_no: int, region: dict[str, Any]) -> CroppedRegion | None:
     import pymupdf
 
     if page_no < 1 or page_no > doc.page_count:
@@ -124,11 +154,21 @@ def crop_region_png(doc: Any, page_no: int, region: dict[str, Any]) -> bytes | N
         )
         if pixmap.width < 1 or pixmap.height < 1:
             return None
-        return pixmap.tobytes("png")
+        return CroppedRegion(
+            png=pixmap.tobytes("png"),
+            width=pixmap.width,
+            height=pixmap.height,
+            pixel_bbox=(0.0, 0.0, float(pixmap.width), float(pixmap.height)),
+        )
     except Exception as exc:
         if "FzError" in type(exc).__name__ or "Invalid bandwriter" in str(exc):
             return None
         raise
+
+
+def crop_region_png(doc: Any, page_no: int, region: dict[str, Any]) -> bytes | None:
+    image = crop_region_image(doc, page_no, region)
+    return image.png if image is not None else None
 
 
 def manifest_csv(plans: list[SpecimenImagePlan]) -> str:
@@ -205,21 +245,20 @@ def image_filenames_for_document(
     return {plan.specimen_id: plan.filename for plan in plans}
 
 
-def build_image_zip(
+def build_image_assets(
     state: AnnotationState,
     pdf_path: Path,
+    output_dir: Path,
     *,
     author_year: str | None = None,
     source_paper: str | None = None,
-) -> bytes:
+) -> tuple[list[SpecimenImageAsset], list[SpecimenImagePlan]]:
     import pymupdf
 
+    output_dir.mkdir(parents=True, exist_ok=True)
     plans = plan_specimen_images(state, author_year=author_year, source_paper=source_paper)
-    output = io.BytesIO()
-    with (
-        pymupdf.open(str(pdf_path)) as doc,
-        zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive,
-    ):
+    assets: list[SpecimenImageAsset] = []
+    with pymupdf.open(str(pdf_path)) as doc:
         final_plans = finalize_image_plans(plans, doc, state)
         for index, plan in enumerate(final_plans):
             if (
@@ -230,8 +269,8 @@ def build_image_zip(
             ):
                 continue
             region = state.regions.get(plan.region_id) or {}
-            png = crop_region_png(doc, plan.page_no, region)
-            if png is None:
+            image = crop_region_image(doc, plan.page_no, region)
+            if image is None:
                 final_plans[index] = replace(
                     plan,
                     filename=None,
@@ -239,6 +278,56 @@ def build_image_zip(
                     warnings=(*plan.warnings, "invalid_bbox"),
                 )
                 continue
-            archive.writestr(plan.filename, png)
-        archive.writestr("manifest.csv", manifest_csv(final_plans).encode("utf-8"))
+            png_path = output_dir / plan.filename
+            png_path.write_bytes(image.png)
+            assets.append(
+                SpecimenImageAsset(
+                    plan=plan,
+                    png_path=png_path,
+                    width=image.width,
+                    height=image.height,
+                    pixel_bbox=image.pixel_bbox,
+                )
+            )
+            del image
+    return assets, final_plans
+
+
+def _image_asset_temp_root() -> Path | None:
+    configured = (
+        os.environ.get("RLPE_API_TEST_TMP", "").strip()
+        or os.environ.get("RLPE_TMP_DIR", "").strip()
+    )
+    if configured:
+        root = Path(configured).expanduser()
+    elif os.name == "nt":
+        root = Path(r"D:\rlpe_out")
+    else:
+        return None
+    root = root.resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def build_image_zip(
+    state: AnnotationState,
+    pdf_path: Path,
+    *,
+    author_year: str | None = None,
+    source_paper: str | None = None,
+) -> bytes:
+    temp_root = _image_asset_temp_root()
+    with TemporaryDirectory(prefix="rlpe-image-assets-", dir=temp_root) as output_dir:
+        assets, final_plans = build_image_assets(
+            state,
+            pdf_path,
+            Path(output_dir),
+            author_year=author_year,
+            source_paper=source_paper,
+        )
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for asset in assets:
+                archive.write(asset.png_path, arcname=asset.plan.filename)
+            archive.writestr("manifest.csv", manifest_csv(final_plans).encode("utf-8"))
     return output.getvalue()

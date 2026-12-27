@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>RLPE · 人工标注工作台</title>
-    <link rel="stylesheet" href="/web/css/annotation.css?v=20261225i">
+    <link rel="stylesheet" href="/web/css/annotation.css?v=20261227c">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'">
 </head>
 <body>
@@ -26,13 +26,22 @@
                 <button class="button button-primary" id="import-button" type="submit">导入 PDF</button>
             </form>
 
+            <form class="import-form zip-import-form" id="zip-form">
+                <label class="file-picker">
+                    <span>选择标注 ZIP</span>
+                    <input id="zip-input" type="file" accept="application/zip,.zip" required>
+                </label>
+                <button class="button" id="zip-import-button" type="submit">导入标注 ZIP</button>
+            </form>
+
             <nav class="toolbar" aria-label="标注工具">
                 <button class="tool-button is-active" type="button" data-tool="select" aria-pressed="true">选择</button>
                 <button class="tool-button" type="button" data-tool="rect" aria-pressed="false">框选</button>
                 <button class="tool-button" type="button" data-tool="text" aria-pressed="false">文本</button>
                 <span class="toolbar-divider" aria-hidden="true"></span>
                 <button class="tool-button" type="button" data-tool="chart" aria-pressed="false">图表</button>
-                <button class="tool-button" id="export-button" type="button" disabled title="导出 JSONL、CSV、Excel 或 RLPE JSONL">导出</button>
+                <button class="tool-button" id="export-button" type="button" disabled title="导出 JSONL、CSV、Excel、分割图像或完整标注 ZIP">导出</button>
+                <button class="tool-button" id="table-annotation-button" type="button" disabled aria-controls="table-annotation-panel" aria-expanded="false">表格批标</button>
             </nav>
 
             <div class="mode-badge" title="第一版仅纯单人标注">单人标注</div>
@@ -99,7 +108,10 @@
                         <span class="eyebrow">PLATE / STRATA</span>
                         <h2 id="inspector-heading">图版/地层数据</h2>
                     </div>
-                    <button class="button" id="copy-specimen-data" type="button" disabled title="从同文档其他标本复制分类、地质与证据">从其他标本复制…</button>
+                    <div class="inspector-actions">
+                        <button class="button" id="copy-specimen-data" type="button" disabled title="从同文档其他标本复制分类、地质与证据">从其他标本复制…</button>
+                        <button class="button button-danger" id="delete-figure-data" type="button" disabled title="删除当前图版的全部标本、证据及孤立依赖">删除当前图版…</button>
+                    </div>
                 </div>
                 <div class="panel-body inspector-body">
                     <div class="inspector-empty" id="inspector-empty">
@@ -161,6 +173,67 @@
                 </div>
             </aside>
 
+            <aside class="panel table-annotation-panel" id="table-annotation-panel" aria-labelledby="table-annotation-heading" hidden>
+                <div class="panel-heading">
+                    <div>
+                        <span class="eyebrow">TABLE BATCH</span>
+                        <h2 id="table-annotation-heading">表格批标</h2>
+                    </div>
+                    <button class="text-button" id="table-annotation-close" type="button" aria-label="关闭表格面板">关闭</button>
+                </div>
+                <div class="panel-body table-annotation-body">
+                    <p class="table-panel-hint">从原文表格选择行与列；候选卡片必须人工确认，未匹配行不会自动挂卡。</p>
+                    <label>表格
+                        <select id="table-select" disabled></select>
+                    </label>
+                    <label>表格页码
+                        <input id="table-page-input" type="number" min="1" step="1" disabled>
+                    </label>
+                    <label>搜索卡片
+                        <input id="table-card-search" type="search" placeholder="分类、图版或卡片 ID" autocomplete="off" disabled>
+                    </label>
+                    <label>标本卡
+                        <select id="table-card-select" disabled></select>
+                    </label>
+                    <label>表格行
+                        <select id="table-row-select" disabled></select>
+                    </label>
+                    <div class="table-match-status" id="table-row-match-status" role="status">请选择表格行。</div>
+
+                    <fieldset class="table-cell-fields" id="table-cell-fieldset" disabled>
+                        <legend>单个单元格</legend>
+                        <label>表格列
+                            <select id="table-column-select"></select>
+                        </label>
+                        <label>单元格值
+                            <input id="table-value-input" type="text" placeholder="R / C / A / x / - / ?" autocomplete="off">
+                        </label>
+                        <div class="table-button-row">
+                            <button class="button" id="table-preview-button" type="button" disabled>预览单元格</button>
+                            <button class="button button-primary" id="table-save-button" type="button" disabled>保存单元格</button>
+                        </div>
+                    </fieldset>
+
+                    <section class="table-row-batch" id="table-row-section" aria-labelledby="table-row-values-heading" hidden>
+                        <div class="table-row-batch-heading">
+                            <h3 id="table-row-values-heading">整行值</h3>
+                            <span>空白列不生成事件</span>
+                        </div>
+                        <div class="table-row-values" id="table-row-values"></div>
+                    </section>
+
+                    <section class="table-legend" aria-labelledby="table-legend-heading">
+                        <h3 id="table-legend-heading">图例</h3>
+                        <p id="table-legend">请选择表格。</p>
+                    </section>
+                    <div class="table-panel-status" id="table-panel-status" role="status" aria-live="polite">等待打开文档。</div>
+                    <div class="table-saved-count" id="table-saved-count">已保存 0 个表格单元格</div>
+                </div>
+                <div class="table-annotation-actions" id="table-annotation-actions" hidden>
+                    <button class="button button-primary" id="table-apply-row-button" type="button" disabled>应用整行</button>
+                </div>
+            </aside>
+
             <section class="panel evidence-panel" aria-labelledby="evidence-heading">
                 <div class="evidence-heading">
                     <div>
@@ -189,6 +262,7 @@
             <span class="save-status" id="save-status"><span class="status-dot" aria-hidden="true"></span>自动保存：等待标注功能接入</span>
             <button class="button stale-reload-button" id="reload-stale-document" type="button" hidden>丢弃冲突并重新加载</button>
             <span class="status-separator" aria-hidden="true"></span>
+            <span class="zip-import-status" id="zip-import-status" role="status" aria-live="polite">ZIP 导入：等待选择文件</span>
             <span id="viewer-status">未打开文档</span>
             <span class="statusbar-spacer"></span>
             <span class="validation-status" id="validation-status">0 个错误</span>
@@ -199,6 +273,6 @@
     <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
     <script src="/web/vendor/konva.min.js?v=20261224"></script>
-    <script type="module" src="/web/js/annotation/app.js?v=20261225i"></script>
+    <script type="module" src="/web/js/annotation/app.js?v=20261227a"></script>
 </body>
 </html>

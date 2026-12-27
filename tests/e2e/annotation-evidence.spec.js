@@ -33,8 +33,8 @@ const chartCases = [
         preset: "table",
         label: "表格/热图",
         dataType: "table_cell",
-        values: { row: "E2E row", column: "E2E column", value: "0.75", unit: "m" },
-        fieldLabels: { row: "行", column: "列", value: "数值", unit: "单位" },
+        values: { table: "TABLE 1", row: "E2E row", column: "E2E column", value: "0.75", page_no: "1" },
+        fieldLabels: { table: "表格", row: "行", column: "列", value: "数值", page_no: "表格页码" },
         summaryToken: "E2E row"
     }
 ];
@@ -740,15 +740,18 @@ test("specimen inspector matches evidence fields and removes legacy controls", a
     await expect(page.getByRole("checkbox", { name: "已核对图像", exact: true })).toHaveCount(0);
 });
 
-test("text evidence types omit the legacy age range option", async ({ page }) => {
+test("text evidence types include audited age range and first appearance options", async ({ page }) => {
     await importPdf(page);
     await createSpecimenCard(page);
     await page.getByRole("button", { name: "文本", exact: true }).click();
     await selectPdfText(page);
 
     const dialog = page.getByRole("dialog", { name: "新建文本证据" });
-    await expect(dialog.getByLabel("数据类型").locator('option[value="age_range"]')).toHaveCount(0);
-    await expect(dialog.getByLabel("数据类型")).not.toContainText("年代 / 地层范围");
+    const dataTypeSelect = dialog.getByLabel("数据类型");
+    await expect(dataTypeSelect.locator('option[value="age_range"]')).toHaveCount(1);
+    await expect(dataTypeSelect.locator('option[value="age_range"]')).toHaveText("年代 / 地层范围");
+    await expect(dataTypeSelect.locator('option[value="first_appearance"]')).toHaveCount(1);
+    await expect(dataTypeSelect.locator('option[value="first_appearance"]')).toHaveText("首现");
     await dialog.getByRole("button", { name: "取消", exact: true }).click();
 });
 

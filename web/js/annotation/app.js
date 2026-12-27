@@ -9,6 +9,9 @@ import { PERMIAN_TRIASSIC_STAGES } from "./stages.js";
 import { specimenTaxonParts } from "./taxon.js";
 import { buildSpecimenCopyPlan, copySpecimenData, resolveGeoContextValues } from "./specimen-copy.js";
 import { buildEvidenceBackfillPatch } from "./evidence-backfill.js";
+import { buildFigureDeletePlan } from "./figure-delete.js";
+import { TableAnnotationPanel } from "./table-annotation-panel.js";
+import { importAnnotatedZip } from "./zip-import.js";
 
 const API_KEY_STORAGE_KEY = "rlpe.apiAccessKey";
 const SESSION_DOCUMENT_KEY = "rlpe.annotationSessionDocument";
@@ -21,6 +24,10 @@ const elements = {
     form: document.querySelector("#import-form"),
     fileInput: document.querySelector("#pdf-input"),
     importButton: document.querySelector("#import-button"),
+    zipForm: document.querySelector("#zip-form"),
+    zipFileInput: document.querySelector("#zip-input"),
+    zipImportButton: document.querySelector("#zip-import-button"),
+    zipImportStatus: document.querySelector("#zip-import-status"),
     documentTree: document.querySelector("#document-tree"),
     documentCount: document.querySelector("#document-count"),
     pageInput: document.querySelector("#page-input"),
@@ -44,7 +51,10 @@ const elements = {
     toast: document.querySelector("#toast"),
     toolButtons: [...document.querySelectorAll("[data-tool]")],
     copySpecimenButton: document.querySelector("#copy-specimen-data"),
+    deleteFigureButton: document.querySelector("#delete-figure-data"),
     exportButton: document.querySelector("#export-button"),
+    tableAnnotationButton: document.querySelector("#table-annotation-button"),
+    tableAnnotationPanel: document.querySelector("#table-annotation-panel"),
     validationStatus: document.querySelector("#validation-status"),
     evidenceButtons: [...document.querySelectorAll("[data-evidence-view]")],
     evidenceContent: document.querySelector("#evidence-content")
@@ -74,11 +84,13 @@ let specimenCard;
 let evidencePopover;
 let localStore;
 let exportPanel;
+let tableAnnotationPanel;
 let validationIssues = [];
 let saveStatusMessage = "自动保存：等待导入文档";
 let saveStatusState = "info";
 let geoContextBusy = false;
 let copySpecimenBusyDocumentId = null;
+let deleteFigureBusyDocumentId = null;
 let syncReconcileScheduled = false;
 let documentOperationToken = 0;
 let currentDocument = null;
@@ -601,12 +613,11 @@ function ensureSelectionForCurrentPage() {
     const selectedExists = Boolean(
         selectedSpecimenId && Object.hasOwn(annotationState.specimen_cards, selectedSpecimenId)
     );
-    const cards = specimenCardsForPage();
-    if (selectedExists && (cards.length === 0 || cards.some(([id]) => id === selectedSpecimenId))) {
+    if (selectedExists) {
         return;
     }
-    selectedSpecimenId = cards[0]?.[0]
-        || (selectedExists ? selectedSpecimenId : specimenCardsForDocument()[0]?.[0] || null);
+    const cards = specimenCardsForPage();
+    selectedSpecimenId = cards[0]?.[0] || specimenCardsForDocument()[0]?.[0] || null;
 }
 
 function renderDocumentTree() {
@@ -776,6 +787,20 @@ function updateCopySpecimenButton() {
         : button.disabled
             ? "至少需要两张标本卡，并先选中目标标本"
             : "从同文档其他标本复制分类、地质与证据";
+    updateDeleteFigureButton();
+}
+
+function updateDeleteFigureButton() {
+    const button = elements.deleteFigureButton;
+    if (!button) return;
+    const card = selectedSpecimenId ? annotationState.specimen_cards[selectedSpecimenId] : null;
+    const busy = deleteFigureBusyDocumentId === currentDocument?.documentId;
+    button.disabled = busy || !card || !String(card.figure_label || "").trim();
+    button.title = busy
+        ? "正在删除当前图版…"
+        : button.disabled
+            ? "先选中一张标本卡"
+            : "删除当前图版的全部标本、证据及孤立依赖";
 }
 
 function copyInputDraftsForSpecimens(session, specimenIds) {
@@ -2227,6 +2252,71 @@ async function handleEvidenceDelete(evidence) {
     }
 }
 
+async function deleteCurrentFigureData() {
+    const session = captureDocumentSession();
+    if (!session?.ready) {
+        showToast("标注状态尚未加载，无法删除图版。", "error");
+        return;
+    }
+    const card = selectedSpecimenId ? session.state.specimen_cards[selectedSpecimenId] : null;
+    if (!card) {
+        showToast("请先选择一张标本卡。", "error");
+        return;
+    }
+    let plan;
+    try {
+        plan = buildFigureDeletePlan(session.state, card.figure_label);
+    } catch (error) {
+        showToast(error.message || "无法生成删除计划。", "error");
+        return;
+    }
+    const summary = plan.summary;
+    const confirmed = await confirmAction({
+        title: "删除当前图版",
+        message: "确定删除 " + summary.figure_label + " 的 " + summary.specimen_cards
+            + " 张标本卡、" + summary.evidence + " 条证据、" + summary.regions
+            + " 个区域、" + summary.text_anchors + " 个文本锚点及 "
+            + summary.geo_contexts + " 个地质上下文吗？此操作不可撤销。",
+        confirmLabel: "确认删除",
+        cancelLabel: "取消"
+    });
+    if (!confirmed) return;
+    const documentId = session.document.documentId;
+    deleteFigureBusyDocumentId = documentId;
+    updateDeleteFigureButton();
+    try {
+        const results = await runExclusive(async () => {
+            const sent = [];
+            for (const event of plan.events) {
+                sent.push(await sendAnnotationEvent(session, event));
+            }
+            return sent;
+        });
+        if (isCurrentDocumentSession(session)) {
+            selectedSpecimenId = null;
+            renderAnnotationState();
+            const queued = results.some((item) => item?.queued);
+            showToast(
+                queued ? "图版已删除，等待同步。" : "图版数据已删除。",
+                queued ? "offline" : "success"
+            );
+        }
+    } catch (error) {
+        updateSessionRevisionFromError(session, error);
+        console.error("Figure delete failed", error);
+        if (isCurrentDocumentSession(session)) {
+            renderAnnotationState();
+            setSaveStatus("自动保存：图版删除失败", "error");
+            showToast("图版删除失败：" + error.message, "error");
+        }
+    } finally {
+        if (deleteFigureBusyDocumentId === documentId) {
+            deleteFigureBusyDocumentId = null;
+        }
+        updateDeleteFigureButton();
+    }
+}
+
 async function ensureAnnotationExportReady(documentId) {
     const session = captureDocumentSession();
     if (!session?.ready || session.document.documentId !== documentId) {
@@ -2278,6 +2368,7 @@ function renderAnnotationState() {
     if (elements.exportButton) {
         elements.exportButton.disabled = !currentDocument || !annotationStateReady;
     }
+    tableAnnotationPanel?.refreshState();
 }
 
 async function fetchServerAnnotationState(documentId) {
@@ -2764,6 +2855,109 @@ async function renderFitWidth() {
     }
 }
 
+function formatZipImportCounts(counts = {}) {
+    const labels = {
+        specimen_cards: "标本卡",
+        evidence: "证据",
+        geo_contexts: "地质上下文",
+        regions: "区域",
+        text_anchors: "文本锚点"
+    };
+    return Object.entries(counts)
+        .map(([key, value]) => `${labels[key] || key} ${value}`)
+        .join(" · ");
+}
+
+function formatZipImportDetail(detail) {
+    if (typeof detail === "string") return detail;
+    if (detail === null || detail === undefined) return "";
+    try {
+        return JSON.stringify(detail);
+    } catch {
+        return String(detail);
+    }
+}
+
+function formatZipImportReport(report, { httpStatus, errorMessage = "" } = {}) {
+    const parts = [`ZIP 导入：${report?.status || "错误"}`];
+    if (Number.isInteger(httpStatus)) parts.push(`HTTP ${httpStatus}`);
+    if (report?.document_id) parts.push(`文档 ${report.document_id}`);
+    if (Number.isInteger(report?.revision)) parts.push(`revision ${report.revision}`);
+    const counts = formatZipImportCounts(report?.counts || {});
+    if (counts) parts.push(counts);
+    const detail = formatZipImportDetail(report?.detail);
+    if (detail) parts.push(`后端明细：${detail}`);
+    if (errorMessage) parts.push(errorMessage);
+    return parts.join(" · ");
+}
+
+function setZipImportStatus(message, state = "info") {
+    elements.zipImportStatus.textContent = message;
+    elements.zipImportStatus.dataset.state = state;
+}
+
+async function importAnnotatedDocument(event) {
+    event.preventDefault();
+    const file = elements.zipFileInput.files?.[0];
+    if (!file) {
+        setZipImportStatus("ZIP 导入：请先选择标注 ZIP 文件。", "error");
+        showToast("请先选择一个标注 ZIP 文件。", "error");
+        return;
+    }
+    if (!file.name.toLowerCase().endsWith(".zip")) {
+        setZipImportStatus("ZIP 导入：仅支持 .zip 文件。", "error");
+        showToast("仅支持 ZIP 文件。", "error");
+        return;
+    }
+
+    let report = null;
+    elements.zipImportButton.disabled = true;
+    elements.zipFileInput.disabled = true;
+    elements.zipImportButton.textContent = "导入中…";
+    setZipImportStatus("ZIP 导入：正在准备…", "busy");
+
+    try {
+        report = await importAnnotatedZip(file, {
+            onProgress({ message }) {
+                setZipImportStatus(`ZIP 导入：${message}`, "busy");
+            }
+        });
+        const outcome = report.status === "imported" ? "imported" : "skipped";
+        setZipImportStatus(formatZipImportReport(report), "success");
+
+        const result = await openDocument(report.document_id, {}, { preserveOnError: true });
+        if (!result.opened) return;
+        if (!result.rendered) {
+            setViewerStatus("标注 ZIP 已导入，但首页渲染失败");
+            showToast("标注 ZIP 已导入并打开，但首页渲染失败；请使用页面中的“重试渲染”。", "error");
+        } else if (!result.stateLoaded) {
+            setViewerStatus("标注 ZIP 已导入，但标注状态加载失败");
+        } else {
+            showToast(`标注 ZIP 已导入并打开（${outcome}）。`, "success");
+        }
+    } catch (error) {
+        console.error("Annotated ZIP import failed", error);
+        if (report) {
+            const message = formatZipImportReport(report, {
+                errorMessage: `打开文档失败：${error.message}`
+            });
+            setZipImportStatus(message, "error");
+            showToast(message, "error");
+            return;
+        }
+        const message = formatZipImportReport(error.report, {
+            httpStatus: error.status,
+            errorMessage: error.report ? "" : error.message
+        });
+        setZipImportStatus(message, "error");
+        showToast(message, "error");
+    } finally {
+        elements.zipImportButton.disabled = false;
+        elements.zipFileInput.disabled = false;
+        elements.zipImportButton.textContent = "导入标注 ZIP";
+    }
+}
+
 async function importDocument(event) {
     event.preventDefault();
     const operation = beginDocumentOperation();
@@ -2861,44 +3055,96 @@ async function importDocument(event) {
     }
 }
 
-async function loadSavedDocument() {
-    const operation = beginDocumentOperation();
-    const saved = readSessionDocument();
-    if (!saved) {
-        return;
+function captureOpenDocumentSnapshot() {
+    if (!currentDocument) return null;
+    return {
+        document: currentDocument,
+        sessionDocument: readSessionDocument(),
+        page: currentPage,
+        selectedSpecimenId,
+        annotationState,
+        annotationStateReady,
+        currentPageHasText,
+        saveStatusMessage,
+        saveStatusState
+    };
+}
+
+async function restoreOpenDocumentSnapshot(snapshot) {
+    if (!snapshot) return false;
+    currentDocument = snapshot.document;
+    currentPage = snapshot.page;
+    selectedSpecimenId = snapshot.selectedSpecimenId;
+    annotationState = snapshot.annotationState;
+    annotationStateReady = snapshot.annotationStateReady;
+    currentPageHasText = snapshot.currentPageHasText;
+    saveStatusMessage = snapshot.saveStatusMessage;
+    saveStatusState = snapshot.saveStatusState;
+    if (snapshot.sessionDocument) {
+        saveSessionDocument(snapshot.sessionDocument);
+    } else {
+        clearSessionDocument();
     }
-    resetRenderState();
-    setLoading(true, "正在恢复标注文档…");
+    renderAnnotationState();
+    renderSaveStatus();
+    updatePageControls();
     try {
-        await viewer.load(saved.documentId);
-        if (!isCurrentDocumentOperation(operation)) return;
+        await viewer.load(currentDocument.documentId);
+        const rendered = await renderPage(currentPage);
+        if (!rendered) throw new Error("原文档页面恢复失败。");
+        return true;
+    } catch (error) {
+        console.error("Previous annotation document restore failed", error);
+        return false;
+    }
+}
+
+export async function openDocument(documentId, metadata = {}, options = {}) {
+    if (typeof documentId !== "string" || documentId.trim() === "") {
+        throw new TypeError("openDocument 需要非空 documentId。");
+    }
+    const preserveOnError = options.preserveOnError === true;
+    const snapshot = preserveOnError ? captureOpenDocumentSnapshot() : null;
+    const operation = beginDocumentOperation();
+    evidencePopover?.close();
+    resetRenderState();
+    setLoading(true, "正在打开标注文档…");
+    try {
+        await viewer.load(documentId);
+        if (!isCurrentDocumentOperation(operation)) return { opened: false };
         currentDocument = {
-            documentId: saved.documentId,
-            title: typeof saved.title === "string" && saved.title ? saved.title : saved.filename,
-            filename: typeof saved.filename === "string" && saved.filename ? saved.filename : "已保存文档.pdf",
+            documentId,
+            title: typeof metadata.title === "string" && metadata.title ? metadata.title : metadata.filename,
+            filename: typeof metadata.filename === "string" && metadata.filename ? metadata.filename : "已保存文档.pdf",
             pageCount: viewer.pdf.numPages
         };
         currentPage = 1;
         selectedSpecimenId = null;
-        staleAnnotationDocuments.delete(currentDocument.documentId);
-        annotationState = createEmptyState(currentDocument.documentId);
+        staleAnnotationDocuments.delete(documentId);
+        annotationState = createEmptyState(documentId);
         annotationStateReady = false;
         setGeoContextBusy(false);
-        renderDocumentTree();
+        saveSessionDocument(currentDocument);
+        renderAnnotationState();
         updatePageControls();
         const stateLoaded = await loadAnnotationState();
-        if (!isCurrentDocumentOperation(operation)) return;
+        if (!isCurrentDocumentOperation(operation)) return { opened: false };
         const rendered = await renderPage(1);
-        if (!isCurrentDocumentOperation(operation)) return;
-        if (!rendered) {
-            setViewerStatus("已恢复 PDF，但首页渲染失败");
-            showToast("已恢复标注文档，但首页渲染失败；请使用页面中的“重试渲染”。", "error");
-        } else if (!stateLoaded) {
-            setViewerStatus("已恢复 PDF，但标注状态加载失败");
+        if (!isCurrentDocumentOperation(operation)) return { opened: false };
+        if (preserveOnError && (!stateLoaded || !rendered)) {
+            throw new Error(!rendered ? "首页渲染失败。" : "标注状态加载失败。");
         }
+        return { opened: true, stateLoaded, rendered };
     } catch (error) {
-        if (!isCurrentDocumentOperation(operation)) return;
-        console.error("Annotation document restore failed", error);
+        if (!isCurrentDocumentOperation(operation)) return { opened: false };
+        console.error("Annotation document open failed", error);
+        if (snapshot) {
+            const restored = await restoreOpenDocumentSnapshot(snapshot);
+            if (!restored) {
+                showToast("新文档打开失败，且原文档视图恢复失败；请刷新页面重试。", "error");
+            }
+            throw error;
+        }
         currentDocument = null;
         currentPage = 1;
         selectedSpecimenId = null;
@@ -2910,10 +3156,26 @@ async function loadSavedDocument() {
         elements.pdfEmpty.hidden = false;
         renderAnnotationState();
         updatePageControls();
-        showToast(`恢复文档失败：${error.message}`, "error");
+        throw error;
     } finally {
-        if (!isCurrentDocumentOperation(operation)) return;
-        setLoading(false);
+        if (isCurrentDocumentOperation(operation)) setLoading(false);
+    }
+}
+
+async function loadSavedDocument() {
+    const saved = readSessionDocument();
+    if (!saved) return;
+    try {
+        const result = await openDocument(saved.documentId, saved);
+        if (!result.opened) return;
+        if (!result.rendered) {
+            setViewerStatus("已恢复 PDF，但首页渲染失败");
+            showToast("已恢复标注文档，但首页渲染失败；请使用页面中的“重试渲染”。", "error");
+        } else if (!result.stateLoaded) {
+            setViewerStatus("已恢复 PDF，但标注状态加载失败");
+        }
+    } catch (error) {
+        showToast(`恢复文档失败：${error.message}`, "error");
     }
 }
 
@@ -3425,6 +3687,97 @@ async function sendPrebuiltAnnotationEvent(session, event, { onEnqueued } = {}) 
         queued: false,
         diagnostic: blockingDiagnostic ? flushDiagnostic : undefined
     };
+}
+
+async function fetchTableDefinitions(documentId) {
+    const response = await annotationApiFetch(`/annotations/documents/${encodeURIComponent(documentId)}/tables`, { cache: "no-store" });
+    if (!response.ok) {
+        const detail = await responseErrorDetail(response);
+        throw new Error(`表格定义接口返回 HTTP ${response.status}${detail ? `：${detail.slice(0, 180)}` : ""}`);
+    }
+    return response.json();
+}
+
+async function previewTableCell({ pageNo, bbox }) {
+    if (!currentDocument) throw new Error("请先打开文档。");
+    if (currentPage !== pageNo) {
+        const rendered = await renderPage(pageNo);
+        if (!rendered) throw new Error(`第 ${pageNo} 页渲染失败。`);
+    }
+    if (!annotationCanvas.highlightEvidence({ region: { normalized_bbox: bbox } })) {
+        throw new Error("无法高亮单元格。");
+    }
+}
+
+async function sendPrebuiltAnnotationBatch(events) {
+    if (!Array.isArray(events) || events.length === 0) {
+        throw new TypeError("表格批量事件不能为空。");
+    }
+    const session = captureDocumentSession();
+    if (!session?.ready) throw new Error("标注状态尚未加载，无法保存。");
+    const documentId = session.document.documentId;
+    if (isAnnotationStateStale(documentId)) {
+        throw new Error("当前文档存在 revision 冲突，请先刷新核对后再保存。");
+    }
+    const baseRevision = session.state.revision;
+    for (const [index, event] of events.entries()) {
+        if (event.document_id !== documentId) throw new Error("批量事件必须属于当前文档。");
+        if (event.base_revision !== baseRevision + index) {
+            throw new Error("批量事件 base_revision 必须从当前 revision 连续递增。");
+        }
+    }
+    if ((await localStore.pending(documentId)).length > 0) {
+        throw new Error("当前文档仍有待同步事件，请稍后重试。");
+    }
+
+    const response = await annotationApiFetch("/annotations/events/batch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ events })
+    });
+    if (!response.ok) {
+        const detail = await responseErrorDetail(response);
+        if (response.status === 409) markAnnotationStateStale(documentId);
+        throw new Error(`批量保存失败（HTTP ${response.status}）${detail ? `：${detail.slice(0, 180)}` : ""}`);
+    }
+    const payload = await response.json();
+    if (payload?.ok !== true
+        || !Array.isArray(payload.results)
+        || payload.results.length !== events.length
+        || payload.results.some((item) => item?.ok !== true)) {
+        throw new Error("批量保存响应不完整，未更新本地状态。");
+    }
+    if (!isCurrentDocumentSession(session)) {
+        return { revision: payload.revision, documentId, applied: false };
+    }
+
+    for (const event of events) applyAnnotationEvent(session.state, event);
+    session.state.revision = payload.revision;
+    settledAnnotationDocuments.add(documentId);
+    await localStore.confirmCachedState(session.state);
+    renderAnnotationState();
+    setSaveStatus(`自动保存：已保存 ${events.length / 2} 个表格单元格（revision ${session.state.revision}）`, "saved");
+    return { revision: session.state.revision, documentId, applied: true };
+}
+
+async function saveTableAnnotationPlans(buildEvents) {
+    return runExclusive(async () => {
+        const session = captureDocumentSession();
+        if (!session?.ready) throw new Error("请先打开文档并等待标注状态加载。");
+        const documentId = session.document.documentId;
+        await localStore.flush();
+        if (!isCurrentDocumentSession(session)) throw new Error("文档会话已改变，请重试。");
+        if ((await localStore.pending(documentId)).length > 0) {
+            throw new Error("当前文档仍有待同步事件，请稍后重试。");
+        }
+        if (isAnnotationStateStale(documentId)) {
+            throw new Error("当前文档存在 revision 冲突，请先刷新核对后再保存。");
+        }
+        const built = await buildEvents(session.state.revision);
+        if (built.events.length > 0) await sendPrebuiltAnnotationBatch(built.events);
+        if (isCurrentDocumentSession(session)) renderAnnotationState();
+        return { saved: built.events.length / 2, skipped: built.skipped };
+    });
 }
 
 async function sendAnnotationEvent(session, { aggregateType, aggregateId, operation, payload, onEnqueued }) {
@@ -4424,6 +4777,7 @@ function initialiseAnnotationStores() {
 
 function bindEvents() {
     elements.form.addEventListener("submit", importDocument);
+    elements.zipForm.addEventListener("submit", importAnnotatedDocument);
     elements.reloadStaleButton?.addEventListener("click", () => void reloadStaleDocument());
     elements.previousPage.addEventListener("click", () => void renderPage(currentPage - 1));
     elements.nextPage.addEventListener("click", () => void renderPage(currentPage + 1));
@@ -4462,6 +4816,7 @@ function bindEvents() {
         onGeoContextUpdate: handleGeoContextInputChange
     });
     elements.copySpecimenButton?.addEventListener("click", openCopySpecimenDialog);
+    elements.deleteFigureButton?.addEventListener("click", () => void deleteCurrentFigureData());
     elements.exportButton?.addEventListener("click", () => {
         if (!currentDocument || !annotationStateReady) {
             showToast("请先打开文档并等待标注状态加载。", "error");
@@ -4479,6 +4834,18 @@ async function boot() {
         specimenCard = new SpecimenCard();
         evidencePopover = new EvidencePopover();
         evidencePopover.onSave(handleEvidenceSave);
+        tableAnnotationPanel = new TableAnnotationPanel(elements.tableAnnotationPanel, {
+            getState: () => currentDocument ? {
+                documentId: currentDocument.documentId,
+                cards: annotationState.specimen_cards,
+                evidence: annotationState.evidence,
+                ready: annotationStateReady
+            } : null,
+            fetchTables: fetchTableDefinitions,
+            cardLabel: specimenLabel,
+            save: saveTableAnnotationPlans,
+            preview: previewTableCell
+        });
         initialiseAnnotationStores();
         specimenCard.render(null);
         bindEvents();

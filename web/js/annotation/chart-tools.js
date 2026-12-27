@@ -17,7 +17,7 @@ export const CHART_PRESETS = {
     table: {
         label: "表格/热图",
         dataType: "table_cell",
-        fields: ["row", "column", "value", "unit"],
+        fields: ["table", "row", "column", "value", "page_no"],
     },
 };
 
@@ -34,8 +34,10 @@ const FIELD_LABELS = {
     y: "Y 值",
     value: "数值",
     series: "系列",
+    table: "表格",
     row: "行",
     column: "列",
+    page_no: "表格页码",
 };
 
 const NUMERIC_FIELDS = {
@@ -127,9 +129,10 @@ export function renderChartFields(preset, container) {
 
 /**
  * Return stable error codes using the same field rules as the backend validator.
+ * table_cell data uses cell fields; other data types use the preset fields.
  * This function does not mutate the supplied value.
  */
-export function validateChartValue(preset, value) {
+export function validateChartValue(preset, value, dataType = null) {
     if (!hasPreset(preset)) {
         return ["unknown_chart_preset"];
     }
@@ -138,7 +141,10 @@ export function validateChartValue(preset, value) {
     }
 
     const errors = [];
-    for (const field of CHART_PRESETS[preset].fields) {
+    const requiredFields = preset === "table" && dataType === "table_cell"
+        ? ["table", "row", "column", "value", "page_no"]
+        : CHART_PRESETS[preset].fields;
+    for (const field of requiredFields) {
         const fieldValue = value[field];
         if (!Object.hasOwn(value, field) || isEmpty(fieldValue)) {
             errors.push(`missing_chart_field:${field}`);

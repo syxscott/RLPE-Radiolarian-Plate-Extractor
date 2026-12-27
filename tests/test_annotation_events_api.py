@@ -287,12 +287,123 @@ def test_event_payload_with_lone_surrogate_returns_422(
 def test_storage_rejects_lone_surrogate_with_clear_utf8_value_error(
     document_id: str, db_path: Path
 ) -> None:
-    event = AnnotationEvent(
-        **event_payload(document_id, payload={"nested": [{"text": "\ud800"}]})
-    )
+    event = AnnotationEvent(**event_payload(document_id, payload={"nested": [{"text": "\ud800"}]}))
 
     with closing(open_db(db_path)) as conn:
         with pytest.raises(ValueError, match="UTF-8"):
             apply_event(conn, event, 0, allow_missing_document=False)
 
     assert event_count(db_path) == 0
+
+
+def test_batch_applies_two_events_and_advances_revision_twice(
+    client: TestClient, document_id: str, db_path: Path
+) -> None:
+    response = client.post(
+        "/annotations/events/batch",
+        json={
+            "events": [
+                event_payload(document_id, event_id="e1", aggregate_id="s1", base_revision=0),
+                event_payload(document_id, event_id="e2", aggregate_id="s2", base_revision=1),
+            ]
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "ok": True,
+        "revision": 2,
+        "results": [
+            {"ok": True, "revision": 1, "aggregate_id": "s1", "error": None},
+            {"ok": True, "revision": 2, "aggregate_id": "s2", "error": None},
+        ],
+    }
+    state = client.get(f"/annotations/documents/{document_id}").json()
+    assert state["revision"] == 2
+    assert set(state["specimen_cards"]) == {"s1", "s2"}
+    assert event_count(db_path) == 2
+
+
+def test_batch_stale_second_event_rolls_back_first_event(
+    client: TestClient, document_id: str, db_path: Path
+) -> None:
+    response = client.post(
+        "/annotations/events/batch",
+        json={
+            "events": [
+                event_payload(document_id, event_id="e1", aggregate_id="s1", base_revision=0),
+                event_payload(document_id, event_id="e2", aggregate_id="s2", base_revision=5),
+            ]
+        },
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json() == {
+        "ok": False,
+        "revision": 1,
+        "aggregate_id": "s2",
+        "error": "stale_revision",
+    }
+    state = client.get(f"/annotations/documents/{document_id}").json()
+    assert state["revision"] == 0
+    assert state["specimen_cards"] == {}
+    assert event_count(db_path) == 0
+
+
+def test_batch_rejects_events_for_different_documents(
+    client: TestClient, document_id: str, db_path: Path
+) -> None:
+    response = client.post(
+        "/annotations/events/batch",
+        json={
+            "events": [
+                event_payload(document_id, event_id="e1", aggregate_id="s1", base_revision=0),
+                event_payload("doc2", event_id="e2", aggregate_id="s2", base_revision=1),
+            ]
+        },
+    )
+
+    assert response.status_code == 422, response.text
+    assert event_count(db_path) == 0
+
+
+@pytest.mark.parametrize("number", ["1e400", "-1e400", "NaN", "Infinity", "-Infinity"])
+def test_batch_payload_recursively_rejects_nonfinite_numbers(
+    client: TestClient, document_id: str, db_path: Path, number: str
+) -> None:
+    first = event_payload(document_id, event_id="e1", aggregate_id="s1", base_revision=0)
+    second = event_payload(document_id, event_id="e2", aggregate_id="s2", base_revision=1)
+    second["payload"] = {"nested": [{"value": "NONFINITE"}]}
+    body = json.dumps({"events": [first, second]}).replace('"NONFINITE"', number)
+
+    response = client.post(
+        "/annotations/events/batch",
+        content=body,
+        headers={"content-type": "application/json"},
+    )
+
+    assert response.status_code == 422, response.text
+    assert event_count(db_path) == 0
+
+
+def test_batch_rejects_empty_event_list(client: TestClient, db_path: Path) -> None:
+    response = client.post("/annotations/events/batch", json={"events": []})
+
+    assert response.status_code == 422, response.text
+    assert event_count(db_path) == 0
+
+
+def test_batch_unknown_document_returns_404_without_creating_document(
+    client: TestClient, db_path: Path
+) -> None:
+    response = client.post(
+        "/annotations/events/batch",
+        json={"events": [event_payload("missing")]},
+    )
+
+    assert response.status_code == 404, response.text
+    assert response.json() == {"detail": "document not found"}
+    assert event_count(db_path) == 0
+    with closing(open_db(db_path)) as conn:
+        count = conn.execute("SELECT COUNT(*) FROM documents WHERE id = 'missing'").fetchone()[0]
+    assert count == 0

@@ -132,6 +132,33 @@ def document_id(db_path: Path) -> str:
     return document_id
 
 
+def test_get_document_record_returns_raw_document_columns(document_id: str) -> None:
+    record = documents.get_document_record(document_id)
+
+    assert set(record) == {
+        "id",
+        "filename",
+        "title",
+        "sha256",
+        "page_count",
+        "revision",
+        "created_at",
+        "updated_at",
+    }
+    assert record["id"] == document_id
+    assert record["filename"] == "paper.pdf"
+    assert record["title"] == ""
+    assert record["sha256"] == "digest"
+    assert record["page_count"] == 1
+    assert record["revision"] == 4
+    assert documents.get_document_metadata(document_id) == {
+        "document_id": document_id,
+        "title": "paper.pdf",
+        "filename": "paper.pdf",
+        "page_count": 1,
+    }
+
+
 def append_update(db_path: Path, document_id: str, payload: dict) -> int:
     event = AnnotationEvent(
         event_id="update-specimen",
@@ -345,18 +372,14 @@ def test_xlsx_export_rejects_inexact_large_integer_with_400(
     assert str(value) in detail
 
 
-@pytest.mark.parametrize(
-    "source_page", ["9" * 5000, "p" + "9" * 5000], ids=["decimal", "prefixed"]
-)
+@pytest.mark.parametrize("source_page", ["9" * 5000, "p" + "9" * 5000], ids=["decimal", "prefixed"])
 def test_rlpe_export_preserves_overlong_page_id(
     client: TestClient, document_id: str, db_path: Path, source_page: str
 ) -> None:
     append_update(db_path, document_id, {"source_page": source_page})
 
     with TestClient(client.app, raise_server_exceptions=False) as strict_client:
-        response = strict_client.post(
-            "/annotations/export/rlpe", json={"document_id": document_id}
-        )
+        response = strict_client.post("/annotations/export/rlpe", json={"document_id": document_id})
 
     assert response.status_code == 200, response.text
     record = json.loads(response.content.decode("utf-8"))
@@ -429,7 +452,7 @@ def test_validation_serializes_full_issue_objects(
     }
 
 
-@pytest.mark.parametrize("export_format", ["jsonl", "csv", "xlsx", "images"])
+@pytest.mark.parametrize("export_format", ["jsonl", "csv", "xlsx", "images", "full"])
 def test_export_unknown_document_returns_404(client: TestClient, export_format: str) -> None:
     response = client.get(
         "/annotations/export",
@@ -461,7 +484,7 @@ def test_export_invalid_format_returns_400(client: TestClient, document_id: str)
     )
 
     assert response.status_code == 400
-    assert response.json() == {"detail": "format must be one of: jsonl, csv, xlsx, images"}
+    assert response.json() == {"detail": "format must be one of: jsonl, csv, xlsx, images, full"}
 
 
 @pytest.mark.parametrize(
@@ -503,6 +526,207 @@ def write_test_pdf(path: Path, lines: list[str]) -> None:
         y += 18
     doc.save(str(path))
     doc.close()
+
+
+@pytest.mark.parametrize(
+    ("filename", "expected"),
+    [
+        ("paper.zip", 'attachment; filename="paper.zip"'),
+        (
+            'a"b;c%d\r\n.zip',
+            "attachment; filename=\"a_b_c_d__.zip\"; filename*=UTF-8''a%22b%3Bc%25d%0D%0A.zip",
+        ),
+    ],
+    ids=["safe-ascii", "quotes-semicolon-percent-controls"],
+)
+def test_download_response_builds_safe_content_disposition(filename: str, expected: str) -> None:
+    response = annotation_exports._download_response(b"data", "application/zip", filename)
+
+    header = response.headers["content-disposition"]
+    assert header == expected
+    assert "\r" not in header
+    assert "\n" not in header
+    header.encode("ascii")
+
+
+def test_full_export_returns_zip_with_manifest_events_and_source_pdf(
+    client: TestClient, document_id: str
+) -> None:
+    pdf_path = documents.get_documents_dir() / f"{document_id}.pdf"
+    pdf_path.parent.mkdir(parents=True, exist_ok=True)
+    write_test_pdf(pdf_path, [])
+
+    response = client.get(
+        "/annotations/export",
+        params={
+            "document_id": document_id,
+            "format": "full",
+            "author_year": "Carter&Orchard2013",
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("application/zip")
+    assert response.headers["content-disposition"] == 'attachment; filename="paper.zip"'
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        names = set(archive.namelist())
+        assert {
+            "paper/manifest.json",
+            "paper/data/state.json",
+            "paper/data/events.jsonl",
+            "paper/source/paper.pdf",
+        }.issubset(names)
+        manifest = json.loads(archive.read("paper/manifest.json"))
+        events = [
+            json.loads(line)
+            for line in archive.read("paper/data/events.jsonl").decode("utf-8").splitlines()
+        ]
+        assert archive.read("paper/source/paper.pdf") == pdf_path.read_bytes()
+
+    assert manifest["document_id"] == document_id
+    assert manifest["filename"] == "paper.pdf"
+    assert manifest["page_count"] == 1
+    assert manifest["revision"] == 4
+    assert [event["event_id"] for event in events] == [
+        "e-region",
+        "e-context",
+        "e-specimen",
+        "e-evidence",
+    ]
+
+
+def test_full_export_with_non_ascii_filename_returns_rfc5987_header(
+    client: TestClient, document_id: str, db_path: Path
+) -> None:
+    pdf_path = documents.get_documents_dir() / f"{document_id}.pdf"
+    pdf_path.parent.mkdir(parents=True, exist_ok=True)
+    write_test_pdf(pdf_path, [])
+    with closing(open_db(db_path)) as conn, conn:
+        conn.execute(
+            "UPDATE documents SET filename = ? WHERE id = ?",
+            ("论文.pdf", document_id),
+        )
+
+    with TestClient(client.app, raise_server_exceptions=False) as strict_client:
+        response = strict_client.get(
+            "/annotations/export",
+            params={
+                "document_id": document_id,
+                "format": "full",
+                "author_year": "Carter&Orchard2013",
+            },
+        )
+
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("application/zip")
+    assert response.headers["content-disposition"] == (
+        "attachment; filename=\"__.zip\"; filename*=UTF-8''%E8%AE%BA%E6%96%87.zip"
+    )
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        assert "论文/source/论文.pdf" in archive.namelist()
+
+
+def test_full_export_uses_one_sqlite_snapshot_during_concurrent_update(
+    client: TestClient,
+    document_id: str,
+    db_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pdf_path = documents.get_documents_dir() / f"{document_id}.pdf"
+    pdf_path.parent.mkdir(parents=True, exist_ok=True)
+    write_test_pdf(pdf_path, [])
+    with closing(open_db(db_path)) as conn:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.commit()
+
+    snapshots: list[tuple[str, int | None, bool]] = []
+    real_get_document_record = annotation_exports.get_document_record
+    real_load_state = annotation_exports.load_state
+    real_load_events = annotation_exports.load_events
+
+    def tracked_get_document_record(requested_id: str, *, conn=None):
+        snapshots.append(
+            (
+                "document",
+                id(conn) if conn is not None else None,
+                bool(conn is not None and conn.in_transaction),
+            )
+        )
+        if conn is None:
+            return real_get_document_record(requested_id)
+        return real_get_document_record(requested_id, conn=conn)
+
+    def tracked_load_state(conn, requested_id: str):
+        snapshots.append(("state", id(conn), conn.in_transaction))
+        return real_load_state(conn, requested_id)
+
+    def tracked_load_events(conn, requested_id: str):
+        snapshots.append(("events", id(conn), conn.in_transaction))
+        append_update(db_path, requested_id, {"notes": "concurrent update"})
+        return real_load_events(conn, requested_id)
+
+    monkeypatch.setattr(annotation_exports, "get_document_record", tracked_get_document_record)
+    monkeypatch.setattr(annotation_exports, "load_state", tracked_load_state)
+    monkeypatch.setattr(annotation_exports, "load_events", tracked_load_events)
+
+    response = client.get(
+        "/annotations/export",
+        params={
+            "document_id": document_id,
+            "format": "full",
+            "author_year": "Carter&Orchard2013",
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        manifest = json.loads(archive.read("paper/manifest.json"))
+        state = json.loads(archive.read("paper/data/state.json"))
+        events = [
+            json.loads(line)
+            for line in archive.read("paper/data/events.jsonl").decode("utf-8").splitlines()
+        ]
+    with closing(open_db(db_path)) as conn:
+        assert load_state(conn, document_id).revision == 5
+
+    assert manifest["revision"] == 4
+    assert state["revision"] == 4
+    assert len(events) == 4
+    assert {label for label, _, _ in snapshots} == {"document", "state", "events"}
+    assert len({conn_id for _, conn_id, _ in snapshots}) == 1
+    assert all(in_transaction for _, _, in_transaction in snapshots)
+
+
+def test_full_export_rejects_unsafe_filename_with_400(
+    client: TestClient, document_id: str, db_path: Path
+) -> None:
+    pdf_path = documents.get_documents_dir() / f"{document_id}.pdf"
+    pdf_path.parent.mkdir(parents=True, exist_ok=True)
+    write_test_pdf(pdf_path, [])
+    with closing(open_db(db_path)) as conn, conn:
+        conn.execute("UPDATE documents SET filename = ? WHERE id = ?", ("..", document_id))
+
+    response = client.get(
+        "/annotations/export",
+        params={
+            "document_id": document_id,
+            "format": "full",
+            "author_year": "Carter&Orchard2013",
+        },
+    )
+
+    assert response.status_code == 400, response.text
+    assert response.json() == {"detail": "metadata filename must include a file name"}
+
+
+def test_full_export_without_source_pdf_returns_404(client: TestClient, document_id: str) -> None:
+    response = client.get(
+        "/annotations/export",
+        params={"document_id": document_id, "format": "full"},
+    )
+
+    assert response.status_code == 404, response.text
+    assert response.json() == {"detail": "document not found"}
 
 
 def test_citation_endpoint_returns_extracted_author_year(
@@ -692,9 +916,7 @@ def test_image_export_returns_zip_with_manifest(client: TestClient, document_id:
 
     assert response.status_code == 200, response.text
     assert response.headers["content-type"].startswith("application/zip")
-    assert (
-        response.headers["content-disposition"] == 'attachment; filename="annotations-images.zip"'
-    )
+    assert response.headers["content-disposition"] == 'attachment; filename="paper.zip"'
     with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
         names = set(archive.namelist())
         assert "Genus_one_Carter&Orchard2013_fig4_01.png" in names

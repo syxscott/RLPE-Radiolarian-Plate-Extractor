@@ -210,23 +210,44 @@ test("selecting a specimen in text tool does not intercept PDF text selection", 
     throw new Error("Could not click PDF text after selecting a specimen in text tool");
 });
 
-test("specimen cards remain selectable across pages", async ({ page }) => {
+test("specimen selection is preserved when navigating to a page with another card", async ({ page }) => {
     const documentId = await importAnnotationDocument(page);
-    await createAnnotationCard(page, documentId);
+    const firstSpecimenId = await createAnnotationCard(page, documentId);
 
     const tree = page.locator("#document-tree");
+    const firstCard = tree.locator(`[data-specimen-id="${firstSpecimenId}"]`);
+    await expect(firstCard).toHaveAttribute("aria-pressed", "true");
+
     await page.locator("#page-select").selectOption("2");
     await expect(page.locator("#pdf-canvas-host canvas")).toHaveAttribute("aria-label", "PDF 第 2 页");
-    await expect(tree.getByText("未命名 未命名", { exact: true })).toBeVisible();
-    await expect(tree.locator(".specimen-tree-row").filter({ hasText: "未命名 未命名" }).locator(".specimen-tree-page")).toHaveText("第 1 页");
+    const secondSpecimenId = await createAnnotationCard(page, documentId, { x: 220, y: 150 });
+    const secondCard = tree.locator(`[data-specimen-id="${secondSpecimenId}"]`);
+    await expect(secondCard).toHaveAttribute("aria-pressed", "true");
 
-    await tree.getByRole("button", { name: "未命名 未命名", exact: true }).click();
+    await firstCard.click();
     await expect(page.locator("#page-input")).toHaveValue("1");
-    await expect(page.locator('input[name="family"]')).toBeEnabled();
+    await expect(firstCard).toHaveAttribute("aria-pressed", "true");
 
     await page.locator("#page-select").selectOption("2");
+    await expect(page.locator("#pdf-canvas-host canvas")).toHaveAttribute("aria-label", "PDF 第 2 页");
+    await expect(firstCard).toHaveAttribute("aria-pressed", "true");
+    await expect(secondCard).toHaveAttribute("aria-pressed", "false");
     await expect(page.locator('input[name="family"]')).toBeEnabled();
-    await expect(tree.getByRole("button", { name: "未命名 未命名", exact: true })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("document load selects a default card when no selection exists", async ({ page }) => {
+    const documentId = await importAnnotationDocument(page);
+    const firstSpecimenId = await createAnnotationCard(page, documentId);
+    await createAnnotationCard(page, documentId, { x: 220, y: 150 });
+
+    await page.reload();
+    await expect(page.locator("#pdf-canvas-host canvas")).toBeVisible();
+    await expect(page.locator("#pdf-loading")).toBeHidden();
+
+    const tree = page.locator("#document-tree");
+    await expect(tree.locator("[data-specimen-id]")).toHaveCount(2);
+    await expect(tree.locator(`[data-specimen-id="${firstSpecimenId}"]`)).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator('input[name="family"]')).toBeEnabled();
 });
 
 test("specimen inspector uses family genus species figure and stage fields", async ({ page }) => {
@@ -573,6 +594,8 @@ test("evidence popover keeps the page and specimen captured when opened", async 
     await page.locator("#page-input").fill("1");
     await page.locator("#page-input").press("Enter");
     await expect(page.locator("#pdf-canvas-host canvas")).toHaveAttribute("aria-label", "PDF 第 1 页");
+    await page.locator(`#document-tree [data-specimen-id="${firstCardId}"]`).click();
+    await expect(page.locator(`#document-tree [data-specimen-id="${firstCardId}"]`)).toHaveAttribute("aria-pressed", "true");
 
     const { text } = await selectPdfTextSpan(page);
     const dialog = page.getByRole("dialog", { name: "新建文本证据" });

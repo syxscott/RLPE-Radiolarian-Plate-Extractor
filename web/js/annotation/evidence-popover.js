@@ -1,6 +1,6 @@
 import { CHART_PRESETS, renderChartFields, validateChartValue } from "./chart-tools.js";
 
-const TEXT_DATA_TYPES = [
+export const TEXT_DATA_TYPES = [
     ["author", "命名人"],
     ["family", "科"],
     ["genus", "属"],
@@ -23,12 +23,13 @@ const TEXT_DATA_TYPES = [
     ["scale", "比例尺"],
     ["measurement", "测量值"],
     ["table_cell", "表格单元格"],
-    ["other", "其他"]
+    ["other", "其他"],
+    ["age_range", "年代 / 地层范围"],
+    ["first_appearance", "首现"]
 ];
 
-const CHART_DATA_TYPES = [
-    ...TEXT_DATA_TYPES,
-    ["age_range", "年代 / 地层范围"]
+export const CHART_DATA_TYPES = [
+    ...TEXT_DATA_TYPES
 ];
 
 const ATTACHMENTS = [

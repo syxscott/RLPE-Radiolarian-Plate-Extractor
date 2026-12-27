@@ -1,6 +1,7 @@
 import csv
 import io
 import json
+import os
 import struct
 import zipfile
 from pathlib import Path
@@ -57,6 +58,208 @@ def make_state(region_id: str = "r1") -> AnnotationState:
 def png_size(data: bytes) -> tuple[int, int]:
     assert data[:8] == b"\x89PNG\r\n\x1a\n"
     return struct.unpack(">II", data[16:24])
+
+
+def record_temporary_directories(monkeypatch):
+    import rlpe.annotation.image_export as image_export
+
+    real_temporary_directory = image_export.TemporaryDirectory
+    calls = []
+
+    def record(*args, **kwargs):
+        temporary_directory = real_temporary_directory(*args, **kwargs)
+        calls.append({"dir": kwargs.get("dir"), "path": Path(temporary_directory.name)})
+        return temporary_directory
+
+    monkeypatch.setattr(image_export, "TemporaryDirectory", record)
+    return calls
+
+
+def test_crop_region_image_returns_pixel_bbox_matching_png():
+    import pymupdf
+
+    from rlpe.annotation.image_export import crop_region_image
+
+    with pymupdf.open() as doc:
+        doc.new_page(width=612, height=792)
+        image = crop_region_image(doc, 1, {"normalized_bbox": [0.1, 0.2, 0.3, 0.4]})
+
+    assert image is not None
+    assert png_size(image.png) == (image.width, image.height)
+    assert image.pixel_bbox == (0.0, 0.0, float(image.width), float(image.height))
+
+
+def test_crop_region_image_rejects_invalid_page_and_region():
+    import pymupdf
+
+    from rlpe.annotation.image_export import crop_region_image
+
+    region = {"normalized_bbox": [0.1, 0.2, 0.3, 0.4]}
+    with pymupdf.open() as doc:
+        doc.new_page(width=612, height=792)
+        assert crop_region_image(doc, 0, region) is None
+        assert crop_region_image(doc, 2, region) is None
+        assert crop_region_image(doc, 1, {"normalized_bbox": [0.5, 0.5, 0.1, 0.1]}) is None
+
+
+def test_build_image_assets_pairs_successful_crops_with_final_plans(tmp_path: Path):
+    from rlpe.annotation.image_export import build_image_assets
+
+    pdf_path = tmp_path / "paper.pdf"
+    write_pdf(pdf_path)
+    output_dir = tmp_path / "assets"
+
+    assets, plans = build_image_assets(make_state(), pdf_path, output_dir, author_year="Author2020")
+
+    assert len(plans) == 1
+    assert len(assets) == 1
+    asset = assets[0]
+    filename = "Pylostephanidium_longispinosum_Author2020_plate1_01.png"
+    assert asset.plan == plans[0]
+    assert asset.plan.filename == filename
+    assert set(vars(asset)) == {"plan", "png_path", "width", "height", "pixel_bbox"}
+    assert asset.png_path == output_dir / filename
+    assert png_size(asset.png_path.read_bytes()) == (asset.width, asset.height)
+    assert (asset.width, asset.height) == (300, 300)
+    assert asset.pixel_bbox == (0.0, 0.0, 300.0, 300.0)
+
+
+def test_build_image_assets_keeps_skipped_plans_without_assets(tmp_path: Path):
+    from rlpe.annotation.image_export import build_image_assets
+
+    pdf_path = tmp_path / "paper.pdf"
+    write_pdf(pdf_path)
+
+    assets, plans = build_image_assets(
+        make_state(region_id="missing"), pdf_path, tmp_path / "assets"
+    )
+
+    assert assets == []
+    assert len(plans) == 1
+    assert plans[0].status == "skipped"
+    assert plans[0].filename is None
+    assert "missing_region" in plans[0].warnings
+
+
+def test_build_image_zip_streams_png_paths_instead_of_bytes(tmp_path: Path, monkeypatch):
+    pdf_path = tmp_path / "paper.pdf"
+    write_pdf(pdf_path)
+    original_writestr = zipfile.ZipFile.writestr
+
+    def reject_png_writestr(archive, name, data, *args, **kwargs):
+        filename = name.filename if isinstance(name, zipfile.ZipInfo) else name
+        assert not str(filename).endswith(".png"), "PNG entries must be streamed from disk"
+        return original_writestr(archive, name, data, *args, **kwargs)
+
+    monkeypatch.setattr(zipfile.ZipFile, "writestr", reject_png_writestr)
+
+    data = build_image_zip(make_state(), pdf_path, author_year="Author2020")
+
+    filename = "Pylostephanidium_longispinosum_Author2020_plate1_01.png"
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        assert archive.namelist() == [filename, "manifest.csv"]
+        assert png_size(archive.read(filename)) == (300, 300)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows-only D drive default")
+def test_build_image_zip_temp_dir_defaults_to_d_drive(tmp_path: Path, monkeypatch):
+    pdf_path = tmp_path / "paper.pdf"
+    write_pdf(pdf_path)
+    monkeypatch.delenv("RLPE_API_TEST_TMP", raising=False)
+    monkeypatch.delenv("RLPE_TMP_DIR", raising=False)
+    calls = record_temporary_directories(monkeypatch)
+
+    build_image_zip(make_state(), pdf_path, author_year="Author2020")
+
+    assert len(calls) == 1
+    assert calls[0]["dir"] is not None
+    temp_root = Path(calls[0]["dir"])
+    assert temp_root == Path(r"D:\rlpe_out")
+    assert temp_root.drive.lower() == "d:"
+    assert temp_root.is_dir()
+    assert not calls[0]["path"].exists()
+
+
+def test_build_image_zip_temp_dir_uses_system_temp_on_non_windows(tmp_path: Path, monkeypatch):
+    import tempfile
+    from types import SimpleNamespace
+
+    import rlpe.annotation.image_export as image_export
+
+    pdf_path = tmp_path / "paper.pdf"
+    write_pdf(pdf_path)
+    system_temp_root = tmp_path / "system-temp"
+    system_temp_root.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(system_temp_root))
+    monkeypatch.setattr(image_export, "os", SimpleNamespace(name="posix", environ={}))
+    calls = record_temporary_directories(monkeypatch)
+
+    build_image_zip(make_state(), pdf_path, author_year="Author2020")
+
+    assert len(calls) == 1
+    assert calls[0]["dir"] is None
+    assert calls[0]["path"].parent == system_temp_root
+    assert not calls[0]["path"].exists()
+
+
+@pytest.mark.parametrize("env_name", ["RLPE_API_TEST_TMP", "RLPE_TMP_DIR"])
+def test_build_image_zip_temp_dir_uses_environment_override(
+    tmp_path: Path, monkeypatch, env_name: str
+):
+    pdf_path = tmp_path / "paper.pdf"
+    write_pdf(pdf_path)
+    monkeypatch.delenv("RLPE_API_TEST_TMP", raising=False)
+    monkeypatch.delenv("RLPE_TMP_DIR", raising=False)
+    configured_root = tmp_path / "configured-temp" / env_name.lower()
+    monkeypatch.setenv(env_name, str(configured_root))
+    calls = record_temporary_directories(monkeypatch)
+
+    build_image_zip(make_state(), pdf_path, author_year="Author2020")
+
+    assert len(calls) == 1
+    assert Path(calls[0]["dir"]) == configured_root
+    assert configured_root.is_dir()
+    assert not calls[0]["path"].exists()
+
+
+def test_build_image_zip_temp_dir_prefers_api_override_and_cleans_up_on_error(
+    tmp_path: Path, monkeypatch
+):
+    import pymupdf
+
+    api_root = tmp_path / "api-temp"
+    fallback_root = tmp_path / "fallback-temp"
+    monkeypatch.setenv("RLPE_API_TEST_TMP", str(api_root))
+    monkeypatch.setenv("RLPE_TMP_DIR", str(fallback_root))
+    calls = record_temporary_directories(monkeypatch)
+
+    with pytest.raises(pymupdf.FileNotFoundError):
+        build_image_zip(make_state(), tmp_path / "missing.pdf")
+
+    assert len(calls) == 1
+    assert Path(calls[0]["dir"]) == api_root
+    assert api_root.is_dir()
+    assert not fallback_root.exists()
+    assert not calls[0]["path"].exists()
+
+
+def test_pdf_bbox_uses_pdf_bottom_left_origin(tmp_path: Path):
+    import pymupdf
+
+    pdf_path = tmp_path / "paper.pdf"
+    write_pdf(pdf_path)
+    state = make_state()
+    state.regions["r1"]["pdf_bbox"] = [250, 20, 350, 60]
+
+    data = build_image_zip(state, pdf_path, author_year="Author2020")
+
+    filename = "Pylostephanidium_longispinosum_Author2020_plate1_01.png"
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        png = archive.read(filename)
+    assert png_size(png) == (300, 120)
+    pixmap = pymupdf.Pixmap(png)
+    assert pixmap.pixel(30, 30) == (255, 255, 0)
+    assert pixmap.pixel(270, 90) == (255, 255, 0)
 
 
 @pytest.mark.parametrize("prefix", ["=", "+", "-", "@", "\t", "\r", "\n", "＝"])

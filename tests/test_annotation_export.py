@@ -142,7 +142,8 @@ def test_evidence_backfill_fields_survive_tabular_and_rlpe_exports(state):
     state.specimen_cards["s1"].update(fields)
 
     jsonl_row = next(
-        row for row in (json.loads(line) for line in export_jsonl(state).splitlines())
+        row
+        for row in (json.loads(line) for line in export_jsonl(state).splitlines())
         if row["specimen_id"] == "s1"
     )
     for field, value in fields.items():
@@ -168,7 +169,8 @@ def test_evidence_backfill_fields_survive_tabular_and_rlpe_exports(state):
         workbook.close()
 
     record = next(
-        record for record in to_rlpe_records(state)
+        record
+        for record in to_rlpe_records(state)
         if record["metadata"]["llm_diagnostic"]["specimen_id"] == "s1"
     )
     provenance = record["metadata"]["llm_diagnostic"]
@@ -597,9 +599,7 @@ def test_rlpe_image_verified_requires_literal_true(state):
     assert to_rlpe_records(state)[0]["image_verified"] is False
 
 
-@pytest.mark.parametrize(
-    "source_page", [True, False, "p2", "02", "２", " 2 ", "+2", 2.0]
-)
+@pytest.mark.parametrize("source_page", [True, False, "p2", "02", "２", " 2 ", "+2", 2.0])
 def test_rlpe_source_page_rejects_boolean_and_noncanonical_values(state, source_page):
     state.specimen_cards["s1"]["source_page"] = source_page
 
@@ -638,14 +638,10 @@ def test_rlpe_adapter_coerces_numeric_identifiers_and_context(state):
         PanelRecord.model_validate(record)
 
     s1 = next(
-        record
-        for record in records
-        if record["metadata"]["llm_diagnostic"]["specimen_id"] == "s1"
+        record for record in records if record["metadata"]["llm_diagnostic"]["specimen_id"] == "s1"
     )
     s2 = next(
-        record
-        for record in records
-        if record["metadata"]["llm_diagnostic"]["specimen_id"] == "s2"
+        record for record in records if record["metadata"]["llm_diagnostic"]["specimen_id"] == "s2"
     )
     assert s1["sample_id"] == "456"
     assert s1["paper_id"] == "789"

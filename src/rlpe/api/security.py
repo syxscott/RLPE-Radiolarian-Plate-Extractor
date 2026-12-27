@@ -193,7 +193,9 @@ class _MultipartLimitParser:
                     self.state = "done"
                     continue
                 if not self.buffer.startswith(b"\r\n"):
-                    raise _MultipartMetadataTooLarge(status_code=400, detail="Malformed multipart body.")
+                    raise _MultipartMetadataTooLarge(
+                        status_code=400, detail="Malformed multipart body."
+                    )
                 del self.buffer[:2]
                 self.state = "headers"
             elif self.state == "headers":
@@ -254,8 +256,13 @@ class _MultipartLimitParser:
             raise _MultipartMetadataTooLarge(
                 status_code=400, detail="Multipart field name is too large."
             )
-        if filename is not None and len(str(filename).encode("utf-16-le")) // 2 > _MAX_MULTIPART_FILENAME_UTF16_UNITS:
-            raise _MultipartMetadataTooLarge(status_code=400, detail="Upload filename is too large.")
+        if (
+            filename is not None
+            and len(str(filename).encode("utf-16-le")) // 2 > _MAX_MULTIPART_FILENAME_UTF16_UNITS
+        ):
+            raise _MultipartMetadataTooLarge(
+                status_code=400, detail="Upload filename is too large."
+            )
         self.is_file = filename is not None
 
     def _count_data(self, data: bytes) -> None:
@@ -284,7 +291,7 @@ class _UploadSizeLimitMiddleware:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        upload_paths = {"/jobs/upload", "/annotations/documents"}
+        upload_paths = {"/jobs/upload", "/annotations/documents", "/annotations/import"}
         limited_paths = upload_paths | {"/annotations/events", "/annotations/export/rlpe"}
         if scope.get("type") != "http" or scope.get("path") not in limited_paths:
             await self.app(scope, receive, send)
@@ -347,8 +354,6 @@ class _UploadSizeLimitMiddleware:
             }
         )
         await send({"type": "http.response.body", "body": body})
-
-
 
 
 def _resolve_cors_allowed_origins() -> list[str]:

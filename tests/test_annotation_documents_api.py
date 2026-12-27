@@ -141,7 +141,9 @@ def test_document_state_backfills_title_for_legacy_rows(client: TestClient) -> N
     assert state.json()["title"] == uploaded["title"]
     conn = open_db(documents.get_db_path())
     try:
-        stored = conn.execute("SELECT title FROM documents WHERE id = ?", (uploaded["document_id"],)).fetchone()
+        stored = conn.execute(
+            "SELECT title FROM documents WHERE id = ?", (uploaded["document_id"],)
+        ).fetchone()
         assert stored["title"] == uploaded["title"]
     finally:
         conn.close()

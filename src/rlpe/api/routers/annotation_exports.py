@@ -5,22 +5,30 @@ from __future__ import annotations
 import io
 import json
 import logging
+import re
 import zipfile
 from contextlib import closing
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict
 
 from ...annotation.citation import citation_for_document
-from ...annotation.db import load_state, open_db
-from ...annotation.documents import DocumentNotFoundError, get_db_path, get_document_pdf_path
+from ...annotation.db import load_events, load_state, open_db
+from ...annotation.documents import (
+    DocumentNotFoundError,
+    get_db_path,
+    get_document_pdf_path,
+    get_document_record,
+)
 from ...annotation.export import export_csv_bundle, export_jsonl, export_xlsx
 from ...annotation.image_export import build_image_zip
 from ...annotation.models import AnnotationState, ValidationIssue
 from ...annotation.naming import sanitize_author_year
+from ...annotation.package_export import build_full_zip
 from ...annotation.rlpe_adapter import to_rlpe_records
 from ...annotation.validation import validate_state
 from ..security import require_api_key
@@ -31,7 +39,7 @@ logger = logging.getLogger(__name__)
 _JSONL_MEDIA_TYPE = "application/x-ndjson"
 _XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 _ZIP_MEDIA_TYPE = "application/zip"
-_EXPORT_FORMATS = {"jsonl", "csv", "xlsx", "images"}
+_EXPORT_FORMATS = {"jsonl", "csv", "xlsx", "images", "full"}
 
 
 class RLPEExportRequest(BaseModel):
@@ -75,11 +83,45 @@ def _load_source_paper(document_id: str) -> str:
     return Path(row["filename"]).stem
 
 
+def _export_full_document(
+    document_id: str,
+    author_year: str | None,
+) -> Response:
+    try:
+        with closing(open_db(get_db_path())) as conn, conn:
+            conn.execute("BEGIN")
+            document = get_document_record(document_id, conn=conn)
+            state = load_state(conn, document_id)
+            events = load_events(conn, document_id)
+        pdf_path = get_document_pdf_path(document_id)
+    except DocumentNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="document not found") from exc
+
+    source_paper = Path(str(document["filename"])).stem
+    normalized_author = _resolve_author_year(pdf_path, source_paper, author_year)
+    try:
+        content = build_full_zip(
+            state,
+            pdf_path,
+            metadata=document,
+            events=events,
+            author_year=normalized_author,
+            source_paper=source_paper,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _download_response(content, _ZIP_MEDIA_TYPE, f"{source_paper}.zip")
+
+
 def _download_response(content: bytes, media_type: str, filename: str) -> Response:
+    fallback = re.sub(r"[^A-Za-z0-9._-]", "_", filename) or "download"
+    disposition = f'attachment; filename="{fallback}"'
+    if fallback != filename:
+        disposition += f"; filename*=UTF-8''{quote(filename, safe='')}"
     return Response(
         content=content,
         media_type=media_type,
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={"Content-Disposition": disposition},
     )
 
 
@@ -119,7 +161,7 @@ def _resolve_author_year(pdf_path: Path | None, filename: str, author_year: str 
 def export_annotations(
     document_id: str,
     format: Annotated[
-        str, Query(json_schema_extra={"enum": ["jsonl", "csv", "xlsx", "images"]})
+        str, Query(json_schema_extra={"enum": ["jsonl", "csv", "xlsx", "images", "full"]})
     ],
     author_year: str | None = None,
     _auth: None = Depends(require_api_key),
@@ -127,8 +169,11 @@ def export_annotations(
     if format not in _EXPORT_FORMATS:
         raise HTTPException(
             status_code=400,
-            detail="format must be one of: jsonl, csv, xlsx, images",
+            detail="format must be one of: jsonl, csv, xlsx, images, full",
         )
+
+    if format == "full":
+        return _export_full_document(document_id, author_year)
 
     state = _load_document_state(document_id)
     source_paper = _load_source_paper(document_id)
@@ -168,7 +213,7 @@ def export_annotations(
             author_year=normalized_author,
             source_paper=source_paper,
         )
-        return _download_response(content, _ZIP_MEDIA_TYPE, "annotations-images.zip")
+        return _download_response(content, _ZIP_MEDIA_TYPE, f"{source_paper}.zip")
     try:
         content = export_xlsx(
             state,
@@ -207,9 +252,7 @@ def get_annotation_validation(
     responses={
         200: {
             "description": "RLPE annotation export",
-            "content": {
-                _JSONL_MEDIA_TYPE: {"schema": {"type": "string", "format": "binary"}}
-            },
+            "content": {_JSONL_MEDIA_TYPE: {"schema": {"type": "string", "format": "binary"}}},
         }
     },
 )

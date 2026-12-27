@@ -57,14 +57,10 @@ def open_db(path: Path) -> sqlite3.Connection:
     try:
         with _SCHEMA_LOCK:
             conn.executescript(SCHEMA)
-            document_columns = {
-                row["name"] for row in conn.execute("PRAGMA table_info(documents)")
-            }
+            document_columns = {row["name"] for row in conn.execute("PRAGMA table_info(documents)")}
             if "title" not in document_columns:
                 try:
-                    conn.execute(
-                        "ALTER TABLE documents ADD COLUMN title TEXT NOT NULL DEFAULT ''"
-                    )
+                    conn.execute("ALTER TABLE documents ADD COLUMN title TEXT NOT NULL DEFAULT ''")
                 except sqlite3.OperationalError as exc:
                     if "duplicate column name" not in str(exc).lower():
                         raise
@@ -151,14 +147,22 @@ def _with_timestamp_defaults(event: AnnotationEvent) -> AnnotationEvent:
     return event.model_copy(update={"payload": payload})
 
 
-def apply_event(
+class BatchEventError(RuntimeError):
+    """A batch failed after validating its first invalid event."""
+
+    def __init__(self, result: ApplyResult) -> None:
+        self.result = result
+        super().__init__(result.error or "annotation batch failed")
+
+
+def _apply_event_in_transaction(
     conn: sqlite3.Connection,
     event: AnnotationEvent,
     expected_revision: int,
     *,
     allow_missing_document: bool = True,
 ) -> ApplyResult:
-    """Append one event atomically, enforcing revision and event-id idempotency."""
+    """Apply one event using the caller's open transaction."""
     ensure_utf8_encodable(event.model_dump(), field="annotation event")
     event = _with_timestamp_defaults(event)
     payload_json = json.dumps(
@@ -168,123 +172,164 @@ def apply_event(
         allow_nan=False,
     )
 
-    with conn:
-        conn.execute("BEGIN IMMEDIATE")
-        document = conn.execute(
-            "SELECT revision FROM documents WHERE id = ?",
-            (event.document_id,),
-        ).fetchone()
-        revision = int(document["revision"]) if document is not None else 0
-        if document is None and not allow_missing_document:
-            return ApplyResult(
-                ok=False,
-                revision=0,
-                aggregate_id=event.aggregate_id,
-                error="document_not_found",
-            )
-
-        existing = conn.execute(
-            "SELECT * FROM annotation_events WHERE event_id = ?",
-            (event.event_id,),
-        ).fetchone()
-        if existing is not None:
-            if _event_matches(existing, event):
-                return ApplyResult(
-                    ok=True,
-                    revision=int(existing["base_revision"]) + 1,
-                    aggregate_id=event.aggregate_id,
-                )
-            return ApplyResult(
-                ok=False,
-                revision=revision,
-                aggregate_id=event.aggregate_id,
-                error="event_id_conflict",
-            )
-
-        if expected_revision != revision or event.base_revision != revision:
-            return ApplyResult(
-                ok=False,
-                revision=revision,
-                aggregate_id=event.aggregate_id,
-                error="stale_revision",
-            )
-        if event.aggregate_type not in _AGGREGATE_FIELDS:
-            return ApplyResult(
-                ok=False,
-                revision=revision,
-                aggregate_id=event.aggregate_id,
-                error="unsupported_aggregate_type",
-            )
-        if event.operation not in _OPERATIONS:
-            return ApplyResult(
-                ok=False,
-                revision=revision,
-                aggregate_id=event.aggregate_id,
-                error="invalid_operation",
-            )
-
-        aggregate_exists = _aggregate_exists(
-            conn, event.document_id, event.aggregate_type, event.aggregate_id
+    document = conn.execute(
+        "SELECT revision FROM documents WHERE id = ?",
+        (event.document_id,),
+    ).fetchone()
+    revision = int(document["revision"]) if document is not None else 0
+    if document is None and not allow_missing_document:
+        return ApplyResult(
+            ok=False,
+            revision=0,
+            aggregate_id=event.aggregate_id,
+            error="document_not_found",
         )
-        if event.operation == "create" and aggregate_exists:
-            return ApplyResult(
-                ok=False,
-                revision=revision,
-                aggregate_id=event.aggregate_id,
-                error="aggregate_already_exists",
-            )
-        if event.operation in {"update", "delete"} and not aggregate_exists:
-            return ApplyResult(
-                ok=False,
-                revision=revision,
-                aggregate_id=event.aggregate_id,
-                error="aggregate_not_found",
-            )
 
-        next_revision = revision + 1
-        if document is None:
-            conn.execute(
-                """
-                INSERT INTO documents
-                    (id, filename, sha256, page_count, revision, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    event.document_id,
-                    "",
-                    "",
-                    0,
-                    next_revision,
-                    event.timestamp,
-                    event.timestamp,
-                ),
+    existing = conn.execute(
+        "SELECT * FROM annotation_events WHERE event_id = ?",
+        (event.event_id,),
+    ).fetchone()
+    if existing is not None:
+        if _event_matches(existing, event):
+            return ApplyResult(
+                ok=True,
+                revision=int(existing["base_revision"]) + 1,
+                aggregate_id=event.aggregate_id,
             )
-        else:
-            conn.execute(
-                "UPDATE documents SET revision = ?, updated_at = ? WHERE id = ?",
-                (next_revision, event.timestamp, event.document_id),
-            )
+        return ApplyResult(
+            ok=False,
+            revision=revision,
+            aggregate_id=event.aggregate_id,
+            error="event_id_conflict",
+        )
 
+    if expected_revision != revision or event.base_revision != revision:
+        return ApplyResult(
+            ok=False,
+            revision=revision,
+            aggregate_id=event.aggregate_id,
+            error="stale_revision",
+        )
+    if event.aggregate_type not in _AGGREGATE_FIELDS:
+        return ApplyResult(
+            ok=False,
+            revision=revision,
+            aggregate_id=event.aggregate_id,
+            error="unsupported_aggregate_type",
+        )
+    if event.operation not in _OPERATIONS:
+        return ApplyResult(
+            ok=False,
+            revision=revision,
+            aggregate_id=event.aggregate_id,
+            error="invalid_operation",
+        )
+
+    aggregate_exists = _aggregate_exists(
+        conn, event.document_id, event.aggregate_type, event.aggregate_id
+    )
+    if event.operation == "create" and aggregate_exists:
+        return ApplyResult(
+            ok=False,
+            revision=revision,
+            aggregate_id=event.aggregate_id,
+            error="aggregate_already_exists",
+        )
+    if event.operation in {"update", "delete"} and not aggregate_exists:
+        return ApplyResult(
+            ok=False,
+            revision=revision,
+            aggregate_id=event.aggregate_id,
+            error="aggregate_not_found",
+        )
+
+    next_revision = revision + 1
+    if document is None:
         conn.execute(
             """
-            INSERT INTO annotation_events
-                (event_id, document_id, aggregate_type, aggregate_id, operation,
-                 payload_json, base_revision, timestamp)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO documents
+                (id, filename, sha256, page_count, revision, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                event.event_id,
                 event.document_id,
-                event.aggregate_type,
-                event.aggregate_id,
-                event.operation,
-                payload_json,
-                event.base_revision,
+                "",
+                "",
+                0,
+                next_revision,
+                event.timestamp,
                 event.timestamp,
             ),
         )
+    else:
+        conn.execute(
+            "UPDATE documents SET revision = ?, updated_at = ? WHERE id = ?",
+            (next_revision, event.timestamp, event.document_id),
+        )
+
+    conn.execute(
+        """
+        INSERT INTO annotation_events
+            (event_id, document_id, aggregate_type, aggregate_id, operation,
+             payload_json, base_revision, timestamp)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            event.event_id,
+            event.document_id,
+            event.aggregate_type,
+            event.aggregate_id,
+            event.operation,
+            payload_json,
+            event.base_revision,
+            event.timestamp,
+        ),
+    )
 
     return ApplyResult(ok=True, revision=next_revision, aggregate_id=event.aggregate_id)
+
+
+def apply_event(
+    conn: sqlite3.Connection,
+    event: AnnotationEvent,
+    expected_revision: int,
+    *,
+    allow_missing_document: bool = True,
+) -> ApplyResult:
+    """Append one event atomically, enforcing revision and event-id idempotency."""
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        return _apply_event_in_transaction(
+            conn,
+            event,
+            expected_revision,
+            allow_missing_document=allow_missing_document,
+        )
+
+
+def apply_events_batch(
+    conn: sqlite3.Connection,
+    events: list[AnnotationEvent],
+    expected_revision: int,
+    *,
+    allow_missing_document: bool = True,
+) -> list[ApplyResult]:
+    """Append events in one transaction, rolling back the whole batch on failure."""
+    results: list[ApplyResult] = []
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        for event in events:
+            result = _apply_event_in_transaction(
+                conn,
+                event,
+                expected_revision,
+                allow_missing_document=allow_missing_document,
+            )
+            if not result.ok:
+                raise BatchEventError(result)
+            results.append(result)
+            expected_revision = _document_revision(conn, event.document_id)
+    return results
 
 
 def _apply_to_state(
@@ -334,3 +379,34 @@ def load_state(conn: sqlite3.Connection, document_id: str) -> AnnotationState:
         return state
     finally:
         conn.execute("RELEASE SAVEPOINT annotation_state_snapshot")
+
+
+def load_events(conn: sqlite3.Connection, document_id: str) -> list[AnnotationEvent]:
+    """Load a document's events in database insertion order from one snapshot."""
+    conn.execute("SAVEPOINT annotation_events_snapshot")
+    try:
+        rows = conn.execute(
+            """
+            SELECT event_id, document_id, aggregate_type, aggregate_id, operation,
+                   payload_json, base_revision, timestamp
+            FROM annotation_events
+            WHERE document_id = ?
+            ORDER BY id
+            """,
+            (document_id,),
+        )
+        return [
+            AnnotationEvent(
+                event_id=row["event_id"],
+                document_id=row["document_id"],
+                aggregate_type=row["aggregate_type"],
+                aggregate_id=row["aggregate_id"],
+                operation=row["operation"],
+                payload=json.loads(row["payload_json"]),
+                base_revision=row["base_revision"],
+                timestamp=row["timestamp"],
+            )
+            for row in rows
+        ]
+    finally:
+        conn.execute("RELEASE SAVEPOINT annotation_events_snapshot")

@@ -73,6 +73,26 @@ def state() -> AnnotationState:
     )
 
 
+@pytest.fixture
+def table_cell_payload() -> dict:
+    return {
+        "specimen_id": "s1",
+        "region_id": "r1",
+        "source_kind": "chart",
+        "chart_type": "table",
+        "data_type": "table_cell",
+        "value_json": {
+            "table": "TABLE 1",
+            "row": "Capnuchosphaera colemani",
+            "match_key": None,
+            "column": "1",
+            "value": "R",
+            "page_no": 4,
+            "legend": None,
+        },
+    }
+
+
 def test_valid_state_has_no_issues_and_validation_does_not_mutate_it(state):
     before = deepcopy(state.model_dump())
 
@@ -586,6 +606,57 @@ def test_unknown_chart_preset_is_rejected():
 
 def test_chart_value_must_be_an_object():
     assert validate_chart_value("map", []) == ["chart_value_must_be_object"]
+
+
+def test_table_cell_payload_has_no_validation_issues(state, table_cell_payload):
+    state.evidence["e1"] = table_cell_payload
+
+    assert validate_evidence_payload(table_cell_payload) == []
+    assert validate_state(state) == []
+
+
+@pytest.mark.parametrize("field", ["table", "row", "column", "value", "page_no"])
+def test_table_cell_payload_requires_cell_fields(table_cell_payload, field):
+    table_cell_payload["value_json"].pop(field)
+
+    assert validate_evidence_payload(table_cell_payload) == [f"missing_chart_field:{field}"]
+
+
+def test_legacy_table_payload_still_requires_unit(table_cell_payload):
+    table_cell_payload["data_type"] = "measurement"
+
+    assert validate_evidence_payload(table_cell_payload) == ["missing_chart_field:unit"]
+
+
+@pytest.mark.parametrize(
+    ("chart_type", "value_json", "expected"),
+    [
+        (
+            "range_chart",
+            {"start": 100, "end": 90, "uncertainty": 1},
+            ["missing_chart_field:unit"],
+        ),
+        (
+            "map",
+            {"lon": 116, "lat": 40, "place": "Beijing"},
+            ["missing_chart_field:crs"],
+        ),
+        (
+            "scatter",
+            {"x": 1, "y": 2, "value": 3, "series": "A"},
+            ["missing_chart_field:unit"],
+        ),
+    ],
+)
+def test_table_cell_data_type_does_not_relax_other_chart_presets(chart_type, value_json, expected):
+    payload = {
+        "source_kind": "chart",
+        "chart_type": chart_type,
+        "data_type": "table_cell",
+        "value_json": value_json,
+    }
+
+    assert validate_evidence_payload(payload) == expected
 
 
 def test_valid_chart_evidence_payload_has_no_errors(state):
