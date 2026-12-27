@@ -145,3 +145,30 @@ def test_verify_panel_pairings_handles_fallback_initialization_failure(monkeypat
     rows = [_row("1", [0, 0, 100, 100]), _row("2", [100, 0, 200, 100])]
     pipe._verify_panel_pairings(rows, "p1")
     assert pipe._readback_ocr_fallback is False
+
+
+def test_verify_panel_pairings_anchors_box_to_own_printed_number(tmp_path):
+    # Row 1's box sits on the neighbour's number ("9"); its own "1" is 15px to the right.
+    plate = np.zeros((200, 200, 3), dtype=np.uint8)
+    img_path = tmp_path / "plate.png"
+    from PIL import Image
+
+    Image.fromarray(plate).save(img_path)
+    crop_path = tmp_path / "one.png"
+    pipe = _pipeline(
+        tokens=[_token("9", 10, 10), _token("1", 110, 10)],
+        image=True,
+    )
+    pipe._plate_ocr_tokens_cache[("p1", "f1")]["image"] = plate
+    rows = [
+        _row("1", [0, 0, 100, 100], str(crop_path)),
+        _row("2", [100, 0, 200, 100], str(tmp_path / "two.png")),
+    ]
+
+    pipe._verify_panel_pairings(rows, "p1")
+
+    x1, y1, x2, y2 = rows[0]["bbox"]
+    assert x1 <= 115 <= x2 and y1 <= 15 <= y2
+    assert rows[0]["metadata"]["association_method"] == "printed_number_ocr_anchor"
+    assert "panel_label_mismatch" not in rows[0]["metadata"].get("review_reasons", [])
+    assert crop_path.is_file()

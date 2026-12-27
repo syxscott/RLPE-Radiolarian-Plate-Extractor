@@ -207,7 +207,7 @@ def check_readback(row: dict[str, Any]) -> Verdict:
     method = str(md.get("association_method") or "")
     reasons = md.get("review_reasons") or []
     reasons_str = " ".join(str(r) for r in reasons)
-    if method == "printed_number_ocr_readback":
+    if method in {"printed_number_ocr_readback", "printed_number_ocr_anchor"}:
         return Verdict(
             "readback",
             CONFIRMED,

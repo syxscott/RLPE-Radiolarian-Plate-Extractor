@@ -162,6 +162,7 @@ class DetectionVerifyMixin:
                 )
             digit_pts: list[tuple[str, float, float]] = []
             word_pts: list[tuple[str, float, float]] = []
+            digit_boxes: dict[str, list[tuple[float, float, int, int, int, int]]] = {}
             for t in tokens:
                 txt = (getattr(t, "text", "") or "").strip().strip(".,;:()[]")
                 bb = getattr(t, "bbox", None)
@@ -170,6 +171,9 @@ class DetectionVerifyMixin:
                 cx, cy = bb[0] + bb[2] / 2.0, bb[1] + bb[3] / 2.0
                 if txt.isdigit() and 0 < int(txt) <= 300:
                     digit_pts.append((txt, cx, cy))
+                    digit_boxes.setdefault(txt, []).append(
+                        (cx, cy, int(bb[0]), int(bb[1]), int(bb[2]), int(bb[3]))
+                    )
                 elif len(txt) >= 3 and txt.isalpha():
                     word_pts.append((txt.lower(), cx, cy))
             if not digit_pts:
@@ -223,6 +227,16 @@ class DetectionVerifyMixin:
                     row_by_panel[p] = r
             claimed: set[str] = set()
             swapped: set[int] = set()
+            plate_pil = None
+            if plate_img is not None:
+                try:
+                    from PIL import Image as _PILImage
+
+                    _arr = plate_img[:, :, ::-1] if plate_img.ndim == 3 else plate_img
+                    plate_pil = _PILImage.fromarray(_arr)
+                    _plate_h, _plate_w = _arr.shape[:2]
+                except Exception:
+                    plate_pil = None
             for r in rows:
                 md = r.setdefault("metadata", {})
                 if id(r) in frag_rows:
@@ -271,6 +285,70 @@ class DetectionVerifyMixin:
                         mv = victim.setdefault("metadata", {})
                         mv["association_method"] = "readback_swap"
                 else:
+                    # Dense plates (many small panels): the box may sit on a
+                    # neighbouring printed number.  Anchor the box to the
+                    # OCR-read position of this row's OWN printed number by
+                    # shifting it minimally (same size) so the crop again
+                    # carries its own label.
+                    _anchored = False
+                    _anchor = next(iter(digit_boxes.get(p) or []), None)
+                    if (
+                        _anchor is not None
+                        and plate_pil is not None
+                        and isinstance(r.get("bbox"), (list, tuple))
+                        and len(r["bbox"]) == 4
+                    ):
+                        _acx, _acy, _tx, _ty, _tw, _th = _anchor
+                        _x1, _y1, _x2, _y2 = (float(v) for v in r["bbox"])
+                        _bw, _bh = _x2 - _x1, _y2 - _y1
+                        if _bw > 0 and _bh > 0 and not (
+                            _x1 <= _acx <= _x2 and _y1 <= _acy <= _y2
+                        ):
+                            _pad = 8
+                            _nx1, _ny1, _nx2, _ny2 = _x1, _y1, _x2, _y2
+                            if _acx < _x1:
+                                _nx1, _nx2 = _tx - _pad, _tx - _pad + _bw
+                            elif _acx > _x2:
+                                _nx2, _nx1 = _tx + _tw + _pad, _tx + _tw + _pad - _bw
+                            if _acy < _y1:
+                                _ny1, _ny2 = _ty - _pad, _ty - _pad + _bh
+                            elif _acy > _y2:
+                                _ny2, _ny1 = _ty + _th + _pad, _ty + _th + _pad - _bh
+                            if _nx1 < 0:
+                                _nx2 -= _nx1
+                                _nx1 = 0
+                            if _nx2 > _plate_w:
+                                _nx1 -= _nx2 - _plate_w
+                                _nx2 = _plate_w
+                            if _ny1 < 0:
+                                _ny2 -= _ny1
+                                _ny1 = 0
+                            if _ny2 > _plate_h:
+                                _ny1 -= _ny2 - _plate_h
+                                _ny2 = _plate_h
+                            _nx1, _ny1 = max(0, int(_nx1)), max(0, int(_ny1))
+                            _nx2, _ny2 = min(_plate_w, int(_nx2)), min(_plate_h, int(_ny2))
+                            if _nx2 - _nx1 >= 4 and _ny2 - _ny1 >= 4:
+                                r["bbox"] = [_nx1, _ny1, _nx2, _ny2]
+                                ppath = r.get("panel_path")
+                                if ppath:
+                                    try:
+                                        crop = plate_pil.crop((_nx1, _ny1, _nx2, _ny2))
+                                        Path(ppath).parent.mkdir(parents=True, exist_ok=True)
+                                        crop.save(str(ppath), "PNG")
+                                    except Exception:
+                                        _compat.logger.debug(
+                                            "printed-number anchor crop rewrite failed",
+                                            exc_info=True,
+                                        )
+                                md["association_method"] = "printed_number_ocr_anchor"
+                                md["printed_panel_id"] = p
+                                claimed.add(p)
+                                _prev = reads.get(id(r), ("", [], []))
+                                reads[id(r)] = (_prev[0], [p, *_prev[1]], _prev[2])
+                                _anchored = True
+                    if _anchored:
+                        continue
                     md["needs_review"] = True
                     reasons = list(md.get("review_reasons") or [])
                     if "panel_label_mismatch" not in reasons:

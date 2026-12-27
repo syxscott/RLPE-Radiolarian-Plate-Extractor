@@ -84,7 +84,11 @@ def panel_label_evidence(meta: dict[str, Any] | None, panel_id: str | None = Non
     if bool(meta.get("image_verified")):
         return True
     method = str(meta.get("association_method") or "")
-    if method in {"printed_number_ocr_readback", "readback_swap"}:
+    if method in {
+        "printed_number_ocr_readback",
+        "printed_number_ocr_anchor",
+        "readback_swap",
+    }:
         return True
     printed = meta.get("printed_panel_id") or meta.get("image_panel_id")
     target = (
