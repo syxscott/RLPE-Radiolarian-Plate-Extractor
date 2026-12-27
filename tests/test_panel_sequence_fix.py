@@ -145,7 +145,7 @@ def test_bbox_recovery_does_not_rank_pair_after_ocr_failure(tmp_path):
     assert all("panel_label_unresolved" in row["metadata"]["review_reasons"] for row in rows)
 
 
-def test_bbox_recovery_ocr_does_not_reuse_llm_claimed_segment(tmp_path):
+def test_bbox_recovery_leaves_unmatched_rows_unresolved_when_llm_panels_exist(tmp_path):
     pipe = RadiolarianPipeline.__new__(RadiolarianPipeline)
     pipe.config = SimpleNamespace(extra={}, panels_dir=lambda: tmp_path)
     pipe.segmenter = SimpleNamespace(
@@ -158,13 +158,10 @@ def test_bbox_recovery_ocr_does_not_reuse_llm_claimed_segment(tmp_path):
     pipe._plate_ocr_tokens_cache_get = lambda *a, **k: None
     pipe._plate_ocr_tokens_cache_put = lambda *a, **k: None
     pipe._plate_ocr_image_hash = lambda image: "hash"
-    seen_candidate_bboxes = []
+    def _unexpected_ocr(*args, **kwargs):
+        raise AssertionError("OCR assignment must not run when LLM panels exist")
 
-    def _fake_ocr_assignments(image, segmented, wanted_labels, cache_key=None):
-        seen_candidate_bboxes.extend([candidate.bbox for candidate in segmented])
-        return {2: (0, 0.9, "2")}
-
-    pipe._ocr_printed_panel_assignments = _fake_ocr_assignments
+    pipe._ocr_printed_panel_assignments = _unexpected_ocr
     pipe.ocr = SimpleNamespace(backend="easyocr")
     rows = [
         {"panel_id": "1", "species": "Genus one", "metadata": {}},
@@ -182,9 +179,83 @@ def test_bbox_recovery_ocr_does_not_reuse_llm_claimed_segment(tmp_path):
         llm_panels=llm_panels,
     )
 
-    assert seen_candidate_bboxes == [(0, 50, 50, 50)]
+    assert rows[0]["bbox"] == [0, 0, 50, 50]
+    assert rows[1].get("bbox") is None
+    assert "panel_label_unresolved" in rows[1]["metadata"]["review_reasons"]
+
+
+def test_bbox_recovery_skips_opencv_ocr_when_llm_panels_exist(tmp_path):
+    pipe = RadiolarianPipeline.__new__(RadiolarianPipeline)
+    pipe.config = SimpleNamespace(extra={}, panels_dir=lambda: tmp_path)
+    pipe.segmenter = SimpleNamespace(
+        _segment_with_opencv=lambda image: [
+            PanelCandidate(panel_id=None, bbox=(0, 0, 50, 50), score=0.9),
+            PanelCandidate(panel_id=None, bbox=(0, 50, 50, 50), score=0.9),
+        ]
+    )
+    pipe._pass0_diag_by_fig = {}
+    pipe._plate_ocr_tokens_cache_get = lambda *a, **k: None
+    pipe._plate_ocr_tokens_cache_put = lambda *a, **k: None
+    pipe._plate_ocr_image_hash = lambda image: "hash"
+
+    def _unexpected_ocr(*args, **kwargs):
+        raise AssertionError("OCR assignment must not run when LLM panels exist")
+
+    pipe._ocr_printed_panel_assignments = _unexpected_ocr
+    pipe.ocr = SimpleNamespace(backend="easyocr")
+    rows = [
+        {"panel_id": "1", "species": "Genus one", "metadata": {}},
+        {"panel_id": "2", "species": "Genus two", "metadata": {}},
+    ]
+    llm_panels = [
+        PanelBox(panel_id="P1", bbox=(0, 0, 50, 50), visible_label="1", confidence=0.95),
+        PanelBox(panel_id="P2", bbox=(0, 50, 50, 50), visible_label="2", confidence=0.95),
+    ]
+
+    pipe._recover_bboxes_via_segmentation(
+        rows,
+        np.zeros((100, 100, 3), dtype=np.uint8),
+        "paper",
+        "fig",
+        llm_panels=llm_panels,
+    )
+
     assert rows[0]["bbox"] == [0, 0, 50, 50]
     assert rows[1]["bbox"] == [0, 50, 50, 100]
+
+
+def test_bbox_recovery_skips_opencv_segmentation_when_llm_panels_exist(tmp_path):
+    pipe = RadiolarianPipeline.__new__(RadiolarianPipeline)
+    pipe.config = SimpleNamespace(extra={}, panels_dir=lambda: tmp_path)
+
+    def _unexpected_open_cv(image):
+        raise AssertionError("OpenCV segmentation must not run when LLM panels exist")
+
+    pipe.segmenter = SimpleNamespace(_segment_with_opencv=_unexpected_open_cv)
+    pipe._pass0_diag_by_fig = {}
+    pipe._plate_ocr_tokens_cache_get = lambda *a, **k: None
+    pipe._plate_ocr_tokens_cache_put = lambda *a, **k: None
+    pipe._plate_ocr_image_hash = lambda image: "hash"
+    pipe._ocr_printed_panel_assignments = lambda *a, **k: {}
+    pipe.ocr = SimpleNamespace(backend="easyocr")
+    rows = [
+        {"panel_id": "1", "species": "Genus one", "metadata": {}},
+        {"panel_id": "2", "species": "Genus two", "metadata": {}},
+    ]
+    llm_panels = [
+        PanelBox(panel_id="P1", bbox=(0, 0, 50, 50), visible_label="1", confidence=0.95),
+    ]
+
+    pipe._recover_bboxes_via_segmentation(
+        rows,
+        np.zeros((100, 100, 3), dtype=np.uint8),
+        "paper",
+        "fig",
+        llm_panels=llm_panels,
+    )
+
+    assert rows[0]["bbox"] == [0, 0, 50, 50]
+    assert rows[1].get("bbox") is None
 
 
 def test_specimen_panel_dedup_is_off_by_default():

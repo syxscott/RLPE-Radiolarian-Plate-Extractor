@@ -548,6 +548,57 @@ class SemanticLlmHybridMixin:
                         reconcile_panel_label_evidence,
                     )
 
+                    llm_panels = None
+                    if (
+                        getattr(self.config, "llm_stage3_enabled", False)
+                        and self.semantic_engine is not None
+                        and region_img is not None
+                    ):
+                        try:
+                            import cv2
+
+                            plate_img = _compat.Image.fromarray(
+                                cv2.cvtColor(region_img, cv2.COLOR_BGR2RGB)
+                            )
+                            llm_panels = self.semantic_engine.segment_panels(
+                                plate_img, hint_count=len(llm_results)
+                            )
+                            if llm_panels:
+                                stage3_diag = [panel.to_dict() for panel in llm_panels]
+                                for row in llm_results:
+                                    row.setdefault("metadata", {}).setdefault(
+                                        "llm_diagnostic", {}
+                                    )["stage3_panels"] = stage3_diag
+                                _compat.logger.info(
+                                    "LLM Stage 3 panels %s/%s: %d boxes with visible labels %s",
+                                    paper_id,
+                                    figure_id,
+                                    len(llm_panels),
+                                    ",".join(
+                                        str(
+                                            getattr(p, "visible_label", None)
+                                            or getattr(p, "panel_id", "")
+                                        )
+                                        for p in llm_panels
+                                    ),
+                                )
+                            else:
+                                _compat.logger.warning(
+                                    "LLM Stage 3 returned no panels for %s/%s; "
+                                    "falling back to legacy segmentation",
+                                    paper_id,
+                                    figure_id,
+                                )
+                        except Exception as exc:
+                            llm_panels = None
+                            _compat.logger.warning(
+                                "LLM Stage 3 panel segmentation failed for %s/%s: %s; "
+                                "falling back to legacy segmentation",
+                                paper_id,
+                                figure_id,
+                                exc,
+                            )
+
                     segmented = None
                     wanted_labels: set[int] = set()
                     for row in llm_results:
@@ -555,7 +606,7 @@ class SemanticLlmHybridMixin:
                             wanted_labels.add(int(str(row.get("panel_id")).strip()))
                         except (ValueError, TypeError):
                             continue
-                    if wanted_labels and region_img is not None:
+                    if wanted_labels and region_img is not None and not llm_panels:
                         try:
                             segmented = self.segmenter._segment_with_opencv(region_img)
                             self._ocr_printed_panel_assignments(
@@ -611,7 +662,7 @@ class SemanticLlmHybridMixin:
                             region_img,
                             paper_id,
                             figure_id or "",
-                            llm_panels=None,
+                            llm_panels=llm_panels,
                             allow_rank_fallback=True,
                             pre_segmented=segmented,
                         )

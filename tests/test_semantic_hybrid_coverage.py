@@ -6,10 +6,11 @@ from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import numpy as np
 import pytest
 
 from rlpe.pipeline import RadiolarianPipeline
-from rlpe.semantic_engine import CaptionPair
+from rlpe.semantic_engine import CaptionPair, PanelBox
 from rlpe.types import CaptionRecord, FigureRegion
 
 
@@ -39,7 +40,7 @@ def _pipeline(
     rows, *, use_llm_first: bool = True, runtime=True, engine=None
 ) -> RadiolarianPipeline:
     pipe = object.__new__(RadiolarianPipeline)
-    pipe.config = SimpleNamespace(extra={"use_llm_first": use_llm_first})
+    pipe.config = SimpleNamespace(extra={"use_llm_first": use_llm_first}, llm_stage3_enabled=False)
     pipe.services = SimpleNamespace(
         config=pipe.config,
         llm_runtime=SimpleNamespace(backend=object(), backend_name="fake") if runtime else None,
@@ -58,7 +59,7 @@ def _run(pipe, caption=None, *, prefetched_pairs=None):
         paper_id="p1",
         figure_id="f1",
         caption=caption or _caption(),
-        region_img=object(),
+        region_img=np.zeros((10, 10, 3), dtype=np.uint8),
         region=_region(),
         figure_index=1,
         section_links={},
@@ -207,3 +208,30 @@ def test_post_hybrid_dedup_survives_invalid_panel_id():
     out = _run(pipe, _caption("Fig. 1. 1. Emiluvia orea"))
 
     assert [r["panel_id"] for r in out] == ["1"]
+
+
+def test_llm_first_uses_stage3_panels_for_bbox_recovery(monkeypatch):
+    engine = SimpleNamespace(
+        segment_panels=MagicMock(
+            return_value=[
+                PanelBox(panel_id="P1", bbox=(10, 10, 30, 30), visible_label="1", confidence=0.95)
+            ]
+        )
+    )
+    pipe = _pipeline([_row("1", "Emiluvia orea")], engine=engine)
+    pipe.config.llm_stage3_enabled = True
+    pipe.segmenter = SimpleNamespace(_segment_with_opencv=lambda image: [])
+    pipe._ocr_printed_panel_assignments = MagicMock(
+        side_effect=AssertionError("OCR pre-pass must not run when Stage 3 panels exist")
+    )
+    monkeypatch.setattr("rlpe._pipeline.semantic_llm_hybrid._compat.Image.fromarray", lambda image: image)
+
+    _run(pipe)
+
+    engine.segment_panels.assert_called_once()
+    pipe._ocr_printed_panel_assignments.assert_not_called()
+    kwargs = pipe._recover_bboxes_via_segmentation.call_args.kwargs
+    assert kwargs["llm_panels"] == engine.segment_panels.return_value
+    assert pipe._recover_bboxes_via_segmentation.call_args.args[0][0]["metadata"]["llm_diagnostic"][
+        "stage3_panels"
+    ][0]["visible_label"] == "1"

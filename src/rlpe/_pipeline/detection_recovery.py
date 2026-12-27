@@ -75,7 +75,14 @@ class DetectionRecoveryMixin:
 
         # All placeholder — run segmentation unless the caller already
         # produced it for the pre-reconciliation OCR evidence pass.
-        if pre_segmented is None:
+        if pre_segmented is not None:
+            segmented = pre_segmented
+        elif llm_panels:
+            # Stage 3 already returned labelled boxes; there is nothing
+            # to gain from an OpenCV pass whose merged boxes caused the
+            # panel-number mis-mapping this path exists to avoid.
+            segmented = []
+        else:
             try:
                 segmented = self.segmenter._segment_with_opencv(region_img)
             except Exception as exc:  # pragma: no cover - defensive
@@ -86,8 +93,6 @@ class DetectionRecoveryMixin:
                     exc,
                 )
                 return results
-        else:
-            segmented = pre_segmented
 
         if not segmented and not llm_panels:
             _compat.logger.debug(
@@ -238,7 +243,7 @@ class DetectionRecoveryMixin:
                 _wanted_labels.add(int(str(_r.get("panel_id")).strip()))
             except (ValueError, TypeError):
                 continue
-        if _wanted_labels:
+        if _wanted_labels and not llm_panels:
             ocr_candidate_indices = [
                 j
                 for j in range(n_segs)
