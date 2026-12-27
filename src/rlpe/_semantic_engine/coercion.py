@@ -130,8 +130,21 @@ def _coerce_label(value: Any) -> str | None:
     return s or None
 
 
-def _coerce_bbox(v: Any, img_w: int, img_h: int) -> tuple[int, int, int, int] | None:
+def _coerce_bbox(
+    v: Any,
+    img_w: int,
+    img_h: int,
+    *,
+    bbox_format: str = "xywh",
+) -> tuple[int, int, int, int] | None:
     """Coerce LLM bbox output (often normalized 0-1) to absolute pixel coords.
+
+    ``bbox_format`` selects the pixel-coordinate convention of the raw
+    four numbers.  ``"xywh"`` (the prompt's requested format) treats them
+    as ``[x, y, w, h]``; ``"xyxy"`` treats them as ``[x1, y1, x2, y2]``
+    corner coordinates and converts them to ``xywh`` before clamping.
+    Some vision models ignore the prompt and answer in corner form; see
+    :func:`_resolve_bbox_formats` for the batch-level detection.
 
     Detection rule: ``max(nums) <= 1.01`` (1.0 + 0.01 float tolerance) means
     normalized, regardless of image size. The previous code additionally
@@ -219,8 +232,149 @@ def _coerce_bbox(v: Any, img_w: int, img_h: int) -> tuple[int, int, int, int] | 
         h_px = max(1, min(int(h * img_h), img_h - y_px))
         return (x_px, y_px, w_px, h_px)
     # Pixel path: clamp each coord to image bounds (Phase 55 audit fix)
+    w_raw = nums[2]
+    h_raw = nums[3]
+    if bbox_format == "xyxy":
+        # Corner coordinates: only valid when the far corner is past the
+        # origin.  A malformed corner box falls back to the size form so
+        # one bad panel cannot collapse into a zero-area rectangle.
+        if nums[2] > nums[0] and nums[3] > nums[1]:
+            w_raw = nums[2] - nums[0]
+            h_raw = nums[3] - nums[1]
     x = max(0, min(int(nums[0]), img_w))
     y = max(0, min(int(nums[1]), img_h))
-    w = max(1, min(int(nums[2]), img_w - x))
-    h = max(1, min(int(nums[3]), img_h - y))
+    w = max(1, min(int(w_raw), img_w - x))
+    h = max(1, min(int(h_raw), img_h - y))
     return (x, y, w, h)
+
+
+def _bbox_rect(nums: list[float], fmt: str) -> tuple[tuple[float, float, float, float], float] | None:
+    """Return ``(rect, overflow)`` for one raw pixel box under ``fmt``."""
+    x, y = nums[0], nums[1]
+    if fmt == "xyxy":
+        x2, y2 = nums[2], nums[3]
+        if x2 <= x or y2 <= y:
+            return None
+        w, h = x2 - x, y2 - y
+    else:
+        w, h = nums[2], nums[3]
+        if w <= 0 or h <= 0:
+            return None
+    return (x, y, w, h), 0.0
+
+
+def _bbox_batch_cost(
+    bboxes: list[Any],
+    formats: list[str],
+    img_w: int,
+    img_h: int,
+) -> float:
+    """Lower is better: penalise invalid boxes, out-of-bounds and overlap.
+
+    Overlap is the main signal separating ``[x1,y1,x2,y2]`` from
+    ``[x,y,w,h]``: a corner-coded answer read as width/height stretches
+    every box into its neighbour.  Out-of-bounds catches the rightmost
+    column whose width equals the plate width.
+    """
+    invalid = 0
+    overflow = 0.0
+    rects: list[tuple[float, float, float, float]] = []
+    for nums, fmt in zip(bboxes, formats):
+        res = _bbox_rect(nums, fmt)
+        if res is None:
+            invalid += 1
+            continue
+        (x, y, w, h), _ = res
+        rects.append((x, y, w, h))
+        overflow += (
+            max(0.0, x + w - img_w)
+            + max(0.0, y + h - img_h)
+            + max(0.0, -x)
+            + max(0.0, -y)
+        )
+    overlap = 0.0
+    for i in range(len(rects)):
+        ax, ay, aw, ah = rects[i]
+        for j in range(i + 1, len(rects)):
+            bx, by, bw, bh = rects[j]
+            ix = min(ax + aw, bx + bw) - max(ax, bx)
+            iy = min(ay + ah, by + bh) - max(ay, by)
+            if ix <= 0 or iy <= 0:
+                continue
+            denom = min(aw * ah, bw * bh)
+            if denom > 0:
+                overlap += (ix * iy) / denom
+    scale = max(1.0, float(img_w + img_h))
+    return invalid * 100.0 + overlap * 10.0 + (overflow / scale) * 0.1
+
+
+def _pixel_bbox_candidates(raw_values: list[Any]) -> dict[int, list[float]]:
+    """Extract raw pixel-form bbox numbers (skip normalized / malformed)."""
+    out: dict[int, list[float]] = {}
+    for idx, v in enumerate(raw_values):
+        if not isinstance(v, (list, tuple)) or len(v) != 4:
+            continue
+        try:
+            nums = [float(x) for x in v]
+        except Exception:
+            continue
+        if any(n < 0.0 for n in nums):
+            continue
+        if max(nums) <= 1.01:
+            # Normalized box — always interpreted as xywh and scaled by
+            # _coerce_bbox; it carries no signal about the pixel
+            # convention used by the rest of the response.
+            continue
+        if any(n != n or math.isinf(n) for n in nums):
+            continue
+        out[idx] = nums
+    return out
+
+
+def _resolve_bbox_format(
+    raw_values: list[Any], img_w: int, img_h: int
+) -> str:
+    """Pick the batch-level pixel convention: ``"xyxy"`` or ``"xywh"``."""
+    candidates = _pixel_bbox_candidates(raw_values)
+    if not candidates:
+        return "xywh"
+    idxs = list(candidates)
+    boxes = [candidates[i] for i in idxs]
+    cost_xywh = _bbox_batch_cost(boxes, ["xywh"] * len(boxes), img_w, img_h)
+    cost_xyxy = _bbox_batch_cost(boxes, ["xyxy"] * len(boxes), img_w, img_h)
+    return "xyxy" if cost_xyxy + 0.05 < cost_xywh else "xywh"
+
+
+def _resolve_bbox_formats(
+    raw_values: list[Any], img_w: int, img_h: int
+) -> list[str]:
+    """Per-box pixel convention: batch vote followed by local repairs.
+
+    Clean responses use one convention throughout; a single stray box
+    (e.g. the model switches style halfway) is repaired by flipping its
+    convention whenever that strictly lowers the batch cost.
+    """
+    default = _resolve_bbox_format(raw_values, img_w, img_h)
+    formats = [default] * len(raw_values)
+    candidates = _pixel_bbox_candidates(raw_values)
+    if not candidates:
+        return formats
+    idxs = list(candidates)
+    boxes = [candidates[i] for i in idxs]
+    local = [formats[i] for i in idxs]
+    for _ in range(3):
+        changed = False
+        base = _bbox_batch_cost(boxes, local, img_w, img_h)
+        for pos in range(len(boxes)):
+            alt = "xywh" if local[pos] == "xyxy" else "xyxy"
+            trial = list(local)
+            trial[pos] = alt
+            if _bbox_batch_cost(boxes, trial, img_w, img_h) + 0.02 < base:
+                local = trial
+                base = _bbox_batch_cost(boxes, local, img_w, img_h)
+                changed = True
+        if not changed:
+            break
+    for pos, idx in enumerate(idxs):
+        formats[idx] = local[pos]
+    return formats

@@ -75,10 +75,25 @@ class PlateStageMixin:
             return []
         if not isinstance(data, list):
             return []
+        items = [item for item in data if isinstance(item, dict)]
+        # Vision models intermittently answer with corner coordinates
+        # [x1, y1, x2, y2] even though the prompt asks for [x, y, w, h].
+        # Reading those as width/height stretches each box into its
+        # neighbour, so the crop for panel N shows the printed number of
+        # panel N+1.  Resolve the convention once per response (with
+        # per-box repair) before coercing coordinates.
+        bbox_formats = _compat._resolve_bbox_formats(
+            [item.get("bbox") for item in items], w, h
+        )
+        corner_count = sum(1 for f in bbox_formats if f == "xyxy")
+        if corner_count:
+            _compat.logger.warning(
+                "Stage 3: %d/%d boxes use [x1,y1,x2,y2] corner coordinates; converting to xywh",
+                corner_count,
+                len(items),
+            )
         panels: list[_compat.PanelBox] = []
-        for item in data:
-            if not isinstance(item, dict):
-                continue
+        for item, bbox_format in zip(items, bbox_formats):
             # 2026-10-21 (bug audit H2): ``_coerce_bbox`` raises
             # ValueError on malformed LLM output (negative coordinate,
             # out-of-range normalized coordinate).  The raise is
@@ -95,7 +110,9 @@ class PlateStageMixin:
             #
             # Skip the bad panel, keep the good ones.
             try:
-                bbox = _compat._coerce_bbox(item.get("bbox"), w, h)
+                bbox = _compat._coerce_bbox(
+                    item.get("bbox"), w, h, bbox_format=bbox_format
+                )
             except ValueError as exc:
                 _compat.logger.warning(
                     "Stage 3: skipping panel %r with malformed bbox: %s",

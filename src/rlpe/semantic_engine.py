@@ -191,6 +191,8 @@ from ._semantic_engine.coercion import (
     _coerce_bbox,
     _coerce_label,
     _expand_label_range,
+    _resolve_bbox_format,
+    _resolve_bbox_formats,
     _safe_bool,
     _safe_conf,
     _safe_float,
