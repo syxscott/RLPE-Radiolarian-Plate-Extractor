@@ -6,6 +6,15 @@ from typing import TYPE_CHECKING, Any
 from . import _compat
 
 
+def _stage3_should_overwrite(row: dict[str, Any]) -> bool:
+    metadata = row.get("metadata") or {}
+    if not row.get("panel_path"):
+        return True
+    if metadata.get("association_method") in {"positional_fallback", "caption_order_positional"}:
+        return True
+    return "positional_panel_association" in (metadata.get("review_reasons") or [])
+
+
 class DetectionStage3Mixin:
     if TYPE_CHECKING:
         config: Any
@@ -122,14 +131,26 @@ class DetectionStage3Mixin:
                     p
                     for p in panels
                     if (
-                        p.get("panel_id") == row_pid
-                        or p.get("panel_id") == row_pid_norm
-                        or p.get("visible_label") == row_pid
+                        p.get("visible_label") == row_pid
                         or p.get("visible_label") == row_pid_norm
                     )
                 ),
                 None,
             )
+            matched_via_visible = matched is not None
+            if matched is None:
+                matched = next(
+                    (
+                        p
+                        for p in panels
+                        if not p.get("visible_label")
+                        and (
+                            p.get("panel_id") == row_pid
+                            or p.get("panel_id") == row_pid_norm
+                        )
+                    ),
+                    None,
+                )
             if matched is None:
                 continue
             bbox = matched.get("bbox")
@@ -207,10 +228,13 @@ class DetectionStage3Mixin:
             md["llm_stage3_bbox"] = list(bbox)
             md["llm_stage3_visible_label"] = matched.get("visible_label")
             md["llm_stage3_panel_path"] = str(crop_path)
-            # Only override panel_path when nothing better exists.
-            if not r.get("panel_path"):
+            if _stage3_should_overwrite(r):
                 r["panel_path"] = str(crop_path)
+                r["bbox"] = [x, y, x + w, y + h]
                 md["panel_path_source"] = "llm_stage3_crop"
+                md["association_method"] = (
+                    "llm_visible_label" if matched_via_visible else "llm_panel_id"
+                )
             # Bump panel_id_source so the downstream consumer can tell
             # this row was verified by Stage 3 vision (vs caption or
             # image OCR). The previous round left every row at

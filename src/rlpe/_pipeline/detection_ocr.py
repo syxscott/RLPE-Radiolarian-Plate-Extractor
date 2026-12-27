@@ -135,7 +135,11 @@ class DetectionOcrMixin:
         # workers overwrote the single shared slot, stamping the wrong
         # association_method on other figures' rows.
         _diag_key = (cache_key or ("_", "_"))[1]
-        self._pass0_diag_by_fig[_diag_key] = {"digit_tokens": False, "read_failed": False}
+        self._pass0_diag_by_fig[_diag_key] = {
+            "digit_tokens": False,
+            "read_failed": False,
+            "labels": [],
+        }
         pass0_diag = self._pass0_diag_by_fig[_diag_key]
         if region_img is None or not segmented or not wanted_labels:
             return assignments
@@ -160,8 +164,12 @@ class DetectionOcrMixin:
             tokens = None
         if tokens is None:
             try:
+                _crashes_before = int(getattr(ocr, "crash_count", 0) or 0)
                 tokens = ocr.recognize_panel(region_img, (0, 0, int(w_img), int(h_img)))
                 digit_tokens_seen = _has_digit_tokens(tokens)
+                if int(getattr(ocr, "crash_count", 0) or 0) > _crashes_before and not tokens:
+                    pass0_diag["read_failed"] = True
+                    return assignments
             except Exception:
                 pass0_diag["read_failed"] = True
                 _compat.logger.debug(
@@ -220,8 +228,12 @@ class DetectionOcrMixin:
                         self._ocr_digit_fallback_backend = fb
             if fb:
                 try:
+                    _fb_crashes_before = int(getattr(fb, "crash_count", 0) or 0)
                     tokens = fb.recognize_panel(region_img, (0, 0, int(w_img), int(h_img)))
                     digit_tokens_seen = _has_digit_tokens(tokens)
+                    if int(getattr(fb, "crash_count", 0) or 0) > _fb_crashes_before and not tokens:
+                        pass0_diag["read_failed"] = True
+                        return assignments
                 except Exception:
                     pass0_diag["read_failed"] = True
                     _compat.logger.debug("printed-number EasyOCR fallback failed", exc_info=True)
@@ -319,6 +331,7 @@ class DetectionOcrMixin:
                     or []
                 )
             except Exception:
+                pass0_diag["read_failed"] = True
                 continue
             best = None
             for t in corner_tokens:
@@ -339,25 +352,17 @@ class DetectionOcrMixin:
                 claimed_labels.add(lab)
                 claimed_segs.add(j)
 
-        # Consistency gate (after the corner pass so corner reads count
-        # toward coverage): printed-number pairing is only trusted when
-        # a clear MAJORITY of the caption labels were read cleanly. A
-        # plate with only 1-2 surviving reads is far more likely noise
-        # (scale bars, misreads) than signal - abandon pass 0 entirely
-        # and let the flagged positional fallback handle it.
-        # Floor of 1 keeps small plates (2 labels) viable at 50%.
-        _min_trusted = max(1, -(-len(wanted_labels) // 2))
-        if len(assignments) < _min_trusted:
-            _compat.logger.debug(
-                "printed-number pass: only %d/%d labels paired cleanly "
-                "(min %d) - discarding; falling back to rank pairing",
-                len(assignments),
-                len(wanted_labels),
-                _min_trusted,
-            )
-            pass0_diag["digit_tokens"] = digit_tokens_seen or bool(assignments)
-            pass0_diag["assignments"] = len(assignments)
-            return {}
+        # Keep every clean printed-number read. Discarding partial evidence
+        # forces the caller into rank pairing, which is unsafe on jittered
+        # grids and was the direct cause of swapped panel crops.
         pass0_diag["digit_tokens"] = digit_tokens_seen or bool(assignments)
         pass0_diag["assignments"] = len(assignments)
+        pass0_diag["labels"] = sorted(assignments)
+        if len(assignments) < len(wanted_labels):
+            _compat.logger.debug(
+                "printed-number pass: paired %d/%d labels; unmatched labels "
+                "will remain review-required instead of rank-paired",
+                len(assignments),
+                len(wanted_labels),
+            )
         return assignments

@@ -129,11 +129,12 @@ class TestRangeChartConnectionCleanup:
         i = text.find(marker)
         assert i > 0
         body = text[i : i + 3000]
-        # The fix: ``with requests.post(...) as _resp:`` context manager.
-        assert "with _compat.requests.post(" in body, (
-            "extract_range_chart must use 'with requests.post(...) as resp:' "
-            "(audit H4) to guarantee connection close on non-RequestException"
+        # Runtime backends perform inference through the shared backend
+        # interface; the extractor no longer owns a raw requests.post call.
+        assert "backend.infer_panel(" in body, (
+            "extract_range_chart must use the configured backend inference path"
         )
+        assert "requests.post(" not in body
         # And the old buggy ``try/finally: resp.close()`` pattern must be gone.
         # Specifically, the old ``finally: try: resp.close(): except: pass``
         # pattern must NOT appear (replaced by 'with' block).

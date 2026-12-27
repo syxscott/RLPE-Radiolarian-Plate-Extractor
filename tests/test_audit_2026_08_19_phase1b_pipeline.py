@@ -111,7 +111,14 @@ def _make_pipeline(tmp_path: Path) -> RadiolarianPipeline:
         save_intermediate=False,
         min_panel_score=0.0,
     )
-    return RadiolarianPipeline(cfg)
+    pipe = RadiolarianPipeline(cfg)
+    pipe.config.extra["ocr_digit_fallback_backend"] = ""
+    pipe._ocr_digit_fallback_backend = False
+    pipe.ocr = MagicMock()
+    pipe.ocr.backend = "paddleocr"
+    pipe.ocr.recognize_panel.return_value = []
+    pipe.ocr.recognize_panel_label.return_value = []
+    return pipe
 
 
 def _build_plate(w: int = 768, h: int = 256) -> np.ndarray:

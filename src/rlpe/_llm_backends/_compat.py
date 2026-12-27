@@ -50,3 +50,7 @@ def resolve_llm_model(extra: dict[str, Any] | None = None) -> str:
 
 def anthropic_compat_backend(**kwargs: Any) -> Any:
     return _facade().AnthropicCompatBackend(**kwargs)
+
+
+def openai_compat_backend(**kwargs: Any) -> Any:
+    return _facade().OpenAICompatBackend(**kwargs)

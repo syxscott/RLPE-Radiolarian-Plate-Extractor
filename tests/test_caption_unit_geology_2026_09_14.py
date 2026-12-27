@@ -120,10 +120,9 @@ class TestPrintedNumberPairing:
         assert md1["association_method"] == "printed_number_ocr"
         assert md1["printed_label_read"] == "1"
 
-    def test_fallback_rank_pairing_flagged_for_review(self, pipe):
-        """Digits EXIST on the plate but pairing was discarded (coverage
-        gate) — the historical rank pairing runs and the rows are
-        flagged for review: the order really is unverifiable."""
+    def test_partial_digit_read_is_kept_and_remaining_rows_unresolved(self, pipe):
+        """A clean printed-number read is evidence even when coverage is
+        partial; unmatched rows stay unresolved instead of being rank-paired."""
         pipe.segmenter = MagicMock()
         pipe.segmenter._segment_with_opencv.return_value = [
             _Seg((10 * i, 10, 50, 50)) for i in range(4)
@@ -131,19 +130,18 @@ class TestPrintedNumberPairing:
         region = np.zeros((100, 300, 3), dtype=np.uint8)
         pipe.ocr = MagicMock()
         pipe.ocr.backend = "paddleocr"  # the known-broken primary
-        # one stray read for 4 wanted labels -> below the coverage gate
         pipe.ocr.recognize_panel.return_value = [
             MagicMock(text="1", confidence=0.99, bbox=(15, 15, 20, 20))
         ]
-        # the EasyOCR fallback construction is gated to real paddle
-        # primaries and monkeypatched out here — a real model load in a
-        # unit test would be both slow and native-crash-prone.
         pipe._ocr_digit_fallback_backend = False
         rows = _rows([1, 2, 3, 4])
         out = pipe._recover_bboxes_via_segmentation(rows, region, "p", "f")
-        for r in out:
-            assert r["metadata"]["association_method"] == "positional_fallback"
-            assert "positional_panel_association" in r["metadata"]["review_reasons"]
+        by_label = {r["panel_id"]: r for r in out}
+        assert by_label["1"]["metadata"]["association_method"] == "printed_number_ocr"
+        assert by_label["1"]["bbox"] == [0, 10, 50, 60]
+        for label in ("2", "3", "4"):
+            assert by_label[label]["bbox"] is None
+            assert "panel_label_unresolved" in by_label[label]["metadata"]["review_reasons"]
 
     def test_fallback_no_digits_stamps_caption_order(self, pipe):
         """P2a: the full-plate read (primary + fallback) found NO digit
@@ -187,10 +185,9 @@ class TestPrintedNumberPairing:
         assert got[10][0] == 1
         assert 7 not in got, "conflicted segment must not claim label 7"
 
-    def test_coverage_gate_discards_noise_reads(self, pipe):
-        """Only 1 of 4 wanted labels read cleanly -> below the 50%
-        consistency gate -> pass 0 abandoned entirely (return {}), so
-        1-2 stray digit reads cannot scramble a whole plate."""
+    def test_partial_digit_read_is_preserved(self, pipe):
+        """One clean read out of four is retained as evidence; the old
+        majority-coverage gate used to discard it and force unsafe ranks."""
         segmented = [_Seg((10 * i, 10, 50, 50)) for i in range(4)]
         region = np.zeros((100, 300, 3), dtype=np.uint8)
         pipe.ocr = MagicMock()
@@ -199,7 +196,7 @@ class TestPrintedNumberPairing:
             MagicMock(text="1", confidence=0.99, bbox=(15, 15, 20, 20))
         ]
         got = pipe._ocr_printed_panel_assignments(region, segmented, {1, 2, 3, 4})
-        assert got == {}
+        assert set(got) == {1}
 
     def test_more_labels_than_segments_keeps_species_rows(self, pipe):
         """35 labels vs 32 segments: unpaired labels keep their rows

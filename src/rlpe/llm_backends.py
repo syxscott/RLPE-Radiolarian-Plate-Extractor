@@ -23,6 +23,7 @@ from ._llm_backends.config import (
     _coerce_float,
     _coerce_int,
     build_anthropic_compat_backend,
+    build_openai_compat_backend,
     resolve_llm_api_key,
     resolve_llm_base_url,
     resolve_llm_model,
@@ -71,6 +72,7 @@ from ._llm_backends.network import (
     _validate_llm_host,
 )
 from ._llm_backends.ollama import OllamaLLMBackend
+from ._llm_backends.openai_compat import OpenAICompatBackend
 from ._llm_backends.protocol import (
     DEFAULT_DETERMINISTIC_SEED,
     BaseLLMBackend,
@@ -93,6 +95,7 @@ logger = _logging.getLogger("rlpe.llm_backends")
 redact_api_keys = _redact_api_keys
 validate_llm_host = _validate_llm_host
 anthropic_compat_backend = build_anthropic_compat_backend
+openai_compat_backend = build_openai_compat_backend
 
 
 @_dataclass(slots=True)
@@ -120,6 +123,7 @@ for _public_type in (
     LLMRateLimitError,
     LlamaCppLLMBackend,
     OllamaLLMBackend,
+    OpenAICompatBackend,
     TransformersLLMBackend,
 ):
     _public_type.__module__ = __name__

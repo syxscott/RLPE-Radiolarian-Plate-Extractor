@@ -16,7 +16,16 @@ import numpy as np
 
 from ..preprocess import imread_unicode
 from ._backend_helpers import (
+    _close_worker_pool as _impl_close_worker_pool,
+)
+from ._backend_helpers import (
+    _get_worker_pool as _impl_get_worker_pool,
+)
+from ._backend_helpers import (
     _lazy_init as _impl_lazy_init,
+)
+from ._backend_helpers import (
+    _try_worker_pool as _impl_try_worker_pool,
 )
 from ._backend_helpers import (
     recognize_panel_label as _impl_recognize_panel_label,
@@ -73,6 +82,8 @@ class OCRBackend:
         ocr_max_side_px: int = 2000,
         isolated: bool = False,
         ocr_call_timeout_sec: int = 120,
+        worker_pool_size: int = 2,
+        worker_gpu_id: int = 0,
     ) -> None:
         self.backend = backend.lower()
         self.use_gpu = use_gpu
@@ -90,6 +101,10 @@ class OCRBackend:
         # in tests keep the in-process engine.
         self.isolated = bool(isolated)
         self.ocr_call_timeout_sec = max(1, int(ocr_call_timeout_sec))
+        self.worker_pool_size = max(0, int(worker_pool_size))
+        self.worker_gpu_id = int(worker_gpu_id)
+        self._worker_pool = None
+        self._worker_pool_lock = threading.Lock()
         self.crash_count = 0
         self.lang: list[str] = self._normalise_lang(lang)
         # 2026-09-12: oversized scans (2700×2010+ plate renders) made
@@ -190,6 +205,12 @@ class OCRBackend:
         return None if self._engine is not None else self._init_error
 
     # 2026-12-20 (live-test fix Task 10): subprocess-isolated OCR helpers.
+    def _get_worker_pool(self):
+        return _impl_get_worker_pool(self)
+
+    def close(self) -> None:
+        return _impl_close_worker_pool(self)
+
     @staticmethod
     def _ocr_worker_env() -> dict[str, str]:
         """Environment for the disposable OCR worker child process.
@@ -200,11 +221,15 @@ class OCRBackend:
         still importable in the child.
         """
         env = dict(os.environ)
-        pkg_root = str(Path(__file__).resolve().parent.parent)
+        # ``backend.py`` lives at src/rlpe/_ocr/backend.py.  The child
+        # needs ``src`` on sys.path so ``rlpe`` is importable; adding
+        # ``src/rlpe`` itself would make stdlib imports resolve to
+        # ``rlpe/types.py`` and crash before OCR starts.
+        src_root = str(Path(__file__).resolve().parents[2])
         existing = env.get("PYTHONPATH", "")
         parts = [p for p in existing.split(os.pathsep) if p]
-        if pkg_root not in parts:
-            env["PYTHONPATH"] = os.pathsep.join([pkg_root, *parts]) if parts else pkg_root
+        if src_root not in parts:
+            env["PYTHONPATH"] = os.pathsep.join([src_root, *parts]) if parts else src_root
         env.setdefault("PYTHONUTF8", "1")
         env.setdefault("PYTHONIOENCODING", "utf-8")
         return env
@@ -302,12 +327,16 @@ class OCRBackend:
         bbox: tuple[int, int, int, int] | None = None,
         label_corner: str | None = None,
     ) -> list[OCRToken]:
-        """Run one OCR request in a disposable child process.
+        """Run one OCR request in an isolated worker.
 
-        A native crash (non-zero exit, e.g. 3221225477 from EasyOCR CRAFT)
-        or a timeout only drops THIS image: warning + ``crash_count`` and
-        an empty token list, never an exception that unwinds the worker.
+        Persistent workers are preferred; the legacy one-shot path remains
+        for explicit ``worker_pool_size=0`` compatibility.
         """
+        if self.worker_pool_size > 0:
+            pooled = _impl_try_worker_pool(self, method, image, bbox, label_corner)
+            if pooled is not None:
+                return pooled
+
         tmp_path: str | None = None
         try:
             fd, tmp_path = tempfile.mkstemp(prefix="rlpe_ocr_", suffix=".npy")

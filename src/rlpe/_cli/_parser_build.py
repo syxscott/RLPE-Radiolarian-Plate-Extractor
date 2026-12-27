@@ -11,6 +11,10 @@ from ._parser_llm import (
     add_llm_local_model_arguments,
     add_llm_quantization_arguments,
 )
+from ._parser_runtime import (
+    _add_ocr_worker_arguments,
+    _add_reasoning_effort_argument,
+)
 
 if TYPE_CHECKING:
     from .parser import argparse
@@ -154,6 +158,7 @@ def build_parser() -> argparse.ArgumentParser:
         "the first lang only and maps internal names → engine-native "
         "(ja → japan, ch_sim → ch). Default 'en'.",
     )
+    _add_ocr_worker_arguments(p)
     # Audit 2026-08-19 Phase 5C (M-9): ``--taxon-model`` accepts a small
     # allow-list. TaxoNERD ships exactly two ecology models (en_eco /
     # en_plus); spaCy-style core models are also valid for the legacy
@@ -350,6 +355,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_llm_quantization_arguments(p)
     add_llm_cloud_arguments(p)
+    _add_reasoning_effort_argument(p)
     # Pre-2026-12-26 spellings: still accepted, never advertised.
     add_legacy_llm_arguments(p)
     p.add_argument(

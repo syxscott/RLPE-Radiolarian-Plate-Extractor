@@ -340,9 +340,9 @@ class TestRunLevelWarnings:
             caption_text="Distribution of Genus species",
             image_path=None,
         )
-        assert stubs and stubs[0]["panel_id"] == "_RANGE_CHART_SKIPPED_NO_API_KEY"
+        assert stubs and stubs[0]["panel_id"] == "_RANGE_CHART_SKIPPED_NO_LLM_BACKEND"
         labels = [w["label"] for w in drain_warnings()]
-        assert "range_chart_skipped_no_api_key" in labels
+        assert "range_chart_skipped_no_llm_backend" in labels
 
     def test_morphology_without_engine_records_warning(self, pipe):
         from rlpe.utils import drain_warnings

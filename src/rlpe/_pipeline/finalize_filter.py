@@ -6,6 +6,11 @@ from typing import TYPE_CHECKING, Any
 from . import _compat
 
 
+def _dedup_enabled(config: Any) -> bool:
+    """Specimen-level outputs keep one row per panel unless explicitly opted in."""
+    return bool(getattr(config, "extra", {}).get("dedup_species_panels", False))
+
+
 class FinalizeFilterMixin:
     if TYPE_CHECKING:
         _STUB_PANEL_IDS: Any
@@ -14,6 +19,7 @@ class FinalizeFilterMixin:
         _cleanup_orphan_panel_dirs: Any
         _dedup_species_panels: Any
         _enrich_geology_and_summaries: Any
+        _humanize_output_directories: Any
         _recalculate_finalize_confidence: Any
         _rename_panel_images_to_species: Any
         _stamp_finalize_sample_ids: Any
@@ -201,6 +207,7 @@ class FinalizeFilterMixin:
         self._stamp_finalize_sample_ids(kept)
         self._enrich_geology_and_summaries(kept)
         self._recalculate_finalize_confidence(kept)
+        self._humanize_output_directories(kept, pdf_path)
         self._rename_panel_images_to_species(kept, pdf_path)
 
         # 2026-09-12 (species-panel dedup): when the SAME species with
@@ -210,9 +217,7 @@ class FinalizeFilterMixin:
         # as the table association; the remaining images move to
         # metadata["additional_panel_paths"] so nothing is lost — the
         # files stay on disk and stay reachable from the single row.
-        if (getattr(self, "config", None) is not None) and self.config.extra.get(
-            "dedup_species_panels", True
-        ):
+        if (getattr(self, "config", None) is not None) and _dedup_enabled(self.config):
             kept = self._dedup_species_panels(kept)
 
         # 2026-09-17 (v4 67-paper visual audit): paper-scope + non-plate +

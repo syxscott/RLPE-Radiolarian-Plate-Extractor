@@ -47,7 +47,9 @@ def _pipeline(
     )
     pipe._llm_first_extract = MagicMock(return_value=deepcopy(rows))
     pipe._enrich_llm_first_results = MagicMock(side_effect=lambda values, **_kwargs: values)
-    pipe._recover_bboxes_via_segmentation = MagicMock(side_effect=lambda values, *_a: values)
+    pipe._recover_bboxes_via_segmentation = MagicMock(
+        side_effect=lambda values, *_a, **_kwargs: values
+    )
     return pipe
 
 
@@ -105,7 +107,7 @@ def test_hybrid_fills_missing_species_and_adds_truncated_panel():
 
     assert [r["panel_id"] for r in out] == ["1", "2"]
     assert out[0]["species"] == "Emiluvia orea"
-    assert out[0]["confidence"] == pytest.approx(0.65)
+    assert out[0]["confidence"] == pytest.approx(0.7)
     assert out[0]["metadata"]["species_source"] == "regex_caption_hybrid"
     assert out[0]["metadata"]["confidence_source"] == "caption_parser_hybrid"
     assert out[1]["species"] == "Stichocapsa antiqua"
@@ -179,6 +181,8 @@ def test_hallucination_filter_drops_non_continuous_unknown_labels():
     out = _run(pipe, _caption("Fig. 1. 1. Emiluvia orea"))
 
     assert [r["panel_id"] for r in out] == ["1"]
+    recovered_rows = pipe._recover_bboxes_via_segmentation.call_args.args[0]
+    assert [r["panel_id"] for r in recovered_rows] == ["1"]
 
 
 def test_hallucination_filter_keeps_continuous_labels_when_caption_parse_is_incomplete():

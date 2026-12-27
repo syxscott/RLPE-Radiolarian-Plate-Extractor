@@ -48,29 +48,22 @@ def test_hallucination_filter_present():
     with pid=2,4,7,9,10,11,13,14b all invented (caption only lists 6).
     """
     src_text = pipeline_module_source("semantic_llm_hybrid")
-    # Find the hallucination filter block.
-    assert "Hallucination filter" in src_text or "hallucination filter" in src_text, (
-        "Missing hallucination filter block in pipeline.py"
-    )
-    # The filter must reference _label_in_caption helper.
-    assert "_label_in_caption" in src_text
-    # The filter must use pair_lookup (caption-derived labels).
+    # The multi-evidence reconciler must replace the old caption-only filter.
+    assert "reconcile_panel_label_evidence" in src_text
+    assert "ocr_labels" in src_text
     assert "pair_lookup" in src_text
-    # The filter must be INSIDE _process_region, AFTER the pair_lookup
-    # is built. Slice the method body by the NEXT method definition at
-    # the same indent level instead of a fixed char window — the
-    # method legitimately grew (2026-09 high-parallelism + caption
-    # work pushed the filter past the old 25000-char window).
+    # The reconciler must be INSIDE _try_llm_first_region, AFTER pair_lookup
+    # is built.
     pr_idx = src_text.find("def _try_llm_first_region(")
     assert pr_idx > 0
     next_def = src_text.find("\n    def ", pr_idx + 1)
     region = src_text[pr_idx : next_def if next_def > 0 else len(src_text)]
     pl_idx = region.find("pair_lookup: dict[str, str] = {}")
-    hf_idx = region.find("Hallucination filter")
+    hf_idx = region.find("reconcile_panel_label_evidence")
     assert pl_idx > 0 and hf_idx > 0, (
-        "Both pair_lookup assignment and hallucination filter must be inside _process_region"
+        "Both pair_lookup assignment and multi-evidence reconciler must be inside _try_llm_first_region"
     )
-    assert pl_idx < hf_idx, "pair_lookup must be assigned BEFORE the hallucination filter runs"
+    assert pl_idx < hf_idx, "pair_lookup must be assigned BEFORE the label reconciler runs"
 
 
 # ---------------------------------------------------------------------------

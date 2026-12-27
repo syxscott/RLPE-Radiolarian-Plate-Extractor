@@ -391,6 +391,9 @@ def copy_assets(
     rows: list[dict[str, Any]], dst_dir: Path, key: str = "panel_path"
 ) -> list[dict[str, Any]]:
     ensure_dir(dst_dir)
+    # filecmp caches by (size, mtime); a same-second rewrite of a source
+    # file can otherwise look identical to the previous export.
+    filecmp.clear_cache()
     copied: list[dict[str, Any]] = []
     for row in rows:
         new_row = dict(row)

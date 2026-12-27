@@ -12,6 +12,13 @@ from ._semantic_region_classical import (
 )
 
 
+def _stage2_override_allowed(config: Any, caption_evidence: int) -> bool:
+    """Caption evidence may override Stage 2 only by explicit opt-in."""
+    return caption_evidence >= 2 and bool(
+        getattr(config, "extra", {}).get("stage2_caption_override", False)
+    )
+
+
 class SemanticRegionMixin:
     if TYPE_CHECKING:
         _apply_llm_with_fallback: Any
@@ -206,7 +213,7 @@ class SemanticRegionMixin:
                                 )
                             ),
                         )
-                        if _cap_evidence >= 2:
+                        if _stage2_override_allowed(self.config, _cap_evidence):
                             llm_diag["stage2_overridden"] = True
                             _compat.logger.info(
                                 "LLM Stage 2 rejected %s/%s but the caption "
@@ -239,6 +246,16 @@ class SemanticRegionMixin:
                                 figure_id,
                                 llm_plate_cls.reasoning[:120],
                             )
+                            try:
+                                from ..utils import record_warning
+
+                                record_warning(
+                                    "plate_image_mismatch_suspected",
+                                    f"{figure_id}: Stage 2 rejected the paired image as non-plate",
+                                    paper_id=paper_id,
+                                )
+                            except Exception:
+                                _compat.logger.debug("plate mismatch warning failed", exc_info=True)
                             self._try_range_chart_bridge(
                                 paper_id=paper_id,
                                 figure_id=figure_id,

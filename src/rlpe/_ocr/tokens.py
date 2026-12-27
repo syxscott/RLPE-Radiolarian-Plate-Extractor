@@ -11,6 +11,7 @@ from typing import Any, Literal
 # control, so the parent scans for this sentinel instead of assuming
 # stdout is pure JSON.
 OCR_WORKER_RESULT_MARKER = "RLPE_OCR_JSON:"
+OCR_WORKER_READY_MARKER = "RLPE_OCR_READY"
 
 
 # Phase 61 Plan 4 (Bug 4.4): discriminated token type so downstream

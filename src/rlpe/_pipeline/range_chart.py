@@ -195,64 +195,59 @@ class RangeChartMixin:
         # settings file > env), so this works even when
         # ``self.llm_runtime`` is not initialised (the cloud vision
         # path is independent of the local LLM loader).
+        # OpenAI-compatible and local backends share the runtime backend;
+        # only the Anthropic-compatible cloud path uses /v1/messages.
+        backend_name = str(self.config.extra.get("llm_backend", "")).lower()
+        runtime_backend_names = {"openai", "llamacpp", "llama.cpp", "llama_cpp", "ollama", "transformers"}
         api_key = _compat.resolve_llm_api_key(self.config.extra)
         base_url = _compat.resolve_llm_base_url(self.config.extra)
         model = _compat.resolve_llm_model(self.config.extra)
-        if not api_key:
-            # Audit 2026-12-07 (bot-review / semgrep): the message used to
-            # read "no ANTHROPIC_API_KEY set; skipping %s/%s". The
-            # semgrep rule python-logger-credential-disclosure flags a log
-            # format string that contains BOTH a credential-ish word (the
-            # rule matches "api.key", "secret", "credential", "token",
-            # "password") and a "%s" placeholder — so the environment
-            # variable name is passed as an argument instead of being
-            # spelled out in the format string. Same information for the
-            # operator, no false positive.
-            _compat.logger.warning(
-                "range_chart: required environment variable %s is not set; skipping %s/%s",
-                "ANTHROPIC_API_KEY",
-                paper_id,
-                figure_id,
-            )
-            # Audit 2026-09-05 (tier3-B7): surface the skip as a
-            # run-level warning. Previously the only trace was a stub
-            # row that ``_finalize_rows`` strips, so operators had no
-            # idea range charts in this paper were never extracted.
-            from ..utils import record_warning
+        chart_backend = None
+        if backend_name in runtime_backend_names or not api_key:
+            runtime = getattr(self, "llm_runtime", None)
+            chart_backend = getattr(runtime, "backend", None)
+            if chart_backend is None:
+                _compat.logger.warning(
+                    "range_chart: no usable LLM backend; skipping %s/%s",
+                    paper_id,
+                    figure_id,
+                )
+                from ..utils import record_warning
 
-            record_warning(
-                "range_chart_skipped_no_api_key",
-                f"range chart {figure_id} skipped: no ANTHROPIC_API_KEY set",
-                paper_id=paper_id,
-            )
-            return [
-                {
-                    "paper_id": paper_id,
-                    "figure_id": figure_id,
-                    "panel_id": "_RANGE_CHART_SKIPPED_NO_API_KEY",
-                    "species": None,
-                    "panel_path": None,
-                    "bbox": None,
-                    "confidence": 0.0,
-                    "label_text": None,
-                    "caption_snippet": caption_text[:200] if caption_text else None,
-                    "ocr_text": None,
-                    "paper_metadata": None,
-                    "metadata": {
-                        "extraction_source": "range_chart",
-                        "skip_reason": "no_ANTHROPIC_API_KEY",
-                    },
-                }
-            ]
+                record_warning(
+                    "range_chart_skipped_no_llm_backend",
+                    f"range chart {figure_id} skipped: no usable LLM backend",
+                    paper_id=paper_id,
+                )
+                return [
+                    {
+                        "paper_id": paper_id,
+                        "figure_id": figure_id,
+                        "panel_id": "_RANGE_CHART_SKIPPED_NO_LLM_BACKEND",
+                        "species": None,
+                        "panel_path": None,
+                        "bbox": None,
+                        "confidence": 0.0,
+                        "label_text": None,
+                        "caption_snippet": caption_text[:200] if caption_text else None,
+                        "ocr_text": None,
+                        "paper_metadata": None,
+                        "metadata": {
+                            "extraction_source": "range_chart",
+                            "skip_reason": "no_llm_backend",
+                        },
+                    }
+                ]
 
         chart = _compat.extract_range_chart(
             paper_id=paper_id,
             figure_id=figure_id,
             caption=caption_text,
             image_path=image_path,
-            api_key=api_key,
-            base_url=base_url,
-            model=model,
+            api_key="" if chart_backend is not None else (api_key or ""),
+            base_url="" if chart_backend is not None else (base_url or ""),
+            model="" if chart_backend is not None else (model or ""),
+            backend=chart_backend,
         )
         # Audit 2026-09-05 (tier3-C3): capture the full chart at paper
         # level. The stub rows carrying ``metadata.range_chart`` are

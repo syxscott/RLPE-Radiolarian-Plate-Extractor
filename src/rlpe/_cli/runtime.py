@@ -247,6 +247,8 @@ def _run_pipeline(args: argparse.Namespace) -> int:
             # and ``llm_prompt_lang`` to the parse_caption prompt selector
             # (default ``"auto"`` → detector picks ja/zh).
             "ocr_lang": args.ocr_lang,
+            "ocr_worker_pool_size": args.ocr_worker_pool_size,
+            "ocr_worker_gpu_id": args.ocr_worker_gpu_id,
             "llm_prompt_lang": args.llm_prompt_lang,
             "local_model_use_4bit": not args.llm_no_4bit,
             "local_model_bfloat16": not args.llm_no_bfloat16,
@@ -266,6 +268,7 @@ def _run_pipeline(args: argparse.Namespace) -> int:
             "llm_enable_thinking": (
                 bool(getattr(args, "llm_enable_thinking", False)) and not args.llm_no_thinking
             ),
+            "llm_reasoning_effort": args.llm_reasoning_effort,
             "llm_thinking_budget_tokens": args.llm_thinking_budget,
             "llm_max_output_tokens": args.llm_max_output_tokens,
             "llm_adaptive_thinking_max_tokens": getattr(

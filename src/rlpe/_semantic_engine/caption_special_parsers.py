@@ -90,9 +90,28 @@ def _parse_composite_caption(text: str) -> list[_compat.CaptionPair] | None:
     """
     if not text:
         return None
-    m_anchor = re.match(r"^\s*(?:Explanation\s+of\s+)?Plate\s+\d+", text, re.IGNORECASE)
+    m_anchor = re.match(
+        r"^\s*(?:Explanation\s+of\s+)?(?:Plate|Fig(?:ure)?\.?)\s*\d+",
+        text,
+        re.IGNORECASE,
+    )
     if not m_anchor:
         return None
+
+    def _repair_collapsed_range(match: re.Match[str]) -> str:
+        start, end = int(match.group(1)), int(match.group(2))
+        if 10 <= start <= end <= 99 and end - start <= 12:
+            return f"{start}-{end}"
+        return match.group(0)
+
+    # OCR occasionally drops the dash from a compact label range
+    # ("19-21" -> "1921"). Repair only plausible short ascending ranges
+    # immediately before a species clause.
+    text = re.sub(
+        r"(?<!\d)(\d{2})(\d{2})(?!\d)(?=,\s*[A-Z])",
+        _repair_collapsed_range,
+        text,
+    )
     pairs: list[_compat.CaptionPair] = []
     seen: set[str] = set()
     for m in _compat._COMPOSITE_GROUP_RE.finditer(text):
@@ -109,11 +128,17 @@ def _parse_composite_caption(text: str) -> list[_compat.CaptionPair] | None:
             # silently upgraded an uncertain identification to a certain
             # one. Keep the marker verbatim.
             genus = (m.group(2) or "").strip()
+            epithet = (m.group(3) or "").strip()
+            # Comma-separated catalogue entries such as "1, DP2/B024"
+            # are specimen codes, not species groups. A real genus has a
+            # lowercase letter; all-caps tokens without an epithet are
+            # rejected before they can shadow the actual composite parse.
+            if genus.isupper() and not epithet:
+                continue
             if genus.lower() in _compat._COMPOSITE_NON_SPECIES:
                 # "2–paratype, GIN no ..." — a specimen-type entry, not
                 # a species group.
                 continue
-            epithet = (m.group(3) or "").strip()
             species = f"{genus} {epithet}".strip()
             # Nomenclatural modifier tails: "Savaryella? nikishini nov. sp."
             # / "… nov" (Bragin prints "nov" without the dot). Without this

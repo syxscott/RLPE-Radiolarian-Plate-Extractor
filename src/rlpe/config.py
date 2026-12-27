@@ -142,6 +142,7 @@ _KNOWN_EXTRA_KEYS = {
     "llm_timeout_sec",
     "llm_max_retries",
     "llm_enable_thinking",
+    "llm_reasoning_effort",
     "llm_thinking_budget_tokens",
     "llm_max_output_tokens",
     # 2026-12-20 (live-test fix Task 9): adaptive-thinking budget
@@ -212,12 +213,13 @@ _KNOWN_EXTRA_KEYS = {
     # species-bearing caption routes to the range-chart extractor
     # instead of being dropped. Default True. Read by pipeline.py.
     "stage2_range_chart_bridge",
-    # 2026-09-12: collapse rows describing the same species with
-    # identical geology data into one row — first panel image becomes
-    # the table association, the rest move to
-    # metadata.additional_panel_paths (files stay on disk). Default
-    # True; opt-out for occurrence-level exports that need one row per
-    # specimen panel.
+    # Legacy escape hatch: allow caption evidence to override a Stage-2
+    # non-plate verdict. Default False prevents wrong image/caption pairs
+    # from being forced through the plate pipeline.
+    "stage2_caption_override",
+    # 2026-09-12: optionally collapse rows describing the same species with
+    # identical geology data into one row. Default False preserves one row
+    # per specimen panel; opt in only for occurrence-level exports.
     "dedup_species_panels",
     # 2026-09-12 (Arrow Lake): clamp torch intra-op threads at
     # pipeline init — the hybrid-core CPU segfaults in torch conv when
@@ -253,6 +255,10 @@ _KNOWN_EXTRA_KEYS = {
     # EasyOCR/PaddleOCR native crash only drops that one image. Default
     # True at the pipeline constructor; ``False`` restores in-process OCR.
     "ocr_isolated",
+    # Persistent OCR worker pool size. 0 restores the legacy one-shot
+    # subprocess path; 2 keeps two long-lived workers by default.
+    "ocr_worker_pool_size",
+    "ocr_worker_gpu_id",
     # Per-call timeout (seconds) for the isolated OCR worker; a hung
     # child is killed and treated like a crash (empty tokens).
     "ocr_call_timeout_sec",

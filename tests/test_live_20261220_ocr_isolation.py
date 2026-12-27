@@ -9,7 +9,9 @@ crash/timeout only drops that one image.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -23,7 +25,7 @@ def _completed(cmd, rc=0, stdout=b"", stderr=b""):
 
 
 def test_ocr_worker_crash_returns_empty_and_counts(monkeypatch, tmp_path):
-    be = OCRBackend(backend="easyocr", lang="en", isolated=True)
+    be = OCRBackend(backend="easyocr", lang="en", isolated=True, worker_pool_size=0)
     calls = []
 
     def fake_run(cmd, **kw):
@@ -38,7 +40,7 @@ def test_ocr_worker_crash_returns_empty_and_counts(monkeypatch, tmp_path):
 
 
 def test_isolated_recognize_passes_array_and_parses_tokens(monkeypatch):
-    be = OCRBackend(backend="easyocr", lang="en", isolated=True)
+    be = OCRBackend(backend="easyocr", lang="en", isolated=True, worker_pool_size=0)
     seen = {}
 
     payload = [
@@ -94,7 +96,7 @@ def test_isolated_recognize_passes_array_and_parses_tokens(monkeypatch):
 
 
 def test_isolated_timeout_counts_crash_and_returns_empty(monkeypatch):
-    be = OCRBackend(backend="easyocr", lang="en", isolated=True, ocr_call_timeout_sec=3)
+    be = OCRBackend(backend="easyocr", lang="en", isolated=True, worker_pool_size=0, ocr_call_timeout_sec=3)
 
     def fake_run(cmd, **kw):
         raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 3))
@@ -106,7 +108,7 @@ def test_isolated_timeout_counts_crash_and_returns_empty(monkeypatch):
 
 
 def test_isolated_panel_methods_skip_in_process_init(monkeypatch):
-    be = OCRBackend(backend="easyocr", lang="en", isolated=True)
+    be = OCRBackend(backend="easyocr", lang="en", isolated=True, worker_pool_size=0)
     calls = []
 
     def fake_init(self):
@@ -178,3 +180,29 @@ def test_worker_main_emits_marker_json(monkeypatch, tmp_path, capsys):
     assert seen["isolated"] is False
     assert seen["ocr_max_side_px"] == 1500
     assert seen["image_shape"] == (10, 12, 3)
+
+
+def test_ocr_worker_env_does_not_shadow_stdlib_types(monkeypatch):
+    """The child PYTHONPATH must contain src/, not src/rlpe/ itself.
+
+    Adding src/rlpe to PYTHONPATH makes Python import rlpe/types.py as the
+    top-level ``types`` module, breaking enum/importlib before OCR starts.
+    """
+    monkeypatch.setenv("PYTHONPATH", "/tmp/rlpe-existing")
+    env = OCRBackend._ocr_worker_env()
+    parts = env["PYTHONPATH"].split(os.pathsep)
+    src = Path(__file__).resolve().parents[1] / "src"
+
+    assert str(src) in parts
+    assert str(src / "rlpe") not in parts
+
+    proc = subprocess.run(
+        [sys.executable, "-c", "import types; print(types.__file__)"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip().endswith("types.py")
+    assert str(src / "rlpe") not in proc.stdout

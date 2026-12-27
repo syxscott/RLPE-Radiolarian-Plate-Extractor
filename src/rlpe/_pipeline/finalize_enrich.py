@@ -207,6 +207,58 @@ class FinalizeEnrichMixin:
                 md = r.setdefault("metadata", {})
                 _compat.flag_review(md, "low_confidence")
 
+    def _humanize_output_directories(
+        self,
+        rows: list[dict[str, Any]],
+        pdf_path: Path | None,
+    ) -> None:
+        """Rename hash-based output directories and rewrite all row paths."""
+        from .output_naming import figure_slug, paper_slug, rewrite_path_strings
+
+        config = getattr(self, "config", None)
+        if config is None:
+            return
+        out = config.resolved_output_dir()
+        by_paper: dict[str, list[dict[str, Any]]] = {}
+        for row in rows:
+            by_paper.setdefault(str(row.get("paper_id") or ""), []).append(row)
+
+        for paper_id, paper_rows in by_paper.items():
+            metadata = paper_rows[0].get("paper_metadata") or {}
+            slug = paper_slug(pdf_path, metadata)
+            replacements: list[tuple[str, str]] = []
+            for subdir in ("panels", "od_output", "manifests", "figures/llm_crops"):
+                old_root = out / subdir / paper_id
+                new_root = out / subdir / slug
+                if old_root.exists() and old_root != new_root and not new_root.exists():
+                    new_root.parent.mkdir(parents=True, exist_ok=True)
+                    old_root.rename(new_root)
+                replacements.append((str(old_root), str(new_root)))
+
+            figure_slugs: dict[str, str] = {}
+            for row in paper_rows:
+                figure_id = str(row.get("figure_id") or "")
+                caption = row.get("caption_text") or row.get("caption_snippet") or ""
+                row_metadata = row.get("metadata") or {}
+                slug_for_figure = figure_slug(
+                    figure_id,
+                    str(caption),
+                    str(row_metadata.get("figure_number") or "") or None,
+                )
+                figure_slugs[figure_id] = slug_for_figure
+                for subdir in ("panels", "figures/llm_crops"):
+                    old_dir = out / subdir / slug / figure_id
+                    new_dir = out / subdir / slug / slug_for_figure
+                    if old_dir.exists() and old_dir != new_dir and not new_dir.exists():
+                        new_dir.parent.mkdir(parents=True, exist_ok=True)
+                        old_dir.rename(new_dir)
+                    replacements.append((str(old_dir), str(new_dir)))
+
+            for row in paper_rows:
+                rewritten = rewrite_path_strings(row, replacements)
+                row.clear()
+                row.update(rewritten)
+
     def _rename_panel_images_to_species(
         self, rows: list[dict[str, Any]], pdf_path: Path | None
     ) -> None:
@@ -230,14 +282,28 @@ class FinalizeEnrichMixin:
         # Rename failures (permissions, path too long) are logged and
         # the original name is kept.
 
-        # Build per-paper short names (first author + year) once.
-        paper_short_names: dict[str, str] = {}
+        # Build per-paper first-author tokens once. The filename uses the
+        # author name only; the year is already a separate component.
+        paper_first_authors: dict[str, str] = {}
         for r in rows:
             pid = r.get("paper_id") or ""
-            if pid in paper_short_names:
+            if pid in paper_first_authors:
                 continue
             pm = r.get("paper_metadata") or {}
-            paper_short_names[pid] = self._paper_short_name(pm, pdf_path)
+            author_tok = ""
+            authors = pm.get("authors") or []
+            if authors and isinstance(authors, list) and authors[0]:
+                words = str(authors[0]).split()
+                cand = words[0].rstrip(",").strip()
+                if len(words) > 1 and re.fullmatch(r"(?:[^\W\d_]\.)+", cand, re.UNICODE):
+                    cand = words[1].rstrip(",").strip()
+                if self._plausible_name_token(cand):
+                    author_tok = cand
+            if not author_tok and pdf_path is not None:
+                cand = pdf_path.stem.split()[0].rstrip(",").strip()
+                if self._plausible_name_token(cand):
+                    author_tok = cand
+            paper_first_authors[pid] = author_tok
 
         for r in rows:
             sp = (r.get("species") or "").strip()
@@ -253,16 +319,11 @@ class FinalizeEnrichMixin:
             old = Path(pp)
             if not old.exists():
                 continue
-            # Build prefix: paper short name for disambiguation
+            # Filename: genus_epithet_year_first_author_original_basename.
             pid = r.get("paper_id") or ""
-            prefix = paper_short_names.get(pid, "")
-            # Sanitise species for use in a filename: drop subgenus
-            # parentheses ("Cyrtocapsa (Mirineis) amphora" →
-            # "Cyrtocapsa amphora"), then drop characters that are
-            # Build new name: 属_种_年份_作者_短名_原文件名 (2026-09-12
-            # user-requested format). Each field is optional except the
-            # original basename; empty segments are skipped so the name
-            # degrades gracefully (e.g. no year → genus_species_author).
+            author_tok = paper_first_authors.get(pid, "")
+            # Build new name: 属_种_年份_第一作者_原文件名.
+            # Each field is optional except the original basename.
             sp_parts = sp.split()
             genus = sp_parts[0].rstrip(".,;:?!") if sp_parts else ""
             epithet = "_".join(sp_parts[1:]).strip("_") if len(sp_parts) > 1 else ""
@@ -270,15 +331,6 @@ class FinalizeEnrichMixin:
             year_s = str(pm.get("year") or "").strip()
             if not re.fullmatch(r"\d{4}", year_s or ""):
                 year_s = ""
-            author_tok = ""
-            authors = pm.get("authors") or []
-            if authors and isinstance(authors, list) and authors[0]:
-                _words = str(authors[0]).split()
-                cand = _words[0].rstrip(",").strip()
-                if len(_words) > 1 and re.fullmatch(r"(?:[^\W\d_]\.)+", cand, re.UNICODE):
-                    cand = _words[1].rstrip(",").strip()
-                if self._plausible_name_token(cand):
-                    author_tok = cand
             parts = []
             if genus:
                 parts.append(genus)
@@ -288,8 +340,6 @@ class FinalizeEnrichMixin:
                 parts.append(year_s)
             if author_tok:
                 parts.append(author_tok)
-            if prefix:
-                parts.append(prefix)
             parts.append(old.name)
             new_name = "_".join(parts)
             new_path = old.parent / new_name

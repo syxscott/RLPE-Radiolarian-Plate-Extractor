@@ -25,10 +25,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 
 import numpy as np
 
+from ._ocr.tokens import OCR_WORKER_READY_MARKER
 from .ocr import OCR_WORKER_RESULT_MARKER, OCRBackend
 
 
@@ -43,7 +45,8 @@ def _parse_bbox(value: str | None) -> tuple[int, int, int, int]:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="rlpe.ocr_worker", description=__doc__)
-    parser.add_argument("image", help="path to a .npy array written by the parent")
+    parser.add_argument("image", nargs="?", help="path to a .npy array written by the parent")
+    parser.add_argument("--serve", action="store_true", help="run as a persistent JSON-lines worker")
     parser.add_argument("--backend", default="easyocr")
     parser.add_argument("--lang", default="en")
     parser.add_argument("--max-side", type=int, default=2000)
@@ -58,6 +61,51 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _serve(ns: argparse.Namespace) -> int:
+    """Long-lived worker: one OCR engine, many JSON-lines requests."""
+    backend = OCRBackend(
+        backend=ns.backend,
+        use_gpu=bool(ns.gpu),
+        lang=ns.lang,
+        ocr_max_side_px=ns.max_side,
+        isolated=False,
+    )
+    sys.stdout.write(OCR_WORKER_READY_MARKER + "\n")
+    sys.stdout.flush()
+
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        try:
+            request = json.loads(line)
+            image = np.load(request["image_path"], allow_pickle=False)
+            method = request.get("method", "recognize")
+            if method == "recognize":
+                tokens = backend.recognize(image)
+            elif method == "recognize_panel":
+                tokens = backend.recognize_panel(image, _parse_bbox(request.get("bbox")))
+            else:
+                tokens = backend.recognize_panel_label(
+                    image,
+                    _parse_bbox(request.get("bbox")),
+                    label_corner=request.get("corner") or "tl",
+                )
+            response = {
+                "ok": True,
+                "pid": os.getpid(),
+                "tokens": [token.to_dict() for token in tokens],
+            }
+        except Exception as exc:
+            response = {
+                "ok": False,
+                "pid": os.getpid(),
+                "error": f"{type(exc).__name__}: {exc}",
+            }
+        sys.stdout.write(json.dumps(response, ensure_ascii=True, default=str) + "\n")
+        sys.stdout.flush()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     # Windows consoles may default to a legacy codepage; make sure the
     # marker line + JSON (ASCII-escaped) always round-trip cleanly.
@@ -66,6 +114,10 @@ def main(argv: list[str] | None = None) -> int:
     except Exception:
         pass
     ns = _build_parser().parse_args(argv)
+    if ns.serve:
+        return _serve(ns)
+    if not ns.image:
+        _build_parser().error("image is required unless --serve is used")
     image = np.load(ns.image, allow_pickle=False)
     backend = OCRBackend(
         backend=ns.backend,

@@ -100,9 +100,9 @@ class TestStage2Override:
         """The F4 override must exist at the Stage 2 rejection point with
         the >=2 evidence threshold, and the rejection must remain the
         default for weak captions."""
-        src = pipeline_source()
+        src = (_ROOT / "src/rlpe/_pipeline/semantic_region.py").read_text(encoding="utf-8")
         assert "stage2_overridden" in src, "F4 override diagnostic flag missing"
-        assert "_cap_evidence >= 2" in src, "F4 threshold must be >=2 signals"
+        assert "caption_evidence >= 2" in src, "F4 threshold must be >=2 signals"
         # override sits inside the Stage 2 rejection branch
         i_override = src.find('llm_diag["stage2_overridden"] = True')
         i_reject = src.find("rejected (not a radiolarian plate)")

@@ -46,6 +46,8 @@ def _make_pipeline(tmp_path: Path) -> RadiolarianPipeline:
     # readable" so every test exercises the historical rank fallback
     # deterministically; printed-number pairing has its own suite.
     pipe = RadiolarianPipeline(cfg)
+    pipe.config.extra["ocr_digit_fallback_backend"] = ""
+    pipe._ocr_digit_fallback_backend = False
     pipe.ocr = MagicMock()
     pipe.ocr.backend = "paddleocr"
     pipe.ocr.recognize_panel.return_value = []

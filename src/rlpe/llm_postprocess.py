@@ -385,13 +385,19 @@ def load_llamacpp_llm(
     host: str = "http://127.0.0.1:8080",
     model_name: str | None = None,
     timeout_sec: int = 120,
+    max_tokens: int = 2048,
+    enable_thinking: bool = False,
     temperature: float = 0.10,
     top_p: float = 0.90,
+    reasoning_effort: str | None = None,
 ) -> LLMRuntime:
     backend = LlamaCppLLMBackend(
         host=host,
         model=model_name,
         timeout_sec=timeout_sec,
+        max_tokens=max_tokens,
+        enable_thinking=enable_thinking,
+        reasoning_effort=reasoning_effort,
         temperature=temperature,
         top_p=top_p,
     )
@@ -405,6 +411,11 @@ def build_llm_backend_from_config(extra: dict[str, Any]) -> LLMRuntime:
 
         runtime_backend = build_anthropic_compat_backend(extra)
         return LLMRuntime(backend=runtime_backend, backend_name="anthropic")
+    if backend == "openai":
+        from .llm_backends import build_openai_compat_backend
+
+        runtime_backend = build_openai_compat_backend(extra)
+        return LLMRuntime(backend=runtime_backend, backend_name="openai")
     if backend in {"llama.cpp", "llamacpp", "llama_cpp"}:
         host = str(extra.get("llama_host", "http://127.0.0.1:8080"))
         model_name = (
@@ -415,6 +426,9 @@ def build_llm_backend_from_config(extra: dict[str, Any]) -> LLMRuntime:
             host=host,
             model_name=str(model_name) if model_name else None,
             timeout_sec=timeout_sec,
+            max_tokens=int(extra.get("llm_max_output_tokens", 2048)),
+            enable_thinking=bool(extra.get("llm_enable_thinking", False)),
+            reasoning_effort=extra.get("llm_reasoning_effort"),
         )
     if backend == "ollama":
         model_name = str(extra.get("ollama_model") or extra.get("local_model_path") or "").strip()

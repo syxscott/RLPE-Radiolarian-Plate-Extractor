@@ -29,6 +29,9 @@ class LlamaCppLLMBackend(BaseLLMBackend):
     host: str = "http://127.0.0.1:8080"
     model: str | None = None
     timeout_sec: int = 120
+    max_tokens: int = 2048
+    enable_thinking: bool = False
+    reasoning_effort: str | None = None
     temperature: float = (
         0.0  # 2026-10-24: deterministic-by-default (see SemanticEngine llm_temperature)
     )
@@ -177,6 +180,7 @@ class LlamaCppLLMBackend(BaseLLMBackend):
                 "prompt": prompt,
                 "temperature": self.temperature,
                 "top_p": self.top_p,
+                "n_predict": self.max_tokens,
                 "stream": False,
             }
             if self.model:
@@ -191,6 +195,9 @@ class LlamaCppLLMBackend(BaseLLMBackend):
             raw = str(data.get("content") or data.get("response") or "")
             return self._clean_response_text(raw), False
         # 1) 优先尝试 OpenAI-compatible chat/completions
+        template_kwargs = {"enable_thinking": self.enable_thinking}
+        if self.reasoning_effort:
+            template_kwargs["reasoning_effort"] = self.reasoning_effort
         payload = {
             "model": self.model or "default",
             "messages": [
@@ -199,6 +206,8 @@ class LlamaCppLLMBackend(BaseLLMBackend):
             ],
             "temperature": self.temperature,
             "top_p": self.top_p,
+            "max_tokens": self.max_tokens,
+            "chat_template_kwargs": template_kwargs,
             "stream": False,
         }
         url = self.host.rstrip("/") + "/v1/chat/completions"
@@ -268,6 +277,7 @@ class LlamaCppLLMBackend(BaseLLMBackend):
                 "prompt": prompt,
                 "temperature": self.temperature,
                 "top_p": self.top_p,
+                "n_predict": self.max_tokens,
                 "stream": False,
             }
             if self.model:

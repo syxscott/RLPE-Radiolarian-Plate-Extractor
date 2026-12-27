@@ -320,3 +320,58 @@ def recognize_panel_label(
                 for tok in tokens
             ]
     return best_tokens
+
+
+def _get_worker_pool(self):
+    if self._worker_pool is None:
+        with self._worker_pool_lock:
+            if self._worker_pool is None:
+                from .worker_pool import OCRWorkerPool
+
+                self._worker_pool = OCRWorkerPool(
+                    backend=self.backend,
+                    lang=self.lang,
+                    use_gpu=self.use_gpu,
+                    ocr_max_side_px=self.ocr_max_side_px,
+                    timeout_sec=self.ocr_call_timeout_sec,
+                    pool_size=self.worker_pool_size,
+                    gpu_id=self.worker_gpu_id,
+                    env=self._ocr_worker_env(),
+                )
+    return self._worker_pool
+
+
+def _close_worker_pool(self) -> None:
+    pool = getattr(self, "_worker_pool", None)
+    if pool is not None:
+        pool.close()
+        self._worker_pool = None
+
+
+def _try_worker_pool(self, method, image, bbox=None, label_corner=None):
+    from .backend import logger
+
+    try:
+        pool = self._get_worker_pool()
+        crashes_before = pool.crash_count
+        tokens = pool.recognize(
+            image,
+            method=method,
+            bbox=bbox,
+            label_corner=label_corner,
+        )
+        self.crash_count = pool.crash_count
+        if pool.crash_count == crashes_before:
+            return tokens
+        logger.warning(
+            "Persistent OCR worker crashed (method=%s); falling back to one-shot isolation",
+            method,
+        )
+    except Exception as exc:
+        self.crash_count += 1
+        logger.warning(
+            "Persistent OCR worker unavailable (%s: %s); falling back to one-shot isolation",
+            type(exc).__name__,
+            exc,
+        )
+    return None

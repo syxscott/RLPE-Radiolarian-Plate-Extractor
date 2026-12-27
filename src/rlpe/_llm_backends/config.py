@@ -155,6 +155,43 @@ def build_anthropic_compat_backend(extra: dict[str, Any]) -> AnthropicCompatBack
     )
 
 
+def build_openai_compat_backend(extra: dict[str, Any]) -> Any:
+    """Build an OpenAI-compatible backend from the shared LLM settings."""
+    api_key = (
+        extra.get("llm_api_key")
+        or _compat.load_llm_settings().api_key
+        or os.environ.get("OPENAI_API_KEY")
+        or os.environ.get("STEP5_API_KEY")
+        or _compat.resolve_llm_api_key(extra)
+    )
+    base_url = _compat.resolve_llm_base_url(extra)
+    model = _compat.resolve_llm_model(extra)
+    if not api_key:
+        raise ValueError("OpenAI-compatible backend requires llm_api_key")
+    if not base_url:
+        raise ValueError("OpenAI-compatible backend requires llm_base_url")
+    if not model:
+        raise ValueError("OpenAI-compatible backend requires llm_model")
+    return _compat.openai_compat_backend(
+        api_key=api_key,
+        base_url=base_url,
+        model=model,
+        max_tokens=_coerce_int(
+            extra.get("llm_max_output_tokens"), default=16384, name="llm_max_output_tokens"
+        ),
+        reasoning_effort=extra.get("llm_reasoning_effort"),
+        timeout_sec=_coerce_int(extra.get("llm_timeout_sec"), default=120, name="llm_timeout_sec"),
+        temperature=_coerce_float(
+            extra.get("gemma_temperature"), default=0.0, name="gemma_temperature"
+        ),
+        top_p=_coerce_float(extra.get("gemma_top_p"), default=0.9, name="gemma_top_p"),
+        max_retries=_coerce_int(extra.get("llm_max_retries"), default=3, name="llm_max_retries"),
+        max_concurrent=_coerce_int(
+            extra.get("llm_max_concurrent"), default=4, name="llm_max_concurrent"
+        ),
+    )
+
+
 def _coerce_int(value: Any, *, default: int, name: str) -> int:
     """Coerce ``value`` to int with a safe fallback. A non-numeric string
     or None falls back to ``default`` and logs at DEBUG (not WARNING — these

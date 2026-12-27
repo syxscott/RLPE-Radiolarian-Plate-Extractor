@@ -76,27 +76,42 @@ class FinalizeReviewMixin:
             _cfg = getattr(self, "config", None)
             _panels_dir = _cfg.panels_dir() if _cfg is not None else None
             if _panels_dir is not None and Path(_panels_dir).is_dir():
-                _ref_parents: dict[str, set[str]] = {}
+                _ref_parents: set[str] = set()
+                _scope_dirs: set[str] = set()
+                _panels_root = Path(_panels_dir).resolve()
                 for _r in kept:
                     _pp = _r.get("panel_path")
-                    if not _pp:
-                        continue
-                    _rp = Path(_pp).resolve()
-                    _ref_parents.setdefault(str(_r.get("paper_id") or ""), set()).add(
-                        str(_rp.parent)
-                    )
+                    if _pp:
+                        _rp = Path(_pp).resolve()
+                        _ref_parents.add(str(_rp.parent))
+                        try:
+                            _rel = _rp.relative_to(_panels_root)
+                        except ValueError:
+                            _rel = ()
+                        if len(_rel.parts) >= 2:
+                            _scope_dirs.add(_rel.parts[0])
                 # Scope the sweep to the papers present in this call's rows:
                 # _finalize_rows also runs per-paper inside pool workers, and
                 # sweeping every directory would delete other papers' panels.
-                _scope_papers = {str(_r.get("paper_id") or "") for _r in rows}
+                # Humanized paper directories no longer equal paper_id, so
+                # derive the on-disk scope from surviving row paths as well.
+                for _r in rows:
+                    _scope_dirs.add(str(_r.get("paper_id") or ""))
+                    _pp = _r.get("panel_path")
+                    if _pp:
+                        try:
+                            _rel = Path(_pp).resolve().relative_to(_panels_root)
+                        except ValueError:
+                            continue
+                        if len(_rel.parts) >= 2:
+                            _scope_dirs.add(_rel.parts[0])
                 for _pdir in Path(_panels_dir).iterdir():
-                    if not _pdir.is_dir() or _pdir.name not in _scope_papers:
+                    if not _pdir.is_dir() or _pdir.name not in _scope_dirs:
                         continue
-                    _refs = _ref_parents.get(_pdir.name, set())
                     for _fdir in _pdir.iterdir():
                         if not _fdir.is_dir():
                             continue
-                        if str(_fdir.resolve()) not in _refs:
+                        if str(_fdir.resolve()) not in _ref_parents:
                             _shutil.rmtree(_fdir, ignore_errors=True)
                             _compat.logger.debug(
                                 "removed orphan panel directory %s (no kept row references it)",

@@ -159,14 +159,26 @@ class TestStage3BboxCrops:
                         p
                         for p in panels
                         if (
-                            p.get("panel_id") == row_pid
-                            or p.get("panel_id") == row_pid_norm
-                            or p.get("visible_label") == row_pid
+                            p.get("visible_label") == row_pid
                             or p.get("visible_label") == row_pid_norm
                         )
                     ),
                     None,
                 )
+                matched_via_visible = matched is not None
+                if matched is None:
+                    matched = next(
+                        (
+                            p
+                            for p in panels
+                            if not p.get("visible_label")
+                            and (
+                                p.get("panel_id") == row_pid
+                                or p.get("panel_id") == row_pid_norm
+                            )
+                        ),
+                        None,
+                    )
                 if matched is None:
                     continue
                 bbox = matched.get("bbox")
@@ -201,6 +213,9 @@ class TestStage3BboxCrops:
                 if not r.get("panel_path"):
                     r["panel_path"] = str(crop_path)
                     md["panel_path_source"] = "llm_stage3_crop"
+                    md["association_method"] = (
+                        "llm_visible_label" if matched_via_visible else "llm_panel_id"
+                    )
                 md["panel_id_source"] = "llm_vision"
                 md["stage3_confidence"] = matched.get("confidence")
                 r["metadata"] = md
@@ -254,7 +269,6 @@ class TestStage3BboxCrops:
                             {
                                 "panel_id": "P1",
                                 "bbox": [10, 20, 80, 60],
-                                "visible_label": "3",
                                 "confidence": 0.92,
                             }
                         ]
@@ -270,7 +284,7 @@ class TestStage3BboxCrops:
         assert md["panel_id_source"] == "llm_vision"
         # bbox + visible_label lifted from stage3.
         assert md["llm_stage3_bbox"] == [10, 20, 80, 60]
-        assert md["llm_stage3_visible_label"] == "3"
+        assert md["llm_stage3_visible_label"] is None
         assert md["stage3_confidence"] == 0.92
         # Crop path populated.
         assert md["llm_stage3_panel_path"].endswith(".png")
@@ -313,6 +327,77 @@ class TestStage3BboxCrops:
         out = pipeline._apply_stage3_bbox_crops(rows, "p1")
         assert out[0]["metadata"]["panel_id_source"] == "llm_vision"
         assert out[0]["metadata"]["llm_stage3_visible_label"] == "3"
+
+    def test_stage3_visible_label_match_wins_over_synthetic_panel_id(self, tmp_path):
+        figure_dir = tmp_path / "figs"
+        plate_path = _png(figure_dir / "plate_p1_f1.png", size=(200, 200))
+        pipeline = self._make_helper(tmp_path, figure_image_dir=figure_dir)
+        rows = [
+            {
+                "paper_id": "p1",
+                "figure_id": "f1",
+                "panel_id": "1",
+                "panel_path": None,
+                "bbox": None,
+                "metadata": {
+                    "llm_diagnostic": {
+                        "stage3_panels": [
+                            {
+                                "panel_id": "1",
+                                "bbox": [60, 60, 30, 30],
+                                "visible_label": "2",
+                                "confidence": 0.8,
+                            },
+                            {
+                                "panel_id": "P2",
+                                "bbox": [10, 10, 30, 30],
+                                "visible_label": "1",
+                                "confidence": 0.95,
+                            },
+                        ]
+                    },
+                    "figure_image_path": str(plate_path),
+                },
+            }
+        ]
+
+        out = pipeline._apply_stage3_bbox_crops(rows, "p1")
+
+        assert out[0]["metadata"]["llm_stage3_bbox"] == [10, 10, 30, 30]
+        assert out[0]["metadata"]["llm_stage3_visible_label"] == "1"
+        assert out[0]["metadata"]["stage3_confidence"] == 0.95
+
+    def test_stage3_conflicting_visible_label_does_not_fall_back_to_panel_id(self, tmp_path):
+        figure_dir = tmp_path / "figs"
+        plate_path = _png(figure_dir / "plate_p1_f1.png", size=(200, 200))
+        pipeline = self._make_helper(tmp_path, figure_image_dir=figure_dir)
+        rows = [
+            {
+                "paper_id": "p1",
+                "figure_id": "f1",
+                "panel_id": "1",
+                "panel_path": None,
+                "bbox": None,
+                "metadata": {
+                    "llm_diagnostic": {
+                        "stage3_panels": [
+                            {
+                                "panel_id": "1",
+                                "bbox": [60, 60, 30, 30],
+                                "visible_label": "2",
+                                "confidence": 0.8,
+                            }
+                        ]
+                    },
+                    "figure_image_path": str(plate_path),
+                },
+            }
+        ]
+
+        out = pipeline._apply_stage3_bbox_crops(rows, "p1")
+
+        assert "llm_stage3_bbox" not in out[0]["metadata"]
+        assert out[0]["metadata"].get("panel_id_source") != "llm_vision"
 
     def test_existing_panel_path_not_overwritten(self, tmp_path):
         """If the row already has a richer ``panel_path`` (e.g. from

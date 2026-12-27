@@ -143,6 +143,48 @@ class SemanticLlmHybridMixin:
                                 _alias_bases(cp, pair_lookup)
                         except Exception as exc:
                             _compat.logger.debug("LLM caption parser failed: %s", exc)
+                # Composite-caption rescue: a non-empty regex parse can still
+                # be partial (e.g. only the first numbered species group). If
+                # it covers fewer than 60% of the LLM-detected panel labels,
+                # spend one targeted Stage-1 reparse before the label filter.
+                from .._pipeline.panel_label_evidence import label_coverage
+
+                caption_coverage = label_coverage(llm_results, pair_lookup.keys())
+                if (
+                    pair_lookup
+                    and caption_coverage < 0.6
+                    and self.semantic_engine is not None
+                    and not self.config.extra.get("llm_caption_regex_only", False)
+                ):
+                    try:
+                        reparsed_pairs = self._llm_call_with_fallback(
+                            self.semantic_engine.parse_caption,
+                            caption.caption or "",
+                            lang=_compat._resolve_llm_prompt_lang(
+                                self.config.extra.get("llm_prompt_lang")
+                            ),
+                        )
+                        if reparsed_pairs:
+                            previous_coverage = caption_coverage
+                            caption_pairs = reparsed_pairs
+                            for cp in reparsed_pairs:
+                                for lbl in cp.labels or []:
+                                    pair_lookup.setdefault(lbl.strip(), cp.species)
+                                    pair_conf_lookup.setdefault(
+                                        lbl.strip(),
+                                        float(getattr(cp, "confidence", 0.9) or 0.9),
+                                    )
+                                _alias_bases(cp, pair_lookup)
+                            caption_coverage = label_coverage(llm_results, pair_lookup.keys())
+                            _compat.logger.info(
+                                "Composite caption reparse %s/%s: coverage %.3f -> %.3f",
+                                paper_id,
+                                figure_id,
+                                previous_coverage,
+                                caption_coverage,
+                            )
+                    except Exception as exc:
+                        _compat.logger.debug("Composite caption reparse failed: %s", exc)
                 # Gate: fire hybrid when LLM truncated its output.
                 # Bound (pair_lookup <= 100) guards against runaway
                 # regex over-matching on degenerate captions (rare
@@ -464,94 +506,6 @@ class SemanticLlmHybridMixin:
                             len(llm_results) - len(deduped_llm),
                         )
                         llm_results = deduped_llm
-                # Round 11 (Bug 2 fix): filter LLM-returned panels whose
-                # label doesn't appear in the caption-derived pair set.
-                # LLM frequently invents panel_ids for plates whose
-                # caption enumerates fewer panels than the segmenter
-                # finds — e.g. Pouille 2014 has 19 visible panel
-                # regions but the caption only lists 6 species, so LLM
-                # invents pid=2,4,7,9,10,11,13,14b out of thin air.
-                # The hybrid path above fills species from the caption
-                # but the panel_id itself stays hallucinated; this filter
-                # drops LLM rows whose labels are NOT mentioned in
-                # the caption. Tolerant of OCR variants (1 vs 1a vs 01)
-                # via numeric/letter prefix match.
-                if llm_results and pair_lookup:
-                    import re as _re_hallu
-
-                    caption_labels: set[str] = set()
-                    for lbl in pair_lookup.keys():
-                        n = _compat._normalize_panel_label(lbl) or lbl
-                        caption_labels.add(n.strip().lower())
-
-                    def _label_in_caption(n: str) -> bool:
-                        nn = (n or "").strip().lower()
-                        if not nn:
-                            return False
-                        if nn in caption_labels:
-                            return True
-                        m = _re_hallu.match(r"^(\d+)", nn)
-                        if m and m.group(1) in caption_labels:
-                            return True
-                        m = _re_hallu.match(r"^([A-H])", nn, _re_hallu.IGNORECASE)
-                        if m and m.group(1).lower() in caption_labels:
-                            return True
-                        return False
-
-                    pre_filter = len(llm_results)
-                    _kept_rows = [
-                        r for r in llm_results if _label_in_caption(r.get("panel_id") or "")
-                    ]
-                    _dropped_rows = [
-                        r for r in llm_results if id(r) not in {id(x) for x in _kept_rows}
-                    ]
-                    dropped = pre_filter - len(_kept_rows)
-                    if dropped:
-                        # 2026-09-12 (composite-caption tolerance): when the
-                        # dropped panels OUTNUMBER the kept ones and the
-                        # combined label set is a continuous numeric run
-                        # (1..N without holes), the caption parse was almost
-                        # certainly INCOMPLETE — composite captions
-                        # ("1-5–Sp. A; 6–Sp. B; ...; 12-17–Sp. D") used to
-                        # parse only the first group, and the starved caption
-                        # set killed 12/17 real panels on Bragin. Keep the
-                        # dropped panels: rows with a caption-matched species
-                        # keep it; rescued rows carry species=None plus a
-                        # review flag so the gap stays auditable.
-                        def _numeric_label(r: dict[str, Any]) -> int | None:
-                            m_n = _re_hallu.match(r"^(\d{1,3})", (r.get("panel_id") or "").strip())
-                            return int(m_n.group(1)) if m_n else None
-
-                        _nums = sorted(
-                            n for n in (_numeric_label(r) for r in llm_results) if n is not None
-                        )
-                        _continuous = bool(_nums) and _nums == list(range(_nums[0], _nums[-1] + 1))
-                        if dropped > len(_kept_rows) and _continuous:
-                            _compat.logger.warning(
-                                "Hallucination filter %s/%s: dropped=%d > kept=%d "
-                                "with continuous labels %d..%d — caption parse "
-                                "likely incomplete (composite caption); keeping "
-                                "all panels, unlabelled ones flagged for review",
-                                paper_id,
-                                figure_id,
-                                dropped,
-                                len(_kept_rows),
-                                _nums[0],
-                                _nums[-1],
-                            )
-                            for r in _dropped_rows:
-                                md_r = r.setdefault("metadata", {})
-                                _compat.flag_review(md_r, "caption_parse_incomplete")
-                        else:
-                            llm_results = _kept_rows
-                            _compat.logger.info(
-                                "Hallucination filter %s/%s: dropped %d/%d "
-                                "panels whose labels are not in the caption set",
-                                paper_id,
-                                figure_id,
-                                dropped,
-                                pre_filter,
-                            )
                 # Enrich LLM-first results with scale_bar + geology_links.
                 # Without this, the LLM-first path skips the metadata
                 # enrichment that the classical path applies at the end of
@@ -583,18 +537,84 @@ class SemanticLlmHybridMixin:
                         figure_page_index=best_page_index,
                     )
                 # Phase 67 (2026-08-18): recover real per-panel bboxes
-                # when LLM-first returned rows with no bbox. LLM-first
-                # skips the classical crop writer (pipeline.py:5108),
-                # so without this fallback image-verified F1 collapses
-                # because EasyOCR reads the top-left label on the WHOLE
-                # plate image instead of the named panel.
+                # when LLM-first returned rows with no bbox. First collect
+                # pixel-OCR label evidence, then reconcile the label set, and
+                # only then run bbox recovery. This ordering keeps rank-based
+                # crops from being assigned to hallucinated rows that the
+                # reconciler subsequently removes.
                 if llm_results:
-                    llm_results = self._recover_bboxes_via_segmentation(
-                        llm_results,
-                        region_img,
-                        paper_id,
-                        figure_id or "",
+                    from .._pipeline.panel_label_evidence import (
+                        _ocr_labels_from_rows,
+                        reconcile_panel_label_evidence,
                     )
+
+                    segmented = None
+                    wanted_labels: set[int] = set()
+                    for row in llm_results:
+                        try:
+                            wanted_labels.add(int(str(row.get("panel_id")).strip()))
+                        except (ValueError, TypeError):
+                            continue
+                    if wanted_labels and region_img is not None:
+                        try:
+                            segmented = self.segmenter._segment_with_opencv(region_img)
+                            self._ocr_printed_panel_assignments(
+                                region_img,
+                                segmented,
+                                wanted_labels,
+                                cache_key=(paper_id, figure_id or ""),
+                            )
+                        except Exception:
+                            diag_map = getattr(self, "_pass0_diag_by_fig", None)
+                            if diag_map is None:
+                                diag_map = self._pass0_diag_by_fig = {}
+                            diag_map.setdefault(
+                                figure_id or "",
+                                {"digit_tokens": False, "read_failed": False, "labels": []},
+                            )["read_failed"] = True
+                            _compat.logger.debug(
+                                "Panel label OCR pre-pass failed for %s/%s",
+                                paper_id,
+                                figure_id,
+                                exc_info=True,
+                            )
+
+                    ocr_labels = _ocr_labels_from_rows(llm_results)
+                    diag = (getattr(self, "_pass0_diag_by_fig", None) or {}).get(figure_id or "") or {}
+                    ocr_labels.update(str(label) for label in (diag.get("labels") or []))
+                    llm_results, label_metrics = reconcile_panel_label_evidence(
+                        llm_results,
+                        caption_labels=pair_lookup.keys(),
+                        ocr_labels=ocr_labels,
+                    )
+                    _compat.logger.info(
+                        "Panel label evidence %s/%s: caption_coverage=%.3f "
+                        "ocr_coverage=%.3f kept=%d dropped=%s rescued=%s",
+                        paper_id,
+                        figure_id,
+                        label_metrics["caption_coverage"],
+                        label_metrics["ocr_coverage"],
+                        label_metrics["kept"],
+                        label_metrics["dropped"],
+                        label_metrics["rescued"],
+                    )
+                    if label_metrics["dropped"]:
+                        _compat.logger.warning(
+                            "Panel label evidence %s/%s: dropped unsupported labels %s",
+                            paper_id,
+                            figure_id,
+                            label_metrics["dropped"],
+                        )
+                    if llm_results:
+                        llm_results = self._recover_bboxes_via_segmentation(
+                            llm_results,
+                            region_img,
+                            paper_id,
+                            figure_id or "",
+                            llm_panels=None,
+                            allow_rank_fallback=True,
+                            pre_segmented=segmented,
+                        )
                 return llm_results
             _compat.logger.debug(
                 "LLM-first failed for %s/%s, falling back to classical path",

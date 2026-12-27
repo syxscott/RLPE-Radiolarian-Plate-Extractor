@@ -75,14 +75,30 @@ def _build_figures_from_plate_captions(
         return out
 
     # BUG-2 two-pass order: fig-kind first (precise same-page anchor),
-    # then plate-kind (window-based). Within each pass the captions
-    # keep document order.
-    ordered = [c for c in plate_captions if c.get("kind") == "fig"] + [
-        c for c in plate_captions if c.get("kind") != "fig"
+    # then plate-kind (window-based). Explicit facing-page plates are
+    # processed first because their adjacent-page image may share a page
+    # with a chart caption; the facing-page statement is stronger evidence
+    # than the chart's generic same-page heuristic.
+    def _is_facing_plate(cap: dict) -> bool:
+        return (
+            (cap.get("kind") != "fig" or cap.get("plate_like", False))
+            and "facing page" in str(cap.get("content") or "").lower()
+        )
+
+    ordered = [c for c in plate_captions if _is_facing_plate(c)] + [
+        c
+        for c in plate_captions
+        if c.get("kind") == "fig" and not c.get("plate_like", False)
+    ] + [
+        c
+        for c in plate_captions
+        if not _is_facing_plate(c)
+        and not (c.get("kind") == "fig" and not c.get("plate_like", False))
     ]
     n = len(ordered)
     for idx, cap in enumerate(ordered):
-        is_fig = cap.get("kind") == "fig"
+        is_fig = cap.get("kind") == "fig" and not cap.get("plate_like", False)
+        is_facing_plate = _is_facing_plate(cap)
         page_lo = cap["page_number"]
         # Phase 28: forward window now configurable via
         # ``caption_window`` (default 5 on PipelineConfig / OD
@@ -116,6 +132,11 @@ def _build_figures_from_plate_captions(
             # the ``max(page_hi, page_lo)`` floor below.
             page_hi = min(page_hi, max(next_cap_page - 1, page_lo))
         page_hi = max(page_hi, page_lo)  # never invert
+        if is_facing_plate:
+            # The facing page is the explicitly named target. Do not let a
+            # caption printed on that same adjacent page clamp the window
+            # away before the plate can claim its image.
+            page_hi = max(page_hi, page_lo + 1)
 
         if is_fig:
             # Fig-kind precision anchor (BUG-2): charts and maps are
@@ -154,8 +175,50 @@ def _build_figures_from_plate_captions(
                     cap,
                 )
         else:
-            # Candidate images: in [page_lo, page_hi], not already claimed.
-            candidates = _unclaimed_in_range(page_lo, page_hi)
+            # Plate captions may describe a full-bleed plate on the facing
+            # page. Search one page back as well as forward. A plate can be
+            # exported as several image components, so once the target page
+            # is selected keep every component on that page rather than
+            # silently dropping all but the largest image.
+            def _area(img: dict) -> int:
+                bb = img.get("bounding box") or [0, 0, 0, 0]
+                return max(0, int(bb[2] or 0) - int(bb[0] or 0)) * max(
+                    0, int(bb[3] or 0) - int(bb[1] or 0)
+                )
+
+            if is_facing_plate:
+                window = _unclaimed_in_range(max(1, page_lo - 1), min(page_hi, page_lo + 1))
+            else:
+                window = _unclaimed_in_range(max(1, page_lo - 1), page_hi)
+            same_page = [im for im in window if int(im.get("page number", 0) or 0) == page_lo]
+            adjacent = [im for im in window if int(im.get("page number", 0) or 0) != page_lo]
+
+            def _page_area_score(page: int) -> tuple[int, int]:
+                page_images = [im for im in adjacent if int(im.get("page number", 0) or 0) == page]
+                # Prefer the page carrying the most plate area; break ties
+                # toward the following page, the common facing-page layout.
+                return sum(_area(im) for im in page_images), 1 if page == page_lo + 1 else 0
+
+            if is_facing_plate and adjacent:
+                target_page = max(
+                    {int(im.get("page number", 0) or 0) for im in adjacent},
+                    key=_page_area_score,
+                )
+                candidates = [
+                    im for im in adjacent if int(im.get("page number", 0) or 0) == target_page
+                ]
+            elif same_page:
+                candidates = same_page
+            elif adjacent:
+                target_page = max(
+                    {int(im.get("page number", 0) or 0) for im in adjacent},
+                    key=_page_area_score,
+                )
+                candidates = [
+                    im for im in adjacent if int(im.get("page number", 0) or 0) == target_page
+                ]
+            else:
+                candidates = window
 
         if not candidates:
             # No images found for this plate caption; skip but record the caption

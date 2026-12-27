@@ -259,6 +259,8 @@ class RuntimeInitMixin:
             ocr_max_side_px=int(config.extra.get("ocr_max_side_px", 2000)),
             isolated=bool(config.extra.get("ocr_isolated", True)),
             ocr_call_timeout_sec=int(config.extra.get("ocr_call_timeout_sec", 120)),
+            worker_pool_size=int(config.extra.get("ocr_worker_pool_size", 2)),
+            worker_gpu_id=int(config.extra.get("ocr_worker_gpu_id", 0)),
         )
         self.taxon = _compat.TaxonRecognizer(
             model=config.taxon_model,
@@ -442,7 +444,7 @@ class RuntimeInitMixin:
         #      which meant LLM (the default cloud path) silently
         #      produced zero LLM calls unless the user also passed
         #      --use-llm.
-        anthropic_backends = {"anthropic", "minimax", "minimax-m3", "minimax_api"}
+        anthropic_backends = {"anthropic", "minimax", "minimax-m3", "minimax_api", "openai"}
         backend_name = str(self.config.extra.get("llm_backend") or "").lower() or "transformers"
         # F17: "anthropic" is the canonical cloud-backend name; the
         # pre-F17 vendor aliases still select it (with a notice).

@@ -2,10 +2,76 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .captions import Any
+
+
+def _looks_like_plate_caption(content: str) -> bool:
+    """Distinguish specimen-plate captions from charts/maps called ``Fig. N``."""
+    text = str(content or "")
+    low = text.lower()
+    if "facing page" in low:
+        return True
+    clauses = re.findall(
+        r"\b\d{1,3}[a-z]?(?:\s*[,–—-]\s*\d{1,3}[a-z]?)*\s*[,.]\s*[A-Z]",
+        text,
+    )
+    if len(clauses) >= 2:
+        return True
+    return bool(re.search(r"\b(?:radiolarians?|conodonts?|specimens?)\b", low)) and bool(
+        re.search(r"\bscale bar\b", low)
+    )
+
+
+_CAPTION_START_RE = re.compile(
+    r"^\s*(?:Explanation\s+of\s+)?(?:Plate|Fig(?:ure)?s?\.?|図版|図|图版|图)\s*\.?\s*[IVX\d]",
+    re.IGNORECASE,
+)
+_CAPTION_CONTINUATION_RE = re.compile(r"^\s*(?:=|\\d{1,3}[a-z]?\s*[,.:])")
+
+
+def _collect_split_caption_text(
+    kids: list[dict[str, Any]],
+    start_idx: int,
+    same_page: int,
+    max_items: int = 20,
+) -> str:
+    """Collect list items and continuation paragraphs from a split caption."""
+    parts: list[str] = []
+    for j in range(start_idx + 1, len(kids)):
+        sib = kids[j]
+        if not isinstance(sib, dict):
+            continue
+        sib_type = sib.get("type", "")
+        if sib_type in ("heading", "image", "table"):
+            break
+        if int(sib.get("page number", 0) or 0) != same_page:
+            break
+        if sib_type == "list":
+            for item in sib.get("list items", []) or []:
+                if not isinstance(item, dict):
+                    continue
+                text = (item.get("content") or "").strip()
+                if not text:
+                    continue
+                if _CAPTION_START_RE.match(text):
+                    return "\n\n".join(parts)
+                parts.append(text)
+        elif sib_type in ("paragraph", "caption"):
+            text = (sib.get("content") or "").strip()
+            if not text:
+                continue
+            if _CAPTION_START_RE.match(text):
+                break
+            if not _CAPTION_CONTINUATION_RE.match(text):
+                break
+            parts.append(text)
+        if len(parts) >= max_items:
+            break
+    return "\n\n".join(parts)
 
 
 def _find_plate_captions(
@@ -202,9 +268,7 @@ def _find_plate_captions(
                 expanded_kids, idx, page, max_items=3, kinds=("paragraph", "list")
             )
         elif etype in ("paragraph", "caption"):
-            extra = compat._collect_following_text(
-                expanded_kids, idx, page, max_items=3, kinds=("list",)
-            )
+            extra = _collect_split_caption_text(expanded_kids, idx, page, max_items=20)
         else:
             extra = ""
         if extra:
@@ -226,6 +290,7 @@ def _find_plate_captions(
                 "content": content,
                 "element": kid,
                 "kind": kind,
+                "plate_like": kind == "plate" or _looks_like_plate_caption(content),
             }
         )
 

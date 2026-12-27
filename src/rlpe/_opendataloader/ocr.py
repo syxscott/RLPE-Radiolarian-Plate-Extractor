@@ -200,6 +200,7 @@ class OCRCcaptionMixin:
         ocr_lang: Any
         ocr_zoom: Any
         rescue_ocr_inprocess: Any
+        use_ocr: Any
         _ocr_engine: Any
 
     def _get_or_init_ocr_engine(self) -> Any:
@@ -266,6 +267,8 @@ class OCRCcaptionMixin:
         """
         if not figures:
             return figures
+        if not self.use_ocr:
+            return figures
         # Bail out early if EasyOCR isn't installed.
         try:
             import easyocr  # noqa: F401
@@ -313,14 +316,11 @@ class OCRCcaptionMixin:
         pending: list[tuple[FigureCaptionPair, tuple[int, str]]] = []
         for fig in figures:
             if fig.caption_text and fig.caption_text.strip():
-                out.append(fig)
                 continue
             if not fig.merged_bbox or fig.page_number < 1:
-                out.append(fig)
                 continue
             page_index = fig.page_number - 1  # PyMuPDF is 0-indexed
             if page_index < 0 or page_index >= len(doc):
-                out.append(fig)
                 continue
             bbox_key = f"{fig.merged_bbox[0]:.1f},{fig.merged_bbox[1]:.1f},{fig.merged_bbox[2]:.1f},{fig.merged_bbox[3]:.1f}"
             cache_key = (fig.page_number, bbox_key)

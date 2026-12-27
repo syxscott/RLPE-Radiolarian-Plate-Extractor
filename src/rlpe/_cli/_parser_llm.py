@@ -49,6 +49,7 @@ def add_llm_local_model_arguments(parser: argparse.ArgumentParser) -> None:
             "llama.cpp",
             "llama_cpp",
             "anthropic",
+            "openai",
             # legacy vendor aliases (F17 rename) — treated as "anthropic"
             "minimax",
             "minimax-m3",

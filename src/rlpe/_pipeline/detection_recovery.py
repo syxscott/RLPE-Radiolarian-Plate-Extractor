@@ -20,6 +20,9 @@ class DetectionRecoveryMixin:
         region_img: np.ndarray | None,
         paper_id: str,
         figure_id: str,
+        llm_panels: list[Any] | None = None,
+        allow_rank_fallback: bool = True,
+        pre_segmented: list[Any] | None = None,
     ) -> list[dict[str, Any]]:
         """Phase 67: recover real per-panel bboxes when all rows for a
         figure share a placeholder bbox.
@@ -70,25 +73,47 @@ class DetectionRecoveryMixin:
             if not _is_placeholder(r.get("bbox")):
                 return results
 
-        # All placeholder — run segmentation.
-        try:
-            segmented = self.segmenter._segment_with_opencv(region_img)
-        except Exception as exc:  # pragma: no cover - defensive
-            _compat.logger.warning(
-                "Phase 67 bbox recovery: segmentation failed for %s/%s: %s",
-                paper_id,
-                figure_id,
-                exc,
-            )
-            return results
+        # All placeholder — run segmentation unless the caller already
+        # produced it for the pre-reconciliation OCR evidence pass.
+        if pre_segmented is None:
+            try:
+                segmented = self.segmenter._segment_with_opencv(region_img)
+            except Exception as exc:  # pragma: no cover - defensive
+                _compat.logger.warning(
+                    "Phase 67 bbox recovery: segmentation failed for %s/%s: %s",
+                    paper_id,
+                    figure_id,
+                    exc,
+                )
+                return results
+        else:
+            segmented = pre_segmented
 
-        if not segmented:
+        if not segmented and not llm_panels:
             _compat.logger.debug(
                 "Phase 67 bbox recovery: segmentation returned 0 panels for %s/%s",
                 paper_id,
                 figure_id,
             )
             return results
+
+        segmented = list(segmented)
+        llm_seg_by_label: dict[str, int] = {}
+        for panel in llm_panels or []:
+            raw_label = getattr(panel, "visible_label", None) or getattr(panel, "panel_id", None)
+            label = _compat._normalize_panel_label(str(raw_label or ""))
+            if not label or label in llm_seg_by_label:
+                continue
+            bbox = tuple(int(v) for v in panel.bbox)
+            llm_seg_by_label[label] = len(segmented)
+            segmented.append(
+                _compat.PanelCandidate(
+                    panel_id=label,
+                    bbox=bbox,
+                    score=float(getattr(panel, "confidence", 0.8) or 0.8),
+                    metadata={"method": "llm_stage3", "visible_label": label},
+                )
+            )
 
         # Sort LLM rows by numeric panel_id (1, 2, 3, …). Fall back to
         # string sort for non-numeric ids (e.g. "1a", "10b").
@@ -191,6 +216,22 @@ class DetectionRecoveryMixin:
         # failure assigned caption label 1 to the segment at printed
         # panel 6's position. Reads are evidence; ranks are not.
         ocr_paired: dict[int, str] = {}
+        llm_paired: dict[int, str] = {}
+        for _i, _r in enumerate(sorted_results):
+            _label = _compat._normalize_panel_label(str(_r.get("panel_id") or ""))
+            if _label in llm_seg_by_label:
+                assignment[_i] = llm_seg_by_label[_label]
+                llm_paired[_i] = _label
+        if llm_paired:
+            _compat.logger.info(
+                "Phase 67 bbox recovery: %s/%s paired %d/%d panels by LLM visible labels",
+                paper_id,
+                figure_id,
+                len(llm_paired),
+                n_panels,
+            )
+        claimed_segs: set[int] = set(assignment.values())
+        llm_claimed_bboxes = {tuple(segmented[j].bbox) for j in claimed_segs}
         _wanted_labels: set[int] = set()
         for _r in sorted_results:
             try:
@@ -198,24 +239,52 @@ class DetectionRecoveryMixin:
             except (ValueError, TypeError):
                 continue
         if _wanted_labels:
+            ocr_candidate_indices = [
+                j
+                for j in range(n_segs)
+                if j not in claimed_segs and tuple(segmented[j].bbox) not in llm_claimed_bboxes
+            ]
+            ocr_candidates = [segmented[j] for j in ocr_candidate_indices]
             try:
-                _ocr_map = self._ocr_printed_panel_assignments(
-                    region_img, segmented, _wanted_labels, cache_key=(paper_id, figure_id)
+                _ocr_map = (
+                    self._ocr_printed_panel_assignments(
+                        region_img,
+                        ocr_candidates,
+                        _wanted_labels,
+                        cache_key=(paper_id, figure_id),
+                    )
+                    if ocr_candidates
+                    else {}
                 )
             except Exception:  # pragma: no cover - defensive
                 _compat.logger.debug(
                     "Phase 67 printed-number pass failed; falling back to ranks",
                     exc_info=True,
                 )
+                diag_map = getattr(self, "_pass0_diag_by_fig", None)
+                if diag_map is None:
+                    diag_map = self._pass0_diag_by_fig = {}
+                diag = diag_map.setdefault(
+                    figure_id, {"digit_tokens": False, "read_failed": False, "labels": []}
+                )
+                diag["read_failed"] = True
                 _ocr_map = {}
             for _i, _r in enumerate(sorted_results):
+                if _i in assignment:
+                    continue
                 try:
                     _lab = int(str(_r.get("panel_id")).strip())
                 except (ValueError, TypeError):
                     continue
                 if _lab in _ocr_map:
-                    _seg_j, _conf, _text = _ocr_map[_lab]
-                    assignment[_i] = _seg_j
+                    local_seg_j, _conf, _text = _ocr_map[_lab]
+                    if local_seg_j < 0 or local_seg_j >= len(ocr_candidate_indices):
+                        continue
+                    seg_j = ocr_candidate_indices[local_seg_j]
+                    if seg_j in claimed_segs:
+                        continue
+                    assignment[_i] = seg_j
+                    claimed_segs.add(seg_j)
                     ocr_paired[_i] = _text
             if ocr_paired:
                 _compat.logger.info(
@@ -256,7 +325,7 @@ class DetectionRecoveryMixin:
             hint_requests.append((best_dist, i, best_j))
         # Greedy: closest hint first, each takes its preferred seg
         # unless already taken (then it falls through to pass 2).
-        claimed_segs: set[int] = set(assignment.values())
+        claimed_segs = set(assignment.values())
         for _dist, panel_i, seg_j in sorted(hint_requests):
             if seg_j in claimed_segs:
                 continue  # fall through to pass 2
@@ -266,7 +335,14 @@ class DetectionRecoveryMixin:
         remaining_panels = [i for i in range(n_panels) if i not in assignment]
         remaining_segs = [j for j in range(n_segs) if j not in claimed_segs]
 
-        if remaining_panels and remaining_segs:
+        _diag = (getattr(self, "_pass0_diag_by_fig", None) or {}).get(figure_id) or {}
+        _allow_rank_fallback = (
+            allow_rank_fallback
+            and not llm_panels
+            and not _diag.get("digit_tokens")
+            and not _diag.get("read_failed")
+        )
+        if remaining_panels and remaining_segs and _allow_rank_fallback:
             try:
                 from scipy.optimize import linear_sum_assignment  # type: ignore
 
@@ -308,6 +384,16 @@ class DetectionRecoveryMixin:
                     if ii < len(remaining_segs):
                         assignment[panel_i] = remaining_segs[ii]
 
+        if remaining_panels and not _allow_rank_fallback:
+            _compat.logger.warning(
+                "Phase 67 bbox recovery: %s/%s leaving %d panels unassigned rather than "
+                "using unsafe rank pairing",
+                paper_id,
+                figure_id,
+                len(remaining_panels),
+            )
+
+        assigned_orig_indices: set[int] = set()
         for panel_i, seg_i in sorted(assignment.items()):
             sorted_r = sorted_results[panel_i]
             pid = sorted_r.get("panel_id")
@@ -315,6 +401,7 @@ class DetectionRecoveryMixin:
             if not queue:
                 continue
             orig_i = queue.pop(0)
+            assigned_orig_indices.add(orig_i)
             orig_r = results[orig_i]
             seg = segmented[seg_i]
             x, y, w, h = seg.bbox
@@ -336,7 +423,10 @@ class DetectionRecoveryMixin:
             # printed_number_ocr = the printed label was read back off
             # the plate (evidence); hint/rank = positional inference
             # (unverifiable — flag for review).
-            if panel_i in ocr_paired:
+            if panel_i in llm_paired:
+                md["association_method"] = "llm_visible_label"
+                md["llm_visible_label"] = str(llm_paired[panel_i])
+            elif panel_i in ocr_paired:
                 md["association_method"] = "printed_number_ocr"
                 md["printed_label_read"] = ocr_paired[panel_i]
                 # P2a: the printed label WAS read off the plate — record
@@ -394,4 +484,13 @@ class DetectionRecoveryMixin:
                         pid,
                         exc,
                     )
+        for idx, row in enumerate(results):
+            if idx in assigned_orig_indices:
+                continue
+            metadata = row.setdefault("metadata", {})
+            metadata["needs_review"] = True
+            reasons = list(metadata.get("review_reasons") or [])
+            if "panel_label_unresolved" not in reasons:
+                reasons.append("panel_label_unresolved")
+            metadata["review_reasons"] = reasons
         return results

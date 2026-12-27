@@ -576,9 +576,12 @@ class TestMetadataRoundTripAndCrosscheck:
         ]
         out = p._finalize_rows(rows)
         assert len(out) == 1
-        # the kept row's figure dir survives (finalize may rename the PNG)
-        assert kept_file.parent.exists()
-        assert not stale_dir.exists()
+        # the kept row's figure dir survives under the humanized paper slug
+        # (finalize may rename the PNG)
+        kept_dir = panels_root / "paper" / "fig_kept"
+        assert kept_dir.exists()
+        assert any(kept_dir.iterdir())
+        assert not (panels_root / "paper" / "fig_stale").exists()
         assert other_paper_file.exists(), "cleanup must not touch other papers' panels"
 
     def test_worker_sidecar_and_log_persistence_wired(self):

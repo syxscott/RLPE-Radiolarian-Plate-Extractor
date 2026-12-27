@@ -88,19 +88,46 @@ Rules:
 - Return JSON only, no markdown fences, no commentary."""
 
 
+def _parse_range_chart_raw_text(
+    raw_text: str,
+    *,
+    result: _compat.RangeChartResult,
+    paper_id: str,
+    figure_id: str,
+) -> _compat.RangeChartResult:
+    result.raw_response = raw_text
+    try:
+        parsed = _compat._safe_json_loads(raw_text)
+    except ValueError as exc:
+        _compat.logger.warning(
+            "range_chart JSON parse failed for %s/%s: %s", paper_id, figure_id, exc
+        )
+        # M21 (audit 2026-08-01): mark parse failures as status="error".
+        result.status = "error"
+        result.error_type = "JSONParseError"
+        result.error = f"JSON parse error: {exc}"
+        result.error_message = f"ValueError: {exc}"
+        return result
+
+    return _compat._parse_extraction_response(
+        parsed=parsed, paper_id=paper_id, figure_id=figure_id, base_result=result
+    )
+
+
 def extract_range_chart(
     *,
     paper_id: str,
     figure_id: str,
     caption: str,
     image_path: str,
-    api_key: str,
-    base_url: str,
-    model: str,
+    api_key: str = "",
+    base_url: str = "",
+    model: str = "",
     timeout_sec: int = 120,
     max_tokens: int = 16384,
     max_tokens_cap: int = 32768,
     max_retries: int = 2,
+    backend: Any | None = None,
 ) -> _compat.RangeChartResult:
     """Extract geological info from a stratigraphic range chart image.
 
@@ -143,6 +170,45 @@ def extract_range_chart(
         f"Paper: {paper_id}\nFigure: {figure_id}\n\nCaption:\n{caption or '(no caption)'}\n\n"
         "Extract the geological information as the strict JSON contract."
     )
+
+    if backend is not None:
+        from PIL import Image
+
+        try:
+            with Image.open(image_path) as image:
+                extracted = backend.infer_panel(
+                    panel_image=image,
+                    caption_text=caption or "",
+                    ocr_labels=[],
+                    system_prompt=_RANGE_CHART_SYSTEM_PROMPT,
+                    user_prompt=user_prompt,
+                )
+        except Exception as exc:
+            result.status = "error"
+            result.error_type = type(exc).__name__
+            result.error = str(exc)
+            result.error_message = f"{type(exc).__name__}: {exc}"
+            return result
+
+        raw_text = str(extracted.get("raw_text") or "")
+        if extracted.get("fallback_used") or extracted.get("multimodal_degraded"):
+            result.status = "error"
+            result.error_type = "LocalBackendDegraded"
+            result.error = "local range-chart backend fell back or degraded"
+            result.error_message = result.error
+            return result
+        if not raw_text.strip():
+            result.status = "error"
+            result.error_type = "EmptyLocalResponse"
+            result.error = "local range-chart backend returned empty text"
+            result.error_message = result.error
+            return result
+        return _parse_range_chart_raw_text(
+            raw_text,
+            result=result,
+            paper_id=paper_id,
+            figure_id=figure_id,
+        )
 
     _rt_max_tokens = max(1024, int(max_tokens or 16384))
     _rt_hard_cap = max(_rt_max_tokens, int(max_tokens_cap or 32768))
@@ -297,23 +363,11 @@ def extract_range_chart(
             return result
         break
 
-    result.raw_response = raw_text
-
-    try:
-        parsed = _compat._safe_json_loads(raw_text)
-    except ValueError as exc:
-        _compat.logger.warning(
-            "range_chart JSON parse failed for %s/%s: %s", paper_id, figure_id, exc
-        )
-        # M21 (audit 2026-08-01): mark parse failures as status="error".
-        result.status = "error"
-        result.error_type = "JSONParseError"
-        result.error = f"JSON parse error: {exc}"
-        result.error_message = f"ValueError: {exc}"
-        return result
-
-    return _compat._parse_extraction_response(
-        parsed=parsed, paper_id=paper_id, figure_id=figure_id, base_result=result
+    return _parse_range_chart_raw_text(
+        raw_text,
+        result=result,
+        paper_id=paper_id,
+        figure_id=figure_id,
     )
 
 

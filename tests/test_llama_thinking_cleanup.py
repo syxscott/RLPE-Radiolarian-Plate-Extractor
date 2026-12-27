@@ -342,3 +342,121 @@ def test_normalize_does_not_override_canonical_keys():
     out = _normalize_panel_dict(obj)
     assert out["species"] == "Original"
     assert out["species_list"][0]["species"] == "Other"
+
+
+# ---------------------------------------------------------------------------
+# Qwen4 live-run regression: bounded output + thinking disabled
+# ---------------------------------------------------------------------------
+
+
+def test_text_completion_sets_token_cap(monkeypatch):
+    """The /completion fallback must not inherit an unbounded n_predict."""
+
+    captured = {}
+
+    class _Resp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"content": '{"species": "Ceratartia"}'}
+
+    def _fake_post(url, json, timeout):
+        captured["url"] = url
+        captured["json"] = json
+        return _Resp()
+
+    monkeypatch.setattr("rlpe.llm_backends.requests.post", _fake_post)
+    backend = LlamaCppLLMBackend(host="http://127.0.0.1:8080", model="qwen4")
+
+    text, degraded = backend._chat_completion(None, "sys", "user")
+
+    assert degraded is False
+    assert json.loads(text)["species"] == "Ceratartia"
+    assert captured["json"].get("n_predict") == 2048
+
+
+def test_chat_completion_disables_thinking_and_caps_tokens(monkeypatch):
+    """Qwen4 must answer directly instead of generating an unbounded think block."""
+
+    from PIL import Image
+
+    captured = {}
+
+    class _Resp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"choices": [{"message": {"content": '{"species": "Ceratartia"}'}}]}
+
+    def _fake_post(url, json, timeout):
+        captured["url"] = url
+        captured["json"] = json
+        return _Resp()
+
+    monkeypatch.setattr("rlpe.llm_backends.requests.post", _fake_post)
+    backend = LlamaCppLLMBackend(host="http://127.0.0.1:8080", model="qwen4")
+
+    text, degraded = backend._chat_completion(
+        Image.new("RGB", (8, 8), "white"), "sys", "user"
+    )
+
+    assert degraded is False
+    assert json.loads(text)["species"] == "Ceratartia"
+    assert captured["json"].get("max_tokens") == 2048
+    assert captured["json"].get("chat_template_kwargs", {}).get("enable_thinking") is False
+
+
+def test_llamacpp_builder_forwards_generation_controls():
+    from rlpe.llm_postprocess import build_llm_backend_from_config
+
+    runtime = build_llm_backend_from_config(
+        {
+            "llm_backend": "llamacpp",
+            "llama_host": "http://127.0.0.1:8080",
+            "llama_model": "qwen4",
+            "llm_max_output_tokens": 4096,
+            "llm_enable_thinking": True,
+        }
+    )
+
+    assert getattr(runtime.backend, "max_tokens", None) == 4096
+    assert getattr(runtime.backend, "enable_thinking", None) is True
+
+
+def test_llamacpp_builder_forwards_reasoning_effort(monkeypatch):
+    from PIL import Image
+
+    from rlpe.llm_postprocess import build_llm_backend_from_config
+
+    runtime = build_llm_backend_from_config(
+        {
+            "llm_backend": "llamacpp",
+            "llama_host": "http://127.0.0.1:8080",
+            "llama_model": "qwen4",
+            "llm_enable_thinking": True,
+            "llm_reasoning_effort": "xhigh",
+        }
+    )
+
+    assert getattr(runtime.backend, "reasoning_effort", None) == "xhigh"
+
+    captured = {}
+
+    class _Resp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"choices": [{"message": {"content": '{"species": "Ceratartia"}'}}]}
+
+    def _fake_post(url, json, timeout):
+        captured["json"] = json
+        return _Resp()
+
+    monkeypatch.setattr("rlpe.llm_backends.requests.post", _fake_post)
+    runtime.backend._chat_completion(Image.new("RGB", (8, 8), "white"), "sys", "user")
+
+    assert captured["json"]["chat_template_kwargs"]["enable_thinking"] is True
+    assert captured["json"]["chat_template_kwargs"]["reasoning_effort"] == "xhigh"

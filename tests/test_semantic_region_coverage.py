@@ -190,6 +190,7 @@ def test_prepare_llm_region_stages_rejects_weak_caption_and_saves_manifest(tmp_p
 
 def test_prepare_llm_region_stages_overrides_rejection_with_strong_caption(tmp_path):
     pipe = _pipeline(tmp_path)
+    pipe.config.extra["stage2_caption_override"] = True
     engine = SimpleNamespace(
         _stage_enabled=lambda stage: stage == 2,
         classify_plate=MagicMock(

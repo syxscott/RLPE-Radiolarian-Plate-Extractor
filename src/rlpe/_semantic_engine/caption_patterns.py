@@ -352,7 +352,7 @@ _COMPOSITE_GROUP_RE = re.compile(
     # 2026-09-12 (Cluster D): the label→species separator is a dash in
     # Bragin-style captions ("1-5–Species") but a PERIOD in others
     # ("Plate 5. 1-3. Dactyliodiscus lenticulatus (Jud)"). Accept both.
-    r"(?:\s*[–—-]|\s*\.\s+)\s*"
+    r"(?:\s*[–—-]|\s*\.\s+|\s*,\s+)\s*"
     r"(?:"
     # Species group: capitalised genus (+ optional epithet).
     r"([A-Z][a-zA-Z-]+\??)(?:\s+([a-z][a-zA-Z-]{3,}))?"
